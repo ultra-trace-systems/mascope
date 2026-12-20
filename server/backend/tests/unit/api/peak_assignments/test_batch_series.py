@@ -469,6 +469,82 @@ class TestThePlan:
             owner_batch_peak_id=None,
         )
 
+    def test_no_yield_leaves_the_closed_walk_as_today(self):
+        result = plan(ladder_batch())
+        committed = [e for e in result.evidence["mode-1"] if e.significant]
+        assert result.if_closed["mode-1"] == committed
+        assert result.counts["fdr_if_yielded_ends_chain"] == batch_fdr(result.evidence)
+
+    def test_a_chain_through_a_yielded_line_parent_is_counted(self):
+        beyond = anchor("beyond", mz=at("C10H14O5"))
+        parent = self._line_parent("C5H10N4O4")
+        result = plan(ladder_batch(C9H12O5=parent) + [beyond])
+        assert result.yielded == {"up-0"}
+        # The walk still steps through it: beyond takes C10H14O5 at depth 2.
+        assert result.records["beyond"]["anchor_batch_peak_id"] == "up-0"
+        assert [s.target for s in result.steps["beyond"]] == ["up-0"]
+        assert result.steps["up-1"] == ()
+        through = result.passing_through({})
+        assert through["proposals_through_yielded"] == 1
+        assert through["proposals_through_yielded_by_depth"] == {"2": 1}
+        assert through["proposals_through_unread"] == 0
+        assert through["proposals_through"] == [
+            {
+                "batch_peak_id": "beyond",
+                "formula": "C10H14O5",
+                "depth": 2,
+                "unit": "CH2",
+                "kind": "yielded",
+                "through_batch_peak_id": "up-0",
+                "through_proposed": "C9H12O5",
+                "through_reads": None,
+            }
+        ]
+        # Ending the chain there costs CH2 the proposal beyond the parent,
+        # in the walk; nothing applies it.
+        ch2 = next(e for e in result.evidence["mode-1"] if e.unit == "CH2")
+        closed = next(e for e in result.if_closed["mode-1"] if e.unit == "CH2")
+        assert (ch2.n_links, closed.n_links) == (MIN_LINKS + 1, MIN_LINKS)
+        assert "beyond" not in closed.proposals
+        assert "beyond" in result.annotations
+
+    @pytest.mark.parametrize(
+        "reads, counted",
+        [("C5H10N4O4", True), (None, True), ("C9H12O5", False)],
+    )
+    def test_a_chain_through_a_target_that_kept_another_reading_is_counted(
+        self, reads, counted
+    ):
+        beyond = anchor("beyond", mz=at("C10H14O5"))
+        rival = {"tier": "candidate", "formula": "C5H10N4O4"}
+        result = plan(ladder_batch(C9H12O5=rival) + [beyond])
+        assert result.yielded == set()
+        through = result.passing_through({"up-0": reads})
+        assert through["proposals_through_yielded"] == 0
+        assert through["proposals_through_unread"] == int(counted)
+        assert through["proposals_through_unread_by_depth"] == (
+            {"2": 1} if counted else {}
+        )
+        if counted:
+            [listed] = through["proposals_through"]
+            assert (listed["kind"], listed["through_reads"]) == ("unread", reads)
+
+    def test_a_target_reached_at_depth_one_counts_nothing(self):
+        result = plan(ladder_batch())
+        assert set(result.steps.values()) == {()}
+        assert result.passing_through({})["proposals_through"] == []
+
+    def test_the_closed_walk_s_rate_is_the_runs(self):
+        # One anchor where the first decoy lands, so the rate is not nought:
+        # the same decoy over 13 proposals today and 12 with the chain ended.
+        beyond = anchor("beyond", mz=at("C10H14O5"))
+        decoy = anchor("decoy", mz=at(_up(SOURCES[1])) + DECOY_OFFSETS_DA[0])
+        parent = self._line_parent("C5H10N4O4")
+        result = plan(ladder_batch(C9H12O5=parent) + [beyond, decoy])
+        closed = result.counts["fdr_if_yielded_ends_chain"]
+        assert closed == pytest.approx((1 / 6) / MIN_LINKS)
+        assert batch_fdr(result.evidence) == pytest.approx((1 / 6) / (MIN_LINKS + 1))
+
     def test_a_family_short_of_the_floor_commits_nothing(self):
         anchors = ladder_batch()[:-1]
         result = plan(anchors)
@@ -525,6 +601,104 @@ class TestThePlan:
         labelled = {"mode-1": ModeChemistry(3.0, labelled=True, profile="NO3_15N")}
         assert plan(sulfur).records
         assert not plan(sulfur, chemistry=labelled).records
+
+
+#: The window of the outvoted fixture: wide enough for C8H12N2O4 to read at
+#: C9H12O5's m/z, 56 ppm off, and narrower than the nearest decoy shift.
+WIDE = {"mode-1": ModeChemistry(tolerance_ppm=60.0, labelled=False, profile="")}
+
+_OUTVOTED_NOTATIONS = {**NOTATIONS, "mech-fa": "[M+HCOO]-"}
+
+
+def outvoted(parent_formula="C9H12O5", parent_mechanism=MECHANISM, *, own=True):
+    """A line parent at C9H12O5's m/z, reading ``parent_formula``, onto which
+    the O and the water units both propose C8H12N2O4, another ion, and the CH2
+    unit proposes C9H12O5 (``own``) or C8H10O3 through formate, the parent's
+    ion through another mechanism. Two units outvote one."""
+    record = _lines_record(parent_formula, parent_mechanism)
+    sources = [
+        anchor("src-o", tier="assigned", formula="C8H12N2O3"),
+        anchor("src-w", tier="assigned", formula="C8H10N2O3"),
+        anchor("src-ch2", tier="assigned", formula="C8H10O5")
+        if own
+        else anchor(
+            "src-ch2",
+            tier="assigned",
+            formula="C7H8O3",
+            ionization_mechanism_id="mech-fa",
+            mz=ion_mz(parse_formula_tokens("C7H8O3"), "[M+HCOO]-"),
+        ),
+    ]
+    parent = anchor(
+        "parent",
+        tier="candidate",
+        formula=parent_formula,
+        mz=at("C9H12O5"),
+        consensus_ion_formula=record["ion_formula"],
+        ionization_mechanism_id=parent_mechanism,
+        provenance={DIAGNOSTIC_ISOTOPOLOGUES_KEY: record},
+    )
+    return plan_series(
+        series_anchors([*sources, parent], _OUTVOTED_NOTATIONS),
+        WIDE,
+        mechanism_id_by_notation={v: k for k, v in _OUTVOTED_NOTATIONS.items()},
+        batch_peak_run_id="run-1",
+        min_links=1,
+        min_enrichment=1.0,
+    )
+
+
+class TestAYieldDoesNotHideACorroboration:
+    def test_the_rival_wins_the_rank(self):
+        # The fixture's premise: on the rank alone the parent would yield.
+        result = outvoted()
+        units = {
+            e.unit: e.proposals["parent"].formula
+            for e in result.evidence["mode-1"]
+            if "parent" in e.proposals and e.significant
+        }
+        assert units == {"CH2": "C9H12O5", "O": "C8H12N2O4", "H2O": "C8H12N2O4"}
+
+    def test_a_unit_proposing_the_parent_s_own_reading_corroborates_it(self):
+        result = outvoted()
+        assert result.yielded == set()
+        assert "parent" in result.corroborated
+        record = result.records["parent"]
+        assert (record["formula"], record["unit"], record["units"]) == (
+            "C9H12O5",
+            "CH2",
+            ["CH2"],
+        )
+        assert (record["root_batch_peak_id"], record["root_formula"]) == (
+            "src-ch2",
+            "C8H10O5",
+        )
+        # Measured, as a corroboration is: on the members that do not read
+        # it yet (``_takes_the_member``); no reading moves.
+        assert result.annotations["parent"] == Annotation(
+            formula="C9H12O5",
+            ion_formula="C9H11O5-",
+            ionization_mechanism_id=MECHANISM,
+            role="M0",
+            owner_batch_peak_id=None,
+        )
+
+    def test_the_parent_s_own_formula_through_another_mechanism_yields(self):
+        # The parent reads C9H12O5 through bromide; CH2 names it deprotonated,
+        # another ion, so it is not the parent's own reading.
+        result = outvoted("C9H12O5", "mech-br")
+        assert result.yielded == {"parent"}
+        assert "parent" not in result.records
+        assert result.yielded_own_ion == set()
+
+    def test_the_parent_s_ion_through_another_mechanism_is_counted_and_yields(self):
+        # MAS-1144's case, left as it is: C8H10O3 through formate is the
+        # parent's ion, but not its reading, and loses the rank.
+        result = outvoted(own=False)
+        assert result.yielded == {"parent"}
+        assert result.yielded_own_ion == {"parent"}
+        assert result.counts["anchors_yielded_own_ion"] == 1
+        assert "parent" not in result.records
 
 
 SILOXANE = next(unit for unit in CONTAMINANT_UNITS if unit.family == "siloxane")

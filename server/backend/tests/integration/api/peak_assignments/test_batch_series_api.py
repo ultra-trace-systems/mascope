@@ -21,6 +21,7 @@ See ``batch_series.py``.
 """
 
 import asyncio
+import functools
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -120,7 +121,11 @@ def _mz(formula):
 
 def _ion(formula):
     counts = parse_formula_tokens(formula)
-    return f"C{counts['C']}H{counts['H'] + 1}O{counts['O'] + 4}S-"
+    sulfur = counts.get("S", 0) + 1
+    return (
+        f"C{counts['C']}H{counts['H'] + 1}O{counts['O'] + 4}"
+        f"S{sulfur if sulfur > 1 else ''}-"
+    )
 
 
 #: Peak id -> (formula the walk proposes or the compound's own, what the
@@ -651,7 +656,8 @@ async def stamped_rival_batch(async_session_factory, pa_test_data):
     below the first compound, another ion than the walk proposes there, and
     one CH2 below the second compound C8H12O7S deprotonated, the ion the walk
     proposes there through its own adduct. The stamped lines' record of each
-    stands on its reading (MAS-1091, MAS-1144)."""
+    stands on its reading (MAS-1091, MAS-1144). One CH2 below the first parent
+    sits a peak no sample's list holds, which the walk reaches through it."""
     batch_id, samples = await _new_batch(
         async_session_factory, pa_test_data, label="series-stamped"
     )
@@ -670,6 +676,7 @@ async def stamped_rival_batch(async_session_factory, pa_test_data):
         readings = _peaks()
         readings["down-0"] = (below, ("candidate", RIVAL, 0.40))
         readings["down-1"] = (same_ion, ("candidate", SAME_ION_RIVAL, 0.40))
+        readings["beyond"] = (_step(SOURCES[0], -2), None)
         rows = _rows(samples[name], readings)
         held = next(row for row in rows if row.sample_peak_id == "down-1")
         held.ionization_mechanism_id = SAME_ION_MECHANISM
@@ -751,7 +758,127 @@ async def test_a_pass_moves_a_stamped_parent_within_its_ion_and_ends_current(
     series = next(s for s in outcome["data"]["stages"] if s["stage"] == "series")
     counts = series["outcomes"][0]["data"]
     assert counts["anchors_yielded"] == 1
-    assert counts["anchors_proposed"] == 11
+    assert counts["anchors_proposed"] == 12
+    # The walk stepped on through the parent that yielded (MAS-1148): the
+    # run counts the proposal beyond it, and changes nothing for it.
+    assert counts["proposals_through_yielded"] == 1
+    assert counts["proposals_through_yielded_by_depth"] == {"2": 1}
+    assert counts["proposals_through_unread"] == 0
+    [through] = counts["proposals_through"]
+    assert (through["formula"], through["kind"], through["through_reads"]) == (
+        _step(SOURCES[0], -2),
+        "yielded",
+        RIVAL,
+    )
+    assert through["through_batch_peak_id"] == parent.batch_peak_id
+    assert counts["anchors_yielded_own_ion"] == 0
+    [mode] = counts["units"]
+    ch2, closed = (
+        next(u for u in units if u["unit"] == "CH2")
+        for units in (mode["units"], mode["units_if_yielded_ends_chain"])
+    )
+    assert (ch2["n_links"], closed["n_links"]) == (13, 12)
+    assert counts["fdr_if_yielded_ends_chain"] == closed["fdr"]
+
+
+#: Two compounds whose O and water homologues both read C6H16O5S at the m/z
+#: of the first compound's CH2 homologue, 11 ppm off: C3 against SH4.
+OUTVOTING = {"x-o": "C6H16O4S", "x-w": "C6H14O4S"}
+
+
+@pytest_asyncio.fixture
+async def outvoted_batch(async_session_factory, pa_test_data):
+    """The series batch with the candidate one CH2 above the first compound a
+    line parent: its stamped lines stand on the reading it holds, the formula
+    the CH2 walk proposes there. Two more compounds make the O and the water
+    walk propose another ion there, which outvotes CH2 one unit to two. S1's
+    member reads the parent's formula, S2's nothing."""
+    batch_id, samples = await _new_batch(
+        async_session_factory, pa_test_data, label="series-outvoted"
+    )
+    own = _step(SOURCES[0], 1)
+    for name in ("S1", "S2"):
+        readings = _peaks()
+        for peak_id, formula in OUTVOTING.items():
+            readings[peak_id] = (formula, ("assigned", formula, 0.95))
+        if name == "S2":
+            readings["up-0"] = (own, None)
+        await fold_sample_into_batch_peaks(
+            samples[name], rows=_rows(samples[name], readings), persisted=False
+        )
+    async with async_session_factory() as session:
+        parent = (
+            await session.execute(
+                select(BatchPeak).where(
+                    BatchPeak.sample_batch_id == batch_id,
+                    BatchPeak.consensus_formula == own,
+                )
+            )
+        ).scalar_one()
+        parent.provenance = {
+            **(parent.provenance or {}),
+            DIAGNOSTIC_ISOTOPOLOGUES_KEY: _lines_record(own, MECHANISM, _ion(own)),
+        }
+        await session.commit()
+    return {"batch_id": batch_id, "samples": samples}
+
+
+async def test_a_series_supporting_a_line_parent_s_reading_is_recorded_on_it(
+    async_session_factory, outvoted_batch, stubbed, only_these_stages, monkeypatch
+):
+    """A yield does not hide a corroboration (MAS-1148): the CH2 unit names
+    the parent's own reading and loses the rank to two units naming another
+    ion, yet the parent takes CH2's proposal. The record names CH2 alone, only
+    the member that does not read the formula yet is measured, no reading
+    moves, and the pass ends with every stage current."""
+    only_these_stages("series")
+
+    async def wide(sample_item_id, config):
+        return ModeChemistry(tolerance_ppm=15.0, labelled=False, profile="NO3")
+
+    monkeypatch.setattr(batch_series, "_mode_chemistry", wide)
+    # Three proposals commit the O and the water families here.
+    monkeypatch.setattr(
+        batch_series,
+        "plan_series",
+        functools.partial(batch_series.plan_series, min_links=3),
+    )
+    batch_id, samples = outvoted_batch["batch_id"], outvoted_batch["samples"]
+    before = await _members(async_session_factory, samples["S1"])
+    outcome = await assign_batch(sample_batch_id=batch_id)
+    standing = await stage_standing(batch_id)
+    assert {e["stage"]: e["state"] for e in standing["stages"]} == {
+        spec.stage.value: "current" for spec in STAGES
+    }
+    assert (await assign_batch(sample_batch_id=batch_id))["status"] == "skipped"
+
+    series = next(s for s in outcome["data"]["stages"] if s["stage"] == "series")
+    counts = series["outcomes"][0]["data"]
+    [mode] = counts["units"]
+    committed = {u["unit"] for u in mode["units"] if u["significant"]}
+    assert committed == {"CH2", "O", "H2O"}
+    assert counts["anchors_yielded"] == 0
+
+    own = _step(SOURCES[0], 1)
+    parent = (await _anchors(async_session_factory, batch_id))["up-0"]
+    assert parent.consensus_formula == own
+    assert not is_stale(parent.provenance[DIAGNOSTIC_ISOTOPOLOGUES_KEY])
+    record = parent.provenance[SERIES_KEY]
+    assert (record["formula"], record["unit"], record["units"]) == (
+        own,
+        "CH2",
+        ["CH2"],
+    )
+    s1 = (await _members(async_session_factory, samples["S1"]))["up-0"]
+    s2 = (await _members(async_session_factory, samples["S2"]))["up-0"]
+    # S1 read it already and is left as it was; S2 is measured to it.
+    assert (s1.candidate, s1.fit_score) == (
+        before["up-0"].candidate,
+        before["up-0"].fit_score,
+    )
+    assert s1.fit_score == pytest.approx(0.7)
+    assert resolve_candidate(parent.candidates, s2.candidate)["formula"] == own
+    assert s2.fit_score == pytest.approx(0.85)
 
 
 def _carries(anchor):
