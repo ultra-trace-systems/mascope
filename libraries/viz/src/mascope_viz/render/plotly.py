@@ -1,9 +1,13 @@
 """The plotly renderer: a Figure spec as a plotly figure, for the HTML
 dashboard.
 
-plotly.js draws times as wall-clock times, without a zone, so a time axis
-shows each value at its time in the column's zone: the zone the figure's
-subtitle and axis label name. Every text from the spec is HTML-escaped,
+plotly.js has no zones, so a time axis is given each value's instant, as
+its UTC time, and its ticks and hover texts in the column's zone: the zone
+the figure's subtitle and axis label name. An hour is then always as long,
+and a clock change shows as an hour's label repeated or missing
+(:func:`.common.time_ticks`). The ticks are those of the axis' full range;
+:func:`post_script` ticks it again in a page when its range changes.
+Every text from the spec is HTML-escaped,
 since plotly.js reads a subset of HTML in its labels: a name is drawn as
 written, never as markup or a link.
 
@@ -11,6 +15,7 @@ plotly is imported here alone, when a figure is drawn.
 """
 
 import html
+from importlib import resources
 from typing import Any
 
 import numpy as np
@@ -63,6 +68,32 @@ DAY_MS = 86_400_000
 #: since on a log colour scale its z is the value's log10.
 HEATMAP_HOVER = "x: %{x}<br>y: %{y}<br>z: %{customdata}<extra></extra>"
 
+#: A heatmap cell's hover with a time axis: the time as the cell's text
+#: writes it, in the axis' zone (:func:`.common.time_texts`), by the axis
+#: (``x``, ``y`` or both): the time alone in each cell keeps a figure's
+#: document small.
+HEATMAP_TIME_HOVER = {
+    "x": "x: %{text}<br>y: %{y}<br>z: %{customdata}<extra></extra>",
+    "y": "x: %{x}<br>y: %{text}<br>z: %{customdata}<extra></extra>",
+    "xy": "x: %{text}<br>z: %{customdata}<extra></extra>",
+}
+
+#: Where the figure's layout names its time axes and their zones, for
+#: :func:`post_script`: ``{"xaxis": "Europe/Helsinki", ...}``.
+TIME_AXES = "mascope_time_axes"
+
+
+def post_script(plot: str = "{plot_id}") -> str:
+    """The script that ticks the time axes of the figure drawn in the
+    element *plot* (an id; ``{plot_id}``, plotly's placeholder, by default)
+    again whenever their range changes, by the tick rule of
+    :func:`.common.time_ticks` (``time_ticks.js``)."""
+    source = resources.files(__package__).joinpath("time_ticks.js")
+    return (
+        source.read_text(encoding="utf-8")
+        + f'MascopeTimeTicks.follow(document.getElementById("{plot}"));\n'
+    )
+
 
 def _value_texts(array: np.ndarray) -> list[str | None]:
     """Numbers as a hover shows them, to four significant digits, a gap
@@ -70,19 +101,14 @@ def _value_texts(array: np.ndarray) -> list[str | None]:
     return [f"{v:.4g}" if np.isfinite(v) else None for v in np.asarray(array, float)]
 
 
-def _wall(column: pd.Series) -> list[Any]:
-    """Times as plotly.js draws them: the wall-clock time in their zone, a
-    gap None."""
-    column = pd.Series(column)
-    if column.dt.tz is not None:
-        column = column.dt.tz_localize(None)
-    return [None if v is pd.NaT else v.isoformat() for v in column]
+def _instants(column: pd.Series) -> list[Any]:
+    """Times as plotly.js draws them: each instant as its UTC time, a gap
+    None."""
+    return common.instants(column)
 
 
-def _wall_at(moment: pd.Timestamp) -> str:
-    if moment.tz is not None:
-        moment = moment.tz_localize(None)
-    return moment.isoformat()
+def _instant_at(moment: pd.Timestamp) -> str:
+    return common.instants(pd.Series([pd.Timestamp(moment)]))[0]
 
 
 def _values(array: np.ndarray) -> list[Any]:
@@ -99,6 +125,9 @@ class _Drawing:
         self.colours = common.colours(fig, theme)
         self.shown: set[str] = set()
         self.colourbars = 0
+        # Each time axis drawn: its zone, its length in CSS pixels and the
+        # instants (milliseconds) its marks reach, for its ticks.
+        self.times: dict[str, tuple[str, float, list[int]]] = {}
 
     # --- the figure -----------------------------------------------------------
 
@@ -141,8 +170,51 @@ class _Drawing:
             self._panel(panel, row + 1, column + 1)
             if panel.title:
                 self._title(panel, row + 1, column + 1)
+        self._time_ticks()
         self._layout(arrangement)
         return drawn
+
+    def _time_ticks(self) -> None:
+        """Each time axis' ticks over its full range, the range every panel
+        sharing it reaches; the axes and their zones in the layout's
+        ``meta`` (:data:`TIME_AXES`)."""
+        if not self.times:
+            return
+        shared = [
+            reach
+            for name, (_, _, reach) in self.times.items()
+            if self.fig.share_x and name.startswith("x")
+        ]
+        for name, (zone, length, reach) in self.times.items():
+            if shared and name.startswith("x"):
+                reach = [ms for each in shared for ms in each]
+            if not reach:
+                continue
+            ticks = common.time_ticks_ms(min(reach), max(reach), zone, length)
+            self.drawn.layout[name].update(
+                tickmode="array",
+                tickvals=[_instant_at(pd.Timestamp(ms, unit="ms")) for ms, _ in ticks],
+                ticktext=[text for _, text in ticks],
+            )
+        self.drawn.layout.meta = {
+            TIME_AXES: {name: zone for name, (zone, _, _) in self.times.items()}
+        }
+
+    def _reach(self, panel: Panel, row: int, column: int, axis: str, times) -> None:
+        """Note that *panel*'s time *axis* draws a mark at each of *times*."""
+        sub = self.drawn.get_subplot(row, column)
+        name = getattr(sub, f"{axis}axis").plotly_name
+        if name not in self.times:
+            arrangement = common.arrange(self.fig, self.theme)
+            if axis == "x":
+                length = self.theme.layout.width / arrangement.columns
+            else:
+                length = self.theme.layout.panel
+            zone = common.zone_name(self.fig.data[panel.encodings[axis]].dt.tz)
+            self.times[name] = (zone, length, [])
+        self.times[name][2].extend(
+            common.instant_ms(t) for t in times if t is not None and not pd.isna(t)
+        )
 
     def _layout(self, arrangement: common.Arrangement) -> None:
         fig, theme = self.fig, self.theme
@@ -296,6 +368,7 @@ class _Drawing:
                 settings["type"] = "log"
             elif kind == "time":
                 settings["type"] = "date"
+                self._reach(panel, row, column, axis, [])
             if spec.range is not None and kind == "number":
                 low, high = spec.range
                 if spec.scale == "log":
@@ -308,8 +381,21 @@ class _Drawing:
 
     def _x(self, column: pd.Series) -> list[Any]:
         if pd.api.types.is_datetime64_any_dtype(column.dtype):
-            return _wall(column)
+            return _instants(column)
         return _values(common.numbers(column))
+
+    def _hover(self, column: pd.Series, named: bool) -> dict[str, Any]:
+        """A line's hover settings: on a time axis its x as the time in its
+        zone (:func:`.common.time_texts`), and the line's name beside it
+        when it has one, as plotly's own hover gives them; plotly's own
+        otherwise."""
+        if not pd.api.types.is_datetime64_any_dtype(column.dtype):
+            return {}
+        return {
+            "customdata": common.time_texts(column),
+            "hovertemplate": "(%{customdata}, %{y})"
+            + ("" if named else "<extra></extra>"),
+        }
 
     def _trace(self, trace: Any, row: int, column: int) -> None:
         self.drawn.add_trace(trace, row=row, col=column)
@@ -358,7 +444,15 @@ class _Drawing:
         theme = self.theme
         xref, yref = self._refs(row, column)
         time = common.time_kind(self.fig, panel, "x")
-        place = _wall_at if time else float
+        place = _instant_at if time else float
+        if time:
+            moments = [
+                m
+                for s in panel.options.get("spans", [])
+                for m in (s["start"], s["end"])
+            ]
+            moments += [r["at"] for r in panel.options.get("rules", [])]
+            self._reach(panel, row, column, "x", moments)
         span_lines, rule_lines = common.mark_lines(self.fig, panel, theme)
         span_anchors, rule_anchors = common.mark_anchors(self.fig, panel, theme)
         for index, span in enumerate(panel.options.get("spans", [])):
@@ -474,9 +568,13 @@ class _Drawing:
 
         theme = self.theme
         markers = panel.options.get("markers")
+        time = common.time_kind(self.fig, panel, "x")
         for line in common.lines(self.fig, panel):
             colour = self.colours.of(line.group)
             x = self._x(line.x)
+            hover = self._hover(line.x, line.group is not None)
+            if time:
+                self._reach(panel, row, column, "x", line.x)
             if line.lo is not None:
                 polygon_x: list[Any] = []
                 polygon_y: list[Any] = []
@@ -515,6 +613,7 @@ class _Drawing:
                     line={"color": colour, "width": theme.marks.line},
                     marker={"size": theme.marks.marker, "color": colour},
                     connectgaps=False,
+                    **hover,
                     **self._named(line.group),
                 ),
                 row,
@@ -528,6 +627,12 @@ class _Drawing:
                         y=_values(line.y[alone]),
                         mode="markers",
                         marker={"size": theme.marks.marker, "color": colour},
+                        **{
+                            key: [v for v, a in zip(value, alone) if a]
+                            if key == "customdata"
+                            else value
+                            for key, value in hover.items()
+                        },
                         showlegend=False,
                         legendgroup=escape(line.group) if line.group else None,
                     ),
@@ -543,6 +648,8 @@ class _Drawing:
         cells = strip.cells
         rows = [escape(r) for r in strip.rows]
         drawn = cells[cells["colour"].notna()]
+        if len(cells):
+            self._reach(panel, row, column, "x", [*cells["start"], *cells["end"]])
         if len(drawn):
             milliseconds = (drawn["end"] - drawn["start"]).dt.total_seconds() * 1000
             self._trace(
@@ -550,11 +657,12 @@ class _Drawing:
                     orientation="h",
                     y=[rows[r] for r in drawn["row"]],
                     x=milliseconds.tolist(),
-                    base=_wall(drawn["start"]),
+                    base=_instants(drawn["start"]),
                     width=0.8,
                     marker={"color": list(drawn["colour"]), "line": {"width": 0}},
                     showlegend=False,
-                    hoverinfo="x+y",
+                    customdata=common.time_texts(drawn["start"]),
+                    hovertemplate="%{customdata}<br>%{y}<extra></extra>",
                 ),
                 row,
                 column,
@@ -564,9 +672,11 @@ class _Drawing:
             centres = marked["start"] + (marked["end"] - marked["start"]) / 2
             self._trace(
                 go.Scatter(
-                    x=_wall(centres),
+                    x=_instants(centres),
                     y=[rows[r] for r in marked["row"]],
                     mode="markers",
+                    customdata=common.time_texts(centres),
+                    hovertemplate="%{customdata}<br>%{y}",
                     marker={
                         "symbol": "triangle-down",
                         "size": theme.marks.marker + 2,
@@ -613,8 +723,8 @@ class _Drawing:
                 row=row,
                 col=column,
                 range=[
-                    _wall_at(cells["start"].min()),
-                    _wall_at(cells["end"].max()),
+                    _instant_at(cells["start"].min()),
+                    _instant_at(cells["end"].max()),
                 ],
             )
 
@@ -633,6 +743,7 @@ class _Drawing:
             "y", cells.ys, common.kind_of(self.fig, panel, "y"), row, column
         )
         place = self._place(panel, cells, x, y)
+        hover = self._grid_hover(panel, cells, row, column)
         if np.isfinite(values).any():
             settings = self._colourbar(scale, row, column)
             self._trace(
@@ -640,7 +751,7 @@ class _Drawing:
                     **place,
                     z=[_values(line) for line in values],
                     customdata=[_value_texts(line) for line in cells.values],
-                    hovertemplate=HEATMAP_HOVER,
+                    **hover,
                     colorscale=settings["colorscale"],
                     zmin=settings["cmin"],
                     zmax=settings["cmax"],
@@ -678,6 +789,49 @@ class _Drawing:
         self.drawn.update_xaxes(row=row, col=column, showgrid=False)
         self.drawn.update_yaxes(row=row, col=column, showgrid=False)
 
+    def _grid_hover(
+        self, panel: Panel, cells: common.Grid, row: int, column: int
+    ) -> dict[str, Any]:
+        """A heatmap's hover settings: a time axis' cells by their time in
+        its zone, as each cell's text; and the instants its cells reach,
+        half a cell past the centres at either end."""
+        texts: dict[str, list[str]] = {}
+        for axis, values in (("x", cells.xs), ("y", cells.ys)):
+            if common.kind_of(self.fig, panel, axis) != "time":
+                continue
+            series = pd.Series(values)
+            texts[axis] = (
+                [t or "" for t in common.time_texts(series)] if len(series) else []
+            )
+            if len(series):
+                centres = np.asarray(
+                    [common.instant_ms(v) for v in series], dtype="float64"
+                )
+                edges = (
+                    common.edges(centres)
+                    if len(centres) > 1
+                    else centres[0] + np.array([-0.5, 0.5]) * DAY_MS
+                )
+                self._reach(
+                    panel,
+                    row,
+                    column,
+                    axis,
+                    [pd.Timestamp(int(e), unit="ms") for e in (edges[0], edges[-1])],
+                )
+        if not texts:
+            return {"hovertemplate": HEATMAP_HOVER}
+        width, height = len(cells.xs), len(cells.ys)
+        xs = texts.get("x", [""] * width)
+        ys = texts.get("y", [""] * height)
+        if len(texts) == 2:
+            text = [[f"{x}<br>y: {y}" for x in xs] for y in ys]
+        elif "x" in texts:
+            text = [list(xs) for _ in ys]
+        else:
+            text = [[y] * width for y in ys]
+        return {"text": text, "hovertemplate": HEATMAP_TIME_HOVER["".join(texts)]}
+
     def _place(
         self, panel: Panel, cells: common.Grid, x: list[Any], y: list[Any]
     ) -> dict[str, Any]:
@@ -708,7 +862,7 @@ class _Drawing:
             # A heatmap without a cell
             return []
         if kind == "time":
-            return _wall(pd.Series(values))
+            return _instants(pd.Series(values))
         if kind == "number":
             return _values(np.asarray(values, dtype=float))
         names = [escape(common.label(v)) for v in values]

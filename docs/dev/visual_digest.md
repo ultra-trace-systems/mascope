@@ -910,6 +910,27 @@ issue for the owner in the Linear project.
 6. **Time zone.** *Recommend UTC in the store, the file's acquisition zone
    for display by default, a named zone on request, the zone on every
    axis.*
+   How a time axis is drawn in that zone, set by the owner on 2026-11-22
+   (MAS-1101), for both renderers here and the app's Figure renderer
+   (MAS-1026):
+   1. A time on an axis is an instant. It is placed on a uniform axis, an
+      hour always the same length, never at its wall-clock time.
+   2. Ticks sit at round times of the display zone and are labelled with
+      that zone's wall-clock time. The axis label names the zone.
+   3. When clocks go back, the repeated hour's label appears twice, an
+      hour apart. When they go forward, the skipped hour has no label.
+      Nothing else about the axis changes there.
+   4. A hover gives the time in the display zone. Inside a repeated hour it
+      also gives the UTC offset, so the two readings can be told apart.
+   5. Everything drawn against a time axis follows 1: series, bars and
+      their widths, strip cells, heatmap columns, spans and rules.
+
+   plotly's ticks are computed again on zoom. The tick rule is
+   `mascope_viz.render.common.time_ticks` (its words in the package
+   README, "Time"), and `libraries/viz/tests/fixtures/time_ticks.json`
+   holds the cases every renderer is tested against. Set aside: one fixed
+   offset per figure, which would read an hour off the local clock after
+   a change; and wall-clock placement with a line in the docs.
 7. **Normalisation default.** *Recommend raw, named in every title; recipes
    per chemistry may set TIC or a reagent ion; never silent.*
 8. **The app.** *Not this plan's to decide*, but drafted 2026-11-04 for

@@ -152,7 +152,7 @@ section 9.
 | 5 | **A dashboard is a saved recipe rendered live.** One Figure spec, one recipe schema, three outputs: the app, the HTML dashboard, the PDF report ([`visual_digest.md`](visual_digest.md) section 2.8). A recipe stores chart kinds, parameters and a scope, never data. |
 | 6 | **Saved recipes are the user's, shareable to a workspace.** Stored on the server; the sidebar lists them. The package's shipped recipes stay files. |
 | 7 | **The live scope is asked for.** A person switches a scope to *now*; nothing follows the instrument unasked, and a dashboard remembers whether it follows. |
-| 8 | **The scope strip shows the instrument's acquisition time zone** by default, the zone on the axis, a setting to switch: the visual digests' decision 6, applied to the app. |
+| 8 | **The scope strip shows the instrument's acquisition time zone** by default, the zone on the axis, a setting to switch: the visual digests' decision 6, applied to the app. A time axis follows that decision's rule for clock changes (MAS-1101): times placed at their instants, ticks and hovers in the zone, the tick cases of `libraries/viz/tests/fixtures/time_ticks.json`. |
 | 9 | **A scope spans one instrument** until the tier-3 `comparison` chart exists (MAS-244); two sites side by side is that chart's job, not phase 2's. |
 | 10 | **The scope routes are the only cross-batch read.** `GET /api/samples` keeps its contract and gains no time-range form; the finder's search route is the sample-level query over a range (decided 2026-11-22, MAS-1021). |
 | 11 | **A dashboard is shared as a target collection is.** Any editor of the workspace shares; the owner edits; anyone else copies it to change it, so a shared view never changes under its readers (decided 2026-11-22, MAS-1022). |

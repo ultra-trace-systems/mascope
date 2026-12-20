@@ -8,12 +8,15 @@ the parsed document; and the data layer and the charts import without
 the renderers.
 """
 
+import datetime
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
+import zoneinfo
 from pathlib import Path
 
 import numpy as np
@@ -285,19 +288,489 @@ def test_a_log_axis_draws_a_value_that_is_not_positive_as_a_gap():
 
 
 def test_time_axes_show_the_columns_zone_on_both_backends():
-    """matplotlib labels the instants in the column's zone; plotly, which
-    has no zones, draws the wall-clock times in it."""
+    """Both renderers place a time at its instant and label the axis in
+    the column's zone, by one tick rule: plotly, which has no zones, is
+    given the instant as its UTC time and the ticks as a list."""
     fig = specs.series()
-    plotted = render.plotly(fig)
-    assert plotted.data[1].x[0] == "2026-07-01T00:00:00"
-    ax = render.matplotlib(fig).axes[0]
-    formatter = ax.xaxis.get_major_formatter()
     first = pd.Timestamp("2026-07-01T00:00", tz=specs.ZONE)
-    assert str(formatter._tz) == specs.ZONE
+    plotted = render.plotly(fig)
+    # Midnight in Helsinki is 21:00 UTC the day before.
+    assert plotted.data[1].x[0] == "2026-06-30T21:00:00"
+    axis = plotted.layout.xaxis
+    assert axis.type == "date" and axis.tickmode == "array"
+    assert plotted.layout.meta == {"mascope_time_axes": {"xaxis": specs.ZONE}}
+    low, high = first, first + pd.Timedelta(hours=47)
+    ticks = common.time_ticks(low, high, specs.ZONE, theme.LIGHT.layout.width)
+    assert list(axis.tickvals) == [t.tz_localize(None).isoformat() for t, _ in ticks]
+    assert list(axis.ticktext) == [text for _, text in ticks]
+    assert "Jul-02" in axis.ticktext
+    drawn = render.matplotlib(fig)
+    drawn.canvas.draw()
+    ax = drawn.axes[0]
     # matplotlib's date number of the first bin's instant: days since 1970 UTC
     assert ax.get_lines()[0].get_xdata()[0] == pytest.approx(
         first.as_unit("ns").value / 86400e9, abs=1e-9
     )
+    view = [pd.Timestamp(v * 86400e9, tz="UTC") for v in ax.get_xlim()]
+    expected = common.time_ticks(*view, specs.ZONE, theme.LIGHT.layout.width)
+    assert ax.get_xticks() == pytest.approx(
+        [t.value / 86400e9 for t, _ in expected], abs=1e-9
+    )
+    assert [t.get_text() for t in ax.get_xticklabels()] == [
+        text for _, text in expected
+    ]
+
+
+# --- a clock change: instants, ticks in the zone, hovers -------------------------------------
+
+#: The issue's figure: hourly in Helsinki across the night clocks go back.
+_BACK = pd.date_range("2026-10-24 22:00", periods=6, freq="1h", tz="UTC")
+
+
+def _hourly(start: pd.DatetimeIndex) -> Figure:
+    return Figure(
+        "p",
+        "t",
+        data=pd.DataFrame({"t": start.tz_convert(specs.ZONE), "v": np.arange(6.0)}),
+        panels=[Panel("series", encodings={"x": "t", "y": "v"})],
+    )
+
+
+def _ms(values) -> np.ndarray:
+    """plotly x values (UTC times) as milliseconds since 1970."""
+    return np.array(
+        [pd.Timestamp(v).as_unit("ns").value // 1_000_000 for v in values],
+        dtype="int64",
+    )
+
+
+def test_a_clock_going_back_repeats_an_hours_label_not_its_place():
+    plotted = render.plotly(_hourly(_BACK))
+    x = _ms(plotted.data[0].x)
+    assert (np.diff(x) == 3_600_000).all()
+    assert list(plotted.layout.xaxis.ticktext) == [
+        "01:00",
+        "02:00",
+        "03:00",
+        "03:00",
+        "04:00",
+        "05:00",
+    ]
+    assert list(_ms(plotted.layout.xaxis.tickvals)) == list(x)
+
+
+def test_a_clock_going_forward_leaves_no_hole_and_one_label_out():
+    spring = pd.date_range("2026-03-28 22:00", periods=6, freq="1h", tz="UTC")
+    plotted = render.plotly(_hourly(spring))
+    assert (np.diff(_ms(plotted.data[0].x)) == 3_600_000).all()
+    labels = list(plotted.layout.xaxis.ticktext)
+    assert labels == ["Mar-29", "01:00", "02:00", "04:00", "05:00", "06:00"]
+    assert (np.diff(_ms(plotted.layout.xaxis.tickvals)) == 3_600_000).all()
+
+
+@pytest.mark.parametrize("direction", ["back", "forward"])
+def test_strip_cells_heatmap_columns_and_spans_meet_across_a_change(direction):
+    fig = specs.clock_change(direction)
+    plotted = render.plotly(fig)
+    hour = 3_600_000
+    (bars,) = [t for t in plotted.data if t.type == "bar"]
+    rows: dict[str, list[tuple[int, int]]] = {}
+    for row, base, width in zip(bars.y, _ms(bars.base), bars.x):
+        rows.setdefault(row, []).append((int(base), int(base + width)))
+    for cells in rows.values():
+        cells.sort()
+        assert all(end == start for (_, end), (start, _) in zip(cells, cells[1:]))
+        assert all(end - start == hour for start, end in cells)
+    (heatmap,) = [t for t in plotted.data if t.type == "heatmap"]
+    assert (np.diff(_ms(heatmap.x)) == hour).all()
+    # The strip's axis runs from its first cell's start to its last's end.
+    starts = [start for cells in rows.values() for start, _ in cells]
+    ends = [end for cells in rows.values() for _, end in cells]
+    strip_axis = plotted.layout[f"xaxis{'' if bars.xaxis == 'x' else bars.xaxis[1:]}"]
+    assert list(_ms(strip_axis.range)) == [min(starts), max(ends)]
+    span = next(s for s in plotted.layout.shapes if s.type == "rect")
+    assert _ms([span.x1])[0] - _ms([span.x0])[0] == 2 * hour
+    # matplotlib draws them alike.
+    ax_strip = render.matplotlib(fig).axes[1]
+    widths = [
+        path.get_extents().width
+        for collection in ax_strip.collections
+        if isinstance(collection, PolyCollection)
+        for path in collection.get_paths()
+    ]
+    assert widths and all(w == pytest.approx(1 / 24) for w in widths)
+
+
+def _plotly_instants(fig: Figure) -> dict[int, set[int]]:
+    """Per panel, the instants (ms) plotly places marks of a time x at:
+    series points, strip cells' starts, heatmap columns."""
+    plotted = render.plotly(fig)
+    names = {}
+    arrangement = common.arrange(fig, theme.LIGHT)
+    for index, (row, column) in enumerate(arrangement.cells):
+        sub = plotted.get_subplot(row + 1, column + 1)
+        if hasattr(sub, "xaxis"):
+            names["x" + sub.xaxis.plotly_name[len("xaxis") :]] = index
+    found: dict[int, set[int]] = {}
+    for trace in plotted.data:
+        if trace.type == "table":
+            continue
+        panel = names.get(trace.xaxis or "x")
+        if panel is None or not common.time_kind(fig, fig.panels[panel], "x"):
+            continue
+        if trace.type == "bar":
+            values = trace.base
+        elif trace.type == "heatmap" or (
+            trace.type == "scatter" and "lines" in (trace.mode or "")
+        ):
+            values = trace.x
+        else:
+            continue
+        if trace.type == "scatter" and trace.fill:
+            continue
+        found.setdefault(panel, set()).update(
+            int(v) for v in _ms([v for v in values if v is not None])
+        )
+    return found
+
+
+def _matplotlib_instants(fig: Figure) -> dict[int, set[int]]:
+    """The same, as matplotlib places them."""
+    drawn = render.matplotlib(fig)
+    found: dict[int, set[int]] = {}
+    day = 86_400_000
+    # The panels' axes, not their colour bars'
+    axes = [ax for ax in drawn.axes if ax.get_subplotspec() is not None]
+    for index, (panel, ax) in enumerate(zip(fig.panels, axes)):
+        if panel.primitive == "table" or not common.time_kind(fig, panel, "x"):
+            continue
+        places: list[float] = []
+        if panel.primitive == "series":
+            for line in ax.get_lines():
+                if line.get_zorder() == 1.5 or not len(line.get_xdata()):
+                    continue
+                places += list(np.asarray(line.get_xdata(), dtype=float))
+        elif panel.primitive == "strip":
+            for collection in ax.collections:
+                if isinstance(collection, PolyCollection):
+                    places += [p.vertices[:, 0].min() for p in collection.get_paths()]
+        elif panel.primitive == "heatmap":
+            mesh = next(c for c in ax.collections if isinstance(c, QuadMesh))
+            edges = mesh.get_coordinates()[0, :, 0]
+            places += list((edges[:-1] + edges[1:]) / 2)
+        found[index] = {int(round(p * day)) for p in places if np.isfinite(p)}
+    return found
+
+
+@pytest.mark.parametrize("name", [*ALL])
+def test_both_renderers_place_every_time_at_the_same_instant(name):
+    fig = _figure(name)
+    plotted = _plotly_instants(fig)
+    drawn = _matplotlib_instants(fig)
+    assert plotted.keys() == drawn.keys()
+    for panel in plotted:
+        assert plotted[panel] == drawn[panel], panel
+
+
+def test_a_hover_inside_the_repeated_hour_names_its_offset():
+    trace = render.plotly(_hourly(_BACK)).data[0]
+    # A line without a name has no name beside its hover, as plotly's own
+    assert trace.hovertemplate == "(%{customdata}, %{y})<extra></extra>"
+    named = render.plotly(specs.series()).data[1]
+    assert named.hovertemplate == "(%{customdata}, %{y})" and named.name
+    assert list(trace.customdata) == [
+        "2026-10-25 01:00",
+        "2026-10-25 02:00",
+        "2026-10-25 03:00 (UTC+03:00)",
+        "2026-10-25 03:00 (UTC+02:00)",
+        "2026-10-25 04:00",
+        "2026-10-25 05:00",
+    ]
+    fig = specs.clock_change("back")
+    plotted = render.plotly(fig)
+    (bars,) = [t for t in plotted.data if t.type == "bar"]
+    assert "2026-10-25 03:00 (UTC+02:00)" in bars.customdata
+    assert bars.hovertemplate == "%{customdata}<br>%{y}<extra></extra>"
+    (heatmap,) = [t for t in plotted.data if t.type == "heatmap"]
+    assert heatmap.hovertemplate == (
+        "x: %{text}<br>y: %{y}<br>z: %{customdata}<extra></extra>"
+    )
+    assert heatmap.text[0][3] == "2026-10-25 03:00 (UTC+03:00)"
+    assert heatmap.text[1][4] == "2026-10-25 03:00 (UTC+02:00)"
+    # Away from a change a hover gives no offset; seconds only when a time
+    # has them.
+    texts = common.time_texts(
+        pd.Series(
+            pd.to_datetime(["2026-07-01T08:00:30Z", None], utc=True)
+        ).dt.tz_convert(specs.ZONE)
+    )
+    assert texts == ["2026-07-01 11:00:30", None]
+    # A time without a zone is read as it is.
+    assert common.time_texts(pd.Series(pd.to_datetime(["2026-10-25T03:00"]))) == [
+        "2026-10-25 03:00"
+    ]
+
+
+def _utc_series(**options) -> Panel:
+    return Panel("series", encodings={"x": "t", "y": "v"}, options=options)
+
+
+def _utc_frame(start: str, hours: int) -> pd.DataFrame:
+    t = pd.date_range(start, periods=hours, freq="1h", tz="UTC")
+    return pd.DataFrame({"t": t, "v": np.arange(float(hours))})
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"rules": [{"at": pd.Timestamp("2026-07-02T00:00", tz="UTC"), "label": ""}]},
+        {
+            "spans": [
+                {
+                    "start": pd.Timestamp("2026-07-01T20:00", tz="UTC"),
+                    "end": pd.Timestamp("2026-07-02T00:00", tz="UTC"),
+                    "label": "",
+                    "kind": "event",
+                }
+            ]
+        },
+    ],
+    ids=["rule", "span"],
+)
+def test_a_figures_ticks_reach_its_spans_and_rules(options):
+    """The ticks of a returned figure cover all its marks reach, a span
+    or a rule past the data's end included."""
+    fig = Figure(
+        "r",
+        "R",
+        data=_utc_frame("2026-07-01T00:00", 7),
+        panels=[_utc_series(**options)],
+    )
+    axis = render.plotly(fig).layout.xaxis
+    assert axis.tickvals[-1] == "2026-07-02T00:00:00"
+    assert axis.ticktext[-1] == "Jul-02"
+
+
+def test_a_strips_and_a_lone_heatmap_cells_ticks_reach_their_ends():
+    data = pd.DataFrame(
+        {
+            "t": pd.to_datetime(["2026-07-01T00:00", "2026-07-01T01:00"], utc=True),
+            "row": "a",
+            "v": [1.0, 2.0],
+        }
+    )
+    strip = Panel(
+        "strip",
+        encodings={"x": "t", "y": "row", "value": "v"},
+        options={"width": "12h"},
+    )
+    axis = render.plotly(Figure("s", "S", panels=[strip], data=data)).layout.xaxis
+    # The last cell ends at 13:00.
+    assert axis.tickvals[-1] == "2026-07-01T12:00:00"
+    moment = pd.Timestamp("2026-07-01T12:00", tz="UTC")
+    lone = render.plotly(_grid_figure([moment], [3.0, 4.0], {})).layout.xaxis
+    # A lone cell is a day wide: its ticks run from 00:00 to 24:00.
+    assert lone.tickvals[0] == "2026-07-01T00:00:00"
+    assert lone.tickvals[-1] == "2026-07-02T00:00:00"
+
+
+def test_panels_sharing_x_share_their_ticks_an_empty_one_included():
+    data = pd.concat(
+        [
+            _utc_frame("2026-07-01T00:00", 3).assign(part="first"),
+            _utc_frame("2026-07-03T00:00", 3).assign(part="second"),
+        ],
+        ignore_index=True,
+    ).assign(row="a")
+    panels = [
+        Panel("series", encodings={"x": "t", "y": "v"}, where={"part": part})
+        for part in ("first", "second")
+    ]
+    # A strip without a cell draws nothing on its axis
+    panels.append(
+        Panel("strip", encodings={"x": "t", "y": "row"}, where={"part": "empty"})
+    )
+    plotted = render.plotly(Figure("s", "S", panels=panels, data=data, share_x=True))
+    axes = [plotted.layout[name] for name in ("xaxis", "xaxis2", "xaxis3")]
+    assert all(axis.tickvals == axes[0].tickvals for axis in axes)
+    # They span both panels' data: two days and two hours.
+    assert axes[0].tickvals[0] == "2026-07-01T00:00:00"
+    assert axes[0].tickvals[-1] >= "2026-07-03T00:00:00"
+    assert set(plotted.layout.meta["mascope_time_axes"]) == {
+        "xaxis",
+        "xaxis2",
+        "xaxis3",
+    }
+    # Without share_x each panel ticks its own range.
+    alone = render.plotly(Figure("s", "S", panels=panels[:2], data=data))
+    assert alone.layout.xaxis.tickvals[-1] < "2026-07-02T00:00:00"
+
+
+def test_a_value_alone_and_a_marked_strip_cell_hover_in_the_zone():
+    t = _BACK.tz_convert(specs.ZONE)
+    values = [np.nan, np.nan, np.nan, 3.0, np.nan, np.nan]
+    fig = Figure(
+        "a",
+        "A",
+        data=pd.DataFrame({"t": t, "v": values}),
+        panels=[Panel("series", encodings={"x": "t", "y": "v"})],
+    )
+    (alone,) = [t for t in render.plotly(fig).data if t.mode == "markers"]
+    assert list(alone.customdata) == ["2026-10-25 03:00 (UTC+02:00)"]
+    assert alone.hovertemplate == "(%{customdata}, %{y})<extra></extra>"
+    strip = specs.strip()
+    (marks,) = [
+        trace
+        for trace in render.plotly(strip).data
+        if trace.type == "scatter" and trace.marker.symbol == "triangle-down"
+    ]
+    # The marked hour, 06:00 to 07:00 on 2 July in Helsinki: its middle.
+    assert list(marks.customdata) == ["2026-07-02 06:30"] * len(marks.x)
+    # At its instant: 03:30 UTC.
+    assert list(marks.x) == ["2026-07-02T03:30:00"] * len(marks.x)
+    assert marks.hovertemplate == "%{customdata}<br>%{y}"
+
+
+def test_a_time_y_axis_is_placed_and_ticked_alike():
+    """A heatmap's y may be time too: placed at its instants and ticked in
+    its zone on both renderers."""
+    t = _BACK.tz_convert(specs.ZONE)
+    data = pd.DataFrame({"x": "a", "t": t, "v": np.arange(6.0)})
+    panel = Panel("heatmap", encodings={"x": "x", "y": "t", "value": "v"})
+    fig = Figure("y", "Y", panels=[panel], data=data)
+    plotted = render.plotly(fig)
+    (cells,) = [trace for trace in plotted.data if trace.type == "heatmap"]
+    assert (np.diff(_ms(cells.y)) == 3_600_000).all()
+    assert cells.text[3][0] == "2026-10-25 03:00 (UTC+02:00)"
+    assert cells.hovertemplate.startswith("x: %{x}<br>y: %{text}<br>")
+    # Time on both axes: the cell's text gives both.
+    both = Figure(
+        "b",
+        "B",
+        panels=[Panel("heatmap", encodings={"x": "t", "y": "u", "value": "v"})],
+        data=pd.DataFrame({"t": t[:2], "u": t[2:4], "v": [1.0, 2.0]}),
+    )
+    (cells,) = [t for t in render.plotly(both).data if t.type == "heatmap"]
+    assert cells.text[1][0] == ("2026-10-25 01:00<br>y: 2026-10-25 03:00 (UTC+02:00)")
+    assert cells.hovertemplate == "x: %{text}<br>z: %{customdata}<extra></extra>"
+    assert plotted.layout.meta == {"mascope_time_axes": {"yaxis": specs.ZONE}}
+    # Ticked over the cells' edges, by the panel's height.
+    half = pd.Timedelta(minutes=30)
+    ticks = common.time_ticks(
+        _BACK[0] - half, _BACK[-1] + half, specs.ZONE, theme.LIGHT.layout.panel
+    )
+    assert list(plotted.layout.yaxis.ticktext) == [text for _, text in ticks]
+    assert list(_ms(plotted.layout.yaxis.tickvals)) == [
+        t.value // 1_000_000 for t, _ in ticks
+    ]
+    drawn = render.matplotlib(fig)
+    drawn.canvas.draw()
+    ax = drawn.axes[0]
+    labels = [label.get_text() for label in ax.get_yticklabels()]
+    view = [pd.Timestamp(v * 86400e9, tz="UTC") for v in ax.get_ylim()]
+    expected = common.time_ticks(*view, specs.ZONE, theme.LIGHT.layout.panel)
+    assert labels == [text for _, text in expected]
+
+
+def test_a_time_axis_without_a_mark_is_named_for_the_page():
+    data = pd.DataFrame(
+        {
+            "x": pd.Series([], dtype="object"),
+            "t": pd.DatetimeIndex([], tz=specs.ZONE).as_unit("ns"),
+            "v": pd.Series([], dtype="float64"),
+        }
+    )
+    panel = Panel("heatmap", encodings={"x": "x", "y": "t", "value": "v"})
+    plotted = render.plotly(Figure("e", "E", panels=[panel], data=data))
+    assert plotted.layout.meta == {"mascope_time_axes": {"yaxis": specs.ZONE}}
+    assert plotted.layout.yaxis.tickvals is None
+
+
+@pytest.mark.parametrize(
+    ("tz", "name"),
+    [
+        (None, "UTC"),
+        (datetime.timezone.utc, "UTC"),
+        (zoneinfo.ZoneInfo("Europe/Helsinki"), "Europe/Helsinki"),
+        (datetime.timezone(datetime.timedelta(hours=5, minutes=30)), "+05:30"),
+        (datetime.timezone(datetime.timedelta(hours=-3)), "-03:00"),
+    ],
+)
+def test_a_columns_zone_is_named_as_the_tick_rule_and_a_page_read_it(tz, name):
+    assert common.zone_name(tz) == name
+    if tz is not None:
+        moment = datetime.datetime(2026, 10, 25, 1, 30, tzinfo=datetime.timezone.utc)
+        zone = common.zone_of(name)
+        assert moment.astimezone(zone).utcoffset() == moment.astimezone(tz).utcoffset()
+
+
+_TICK_CASES = json.loads((TESTS / "fixtures" / "time_ticks.json").read_text())["cases"]
+
+
+@pytest.mark.parametrize("case", _TICK_CASES, ids=[c["case"] for c in _TICK_CASES])
+def test_the_tick_rule_passes_the_fixture_cases(case):
+    ticks = common.time_ticks(case["start"], case["end"], case["zone"], case["width"])
+    assert [
+        {"at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": label} for at, label in ticks
+    ] == case["ticks"]
+
+
+_NODE = textwrap.dedent(
+    """
+    const fs = require("fs");
+    const source = fs.readFileSync(process.argv[1], "utf8");
+    const M = new Function(source + "; return MascopeTimeTicks;")();
+    const cases = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).cases;
+    const ticks = cases.map((c) =>
+      M.ticks(Date.parse(c.start), Date.parse(c.end), c.zone, c.width).map((t) => ({
+        at: new Date(t.at).toISOString().replace(".000Z", "Z"),
+        label: t.label,
+      }))
+    );
+    const read = ["2026-10-25 01:30:12.5", "2026-10-25", "2026-10-25T03:00", 1.5e12]
+      .map((v) => M.iso(M.parse(v)));
+    console.log(JSON.stringify({ ticks, read }));
+    """
+)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_the_pages_tick_rule_passes_the_fixture_cases_too():
+    """``time_ticks.js``, which a saved figure ticks again by on zoom, is
+    the Python rule line for line: it gives the fixture's ticks."""
+    source = Path(common.__file__).with_name("time_ticks.js")
+    done = subprocess.run(
+        ["node", "-e", _NODE, str(source), str(TESTS / "fixtures" / "time_ticks.json")],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    result = json.loads(done.stdout)
+    for case, ticks in zip(_TICK_CASES, result["ticks"]):
+        assert ticks == case["ticks"], case["case"]
+    # The ends of a range as plotly.js gives them, read back as UTC times.
+    assert result["read"] == [
+        "2026-10-25T01:30:12",
+        "2026-10-25T00:00:00",
+        "2026-10-25T03:00:00",
+        "2017-07-14T02:40:00",
+    ]
+
+
+def test_a_saved_figure_ticks_again_on_zoom_and_a_returned_one_keeps_its_ticks(
+    tmp_path,
+):
+    fig = _hourly(_BACK)
+    page = render.save(fig, tmp_path / "a.html").read_text()
+    assert "var MascopeTimeTicks" in page
+    assert 'MascopeTimeTicks.follow(document.getElementById("figure-p"));' in page
+    # The figure render.plotly returns names its time axes for a page that
+    # would, and keeps the ticks of its full range.
+    plotted = render.plotly(fig)
+    assert plotted.layout.meta == {"mascope_time_axes": {"xaxis": specs.ZONE}}
+    assert len(plotted.layout.xaxis.tickvals) == 6
+    # A figure without a time axis names none.
+    assert render.plotly(specs.scatter()).layout.meta is None
 
 
 # --- groups, colours, labels ------------------------------------------------------------
@@ -2271,7 +2744,8 @@ def test_a_heatmap_marks_a_moment_over_its_cells_on_both_backends():
     assert "engine run changes" in [t.get_text().strip() for t in ax.texts]
     plotted = render.plotly(fig)
     (rule,) = [s for s in plotted.layout.shapes if s.type == "line"]
-    assert rule.x0 == rule.x1 == "2026-07-01T06:00:00"
+    # 06:00 in Helsinki, at its instant: 03:00 UTC.
+    assert rule.x0 == rule.x1 == "2026-07-01T03:00:00"
     assert rule.layer == "above" and rule.xref == "x"
     assert "engine run changes" in {a.text for a in plotted.layout.annotations}
     parsed = Figure.from_json(fig.to_json())
