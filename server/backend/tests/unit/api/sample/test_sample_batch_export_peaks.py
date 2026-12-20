@@ -166,6 +166,8 @@ async def test_every_row_keeps_its_own_sample_and_file(tmp_path):
     np.testing.assert_allclose(
         frame[frame.sample_item_id == "item-1"].intensity, [4.0, 6.0, 9.0]
     )
+    # A height's unit on an Orbitrap (mascope_backend.api.lib.intensity_units)
+    assert (frame.unit == "counts").all()
 
 
 @pytest.mark.asyncio
@@ -187,7 +189,8 @@ async def test_a_tof_file_exports_its_stored_areas(tmp_path):
     np.testing.assert_allclose(
         frame[frame.sample_item_id == "item-1"].intensity, [40.0, 60.0, 90.0]
     )
-    assert (frame.unit == "ions").all()
+    # An area's unit on a TOF (mascope_backend.api.lib.intensity_units)
+    assert (frame.unit == "ions/s·ns").all()
 
 
 @pytest.mark.asyncio

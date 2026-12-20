@@ -7,6 +7,7 @@ import Column from 'primevue/column'
 
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField, BaseEmptyState } from '@/lib/base'
 import { num } from '@/lib/formatters'
+import { unitOfSample, withUnit } from '@/lib/intensityUnits'
 import { collectionTypeIcons } from '@/lib/constants'
 import { prettyTrim } from '@/lib/utils'
 
@@ -175,7 +176,10 @@ const breadcrumb = computed(() => {
             :alarming="data.match?.alarming"
             :tooltip="
               data.match?.sample_peak_intensity_sum
-                ? `Peak intensity: ${num.peakIntensity.format(data.match.sample_peak_intensity_sum)} (cps)`
+                ? withUnit(
+                    `Peak intensity: ${num.peakIntensity.format(data.match.sample_peak_intensity_sum)}`,
+                    unitOfSample(app.data.sample.list, data.match.sample_item_id, 'intensity')
+                  )
                 : 'No peak intensity data'
             "
           />

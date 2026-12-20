@@ -4,6 +4,7 @@ from sqlalchemy import (
     select,
 )
 
+import mascope_backend.api.lib.intensity_units as m_units
 from mascope_backend.api.controllers.match.lib.match_upsert import (
     bulk_upsert_match_level,
     row_value,
@@ -174,13 +175,11 @@ async def get_match_compounds(
         match_compound_data = row.MatchCompound.to_dict()
 
         try:
-            # Resolve correct intensity units based on the instrument type of the sample
-            instrument_type = row.instrument_type
-            if instrument_type == "tof":
-                unit = "ions"
-            else:
-                unit = "counts"
-            match_compound_data["unit"] = unit
+            # The unit of the match's intensities, by the sample's instrument
+            # type: present only where the query joined the sample in.
+            match_compound_data["unit"] = m_units.intensity_unit(
+                row.instrument_type, m_units.Quantity.INTENSITY
+            )
         except AttributeError:
             pass
 

@@ -15,6 +15,7 @@ import { assignmentStatus } from '@/lib/assignmentStatus'
 import { calibrationStatus } from '@/lib/calibrationStatus'
 import { peakAssignmentEnabled } from '@/lib/features'
 import { num } from '@/lib/formatters'
+import { sampleUnit, withUnit } from '@/lib/intensityUnits'
 import { useApp } from '@/stores'
 
 import SampleTableCustomizer from './SampleTableCustomizer.vue'
@@ -251,7 +252,10 @@ const openCalibration = (sample) => {
             :alarming="data.match?.alarming"
             :tooltip="
               data.match?.sample_peak_intensity_sum
-                ? `Total peak intensity: ${num.peakIntensity.format(data.match.sample_peak_intensity_sum)} (cps)`
+                ? withUnit(
+                    `Total peak intensity: ${num.peakIntensity.format(data.match.sample_peak_intensity_sum)}`,
+                    sampleUnit(data, 'intensity')
+                  )
                 : 'No peak intensity data'
             "
           />

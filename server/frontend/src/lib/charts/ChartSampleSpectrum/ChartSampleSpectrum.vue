@@ -5,6 +5,7 @@ import { useApp } from '@/stores'
 import { usePreview } from '@/lib/panes'
 import { ToolbarIntensityScale } from '@/lib/toolbars'
 import { sampleInstrumentType } from '@/lib/utils'
+import { axisTitle, sampleUnit } from '@/lib/intensityUnits'
 import { peakAssignmentEnabled } from '@/lib/features'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
@@ -87,9 +88,10 @@ const scale = ref({
   log: false
 })
 
+// The unit the backend serves: the spectrum route's for the average, and the
+// sample's own for the sum, which is the average times the sample's length
 const unit = computed(() =>
-  // Adjust the y-axis unit based on "average / sum" toggle
-  scale.value.mode == 'average' ? 'counts/s' : 'counts'
+  scale.value.mode == 'average' ? data.unit : sampleUnit(app.data.sample.focused, 'spectrum_sum')
 )
 const sampleLength = computed(() => app.data.sample.focused.length) // duration in seconds
 
@@ -172,7 +174,7 @@ const layout = computed(() => {
       ...xRange
     },
     yaxis: {
-      title: { text: `Signal intensity [${unit.value}]` },
+      title: { text: axisTitle('Signal intensity', unit.value) },
       showgrid: true,
       rangemode: 'nonnegative',
       gridcolor: ink.value.grid,

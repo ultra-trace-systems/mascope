@@ -16,6 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
+import mascope_backend.api.lib.intensity_units as m_units
 import mascope_file.name as m_name
 from mascope_backend.api.controllers.match.match_controller import (
     match_compute_samples,
@@ -1303,22 +1304,23 @@ async def sample_batch_export_peaks(
 
             await send_progress_user_notification(notification, 0.1)
 
-            # Assign peak abundance units
+            # Which of a peak's values is its intensity: its height on an
+            # Orbitrap, its area on a TOF
             instrument_type = m_name.get_instrument_type(filename)
-            unit = ""
+            peak_value = ""
             if instrument_type == "orbi":
-                unit = "height"
+                peak_value = "height"
             if instrument_type == "tof":
-                unit = "area"
+                peak_value = "area"
 
             await send_progress_user_notification(notification, 0.9)
 
             # Each peak's stored sum over the file's scans: it exists from
             # detection on, where a peak's timeseries is computed only once
             # something asks for it, and summed would give 0 until then. An
-            # instrument with no unit fails the lookup and is skipped.
+            # instrument with neither fails the lookup and is skipped.
             peaks = await asyncio.to_thread(extract_file_peaks, filename, average=False)
-            intensities = {"area": peaks.areas, "height": peaks.heights}[unit]
+            intensities = {"area": peaks.areas, "height": peaks.heights}[peak_value]
 
             await send_progress_user_notification(notification, 1)
         except Exception:
@@ -1332,7 +1334,9 @@ async def sample_batch_export_peaks(
                 {
                     "mz": mz,
                     "intensity": intensity,
-                    "unit": "ions" if instrument_type == "tof" else "counts",
+                    "unit": m_units.intensity_unit(
+                        instrument_type, m_units.Quantity.INTENSITY
+                    ),
                     "sample_batch_name": sample_batch_name,
                     "sample_item_name": row["sample_item_name"],
                     "filename": row["filename"],

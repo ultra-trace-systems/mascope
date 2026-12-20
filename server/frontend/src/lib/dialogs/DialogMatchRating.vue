@@ -253,7 +253,7 @@ const peak = new Intl.NumberFormat('en-US', {
                     :match-score="data.match?.match_score"
                     :match-category="data.match?.match_category"
                     :alarming="data.match?.alarming"
-                    :tooltip="`Relative peak intensity: ${data.match.sample_peak_intensity_relative.toFixed(2)} (cps)`"
+                    :tooltip="`Relative peak intensity: ${data.match.sample_peak_intensity_relative.toFixed(2)}`"
                   />
                 </template>
               </Column>

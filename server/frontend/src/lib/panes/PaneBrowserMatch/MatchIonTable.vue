@@ -11,6 +11,7 @@ import { FilterMatchMode, FilterOperator } from '@primevue/core/api'
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField } from '@/lib/base'
 import { PopoverTargetCompoundAdd } from '@/lib/dialogs'
 import { num } from '@/lib/formatters'
+import { unitOfSample, withUnit } from '@/lib/intensityUnits'
 import { collectionTypeIcons } from '@/lib/constants'
 import { prettyTrim } from '@/lib/utils'
 
@@ -441,7 +442,10 @@ watch(
             :alarming="data.match?.alarming"
             :tooltip="
               data.match?.sample_peak_intensity_sum
-                ? `Peak intensity: ${num.peakIntensity.format(data.match.sample_peak_intensity_sum)} (cps)`
+                ? withUnit(
+                    `Peak intensity: ${num.peakIntensity.format(data.match.sample_peak_intensity_sum)}`,
+                    unitOfSample(app.data.sample.list, data.match.sample_item_id, 'intensity')
+                  )
                 : 'No peak intensity data'
             "
           />

@@ -7,6 +7,7 @@ import numpy as np
 from fastapi import HTTPException
 from sqlalchemy import Integer, func, select
 
+import mascope_backend.api.lib.intensity_units as m_units
 import mascope_signal.compute as m_compute
 from mascope_backend.api.controllers.calibration.lib.collection_version import (
     collection_stale,
@@ -278,6 +279,12 @@ async def get_samples(
 
             sample_data["match"] = match_data
             sample_data["ms2_group_count"] = row.ms2_group_count
+            # The unit of each intensity the sample's values are read in, so a
+            # client labels what it draws of the sample without a rule of its
+            # own: the match's intensity sum above is in "intensity".
+            sample_data["intensity_units"] = m_units.intensity_units(
+                row.Sample.instrument_type
+            )
             data.append(sample_data)
 
         await mark_collection_stale(session, data)
@@ -432,6 +439,7 @@ async def get_sample(
         }
 
     sample_data["match"] = match_data
+    sample_data["intensity_units"] = m_units.intensity_units(row.Sample.instrument_type)
     async with async_session() as session:
         await mark_collection_stale(session, [sample_data])
     sample_data["ms2_groups"] = await sample_ms2_groups(row.Sample)
@@ -836,10 +844,6 @@ async def _segments_of(sample) -> _ListedSegments | None:
     )
 
 
-#: The unit of a sample spectrum's intensities: averaged over its scans.
-SPECTRUM_INTENSITY_UNIT = "counts/s"
-
-
 @api_controller()
 async def get_sample_spectrum(
     sample_item_id: str,
@@ -884,7 +888,9 @@ async def get_sample_spectrum(
     )
 
     # - Compute averaged spectrum in the time range with polarity filtering
-    intensity_unit = SPECTRUM_INTENSITY_UNIT
+    intensity_unit = m_units.intensity_unit(
+        sample.instrument_type, m_units.Quantity.SPECTRUM
+    )
 
     # Use specific time range with polarity filtering.
     # One thread hop spans the call and the .tolist() materialization: the
@@ -1197,7 +1203,9 @@ async def get_samples_spectra(
                 {
                     "mz": [],
                     "intensity": [],
-                    "intensity_unit": SPECTRUM_INTENSITY_UNIT,
+                    "intensity_unit": m_units.intensity_unit(
+                        sample.instrument_type, m_units.Quantity.SPECTRUM
+                    ),
                     "segments": None,
                     "runs": None,
                     "message": error.user_message,

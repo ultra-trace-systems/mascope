@@ -486,13 +486,13 @@ class TestWhatIsNotPerPeak:
         assert len(peaks) == 3
 
     def test_a_scalar_or_a_dict_goes_to_attrs(self, monkeypatch):
-        extra = {"unit": "counts/s", "summary": {"total": 3}}
+        extra = {"unit": "ions/s", "summary": {"total": 3}}
         resource, _ = _serve(monkeypatch, extra=extra)
 
         peaks = resource.get_peaks(SAMPLE_ID)
 
         assert "unit" not in peaks.columns and "summary" not in peaks.columns
-        assert peaks.attrs["unit"] == "counts/s"
+        assert peaks.attrs["unit"] == "ions/s"
         assert peaks.attrs["summary"] == {"total": 3}
 
     def test_a_per_peak_list_stays_a_column(self, monkeypatch):

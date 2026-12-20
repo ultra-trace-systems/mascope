@@ -127,6 +127,28 @@ describe('chart.batch.assignments data store (selection-driven)', () => {
     expect(tic.name).toBe('TIC')
   })
 
+  it("labels each point with its own sample's intensity unit, as the backend serves it", async () => {
+    const [s1, s2] = mockApp.data.sample.list
+    s1.intensity_units = { intensity: 'counts' }
+    s2.intensity_units = { intensity: 'ions/s·ns' }
+    try {
+      api.http.post.mockResolvedValue([
+        peakRecord('bp1', { sample_item_ids: ['s1'], intensities: [5], tiers: ['assigned'] })
+      ])
+      mockApp.data.batchPeak.selectedIds = ['bp1']
+      await flushAsync()
+
+      expect(store.traces[0].customdata.map(([, unit]) => unit)).toEqual([
+        'counts',
+        'ions/s·ns',
+        ''
+      ])
+    } finally {
+      delete s1.intensity_units
+      delete s2.intensity_units
+    }
+  })
+
   it("draws the TIC in its theme's colour, and recolours it when the theme changes", async () => {
     // The TIC's open diamonds read on the ground they are drawn on: the light
     // theme's near-black would vanish on the dark one (MAS-159).

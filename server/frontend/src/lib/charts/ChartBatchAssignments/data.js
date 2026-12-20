@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { getApiErrorMessage } from '@/api/utils'
 import { beautifySnakeCase } from '@/lib/utils'
+import { sampleUnit } from '@/lib/intensityUnits'
 import { useApp } from '@/stores'
 import { batchPeakLabel } from '@/lib/batchChart'
 import { blendOf, blendSummary } from '@/lib/batchBlend'
@@ -315,7 +316,11 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
         ? (sample) => `1970-01-01T${sample.datetime.split('T')[1].split('.')[0]}`
         : (sample) => sample[xFieldName]
     )
-    const customdata = samples.value.map((sample) => [sample.datetime, 'counts/s'])
+    // [datetime, unit]: each point in its own sample's unit, as the backend serves it
+    const customdata = samples.value.map((sample) => [
+      sample.datetime,
+      sampleUnit(sample, 'intensity') ?? ''
+    ])
     const text = samples.value.map((sample) => sample.sample_item_name)
     const sampleIndexById = new Map(
       samples.value.map((sample, index) => [sample.sample_item_id, index])

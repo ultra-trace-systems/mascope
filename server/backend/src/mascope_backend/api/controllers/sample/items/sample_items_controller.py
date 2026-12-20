@@ -12,6 +12,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 
+import mascope_backend.api.lib.intensity_units as m_units
 import mascope_file.io as m_io
 import mascope_signal.compute as m_compute
 from mascope_backend.api.controllers.sample.batches.status.service import (
@@ -1074,7 +1075,8 @@ async def sample_item_export_peaks(
     - tic: The total ion current for the scan.
     - mz: The mass-to-charge ratio of the peak.
     - intensity: The intensity of the peak in each scan.
-    - unit: The unit of the intensity value (ions for TOF or relative for Orbitrap).
+    - unit: The unit of the intensity value, a height on an Orbitrap and an area
+      on a TOF (``mascope_backend.api.lib.intensity_units``).
     - sample_batch_name: The name of the sample batch.
     - sample_item_name: The name of the sample item.
     - filename: The filename of the sample file.
@@ -1201,7 +1203,7 @@ async def sample_item_export_peaks(
             "intensity": intensities.flatten(),
         }
     ).assign(
-        unit="ions" if instrument_type == "tof" else "counts",
+        unit=m_units.intensity_unit(instrument_type, m_units.Quantity.INTENSITY),
         sample_batch_name=sample_batch.sample_batch_name,
         sample_item_name=sample.sample_item_name,
         filename=filename,

@@ -27,8 +27,15 @@ vi.mock('@/stores', async () => {
 })
 
 vi.mock('@/lib/toolbars', () => ({ ToolbarIntensityScale: true }))
+// The unit the visualization's traces were served in
+const served = vi.hoisted(() => ({ unit: 'counts' }))
 vi.mock('@/lib/charts/ChartMatchTimeseries/data.js', () => ({
-  useChartData: () => ({ traces: [{ name: 'M0', x: [0, 1], y: [1, 2] }] })
+  useChartData: () => ({
+    traces: [{ name: 'M0', x: [0, 1], y: [1, 2] }],
+    get unit() {
+      return served.unit
+    }
+  })
 }))
 // The figure is Plotly's; the stub keeps the layout it was handed and counts
 // any resize asked of it.
@@ -113,5 +120,21 @@ describe('ChartMatchTimeseries grid', () => {
     } finally {
       app.ui.darkmode.active = false
     }
+  })
+})
+
+// The y axis names the unit the traces were served in, a height on an Orbitrap
+// and an area on a TOF, or none where none was served.
+describe('ChartMatchTimeseries unit', () => {
+  const title = () => mountChart().findComponent(BaseChartPlotly).props('layout').yaxis.title.text
+
+  it('names the served unit', () => {
+    served.unit = 'ions/s·ns'
+    expect(title()).toBe('Peak intensity [ions/s·ns]')
+  })
+
+  it('names none where none was served', () => {
+    served.unit = ''
+    expect(title()).toBe('Peak intensity')
   })
 })

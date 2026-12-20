@@ -83,9 +83,22 @@ points are all read off the same averaged spectrum and share its unit,
 which is the instrument's: **counts on an Orbitrap, ions per second on a
 TOF**. The average is over scans, never over time, so an Orbitrap value is
 a count, not a rate, and scaling it by the sample's length would be wrong.
-The spectrum route labels every instrument's values `counts/s` and the
-exports write `cps`; read those as labels, not as the unit. An area is the
-intensity summed over the peak's m/z extent.
+An area is the intensity integrated over the peak's extent, so its unit is
+the height's times that extent's:
+
+| Quantity | Orbitrap | TOF |
+| --- | --- | --- |
+| Spectrum point, height | counts | ions/s |
+| Area | counts·m/z | ions/s·ns |
+| What Mascope calls the intensity (below) | counts, a height | ions/s·ns, an area |
+
+An Orbitrap area integrates the fitted peak over m/z. A TOF area sums the
+fitted peak over its time-of-flight samples, each already in ions/s, and
+multiplies by the sample interval, in ns (`calculate_peak_area` in
+`mascope_signal.fitting`). The app, the routes and the exports name these
+same units: the spectrum route's `intensity_unit`, a match's `unit`, a
+sample row's `intensity_units` (one per quantity), and the spreadsheet
+export's *Intensity unit* column.
 
 **Which number Mascope calls the peak's intensity.** Where a result speaks
 of a peak's *intensity* rather than its height or area, as the matching
@@ -188,7 +201,7 @@ before reading it.
 | Column | Meaning |
 | --- | --- |
 | `mz` | The profile point's m/z. |
-| `intensity` | The averaged profile's intensity at that m/z: counts on an Orbitrap, ions per second on a TOF, whatever the route's `counts/s` label says. |
+| `intensity` | The averaged profile's intensity at that m/z: counts on an Orbitrap, ions per second on a TOF, as the route's `intensity_unit` says. |
 
 ### Stages
 

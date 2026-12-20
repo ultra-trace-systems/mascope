@@ -36,6 +36,7 @@ from mascope_backend.api.controllers.sample.batches.export.util import (
     type_formulas_as_text,
 )
 from mascope_backend.api.lib.api_features import api_controller_background_task
+from mascope_backend.api.lib.intensity_units import Quantity, intensity_unit
 from mascope_backend.api.new.instruments.registry import model_in_props
 from mascope_backend.api.new.match.records.collection.service import (
     get_match_collection_records,
@@ -223,10 +224,13 @@ async def build_batch_sheets(sample_batch_id: str) -> BatchSheets:
                 "Sample type": sample.get("sample_item_type"),
                 "TIC": sample.get("tic"),
                 "Filter ID": sample.get("filter_id"),
-                "Total peak intensity (cps)": (
+                "Total peak intensity": (
                     match.get("sample_peak_intensity_sum") if match else None
                 ),
                 "Match score": match.get("match_score") if match else None,
+                # After the columns of the first exports, which keep their
+                # places: the unit of this row's "Total peak intensity"
+                "Intensity unit": _intensity_unit(sample),
                 "Sample item ID": sample.get("sample_item_id"),
                 "Sample file ID": sample.get("sample_file_id"),
                 "Datetime UTC": _naive_utc(sample.get("datetime_utc")),
@@ -275,8 +279,9 @@ async def build_batch_sheets(sample_batch_id: str) -> BatchSheets:
                 "Sample type": sample.get("sample_item_type"),
                 "Compound name": compound.get("target_compound_name"),
                 "Compound formula": compound.get("target_compound_formula"),
-                "Total peak intensity (cps)": compound.get("sample_peak_intensity_sum"),
+                "Total peak intensity": compound.get("sample_peak_intensity_sum"),
                 "Match score": compound.get("match_score"),
+                "Intensity unit": _intensity_unit(sample),
                 "Sample item ID": sample_id,
                 "Target compound ID": compound.get("target_compound_id"),
                 "CAS number": compound.get("cas_number"),
@@ -303,8 +308,9 @@ async def build_batch_sheets(sample_batch_id: str) -> BatchSheets:
                 "Compound formula": compound_info.get("target_compound_formula"),
                 "Ionization mechanism": ion.get("ionization_mechanism"),
                 "Ion formula": ion.get("target_ion_formula"),
-                "Total peak intensity (cps)": ion.get("sample_peak_intensity_sum"),
+                "Total peak intensity": ion.get("sample_peak_intensity_sum"),
                 "Match score": ion.get("match_score"),
+                "Intensity unit": _intensity_unit(sample),
                 "Sample item ID": sample_id,
                 "Target compound ID": target_compound_id,
                 "Target ion ID": ion.get("target_ion_id"),
@@ -604,6 +610,17 @@ def _dataset_metadata_rows(dataset: dict | None) -> list[list]:
         ["Related identifiers", joined(dataset.get("related_identifiers"), related)],
         ["Funding", joined(dataset.get("funding"), funding)],
     ]
+
+
+def _intensity_unit(sample: dict) -> str | None:
+    """The unit of a sample's "Total peak intensity", by its instrument type:
+    a row of each sheet carries its own, since one batch can hold Orbitrap and
+    TOF samples. Empty for a row whose sample the export does not know.
+
+    :param sample: The sample's row as ``get_samples`` serves it, or ``{}``
+    :return: The unit, or None
+    """
+    return intensity_unit(sample.get("instrument_type"), Quantity.INTENSITY)
 
 
 def _distinct(samples: list[dict], key: str) -> str:

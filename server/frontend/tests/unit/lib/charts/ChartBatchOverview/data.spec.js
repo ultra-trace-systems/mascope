@@ -171,6 +171,32 @@ describe('chart.batch.overview data store', () => {
     }
   })
 
+  it("labels each point with its own sample's intensity unit, as the backend serves it", async () => {
+    const [s1, s2] = mockApp.data.sample.list
+    s1.intensity_units = { intensity: 'counts' }
+    s2.intensity_units = { intensity: 'ions/s·ns' }
+    try {
+      api.http.post.mockResolvedValue([
+        seriesRecord('ion-1', {
+          sample_item_ids: ['s1'],
+          sample_peak_intensity_sums: [5],
+          match_categories: [1]
+        })
+      ])
+      mockApp.data.match.ion.selectedIds = ['ion-1']
+      await flushAsync()
+
+      expect(store.traces[0].customdata.map(([, unit]) => unit)).toEqual([
+        'counts',
+        'ions/s·ns',
+        ''
+      ])
+    } finally {
+      delete s1.intensity_units
+      delete s2.intensity_units
+    }
+  })
+
   it('shares the per-sample customdata and text arrays across ion traces', async () => {
     api.http.post.mockResolvedValue([
       seriesRecord('ion-1', {
