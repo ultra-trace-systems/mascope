@@ -5,14 +5,17 @@ import shutil
 import tempfile
 import zipfile
 
-from sqlalchemy import select
+from sqlalchemy import String, any_, bindparam, select
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from mascope_backend import vocabulary
 from mascope_backend.api.controllers.sample.files.sample_files_controller import (
     stored_data_file,
 )
 from mascope_backend.api.lib.api_features import api_controller_background_task
+from mascope_backend.api.lib.disk_floor import disk_shortfall
 from mascope_backend.api.lib.exceptions.api_exceptions import (
+    ApiException,
     NotFoundException,
     raise_api_warning,
 )
@@ -22,6 +25,45 @@ from mascope_backend.runtime import runtime
 from mascope_thermo.backend import open_backend
 from mascope_thermo.mzml import CvParam, InstrumentConfiguration, write_mzml
 from mascope_thermo.thermo import NoScansFoundError
+
+
+#: How many file names a download's notification lists, of the files found and
+#: of those missing each; the counts give the rest. A batch of thousands of
+#: files would otherwise send every name in the payload and the message.
+MAX_LISTED_FILES = 10
+
+
+def _listed(names: list[str]) -> str:
+    """
+    Names for a message: the first :data:`MAX_LISTED_FILES`, then how many
+    more.
+
+    :param names: The names, in order.
+    :return: ``"a, b and 3 more"``.
+    """
+    listed = ", ".join(names[:MAX_LISTED_FILES])
+    if len(names) > MAX_LISTED_FILES:
+        listed += f" and {len(names) - MAX_LISTED_FILES} more"
+    return listed
+
+
+def _members_size(members: list[tuple[str, str]]) -> int:
+    """
+    The bytes a zip of ``members`` may take: their sizes on disk, summed.
+
+    Raw files barely compress, so the sum is the bound. A member that cannot
+    be read here counts 0; the zip fails on it all the same.
+
+    :param members: ``(path, name in the zip)`` of each file.
+    :return: The sum of their sizes.
+    """
+    size = 0
+    for from_path, _arcname in members:
+        try:
+            size += os.path.getsize(from_path)
+        except OSError:
+            continue
+    return size
 
 
 def _zip_files(zipfile_path: str, members: list[tuple[str, str]]) -> None:
@@ -78,11 +120,14 @@ async def download_files(
     Steps:
     1. Fetch all sample files from the database using the provided IDs
     2. For multiple files, write the files found into one zip in the user's
-       temp directory, named by ``download`` in the notification
+       temp directory, named by ``download`` in the notification, unless it
+       would leave less than ``[backend] tus_min_free_disk_gb`` free there:
+       then nothing is written, and the task ends in an error
     3. For a single file, check that the filestore keeps it, and name it by
        ``source_download``, its sample file id: the web app fetches it from
        ``GET /api/sample/files/{id}/raw``, and nothing is copied
-    4. Return information about found and not found files
+    4. Return information about found and not found files: at most
+       :data:`MAX_LISTED_FILES` names of each, and how many there are
 
     :param sample_file_ids: List of IDs of the sample files to download
     :type sample_file_ids: list[str]
@@ -94,17 +139,25 @@ async def download_files(
     :type process_id: str | None, optional
     :param parent_id: Optional identifier of the parent task
     :type parent_id: str | None, optional
-    :raises ApiException: If no downloadable files are found
+    :raises ApiException: If no downloadable files are found, or (507) if
+        the zip would take the temp store below its free-space floor
     :return: A dictionary with information about found and not found files
     :rtype: dict
     """
     async with async_session() as session:
-        # Step 1: Fetch sample file by ID
+        # Step 1: Fetch sample file by ID. The ids are bound as one array:
+        # IN (...) takes a parameter per id, and the driver refuses a query
+        # of more than 32767, which a large batch's files reach.
         sample_files = (
             (
                 await session.execute(
                     select(SampleFile).where(
-                        SampleFile.sample_file_id.in_(sample_file_ids)
+                        SampleFile.sample_file_id
+                        == any_(
+                            bindparam(
+                                "sample_file_ids", sample_file_ids, type_=ARRAY(String)
+                            )
+                        )
                     )
                 )
             )
@@ -130,17 +183,31 @@ async def download_files(
             if from_path is not None:
                 extension = os.path.splitext(from_path)[1]
                 members.append((from_path, f"{sample_file.filename}{extension}"))
-                found.append(sample_file.to_dict())
+                found.append(sample_file.filename)
             else:
-                not_found.append(sample_file.to_dict())
+                not_found.append(sample_file.filename)
         if members:
+            temp_dir = os.path.dirname(user_temp_path(user_id, "sample_files"))
+            # The temp store also holds the uploads in flight, so a zip is
+            # held to the floor the uploads keep free (api/lib/disk_floor.py).
+            needed = await asyncio.to_thread(_members_size, members)
+            shortfall = await asyncio.to_thread(disk_shortfall, temp_dir, needed)
+            if shortfall is not None:
+                runtime.logger.warning(
+                    shortfall.log_line(
+                        f"download of {len(members)} raw files", temp_dir
+                    )
+                )
+                raise ApiException(
+                    shortfall.message("download"), shortfall.details(), 507
+                )
             # The zip's name is made unique, not only stamped: two downloads
             # started within one second would otherwise write into one file.
             datetime_stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
             fd, zipfile_path = tempfile.mkstemp(
                 prefix=f"sample_files_{datetime_stamp}_",
                 suffix=".zip",
-                dir=os.path.dirname(user_temp_path(user_id, "sample_files")),
+                dir=temp_dir,
             )
             os.close(fd)
             try:
@@ -157,42 +224,38 @@ async def download_files(
         sample_file = sample_files[0]
         if await asyncio.to_thread(stored_data_file, sample_file.filename):
             source = sample_file.sample_file_id
-            found.append(sample_file.to_dict())
+            found.append(sample_file.filename)
         else:
-            not_found.append(sample_file.to_dict())
+            not_found.append(sample_file.filename)
 
     files_found = (
         f"retrieved {len(found)} file{'s' if len(found) > 1 else ''}" if found else None
     )
     files_not_found = (
-        f"skipped {len(not_found)} file{'s' if len(not_found) > 1 else ''} which could not be found: {', '.join([f['filename'] for f in not_found])}"
+        f"skipped {len(not_found)} file{'s' if len(not_found) > 1 else ''} which could not be found: {_listed(not_found)}"
         if not_found
         else None
     )
     message = "File download: " + " and ".join(
         [m for m in [files_found, files_not_found] if m]
     )
+    # The names of at most MAX_LISTED_FILES files of each, and the counts:
+    # the web app reads only `download` and `source_download`.
+    listing = {
+        "found": found[:MAX_LISTED_FILES],
+        "not_found": not_found[:MAX_LISTED_FILES],
+        "found_count": len(found),
+        "not_found_count": len(not_found),
+    }
 
     if not_found:
         # raise_api_warning logs the message itself
-        raise_api_warning(
-            message,
-            {
-                "data": {
-                    "download": download,
-                    "found": [f["filename"] for f in found],
-                    "not_found": [f["filename"] for f in not_found],
-                }
-            },
-        )
+        raise_api_warning(message, {"data": {"download": download, **listing}})
     else:
         runtime.logger.info(message)
         return {
             "message": message,
-            "data": {
-                "found": found,
-                "not_found": not_found,
-            },
+            "data": listing,
             "_notification_data": {
                 "download": download,
                 "source_download": source,

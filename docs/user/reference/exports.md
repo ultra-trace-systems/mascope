@@ -26,7 +26,11 @@ The same data is one call away in the
 select samples and choose *Download > Sample file(s)* for theirs. Each file
 comes once, as the instrument wrote it, even when several samples were cut
 from it: one file on its own, several in one zip. The zip is kept for 24 hours
-like an export, but it is not one: it adds no provenance of its own.
+like an export, but it is not one: it adds no provenance of its own. The
+server may refuse a download: when it has too little disk space left for the
+zip, or when you have asked for many downloads in a short time. A message
+says which. Try again later, and if the shortage of space stays, ask your
+administrator.
 
 **Typed text stays text.** A CSV export writes a text cell that a
 spreadsheet would run as a formula (one beginning with `=`, `+`, `-` or `@`)
