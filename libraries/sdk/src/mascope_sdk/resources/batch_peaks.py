@@ -286,7 +286,18 @@ class BatchPeaksResource(BaseResource):
                  rewrote, whether it ``moved_analyte`` and what the batch peak
                  read before, and under ``files_recorded`` the samples it
                  kept, each with its reading); null where none, and absent
-                 from a server that predates it.
+                 from a server that predates it;
+                 ``unexplained`` (on a batch peak that reads no formula, no
+                 role and is no isotope line: why, as a dict of its
+                 ``reason`` - the closed list of
+                 :meth:`~mascope_sdk.resources.peak_assignments.PeakAssignmentsResource.get`'s
+                 ``unexplained`` -, ``from`` the batch search's own result
+                 (``batch_search``) or its ``samples``, how many samples hold
+                 each reason under ``samples``, and where the batch search
+                 refused every candidate ``refused`` and the closest under
+                 ``refused_candidates``, refused readings and never a
+                 suggestion); null where none, and absent from a server that
+                 predates it.
                  ``consensus_tier`` is always this server's: the engine's tier
                  stands beside it.
                  None when the batch has no ledger yet.
@@ -377,8 +388,24 @@ class BatchPeaksResource(BaseResource):
                  ``batch_checks``, and ``flat_series``, ``flat_series_cv``
                  and ``flat_series_source_ion``, the flat-series flag's
                  verdict, cv and source ion; null where none, and absent from
-                 a server that predates them. None when the batch has no
-                 ledger.
+                 a server that predates them. Why a row has no formula
+                 follows, in columns of its own and never in the formula
+                 columns: ``unexplained`` (the reason the member's run
+                 recorded: ``search_off``, ``below_height_limit``,
+                 ``past_peak_limit``, ``no_formula_in_window``,
+                 ``every_candidate_refused``, ``reading_taken_away`` or
+                 ``cleared_by_hand``), ``unexplained_rule`` (the step that
+                 took a reading away), ``unexplained_refused`` (how many
+                 formulas the search refused) and ``refused_candidates`` (the
+                 closest of them on a bright peak, one cell, each its
+                 formula, mass error and the test that refused it, ``|``
+                 between them: refused readings, never a suggestion); then
+                 the anchor's, ``batch_unexplained``,
+                 ``batch_unexplained_from`` (``batch_search`` or ``samples``)
+                 and ``batch_refused_candidates``. Null on a row with a
+                 formula, on one from a run made before the record, and
+                 absent from a server that predates them. None when the batch
+                 has no ledger.
         :rtype: pd.DataFrame | None
         """
         path = f"batch-peaks/batch/{sample_batch_id}/members"
