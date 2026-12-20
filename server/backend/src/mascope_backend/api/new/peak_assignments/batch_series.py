@@ -22,7 +22,17 @@ measure a formula, not to overrule a better measured one. Where the anchor
 already reads the proposed formula at candidate, nothing is measured and the
 series is recorded beside it. It yields to the isotope lines, moving no reading
 their records stand on to another ion (``batch_peaks.stands_under_lines``,
-MAS-1091, MAS-1144): the lines are the ion's, whatever reading names it.
+MAS-1091, MAS-1144): the lines are the ion's, whatever reading names it. Where
+a committed unit proposes such an anchor the very reading it holds, that
+proposal is the one taken, whatever another unit proposed, and corroborates the
+reading (MAS-1148).
+
+The walk still steps on through an anchor that did not take the proposal made
+onto it: a line parent that yielded, or one whose consensus after the stage
+reads another formula. The run's summary counts the proposals whose chain does
+so, and what each committed unit and the batch's FDR would be if a yielded line
+parent ended its chains (MAS-1148): the owner's rule is chosen on those counts,
+and nothing here applies it.
 
 The anchor carries the series under ``provenance.series``
 (``batch_peaks.SERIES_KEY``) with ``has_anchor``: the unit, the assigned anchor
@@ -183,6 +193,8 @@ class ModeAnchors:
     :ivar peaks: Every anchor of the mode, claimed ones included, with its
         brightest member: what the ladders' isotope lines are read against.
     :ivar line_parents: Target -> the ion an isotope-line record stands on.
+    :ivar line_readings: Line parent -> the formula and the mechanism notation
+        of the reading it holds, where its mechanism has one.
     """
 
     sources: list[SeriesSource] = field(default_factory=list)
@@ -192,6 +204,7 @@ class ModeAnchors:
     below: list[SeriesTarget] = field(default_factory=list)
     peaks: list[MeasuredPeak] = field(default_factory=list)
     line_parents: dict[str, str] = field(default_factory=dict)
+    line_readings: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 def _series_member(anchor: Any) -> bool:
@@ -264,6 +277,9 @@ def series_anchors(
                 mode.series_members.add(anchor.batch_peak_id)
             if stands_under_lines(anchor):
                 mode.line_parents[anchor.batch_peak_id] = anchor.consensus_ion_formula
+                notation = notation_by_id.get(anchor.ionization_mechanism_id or "")
+                if notation:
+                    mode.line_readings[anchor.batch_peak_id] = (formula, notation)
         elif tier == TIER_BELOW_ASSIGNABILITY:
             mode.below.append(SeriesTarget(anchor.batch_peak_id, anchor.mz, None))
     for mode_id, mode in modes.items():
@@ -329,6 +345,15 @@ class SeriesPlan:
         there (:func:`plan_series`), which nothing measures or records on an
         anchor.
     :ivar yielded: The line parents a proposal of another ion yields.
+    :ivar yielded_own_ion: The yielded line parents a committed unit also
+        proposed the parent's own ion to, through another mechanism, which
+        lost the rank (MAS-1144 left these as they are).
+    :ivar steps: Anchor id with a record -> the proposals made onto the
+        targets its chain steps through, from its root's side on: empty at
+        depth 1 (:meth:`passing_through`).
+    :ivar if_closed: Mode id -> each committed unit's evidence as it would be
+        if a yielded line parent ended its chains, in the walk and in each
+        decoy walk alike: read-only, nothing applies it.
     """
 
     evidence: dict[Optional[str], list[SeriesEvidence]] = field(default_factory=dict)
@@ -337,6 +362,9 @@ class SeriesPlan:
     corroborated: set[str] = field(default_factory=set)
     ladders: dict[Optional[str], list[LadderEvidence]] = field(default_factory=dict)
     yielded: set[str] = field(default_factory=set)
+    yielded_own_ion: set[str] = field(default_factory=set)
+    steps: dict[str, tuple[Proposal, ...]] = field(default_factory=dict)
+    if_closed: dict[Optional[str], list[SeriesEvidence]] = field(default_factory=dict)
 
     @property
     def counts(self) -> dict:
@@ -345,7 +373,63 @@ class SeriesPlan:
             "anchors_proposed": len(self.records),
             "anchors_corroborated": len(self.corroborated),
             "anchors_yielded": len(self.yielded),
+            "anchors_yielded_own_ion": len(self.yielded_own_ion),
             "anchors_measured": len(self.annotations),
+            "fdr_if_yielded_ends_chain": batch_fdr(self.if_closed),
+        }
+
+    def passing_through(self, formula_after: dict[str, Optional[str]]) -> dict:
+        """The proposals taken whose chain steps through a target that did
+        not take the proposal made onto it (MAS-1148).
+
+        Two kinds, kept apart: through a yielded line parent, and through a
+        target whose consensus after the stage does not read the formula its
+        chain proposed there (a rival it kept, another unit's formula, or no
+        reading at all). A chain that steps through both counts as the first.
+        Each count is also given by the depth of the proposal counted, and
+        every one is listed.
+
+        :param formula_after: Anchor id -> its consensus formula once the stage
+            is through, for every target :attr:`steps` names.
+        :return: The counts and the list, JSON-ready.
+        """
+        counts = {"yielded": defaultdict(int), "unread": defaultdict(int)}
+        listed = []
+        for key, steps in sorted(self.steps.items()):
+            through = next((s for s in steps if s.target in self.yielded), None)
+            kind = "yielded"
+            if through is None:
+                kind = "unread"
+                through = next(
+                    (s for s in steps if formula_after.get(s.target) != s.formula),
+                    None,
+                )
+            if through is None:
+                continue
+            record = self.records[key]
+            counts[kind][str(record["depth"])] += 1
+            listed.append(
+                {
+                    "batch_peak_id": key,
+                    "formula": record["formula"],
+                    "depth": record["depth"],
+                    "unit": record["unit"],
+                    "kind": kind,
+                    "through_batch_peak_id": through.target,
+                    "through_proposed": through.formula,
+                    "through_reads": formula_after.get(through.target),
+                }
+            )
+        return {
+            **{
+                f"proposals_through_{kind}": sum(by_depth.values())
+                for kind, by_depth in counts.items()
+            },
+            **{
+                f"proposals_through_{kind}_by_depth": dict(sorted(by_depth.items()))
+                for kind, by_depth in counts.items()
+            },
+            "proposals_through": listed,
         }
 
     @property
@@ -469,15 +553,23 @@ def _walk_mode(
     ]
     plan.evidence[mode_id] = evidence
     targets = {target.key: target for target in anchors.targets}
-    for key, (proposal, units) in sorted(committed_proposals(evidence).items()):
+    walks = {e.unit: e.proposals for e in evidence if e.significant}
+    # A line parent's own reading, where a committed unit names it, is taken
+    # before the rank: the series supports the reading it holds (MAS-1148).
+    committed = committed_proposals(evidence, own_readings=anchors.line_readings)
+    yielded: set[str] = set()
+    for key, (proposal, units) in sorted(committed.items()):
         mechanism_id = mechanism_id_by_notation.get(proposal.mechanism)
         if mechanism_id is None:
             continue
         ion_formula = ion_formula_of(proposal.formula, proposal.mechanism)
         parent_ion = anchors.line_parents.get(key)
         if parent_ion is not None and parent_ion != ion_formula:
-            plan.yielded.add(key)
+            yielded.add(key)
+            if _names_the_ion(walks, key, parent_ion):
+                plan.yielded_own_ion.add(key)
             continue
+        plan.steps[key] = _chain_steps(proposal, walks)
         plan.records[key] = series_record(
             proposal,
             units,
@@ -499,6 +591,47 @@ def _walk_mode(
             role=ROLE_M0,
             owner_batch_peak_id=None,
         )
+    plan.yielded |= yielded
+    plan.if_closed[mode_id] = [
+        series_evidence(
+            anchors.sources,
+            anchors.targets,
+            unit,
+            tolerance_ppm=settings.tolerance_ppm,
+            labelled=settings.labelled,
+            min_links=min_links,
+            min_enrichment=min_enrichment,
+            closed=yielded,
+        )
+        if yielded
+        else today
+        for unit, today in zip(SERIES_UNITS, evidence)
+        if today.significant
+    ]
+
+
+def _chain_steps(
+    proposal: Proposal, walks: dict[str, dict[str, Proposal]]
+) -> tuple[Proposal, ...]:
+    """The proposals a chain made onto the targets it stepped through on its
+    way to ``proposal``, from its root's side on: each the proposal its own
+    unit's walk made onto the anchor the next one stepped from."""
+    steps = []
+    while proposal.depth > 1:
+        proposal = walks[proposal.unit][proposal.anchor]
+        steps.append(proposal)
+    return tuple(reversed(steps))
+
+
+def _names_the_ion(
+    walks: dict[str, dict[str, Proposal]], key: str, ion_formula: str
+) -> bool:
+    """Whether a committed unit proposed ``ion_formula`` to a target."""
+    return any(
+        ion_formula_of(proposal.formula, proposal.mechanism) == ion_formula
+        for proposals in walks.values()
+        if (proposal := proposals.get(key)) is not None
+    )
 
 
 def batch_fdr(evidence: dict[Optional[str], list[SeriesEvidence]]) -> Optional[float]:
@@ -717,6 +850,9 @@ def _evidence_summary(
             "tolerance_ppm": chemistry[mode_id].tolerance_ppm,
             "labelled": chemistry[mode_id].labelled,
             "units": [unit.to_json() for unit in plan.evidence.get(mode_id, [])],
+            "units_if_yielded_ends_chain": [
+                unit.to_json() for unit in plan.if_closed.get(mode_id, [])
+            ],
             "ladders": [ladder_summary(unit) for unit in plan.ladders.get(mode_id, [])],
         }
         for mode_id in plan.modes_walked
@@ -860,22 +996,38 @@ async def run_batch_series_detection(
                 f"pass then failed for batch '{sample_batch_id}'; rebuilding the "
                 "ledger recomputes the anchors it touched."
             )
+    counts.update(await _after_the_stage(plan))
+    return counts
+
+
+async def _after_the_stage(plan: SeriesPlan) -> dict:
+    """What the ledger reads once the stage is through: how many proposed
+    anchors carry their series record, and the proposals whose chain stepped
+    through an anchor that did not take the proposal made onto it
+    (:meth:`SeriesPlan.passing_through`)."""
+    steps = {step.target for chain in plan.steps.values() for step in chain}
     async with async_session() as session:
-        kept = (
+        anchors = (
             (
                 await session.execute(
                     select(BatchPeak).where(
-                        BatchPeak.batch_peak_id.in_(sorted(plan.records))
+                        BatchPeak.batch_peak_id.in_(sorted(set(plan.records) | steps))
                     )
                 )
             )
             .scalars()
             .all()
         )
-    counts["anchors_in_series"] = sum(
-        series_record_of(anchor) is not None for anchor in kept
-    )
-    return counts
+    return {
+        "anchors_in_series": sum(
+            series_record_of(anchor) is not None
+            for anchor in anchors
+            if anchor.batch_peak_id in plan.records
+        ),
+        **plan.passing_through(
+            {anchor.batch_peak_id: anchor.consensus_formula for anchor in anchors}
+        ),
+    }
 
 
 def _unresolved_modes(n_modes: int) -> str:

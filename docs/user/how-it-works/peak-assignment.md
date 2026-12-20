@@ -3955,6 +3955,9 @@ deprotonated are both the ion C7H7O3-.
   holds, not the one proposed. Moving it would leave them out of date after every pass,
   and the next *Assign batch* would start there again. The run's summary counts these
   batch peaks (`anchors_yielded`).
+- **A series that supports the reading the peak holds is recorded on it**, even when
+  other kinds of step propose another formula there and outnumber it. The peak keeps its
+  reading, and the samples that do not read it yet are measured against it.
 
 A
 row a series vouches for shows a stairs badge in **Across the batch**, in green as a reading
