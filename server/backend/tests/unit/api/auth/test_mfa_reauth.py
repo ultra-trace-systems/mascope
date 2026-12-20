@@ -14,7 +14,10 @@ from mascope_backend.api.new.auth.access_token.routes import (
 from mascope_backend.api.new.auth.access_token.schemas import AccessTokenRequest
 from mascope_backend.api.new.auth.mfa import reauth
 from mascope_backend.api.new.auth.mfa.exceptions import MfaReauthRequiredException
-from mascope_backend.api.new.auth.pairing.routes import pairing_approve_route
+from mascope_backend.api.new.auth.pairing.routes import (
+    pairing_approve_route,
+    pairing_read_route,
+)
 from mascope_backend.api.new.auth.pairing.schemas import PairingApproveRequest
 from mascope_backend.api.new.users.admin.routes import admin_reset_user_mfa
 from mascope_backend.api.new.users.owner.routes import owner_reset_user_mfa
@@ -174,6 +177,15 @@ async def test_pairing_approve_refuses_without_a_recent_code(fake_redis):
             PairingApproveRequest(user_code="ABC-123"),
             user=_User(mfa_enabled=True),
         )
+
+
+@pytest.mark.asyncio
+async def test_pairing_read_refuses_without_a_recent_code(fake_redis):
+    # The read before approving is the dialog's first call that can ask for a
+    # code, so it carries the same step-up as approve.
+    fake_redis(present=False)
+    with pytest.raises(MfaReauthRequiredException):
+        await pairing_read_route("ABC-123", user=_User(mfa_enabled=True))
 
 
 # The administrative reset clears another account's factor, a downgrade a stolen

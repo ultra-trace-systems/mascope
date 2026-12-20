@@ -16,6 +16,7 @@ which replaces all tokens for the service).
 
 import json
 import secrets
+from datetime import datetime, timezone
 
 from sqlalchemy import delete
 
@@ -79,7 +80,7 @@ async def start_pairing(
     :type agent_version: str | None
     :param requested_from: Client address the request came from, logged here
         and again when the pairing is approved, so an audit can tie the
-        credential to where it was asked for.
+        credential to where it was asked for, and shown to the approver.
     :type requested_from: str | None
     :return: user_code (display form), device_code, expires_in, interval.
     :rtype: dict
@@ -93,6 +94,9 @@ async def start_pairing(
         "instrument": instrument,
         "agent_version": agent_version,
         "requested_from": requested_from,
+        # The server's clock, not the agent's: shown to the approver beside the
+        # address as the second fact the requester does not choose.
+        "started_at": datetime.now(timezone.utc).isoformat(),
         "status": "pending",
         "device_code": device_code,
         "access_token": None,
@@ -128,6 +132,57 @@ async def start_pairing(
         # setup can skip the questions an older server needed answered - the
         # upload prefix, in particular. An older server sends no such key.
         "capabilities": dict(SERVER_CAPABILITIES),
+    }
+
+
+async def _pending_record(client, user_code: str) -> dict:
+    """The pending record a user code names, refused as approval refuses it.
+
+    The read and the approval share this, so a code answers both the same way:
+    the read tells an editor nothing about a code that approving it would not.
+
+    :param client: The Redis client.
+    :param user_code: Normalized pairing code (no dash, uppercase).
+    :type user_code: str
+    :return: The stored record.
+    :rtype: dict
+    :raises PairingCodeInvalidException: Unknown or expired code.
+    :raises PairingCodeAlreadyApprovedException: Code approved before.
+    """
+    raw = await client.get(_code_key(user_code))
+    if raw is None:
+        raise PairingCodeInvalidException()
+    record = json.loads(raw)
+    if record["status"] != "pending":
+        raise PairingCodeAlreadyApprovedException()
+    return record
+
+
+async def read_pairing(user_code: str) -> dict:
+    """What an approver needs to judge a pending pairing before approving it.
+
+    The service and the three fields the requesting machine reported about
+    itself, and the two the server recorded on its own: the address the start
+    came from and when it was made. Never the device code or a token. A record
+    written before the server kept one of the two carries none, and it reads as
+    unknown (None).
+
+    :param user_code: Normalized pairing code (no dash, uppercase).
+    :type user_code: str
+    :return: service_name, machine_name, instrument, agent_version,
+        requested_from and started_at.
+    :rtype: dict
+    :raises PairingCodeInvalidException: Unknown or expired code.
+    :raises PairingCodeAlreadyApprovedException: Code approved before.
+    """
+    record = await _pending_record(_redis(), user_code)
+    return {
+        "service_name": record["service_name"],
+        "machine_name": record.get("machine_name"),
+        "instrument": record.get("instrument"),
+        "agent_version": record.get("agent_version"),
+        "requested_from": record.get("requested_from"),
+        "started_at": record.get("started_at"),
     }
 
 
@@ -179,12 +234,7 @@ async def approve_pairing(user: User, user_code: str) -> dict:
     :raises PairingCodeAlreadyApprovedException: Code approved before.
     """
     client = _redis()
-    raw = await client.get(_code_key(user_code))
-    if raw is None:
-        raise PairingCodeInvalidException()
-    record = json.loads(raw)
-    if record["status"] != "pending":
-        raise PairingCodeAlreadyApprovedException()
+    record = await _pending_record(client, user_code)
 
     # The device and the machine account it authenticates as are created in one
     # transaction. Committing them separately could leave a device whose
