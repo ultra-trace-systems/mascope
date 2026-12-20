@@ -469,7 +469,8 @@ describe('batchWhyNotes', () => {
 
   it('says a search found no composition only where it found none', () => {
     const persistence = { n_present: 3, n_samples: 4, share: 0.75, formula: 'B2' }
-    expect(batchWhyNotes({ consensus_formula: null, persistence }, [])).toHaveLength(1)
+    const notes = batchWhyNotes({ consensus_formula: null, persistence }, [])
+    expect(notes.some((note) => note.includes('no composition'))).toBe(false)
   })
 
   it('says what else it knows of an unassigned one', () => {

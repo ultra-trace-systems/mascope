@@ -11,6 +11,7 @@ import CardNoOwnRun from './card/CardNoOwnRun.vue'
 import CardNotes from './card/CardNotes.vue'
 import CardRunNotice from './card/CardRunNotice.vue'
 import CardSource from './card/CardSource.vue'
+import CardUnexplained from './card/CardUnexplained.vue'
 import CardSkeleton from './card/CardSkeleton.vue'
 import CardVerdictBar from './card/CardVerdictBar.vue'
 import CardWhy from './card/CardWhy.vue'
@@ -28,7 +29,8 @@ import { provideCard } from './card/useCard.js'
 // skeletons while the detail loads, and a card of its own for a focused peak
 // with no ledger row. A reagent or an artifact row, which commits no formula,
 // shows its own statement and measurements in place of the Why box and the
-// four tiles (card/CardSource.vue).
+// four tiles (card/CardSource.vue); a peak without a formula says why it has
+// none (card/CardUnexplained.vue).
 
 // Toggles the Sample view's pane under the spectrum between the time series
 // (default) and the composition search. Owned by the parent (PaneTabSample);
@@ -84,6 +86,9 @@ const {
              measurements and notes stand in for them. -->
         <CardSource v-if="source" />
         <CardWhy v-if="showWhy" />
+        <!-- A peak without a formula says why it has none in the Why box's
+             place: searched or not, what was refused, and the next step. -->
+        <CardUnexplained />
         <CardMeasurements v-if="showMeasurements" />
         <CardNotes />
         <div class="sections">

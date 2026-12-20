@@ -48,6 +48,7 @@ import {
   levelRank,
   rowLevel
 } from '@/lib/levels'
+import { reasonFilterOptions, reasonOf } from '@/lib/unexplained'
 import { queueReason, queueRows, queueTooltip } from '@/lib/verificationQueue'
 import { scrollVirtualRowIntoView } from '@/lib/virtualScroll'
 import {
@@ -257,6 +258,14 @@ const shownLevelOf = (row) =>
   })
 const levelOptions = computed(() =>
   levelFilterOptions(decoratedRows.value.map((row) => row.shownLevel?.level))
+)
+
+// Why a peak has no formula (lib/unexplained.js, MAS-1656): Show filters the
+// rows on the reason the run recorded, once a row carries one. A run made
+// before the record carries none, and offers no such filter.
+const hasReasons = computed(() => assignments.value.list.some((row) => reasonOf(row)))
+const reasonOptions = computed(() =>
+  reasonFilterOptions(assignments.value.list.map((row) => reasonOf(row)))
 )
 
 // The verdict filter's choices (single-select), in the Show menu.
@@ -526,10 +535,10 @@ const { activeTiers, toggleTier, filters, verdictFilter, searchQuery, passes, hi
   useLedgerFilters({
     bucketOf,
     state: view,
-    menus: { level: FilterMatchMode.EQUALS },
+    menus: { level: FilterMatchMode.EQUALS, unexplained: FilterMatchMode.IN },
     // The menu filters on the level the column draws, a claim's included.
-    valueOf: { level: (row) => row.shownLevel?.level ?? null },
-    menuShown: { level: hasLevels },
+    valueOf: { level: (row) => row.shownLevel?.level ?? null, unexplained: reasonOf },
+    menuShown: { level: hasLevels, unexplained: hasReasons },
     view: readsEngineTiers,
     verdictOf: effectiveVerdictFor,
     search: { texts: searchTexts, mzs: searchMzs },
@@ -1221,7 +1230,8 @@ const FIELDS = {
   formula: 'assigned_formula',
   ion: 'mech',
   level: 'level',
-  levelSort: 'levelRank'
+  levelSort: 'levelRank',
+  unexplained: 'unexplained'
 }
 const HEADERS = {
   formula:
@@ -1282,6 +1292,7 @@ const HEADERS = {
     v-model:sortOrder="sortOrder"
     :fields="FIELDS"
     :levelOptions="levelOptions"
+    :reasonOptions="reasonOptions"
     :headers="HEADERS"
     intensityLabel="Intensity"
     v-model:search="searchQuery"
@@ -1328,7 +1339,13 @@ const HEADERS = {
         filter and sort are.
         </p>
         <p>
-        The search, the tier chips and every choice here but the level filter are kept for this
+        <b>Why no formula</b>, once a row records why it has none, narrows the
+        table to one reason and sorts the rows brightest first:
+        <b>Searched, nothing fitted</b> keeps the peaks searched in vain.
+        </p>
+        <p>
+        The search, the tier chips and every choice here but the level and
+        reason filters are kept for this
         ledger: they hold when you switch to the batch and back, and after a
         reload. <b>Write listed names in full</b> is under the <b>...</b>
         menu beside this one.
