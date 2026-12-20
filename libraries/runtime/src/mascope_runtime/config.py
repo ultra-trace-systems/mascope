@@ -428,12 +428,16 @@ class BackendConfig(ModuleConfig):
     # a creation that would eat into this reserve. Backend-only (the browser
     # never needs it), and the default matches MIN_FREE_GB in
     # tooling/disk-check.sh so uploads start being refused around the point the
-    # disk monitor already alerts. 0 disables the check.
+    # disk monitor already alerts. A raw-file bundle zipped for download into
+    # the same temp/ is held to it too, by its members' summed size. 0
+    # disables the check.
     tus_min_free_disk_gb: int = Field(default=10, ge=0)
     # How many source data files (the `.raw` or `.h5` a sample file was
     # converted from) one account may start downloading in ten minutes, API
     # tokens included. Past it the raw download answers 429 with Retry-After.
-    # 0 means no limit: nothing is counted.
+    # The same number bounds the requests of POST /api/file/download and
+    # /api/file/download/batch, one file or a zip of many each, in a count the
+    # two share. 0 means no limit: nothing is counted.
     raw_download_limit: int = Field(default=60, ge=0)
     # Lowest role required to hold a second authentication factor, by name
     # ("guest" covers everyone, "admin" only admins and owners). Unset means no

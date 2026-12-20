@@ -58,6 +58,7 @@ from mascope_backend.api.controllers.sample.files.sample_files_controller import
 )
 from mascope_backend.api.lib.api_features import api_route
 from mascope_backend.api.lib.centroid_flags import centroid_exclusion
+from mascope_backend.api.lib.disk_floor import disk_shortfall
 from mascope_backend.api.lib.rate_limit import enforce_user_rate_limit
 from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
     BindSampleFilesBody,
@@ -976,13 +977,14 @@ os.makedirs(_tus_files_dir, exist_ok=True)
 _tus_max_upload_bytes = runtime.meta.tus_max_upload_gb * 1024**3
 
 # Free space that must remain on the spool's filesystem once an upload is
-# admitted. The cap above bounds one transfer; it does not bound N concurrent
-# ones, which is how a disk fills with entirely legitimate uploads. Same house
-# pattern as the update guard's MASCOPE_UPDATE_MIN_FREE_GB (the CLI's
-# auto_update) and MIN_FREE_GB in tooling/disk-check.sh - the default matches
-# the latter, so uploads start being refused around the point the disk monitor
-# already alerts.
-_tus_min_free_bytes = runtime.config.tus_min_free_disk_gb * 1024**3
+# admitted: `[backend] tus_min_free_disk_gb`, read through
+# mascope_backend.api.lib.disk_floor, which a raw-file bundle for download is
+# held to as well. The cap above bounds one transfer; it does not bound N
+# concurrent ones, which is how a disk fills with entirely legitimate uploads.
+# Same house pattern as the update guard's MASCOPE_UPDATE_MIN_FREE_GB (the
+# CLI's auto_update) and MIN_FREE_GB in tooling/disk-check.sh - the default
+# matches the latter, so uploads start being refused around the point the disk
+# monitor already alerts.
 
 # How long a tus spool entry may go untouched before it is treated as
 # abandoned. Keyed on mtime, not on the creation-time expiry tuspyserver
@@ -990,21 +992,6 @@ _tus_min_free_bytes = runtime.config.tus_min_free_disk_gb * 1024**3
 # multi-hour transfer can never be swept, while tuspyserver's own expiry is
 # fixed at creation and would reap it.
 _TUS_PARTIAL_MAX_AGE_S = 24 * 60 * 60
-
-
-def _free_disk_bytes() -> int | None:
-    """Free bytes on the tus spool's filesystem, or None if unmeasurable.
-
-    An unmeasurable disk must never block an upload - the same rule the CLI's
-    update guard applies before an update.
-    """
-    try:
-        return shutil.disk_usage(_tus_files_dir).free
-    except OSError as error:
-        runtime.logger.warning(
-            f"Could not measure free disk space at {_tus_files_dir}: {error}"
-        )
-        return None
 
 
 def _sweep_abandoned_partials() -> None:
@@ -1068,41 +1055,23 @@ def _reject_when_disk_is_low(upload_info: dict) -> None:
     """Refuse a creation that cannot fit alongside the free-space floor.
 
     Call after `_reject_oversized_upload`, which guarantees a declared size.
-    The floor is checked per admission, not held as a reservation: several
-    creations racing each other all see the same free space. That is
-    deliberate - a cross-worker reservation ledger would need Redis - and it
-    stays safe because the floor is comfortably larger than the per-upload cap
-    by default, and free space does fall as chunks land, so a sustained burst
-    starts being refused on its own.
+    The floor's rules are :mod:`~mascope_backend.api.lib.disk_floor`'s: checked
+    per admission, not held as a reservation, off at 0, and never refusing
+    when the free space cannot be read. Per admission stays safe because the
+    floor is comfortably larger than the per-upload cap by default, and free
+    space does fall as chunks land, so a sustained burst starts being refused
+    on its own.
 
     The refusal is 507 rather than 413: the request is fine, the server has
     nowhere to put it, and the condition clears when space is freed. Clients
     treat 5xx as retryable, so an instrument agent keeps trying rather than
     setting an irreplaceable raw file aside.
     """
-    if _tus_min_free_bytes <= 0:
+    shortfall = disk_shortfall(_tus_files_dir, upload_info.get("size") or 0)
+    if shortfall is None:
         return
-    free = _free_disk_bytes()
-    if free is None:
-        return
-    size = upload_info.get("size") or 0
-    if free - size >= _tus_min_free_bytes:
-        return
-    runtime.logger.warning(
-        f"Refusing a {size / 1024**3:.1f} GB upload: only "
-        f"{free / 1024**3:.1f} GB free at {_tus_files_dir}, "
-        f"{_tus_min_free_bytes / 1024**3:.1f} GB must stay free"
-    )
-    raise HTTPException(
-        status_code=507,
-        detail=(
-            f"Not enough free disk space for this upload: "
-            f"{free / 1024**3:.1f} GB free, the upload needs "
-            f"{size / 1024**3:.1f} GB and "
-            f"{_tus_min_free_bytes / 1024**3:.1f} GB must remain free. "
-            "Retry once space has been freed."
-        ),
-    )
+    runtime.logger.warning(shortfall.log_line("upload", _tus_files_dir))
+    raise HTTPException(status_code=507, detail=shortfall.message("upload"))
 
 
 def _reject_unusable_acquisition_record(metadata: dict) -> None:

@@ -1343,7 +1343,12 @@ dataset's [deposit package](#packaging-a-dataset-for-deposit) - goes into the
 user's own directory under the env's `temp/`, from which the browser fetches
 it. The bundle zips raw files and the package copies them, so either can be
 as large as a dataset. The bundle is one zip, written straight from the stored
-raw files, with no folder of copies beside it. A single raw file is not
+raw files, with no folder of copies beside it. It is refused, with nothing
+written, when the raw files it would hold, summed, would leave less free space
+in `temp/` than the uploads keep ([Upload disk floor](#upload-disk-floor)):
+the user is told how much is free, how much the bundle needs and how much
+must stay free. How often an account may ask for one is the
+[Raw file download budget](#raw-file-download-budget). A single raw file is not
 written there at all: the browser fetches it from the filestore through
 `GET /api/sample/files/{id}/raw`, which checks the user's access to it again,
 so it takes no space in `temp/`. A download stays for
@@ -4131,16 +4136,22 @@ The per-upload cap bounds one transfer; it does not bound how much disk several
 concurrent uploads take together. A resumable upload is therefore also refused
 at creation, with HTTP 507, when admitting it would leave less than
 `tus_min_free_disk_gb` (10 GB by default, matching the disk monitor's own
-threshold) free on the filesystem holding the upload spool:
+threshold) free on the filesystem holding the upload spool. The same setting
+governs the raw-file bundle a user downloads, which goes into the same
+`temp/` ([Temp downloads](#temp-downloads)): it is not written when the raw
+files it would hold, summed, would leave less than that free.
 
 ```toml
 [backend]
 tus_min_free_disk_gb = 20
 ```
 
-Set it to `0` to disable the check. The refusal happens before any bytes move,
-and clients retry it, so a squeeze that clears on its own costs nothing but a
-delay. If uploads are being refused, free space on `$MASCOPE_PATH` - see
+Set it to `0` to disable the check, for uploads and bundles both. A free space
+the server cannot read never refuses either. The refusal happens before any
+bytes move, and clients retry it, so a squeeze that clears on its own costs
+nothing but a delay. A refused bundle ends in an error notification, and the
+user asks again later. If uploads or bundles are being refused, free space on
+`$MASCOPE_PATH` - see
 [Disk space](#disk-space) for what grows there.
 
 Upload spool entries left behind by clients that started an upload and never
@@ -4161,8 +4172,17 @@ Past the budget the route answers `429 Too Many Requests` with a
 `Retry-After` header: the seconds until the account's ten-minute window ends.
 The count is kept in Redis, so it holds across backend workers.
 
-The budget is `raw_download_limit`, 60 files by default. Set it to `0` to turn
-it off; then nothing is counted at all:
+The web app's **Download > Raw files** of a batch and **Download > Sample
+file(s)** ask first through `POST /api/file/download/batch` and
+`POST /api/file/download`. A request for several files writes them into one
+zip in `temp/` ([Temp downloads](#temp-downloads)). These two routes read the
+same `raw_download_limit` per ten minutes, in a count of their own that the
+two share. Each request counts once, one file or many; the raw route's count
+is apart from it. Past the budget they answer `429` with `Retry-After` too.
+
+The budget is `raw_download_limit`, 60 by default: 60 files on the raw route,
+and 60 requests on the two download routes together. Set it to `0` to turn
+it off on all three; then nothing is counted at all:
 
 ```toml
 [backend]
