@@ -1,18 +1,22 @@
 import ipaddress
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Body, Depends, Path, Request
 
 from mascope_backend.api.lib.rate_limit import client_ip, rate_limit
 from mascope_backend.api.new.auth.dependencies import editor_user
 from mascope_backend.api.new.auth.mfa.reauth import require_recent_mfa
 from mascope_backend.api.new.auth.pairing.schemas import (
+    USER_CODE_MAX_LENGTH,
     PairingApproveRequest,
+    PairingPendingResponse,
     PairingPollRequest,
     PairingStartRequest,
+    normalize_user_code,
 )
 from mascope_backend.api.new.auth.pairing.service import (
     approve_pairing,
     poll_pairing,
+    read_pairing,
     start_pairing,
 )
 
@@ -20,7 +24,8 @@ from mascope_backend.api.new.auth.pairing.service import (
 # Agent device-pairing routes, nested under /api/auth (see auth/routes.py).
 # `start` and `poll` are unauthenticated by design (the agent has no
 # credentials yet) and rate-limited per client IP; the token is only ever
-# created in `approve`, which requires an authenticated editor.
+# created in `approve`, which requires an authenticated editor. The read of a
+# pending pairing sits behind the same checks as `approve`.
 pairing_router = APIRouter(prefix="/pairing")
 
 
@@ -98,3 +103,37 @@ async def pairing_approve_route(
     await require_recent_mfa(user)
 
     return await approve_pairing(user=user, user_code=pairing_approve_request.user_code)
+
+
+@pairing_router.get(
+    "/{user_code}",
+    name="auth:pairing.read",
+    response_model=PairingPendingResponse,
+    responses={
+        401: {"description": "No session."},
+        403: {
+            "description": "Below the editor role, or a second factor is owed "
+            "(detail code `mfa_reauth_required`)."
+        },
+        404: {"description": "Pairing code not found or expired."},
+        409: {"description": "This pairing code has already been approved."},
+    },
+)
+async def pairing_read_route(
+    user_code: str = Path(..., max_length=USER_CODE_MAX_LENGTH),
+    user=Depends(editor_user),
+):
+    """
+    Read a pending pairing before approving it: the service, what the
+    requesting machine reported about itself (machine, instrument, version),
+    and what the server recorded on its own (the address the pairing was
+    started from and when). Never the device code or a token.
+
+    Behind the same checks as approve, the editor role and a recent second
+    factor, and a code answers here exactly as approve answers it. So it adds
+    no limiter of its own: it sits in the edge's auth zone beside approve and
+    tells an editor nothing approving the code would not.
+    """
+    await require_recent_mfa(user)
+
+    return await read_pairing(user_code=normalize_user_code(user_code))

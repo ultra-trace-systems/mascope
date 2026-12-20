@@ -8,6 +8,7 @@ pending/approved/expired) are what matter here, not Redis itself.
 """
 
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -17,6 +18,9 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 
 from mascope_backend.accounts import ACCOUNT_TYPE_MACHINE
+from mascope_backend.api.new.auth.config import auth_settings
+from mascope_backend.api.new.auth.mfa import reauth
+from mascope_backend.api.new.auth.mfa.exceptions import MFA_REAUTH_REQUIRED_CODE
 from mascope_backend.api.new.auth.pairing import service as pairing_service
 from mascope_backend.app.fast import fast
 from mascope_backend.capabilities import SERVER_CAPABILITIES
@@ -355,6 +359,245 @@ async def test_poll_unknown_device_code_is_expired(fake_redis, public_client):
     # Exactly the shape an expired code gets, so a poll cannot tell an unknown
     # code from one that lapsed, and carries nothing else.
     assert resp.json() == {"status": "expired"}
+
+
+#: What the read of a pending pairing answers, and nothing else.
+READ_FIELDS = {
+    "service_name",
+    "machine_name",
+    "instrument",
+    "agent_version",
+    "requested_from",
+    "started_at",
+}
+
+
+def _read_path(user_code: str) -> str:
+    return f"/api/auth/pairing/{user_code}"
+
+
+@pytest.mark.asyncio
+async def test_read_shows_a_pending_pairing_before_it_is_approved(
+    fake_redis, public_client, editor_client
+):
+    before = datetime.now(timezone.utc)
+    resp = await public_client.post(
+        "/api/auth/pairing/start",
+        json={
+            "service_name": "instrument-agent",
+            "machine_name": "ORBI-PC",
+            "instrument": "Orbi-7",
+            "agent_version": "2.4.1",
+        },
+        headers={"X-Real-IP": "203.0.113.7"},
+    )
+    assert resp.status_code == 200, resp.text
+    started = resp.json()
+    after = datetime.now(timezone.utc)
+
+    # Typed lowercase and without the dash, normalized as approve normalizes.
+    resp = await editor_client.get(
+        _read_path(started["user_code"].replace("-", "").lower())
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body) == READ_FIELDS
+    assert body["service_name"] == "instrument-agent"
+    assert body["machine_name"] == "ORBI-PC"
+    assert body["instrument"] == "Orbi-7"
+    assert body["agent_version"] == "2.4.1"
+    # The two facts the server recorded on its own: where from, and when.
+    assert body["requested_from"] == "203.0.113.7"
+    started_at = datetime.fromisoformat(body["started_at"])
+    assert started_at.utcoffset() is not None, body["started_at"]
+    assert before <= started_at <= after
+
+    # Neither the agent's secret nor any token rides along.
+    assert started["device_code"] not in resp.text
+    assert "access_token" not in resp.text
+
+    # Reading leaves the pairing pending: it can still be approved.
+    resp = await editor_client.post(
+        "/api/auth/pairing/approve", json={"user_code": started["user_code"]}
+    )
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_read_of_a_pairing_started_before_the_server_kept_the_time(
+    fake_redis, editor_client
+):
+    """A record written before started_at (and requested_from) reads as unknown."""
+    fake_redis.store[pairing_service._code_key("BCDFGH")] = json.dumps(
+        {
+            "service_name": "file-agent",
+            "machine_name": "ORBI-PC",
+            "status": "pending",
+            "device_code": "d" * 43,
+            "access_token": None,
+        }
+    )
+
+    resp = await editor_client.get(_read_path("BCD-FGH"))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "service_name": "file-agent",
+        "machine_name": "ORBI-PC",
+        "instrument": None,
+        "agent_version": None,
+        "requested_from": None,
+        "started_at": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_read_needs_a_session(fake_redis, public_client):
+    started = await _start(public_client)
+    resp = await public_client.get(_read_path(started["user_code"]))
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_read_needs_the_editor_role(fake_redis, public_client, guest_client):
+    started = await _start(public_client)
+    resp = await guest_client.get(_read_path(started["user_code"]))
+    assert resp.status_code == 403
+
+
+class _ReauthMarkers:
+    """The step-up check's store: ``exists`` on the marker key, nothing else."""
+
+    def __init__(self):
+        self.present = False
+
+    async def exists(self, key):
+        return 1 if self.present else 0
+
+
+@pytest_asyncio.fixture
+async def enrolled_editor_client(async_session_factory, roles, create_jwt_auth_token):
+    """A session of an editor holding a second factor, and its marker store.
+
+    Only ``mfa_enabled`` matters to the step-up check; the account is removed
+    afterwards, so the session-wide editor stays unenrolled for the rest.
+    """
+    async with async_session_factory() as session:
+        user = User(
+            email="pairing-mfa-editor@test.com",
+            username="pairing_mfa_editor",
+            hashed_password="123456",
+            is_active=True,
+            is_verified=True,
+            mfa_enabled=True,
+            role_id=roles["editor"].role_id,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+    async with AsyncClient(
+        transport=ASGITransport(app=fast),
+        base_url="http://test",
+        cookies={auth_settings.COOKIE_NAME: create_jwt_auth_token(user)},
+    ) as client:
+        yield client
+    async with async_session_factory() as session:
+        await session.execute(delete(User).where(User.id == user.id))
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_read_needs_a_recent_second_factor(
+    fake_redis, public_client, enrolled_editor_client, monkeypatch
+):
+    markers = _ReauthMarkers()
+    monkeypatch.setattr(reauth.redis_storage_client, "_client", markers)
+    started = await _start(public_client)
+
+    resp = await enrolled_editor_client.get(_read_path(started["user_code"]))
+    assert resp.status_code == 403
+    assert MFA_REAUTH_REQUIRED_CODE in resp.text
+
+    # Once a code was presented, the same session reads the pairing.
+    markers.present = True
+    resp = await enrolled_editor_client.get(_read_path(started["user_code"]))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["machine_name"] == "ORBI-PC"
+
+
+async def _read_and_approve(editor_client, user_code):
+    """The read's answer and approve's, for the same code."""
+    read = await editor_client.get(_read_path(user_code))
+    approve = await editor_client.post(
+        "/api/auth/pairing/approve", json={"user_code": user_code}
+    )
+    return read, approve
+
+
+def _same_refusal(read, approve) -> bool:
+    """Whether two error answers say the same, but for each one's own error id."""
+
+    def without_id(resp):
+        body = resp.json()
+        detail = body.get("detail")
+        if isinstance(detail, dict):
+            body["detail"] = {k: v for k, v in detail.items() if k != "error_id"}
+        return body
+
+    return without_id(read) == without_id(approve)
+
+
+@pytest.mark.asyncio
+async def test_read_answers_an_unknown_code_as_approve_does(fake_redis, editor_client):
+    read, approve = await _read_and_approve(editor_client, "XXX-XXX")
+    assert read.status_code == approve.status_code == 404
+    assert _same_refusal(read, approve), (read.text, approve.text)
+
+
+@pytest.mark.asyncio
+async def test_read_refuses_an_over_long_code_as_approve_does(
+    fake_redis, editor_client
+):
+    read, approve = await _read_and_approve(editor_client, "B" * 17)
+    assert read.status_code == approve.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_read_answers_a_lapsed_code_as_approve_does(
+    fake_redis, public_client, editor_client
+):
+    started = await _start(public_client)
+    # What Redis does when the code's time runs out.
+    del fake_redis.store[
+        pairing_service._code_key(started["user_code"].replace("-", ""))
+    ]
+
+    read, approve = await _read_and_approve(editor_client, started["user_code"])
+    assert read.status_code == approve.status_code == 404
+    assert _same_refusal(read, approve), (read.text, approve.text)
+
+
+@pytest.mark.asyncio
+async def test_read_answers_an_approved_code_as_approve_does(
+    fake_redis, public_client, editor_client
+):
+    started = await _start(public_client)
+    resp = await editor_client.post(
+        "/api/auth/pairing/approve", json={"user_code": started["user_code"]}
+    )
+    assert resp.status_code == 200, resp.text
+
+    read, approve = await _read_and_approve(editor_client, started["user_code"])
+    assert read.status_code == approve.status_code == 409
+    assert _same_refusal(read, approve), (read.text, approve.text)
+    # The approved record holds the agent's token until pickup; none of it leaks.
+    stored = json.loads(
+        fake_redis.store[
+            pairing_service._code_key(started["user_code"].replace("-", ""))
+        ]
+    )
+    assert stored["access_token"] not in read.text
+    assert started["device_code"] not in read.text
 
 
 @pytest.mark.asyncio

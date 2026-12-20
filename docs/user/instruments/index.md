@@ -65,8 +65,23 @@ uploads them to your Mascope server automatically.
    2. Log in to Mascope in your browser (*editor* role or higher), open
       the **Home menu** (house icon, top-left) **Settings** tab, and under
       **API Access Tokens** click **Pair an agent**.
-   3. Enter the code and approve — the agent picks up its access token
-      automatically within a few seconds.
+   3. Enter the code and click **Continue**. If your account has two-factor
+      authentication and you have not entered a code from your authenticator app
+      recently, Mascope asks for one first. The dialog then shows the request
+      in two parts:
+      - **Reported by the machine itself**: the machine name, the instrument
+        and the agent version. Whoever started the pairing chose these, so
+        they are only a claim.
+      - **Seen by the server**: the address the request came from and when it
+        was made, in your browser's time zone and as how long ago. The
+        requesting machine cannot choose these. One the server could not
+        record reads "unknown".
+   4. Check before you approve: the machine named is the one in front of you,
+      it started pairing when you saw the code appear, and the address is one
+      your instrument PCs use. If anything does not fit, click **Cancel** and
+      start the pairing again on the instrument PC. If it all fits, click
+      **Approve**: the agent picks up its access token automatically within a
+      few seconds.
 
 The setup checks the server connection and the token immediately, so a typo
 is caught before any data acquisition depends on it. After setup completes,

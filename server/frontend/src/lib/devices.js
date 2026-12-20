@@ -30,3 +30,38 @@ export function deviceMetaLabel(device, serviceLabel, lastSeenLabel) {
     .filter(Boolean)
     .join(' · ')
 }
+
+// Largest unit first: the first one the gap fills at least once is the one said.
+const AGO_UNITS = [
+  ['day', 86400],
+  ['hour', 3600],
+  ['minute', 60],
+  ['second', 1]
+]
+
+/**
+ * When a pairing was started, in the browser's time zone and as how long ago.
+ *
+ * The time is the server's record of the start, not anything the requesting
+ * machine said, so the approver can hold it against when they saw the code
+ * appear. A pairing started before the server kept the time has none, and
+ * reads "unknown" rather than blank.
+ *
+ * @param {string|null|undefined} startedAt ISO 8601 time from the server.
+ * @param {Date} [now] The moment to count back from.
+ * @returns {string} e.g. `20/12/2026, 17:45:12 EET (3 minutes ago)`, or `unknown`.
+ */
+export function pairingStartedLabel(startedAt, now = new Date()) {
+  const started = startedAt ? new Date(startedAt) : null
+  if (!started || Number.isNaN(started.getTime())) return 'unknown'
+  const when = started.toLocaleString(undefined, { timeZoneName: 'short' })
+  // Negative is past. A browser clock behind the server's says "in N seconds",
+  // which is the truth about the two clocks rather than something to hide.
+  const seconds = Math.round((started.getTime() - now.getTime()) / 1000)
+  const [unit, size] = AGO_UNITS.find(([, s]) => Math.abs(seconds) >= s) ?? ['second', 1]
+  const ago = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(
+    Math.trunc(seconds / size),
+    unit
+  )
+  return `${when} (${ago})`
+}

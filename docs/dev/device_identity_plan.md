@@ -159,12 +159,16 @@ from (kept on the pending record). Neither line contains a code. Reported
 text is stripped of control characters before it is stored or logged
 (`auth/reported.py`), so it cannot forge log lines. The durable record is
 the device row: sponsor, creation time, service. Fixed inline. Not logged:
-the address that picks the token up. The approver also sees only what the
-starting machine reports about itself, which matters once anyone can
-start a pairing (#2432).
+the address that picks the token up. Before approving, the approver reads
+the pending pairing (`GET /api/auth/pairing/{user_code}`, behind the same
+editor role and recent second factor as approve): what the starting machine
+reports about itself, marked as such, beside the address the start came from
+and when it was made by the server's clock, which the starter does not
+choose (#2432).
 
-**5. Controls.** `security/pentest/`: `DEV-05` probes start, poll and
-approve without a session. Approve must answer 401, a poll for a code
+**5. Controls.** `security/pentest/`: `DEV-05` probes start, poll,
+approve and the read of a pending pairing without a session. Approve and
+the read must answer 401, a poll for a code
 never issued must answer exactly `{"status": "expired"}`, and a start for
 `mascope_sdk` must answer 422. It creates no pairing, so #1887 can class
 it non-mutating. `RL-03` bursts both routes from one address and expects

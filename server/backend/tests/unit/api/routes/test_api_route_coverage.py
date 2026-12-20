@@ -37,6 +37,10 @@ ROUTES_OUTSIDE_API_ROUTE = {
     ("POST", "/api/auth/pairing/start"),
     ("POST", "/api/auth/pairing/poll"),
     ("POST", "/api/auth/pairing/approve"),
+    # The read before approving must answer an unknown or approved code exactly
+    # as approve does, from the same HTTPException; the decorator would render
+    # it in its own error shape.
+    ("GET", "/api/auth/pairing/{user_code}"),
     ("POST", "/api/auth/access_token/regenerate"),
     ("HEAD", "/api/sample/files/upload/tus/{uuid}"),
     ("PATCH", "/api/sample/files/upload/tus/{uuid}"),
