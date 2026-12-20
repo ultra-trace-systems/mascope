@@ -841,8 +841,11 @@ command without `--check` posts it in seconds.
 
 **`--decoys` on a PR only when the brief asks.** A brief's `**Bench.**`
 line asks for the arms only where the step changes the scorer, the tiering
-rules, the mass gate, the rival or corroboration tests, or what a decoy arm
-reads. The arms are three more engine runs per sample: a card with them
+rules, the level's rules, the mass gate, the rival or corroboration tests, or
+what a decoy arm reads. A step that changes the level's rules always asks: the
+arms' rows at level 4 or above carry a target (decision 44 in
+`docs/dev/assignment_levels.md`), and a card without the arms cannot miss it.
+The arms are three more engine runs per sample: a card with them
 takes about 90 minutes of the one bench, one without about 32. Develop's
 nightly baseline always runs them, so a card with the arms diffs its decoy
 rows against develop's. A card without them compares the control readings
