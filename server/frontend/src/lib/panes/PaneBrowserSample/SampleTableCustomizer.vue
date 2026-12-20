@@ -113,11 +113,16 @@ function cleanupLegacyKeys() {
   keysToRemove.forEach((key) => localStorage.removeItem(key))
 }
 
-// write to local storage
+// write to local storage - or clear the key when the config is back to its
+// default. Skipping the write for a default config left the earlier layout
+// stored, so a column picked and then unpicked came back on the next load
+// (mascope#4088), as batchTableConfig.js once did for its sort order.
 function writeConfig() {
-  if (isInitialized.value && !isDefault.value) {
-    const newState = JSON.stringify(customizer.config)
-    localStorage.setItem(STORAGE_KEY, newState)
+  if (!isInitialized.value) return
+  if (isDefault.value) {
+    localStorage.removeItem(STORAGE_KEY)
+  } else {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(customizer.config))
   }
 }
 // read from local storage, falling back on default. A stored configuration
