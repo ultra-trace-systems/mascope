@@ -1511,8 +1511,12 @@ describe('card states: a peak without a formula (MAS-1656)', () => {
   const RUN_SEARCHED = {
     ...RUN_NEW,
     config: {
+      // Off, as on an arriving sample: the one run whose search_off the
+      // switch would reach.
+      run_untargeted: false,
       peak_intensity_threshold: 500,
       max_untargeted_peaks: 200,
+      search_scope: { ceiling: 5000 },
       resolved_profile: {
         profile: 'nitrate',
         element_ranges: 'C1-30 H0-60 N0-3 O0-15',
@@ -1573,6 +1577,29 @@ describe('card states: a peak without a formula (MAS-1656)', () => {
     expect(next.exists()).toBe(step != null)
     if (step) expect(next.attributes('data-kind')).toBe(step)
   })
+
+  it.each([
+    [
+      'search_off',
+      { run_untargeted: true },
+      "this run's untargeted search was on, but no ionization of the sample's polarity was open"
+    ],
+    ['past_peak_limit', { max_untargeted_peaks: null }, 'the ceiling on the untargeted peaks'],
+    ['past_peak_limit', { max_untargeted_peaks: 5000 }, 'the ceiling on the untargeted peaks']
+  ])(
+    'offers no step for %s where the setting cannot reach the peak (%o)',
+    async (reason, config, text) => {
+      const run = { ...RUN_SEARCHED, config: { ...RUN_SEARCHED.config, ...config } }
+      state.run = run
+      state.runs = [run, RUN_OLD]
+      state.latest = run
+      unread({ reason })
+      const wrapper = await mountCard()
+
+      expect(byTestId(wrapper, 'unexplained-sentence').text()).toContain(text)
+      expect(byTestId(wrapper, 'next-step').exists()).toBe(false)
+    }
+  )
 
   it('says a run made before the record did not record why, and guesses nothing', async () => {
     unread(null)

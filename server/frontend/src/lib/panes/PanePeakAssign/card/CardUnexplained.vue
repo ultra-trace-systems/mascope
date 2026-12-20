@@ -31,13 +31,14 @@ const shown = computed(() => {
   return Boolean(row) && !row.assigned_formula && !row.ion_formula && !source.value
 })
 const record = computed(() => unexplainedRecord(focusedAssignment.value, provenance.value))
+// What the run searched with, its untargeted switch and its limit against
+// the ceiling included, so neither the sentence nor the step guesses.
+const searched = computed(() => searchedWith(app.data.peakAssignment.peak.run))
 const sentence = computed(() =>
-  record.value
-    ? unexplainedSentence(record.value, searchedWith(app.data.peakAssignment.peak.run))
-    : NOT_RECORDED
+  record.value ? unexplainedSentence(record.value, searched.value) : NOT_RECORDED
 )
 const refused = computed(() => refusedRows(record.value))
-const step = computed(() => nextStep(record.value))
+const step = computed(() => nextStep(record.value, 'sample', searched.value))
 </script>
 
 <template>

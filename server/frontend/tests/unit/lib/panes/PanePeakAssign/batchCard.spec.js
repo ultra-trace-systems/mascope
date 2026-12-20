@@ -481,6 +481,32 @@ describe('the batch card: the other cases', () => {
     ])
   })
 
+  it("says an earlier run's snapshot keeps no record of why, with no cause or remedy", async () => {
+    app = makeApp({
+      ...ROW,
+      consensus_formula: null,
+      consensus_ion_formula: null,
+      ionization_mechanism_id: null,
+      consensus_tier: null,
+      n_assigned: null,
+      n_winner: null,
+      member_level: null,
+      member_levels: null,
+      unexplained: null
+    })
+    app.data.batchPeakRun.viewingId = 'run-old'
+    app.data.batchPeakRun.viewing = { batch_peak_run_id: 'run-old', action: 'assign' }
+    app.data.batchPeak.rowsRun = 'run-old'
+    const wrapper = await mountCard()
+
+    expect(byId(wrapper, 'why-title').text()).toBe('Why unassigned')
+    const notes = allById(wrapper, 'why-batch-note').map((note) => note.text())
+    expect(notes).toContain(
+      "An earlier run's snapshot keeps no record of why the batch found no formula here."
+    )
+    expect(notes.join(' ')).not.toMatch(/folded|Re-assign/)
+  })
+
   it('names both formulas of a blend, and colours the ticks by formula', async () => {
     app = makeApp({
       ...ROW,
