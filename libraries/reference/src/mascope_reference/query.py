@@ -423,6 +423,11 @@ class SourceRow:
     :param citations: The publications it comes from, each a reference with
         its citation and its DOI or ISBN; empty for a load that cites none, None
         for a row loaded before rows recorded them.
+    :param applies_to_contexts: The regimes it is read for, as its list header
+        declares them (:mod:`mascope_reference.selection`); None where the row
+        records none.
+    :param always_active: Whether it is read for every sample; None where the
+        row records nothing.
     """
 
     name: str
@@ -434,6 +439,8 @@ class SourceRow:
     allow_radicals: bool | None
     polarity: str | None
     citations: list[dict] | None = None
+    applies_to_contexts: list[str] | None = None
+    always_active: bool | None = None
 
 
 @dataclass
@@ -460,6 +467,8 @@ _SOURCE_COLUMNS = (
     reference_source.c.allow_radicals,
     reference_source.c.polarity,
     reference_source.c.citations,
+    reference_source.c.applies_to_contexts,
+    reference_source.c.always_active,
 )
 
 

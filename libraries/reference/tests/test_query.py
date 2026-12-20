@@ -516,6 +516,8 @@ def _seed_sources(sync_engine) -> None:
                 known_window={"c_max": 20},
                 allow_radicals=True,
                 polarity="negative",
+                applies_to_contexts=["monoterpene_ox"],
+                always_active=False,
             )
             .returning(reference_source.c.reference_source_id)
         ).scalar_one()
@@ -556,6 +558,11 @@ async def test_active_sources_are_the_active_versions_by_name(sync_engine, db_pa
     assert hom.known_window == {"c_max": 20}
     assert hom.allow_radicals is True
     assert hom.polarity == "negative"
+    assert hom.applies_to_contexts == ["monoterpene_ox"]
+    assert hom.always_active is False
+    # A row that records neither reads them as None, not as "no regimes".
+    amines = rows[0]
+    assert (amines.applies_to_contexts, amines.always_active) == (None, None)
 
 
 @pytest.mark.asyncio

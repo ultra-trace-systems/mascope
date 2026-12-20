@@ -922,6 +922,18 @@ class TestReferenceListsContract:
         assert all(ref["citation"] for ref in references)
         assert all(ref["doi"] or ref["isbn"] for ref in references)
 
+    def test_sources_say_which_samples_read_them(self, mascope):
+        sources = _reference_sources(mascope)
+        # A server older than the source row's regimes gives no such columns.
+        if "applies_to_contexts" not in sources.columns:
+            pytest.skip("server predates the regimes of reference sources")
+
+        regimes = sources["applies_to_contexts"]
+        assert all(value is None or isinstance(value, list) for value in regimes)
+        # None where a source's load recorded nothing: a demo database
+        # restored from an older bundle may hold rows from before the columns.
+        assert all(value in (True, False, None) for value in sources["always_active"])
+
     def test_compounds_reads_a_whole_version(self, mascope):
         source = _largest_reference_source(mascope)
 
