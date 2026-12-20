@@ -229,12 +229,14 @@ async def _seed(async_session_factory, pa_test_data, overrides=None):
                 )
             )
             await session.flush()
-            for row in _rows(
+            rows = _rows(
                 samples[name],
                 int(name[1:]),
                 run_id=run_id,
                 overrides=(overrides or {}).get(name),
-            ):
+            )
+            # A line after the M0 it names, which a peak above it can be.
+            for row in sorted(rows, key=lambda r: bool(r["owner_peak_assignment_id"])):
                 session.add(PeakAssignment(**row))
         await session.commit()
     for i in range(N_SAMPLES):
@@ -571,6 +573,135 @@ async def test_a_row_a_sample_of_which_is_a_hand_assignment_is_held(
     assert rows["x"].role == "M0"
     # The other line of the same parent is stripped all the same.
     assert anchors["o"].isotopologue_of == batch["ids"]["p"]
+
+
+#: When the hand M0 of the claim tests made its edit.
+CLAIM_AT = "2026-12-01T00:00:00+00:00"
+
+
+def _claimed_by(parent_peak):
+    """The in-app sample's overrides where a hand M0 on ``parent_peak``
+    claimed the row on ``x`` as its 13C peak (``hand_claims``)."""
+    owner_id = gen_id(32)
+    formula, ion = _peaks()[parent_peak][1:3]
+    return {
+        parent_peak: {"peak_assignment_id": owner_id, "source": "manual"},
+        "x": {
+            "role": "iso_child",
+            "assigned_formula": formula,
+            "ion_formula": f"[13C]{ion}",
+            "isotope_label": "13C",
+            "source": "manual",
+            "owner_peak_assignment_id": owner_id,
+            "provenance": {
+                "manual": {
+                    "action": "claim_isotope_peak",
+                    "claimed_by": owner_id,
+                    "at": CLAIM_AT,
+                }
+            },
+        },
+    }
+
+
+def _state(row):
+    return (
+        row.role,
+        row.assigned_formula,
+        row.ion_formula,
+        row.isotope_label,
+        row.source,
+        row.owner_peak_assignment_id,
+        row.tier,
+        row.provenance,
+    )
+
+
+async def test_a_claimed_isotope_peak_holds_no_row(async_session_factory, pa_test_data):
+    """One sample's hand M0 claimed its 13C peak, the others read the peak as
+    a compound of its own (MAS-1390): the claim holds nothing, so the row is
+    stripped in the other samples, and the claimed member and its row are
+    left as they are."""
+    batch = await _seed(
+        async_session_factory, pa_test_data, overrides={RUN_SAMPLE: _claimed_by("p")}
+    )
+    ids, sample = batch["ids"], batch["samples"][RUN_SAMPLE]
+    before = await _run_rows(async_session_factory, batch["runs"][RUN_SAMPLE])
+    claimed_member = (await _members(async_session_factory, ids["x"]))[sample]
+    assert claimed_member.owner_batch_peak_id == ids["p"]
+    planned = await _planned(batch["batch_id"])
+    assert ids["x"] in {p.row.batch_peak_id for p in planned.stripped}
+    summary = await run_batch_merged_isotopologues(batch["batch_id"])
+    assert summary["held_by_reason"] == {"curated": 1}
+    anchors = await _anchors(async_session_factory, batch)
+    assert anchors["x"].isotopologue_of == ids["p"]
+    record = _stripped(anchors["x"])
+    assert sample not in record["displaced_members"]
+    assert record["members_rewritten"] == N_SAMPLES - 1
+    members = await _members(async_session_factory, ids["x"])
+    assert members[sample].candidate == claimed_member.candidate
+    after = await _run_rows(async_session_factory, batch["runs"][RUN_SAMPLE])
+    assert _state(after["x"]) == _state(before["x"])
+
+
+async def test_a_claimed_isotope_peak_of_another_parent_is_kept(
+    async_session_factory, pa_test_data
+):
+    """The claim names another M0 than the parent the strip reads the row as
+    the line of: the claimed member moves only with its M0, so it is kept
+    under a reason of its own, and the other samples are stripped."""
+    batch = await _seed(
+        async_session_factory, pa_test_data, overrides={RUN_SAMPLE: _claimed_by("p2")}
+    )
+    ids, sample = batch["ids"], batch["samples"][RUN_SAMPLE]
+    before = await _run_rows(async_session_factory, batch["runs"][RUN_SAMPLE])
+    summary = await run_batch_merged_isotopologues(batch["batch_id"])
+    assert summary["samples_kept"] == {"hand_claimed_isotope": 1}
+    anchors = await _anchors(async_session_factory, batch)
+    assert anchors["x"].isotopologue_of == ids["p"]
+    record = _stripped(anchors["x"])
+    assert record["samples_kept"] == {"hand_claimed_isotope": 1}
+    assert record["members_rewritten"] == N_SAMPLES - 1
+    member = (await _members(async_session_factory, ids["x"]))[sample]
+    assert member.owner_batch_peak_id == ids["p2"]
+    after = await _run_rows(async_session_factory, batch["runs"][RUN_SAMPLE])
+    assert _state(after["x"]) == _state(before["x"])
+
+
+@pytest.mark.parametrize(
+    "x",
+    [
+        {"source": "manual", "provenance": {"manual": {"action": "set_assignment"}}},
+        {
+            "source": "manual",
+            "role": "iso_child",
+            "isotope_label": "13C",
+            "assigned_formula": "C10H16O4",
+            "ion_formula": "[13C]C9H15O4-",
+            "provenance": {"manual": {"action": "set_assignment"}},
+        },
+        {
+            "source": "manual",
+            "role": "unassigned",
+            "assigned_formula": None,
+            "ion_formula": None,
+            "provenance": {"manual": {"action": "demote_isotopologue", "at": CLAIM_AT}},
+        },
+    ],
+    ids=["hand M0", "hand isotope peak", "demoted peak"],
+)
+async def test_a_peak_a_person_decided_holds_its_row(
+    async_session_factory, pa_test_data, x
+):
+    """A peak a person set, as an M0 or as an isotope peak, and one a
+    person's edit demoted, hold the row as before (MAS-1390)."""
+    batch = await _seed(
+        async_session_factory, pa_test_data, overrides={IMPORT_SAMPLE: {"x": x}}
+    )
+    summary = await run_batch_merged_isotopologues(batch["batch_id"])
+    assert summary["held_by_reason"] == {"curated": 1, "hand_assigned": 1}
+    anchors = await _anchors(async_session_factory, batch)
+    assert _stripped(anchors["x"]) is None
 
 
 async def test_the_ledger_and_an_earlier_run_serve_the_records(

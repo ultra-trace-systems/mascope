@@ -89,6 +89,7 @@ from mascope_backend.api.new.peak_assignments.engine import (
     is_reference_mirror_row,
     is_target_library_row,
 )
+from mascope_backend.api.new.peak_assignments.hand_lines import decides_own_peak
 from mascope_backend.api.new.peak_assignments.known_species import (
     ALREADY,
     KEPT_CARRIES_LINES,
@@ -111,7 +112,6 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     ROLE_ISO_CHILD,
     ROLE_M0,
     ROLE_REAGENT,
-    SOURCE_MANUAL,
 )
 from mascope_backend.api.new.peak_assignments.tiers import TIER_ASSIGNED, TIER_CANDIDATE
 from mascope_backend.db import (
@@ -792,7 +792,9 @@ def run_reading(
     m0 = next((r for r in rows_on_peak if r.get("role") == ROLE_M0), None)
     lines = [] if m0 is None else lines_of.get(str(m0.get("peak_assignment_id")), [])
     return known_species.PeakReading(
-        hand=any(r.get("source") == SOURCE_MANUAL for r in rows_on_peak),
+        hand=any(
+            decides_own_peak(r.get("source"), r.get("provenance")) for r in rows_on_peak
+        ),
         target=m0 is not None and is_target_library_row(m0),
         listed=m0 is not None and is_reference_mirror_row(m0),
         line_of_another=any(

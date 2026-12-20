@@ -969,6 +969,91 @@ async def test_a_new_decision_replaces_every_record(
     assert "known_species" not in (anchor.provenance or {})
 
 
+async def test_a_claimed_isotope_peak_is_kept_as_its_m0s_line(
+    async_session_factory, pa_test_data
+):
+    """A sample's member on the listed compound's peak is an isotope peak a
+    hand M0 claimed (MAS-1390): no person decided that peak, so it is kept as
+    another reading's line, not as a hand assignment, and its row stays."""
+    claimed = {
+        **_analyte("C10H14O4", "[13C]C9H15O4+", source="manual"),
+        "role": "iso_child",
+        "isotope_label": "13C",
+        "owner": "a",
+        "provenance": {"manual": {"action": "claim_isotope_peak"}},
+    }
+    batch = await _seed(
+        async_session_factory,
+        pa_test_data,
+        overrides={"S01": {"a": {"source": "manual"}, "d": claimed}},
+    )
+    samples, ids = batch["samples"], batch["ids"]
+    before = (await _run_rows(async_session_factory, batch["runs"]["S01"]))["d"]
+    assert (await _members(async_session_factory, ids["d"]))[
+        samples["S01"]
+    ].owner_batch_peak_id == ids["a"]
+    await run_batch_known_species(batch["batch_id"])
+    record = _record((await _anchors(async_session_factory, batch))["d"])
+    assert record["verdict"] == "present"
+    kept = {entry["sample_item_id"]: entry for entry in record["files_recorded"]}
+    assert kept[samples["S01"]]["reason"] == "line_of_another"
+    assert "hand_assigned" not in record["files_by_reason"]
+    assert samples["S01"] not in record["displaced_members"]
+    after = (await _run_rows(async_session_factory, batch["runs"]["S01"]))["d"]
+    assert (after.role, after.assigned_formula, after.source, after.provenance) == (
+        before.role,
+        before.assigned_formula,
+        before.source,
+        before.provenance,
+    )
+
+
+async def test_a_claim_made_since_the_fold_is_kept_off_its_live_row(
+    async_session_factory, pa_test_data
+):
+    """On an in-app sample, a hand M0 claims the listed compound's peak after
+    the last fold (MAS-1390): a hand edit folds nothing, so the member still
+    reads it unassigned and ownerless. The claim on the live row keeps it as
+    another reading's line, and the pass leaves the row as the claim wrote it."""
+    batch = await _seed(
+        async_session_factory,
+        pa_test_data,
+        overrides={"S00": {"a": {"source": "manual"}, "d": dict(UNREAD)}},
+    )
+    samples, ids = batch["samples"], batch["ids"]
+    rows = await _run_rows(async_session_factory, batch["runs"]["S00"])
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.peak_assignment_id == rows["d"].peak_assignment_id)
+            .values(
+                role="iso_child",
+                assigned_formula="C10H14O4",
+                ion_formula="[13C]C9H15O4+",
+                isotope_label="13C",
+                source="manual",
+                tier="assigned",
+                owner_peak_assignment_id=rows["a"].peak_assignment_id,
+                provenance={"manual": {"action": "claim_isotope_peak"}},
+            )
+        )
+        await session.commit()
+    member = (await _members(async_session_factory, ids["d"]))[samples["S00"]]
+    assert (member.role, member.owner_batch_peak_id) == (role_code("unassigned"), None)
+    await run_batch_known_species(batch["batch_id"])
+    record = _record((await _anchors(async_session_factory, batch))["d"])
+    kept = {entry["sample_item_id"]: entry for entry in record["files_recorded"]}
+    assert kept[samples["S00"]]["reason"] == "line_of_another"
+    assert samples["S00"] not in record["displaced_members"]
+    after = (await _run_rows(async_session_factory, batch["runs"]["S00"]))["d"]
+    assert (after.role, after.source, after.owner_peak_assignment_id) == (
+        "iso_child",
+        "manual",
+        rows["a"].peak_assignment_id,
+    )
+    assert after.provenance == {"manual": {"action": "claim_isotope_peak"}}
+
+
 async def test_a_hand_assignment_made_since_the_reading_holds_its_sample(
     async_session_factory, known_batch
 ):

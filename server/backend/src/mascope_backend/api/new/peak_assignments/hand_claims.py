@@ -60,7 +60,11 @@ from sqlalchemy import select
 
 from mascope_backend.api.new.peak_assignments.batch_lines import inherited_reasons
 from mascope_backend.api.new.peak_assignments.engine import fit_isotope_formula
-from mascope_backend.api.new.peak_assignments.hand_lines import show_owner_level
+from mascope_backend.api.new.peak_assignments.hand_lines import (
+    ACTION_CLAIM_LINE,
+    is_claimed_line,
+    show_owner_level,
+)
 from mascope_backend.api.new.peak_assignments.row_archive import (
     REPLACED,
     row_state,
@@ -88,9 +92,6 @@ from mascope_tools.composition.finder import replace_atom_with_isotope
 from mascope_tools.composition.line_model import within_intensity_window
 
 
-#: The action a claimed line's manual block records: the M0's edit claimed it.
-ACTION_CLAIM_LINE = "claim_isotope_peak"
-
 #: The sources a restored isotopologue may claim besides ``manual`` on a line
 #: a hand M0 claimed. The archive is JSON an imported run could have written
 #: anything into, so anything else comes back sourceless rather than
@@ -116,11 +117,6 @@ def _manual(provenance) -> dict:
     """A row's manual block, or an empty one."""
     manual = provenance.get("manual") if isinstance(provenance, dict) else None
     return manual if isinstance(manual, dict) else {}
-
-
-def is_claimed_line(provenance) -> bool:
-    """Whether a row's provenance records a line a hand M0 claimed."""
-    return _manual(provenance).get("action") == ACTION_CLAIM_LINE
 
 
 def _demoted_at(manual: dict, at) -> bool:

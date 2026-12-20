@@ -1238,6 +1238,14 @@ What caps a row at candidate:
   one whose main peak the run gave to another ion. So rebuilding a batch ledger from
   runs made before this can link a batch peak as an isotopologue where it was linked to
   none before.
+  The batch passes tell three kinds of peak a person's edit wrote apart. A peak you
+  assigned by hand, as a main peak or as an isotope, and a peak your edit left
+  unassigned are your decisions: *Strip isotopologue rows* never strips their batch
+  peak, and a batch claim keeps them as you left them. An isotope peak your main peak
+  claimed is no decision on that peak, since nobody chose its formula: it holds
+  nothing of its batch peak. It still moves only with its main peak. A batch claim
+  keeps it as that main peak's isotope peak, and *Strip isotopologue rows* leaves it as
+  it is, also when it reads the peak as another compound's isotope.
   On a run made before Mascope looked for
   missing lines, a hand assignment is not asked either. A line where the
   only peak is one the run set aside as an *artifact*, a side lobe of a bright
@@ -3575,8 +3583,8 @@ without runs the reading comes off the batch peak's own record of the list's ide
 the ion's exact mass. The reading a row carried is kept first among its alternatives (**earlier
 reading**, which *Use* puts back).
 
-A sample is kept as it is where a person assigned the peak there, where the workspace's
-target library named it, where the peak is another ion's isotope line or another source
+A sample is kept as it is where a person assigned the peak there or left it unassigned,
+where the workspace's target library named it, where the peak is another ion's isotope line or another source
 ion's claim, and where the sample's reading carries isotope lines of its own that the
 species cannot have: for a listed compound any of another formula, for a library ion one
 of an element it does not hold, or of more atoms of it than the ion holds, such as a 13C
@@ -3768,9 +3776,11 @@ row so, in its first half, *Strip isotopologue rows*:
   summed peak list reads it low. A row whose factor is often twice its share is another
   compound sitting at the line's mass, and stays.
 - **Never stripped.** A row curated by hand for the whole batch, a row any sample of
-  which was assigned by hand, a row whose own 13C line the batch already folds under it,
+  which was assigned or left unassigned by hand, a row whose own 13C line the batch already folds under it,
   and a row too few of whose samples hold the compound's reading for its samples to
-  follow. Each is listed in the run's summary with its reason.
+  follow. Each is listed in the run's summary with its reason. An isotope peak a main
+  peak assigned by hand claimed holds no row: it is the main peak's isotope, not a
+  person's choice of formula on that peak.
 
 The rows are read from the lowest m/z up. A row stripped is no compound for the rows
 above it, and a row two compounds' lines reach goes to the one whose median factor is
@@ -3784,7 +3794,9 @@ among its alternatives (**earlier reading**, which *Use* puts back). Its reasons
 say the tier is the compound's, and that it is capped where the compound's row is, as
 every isotopologue row's do. Both rows of the sample record the rewrite. A sample is left as it was where the compound's peak
 reads another formula there, where the reagent or artifact pass claimed the row's peak,
-or where the row carries isotope lines of its own in that sample. A run imported from
+where the row carries isotope lines of its own in that sample, or where a main peak
+assigned by hand claimed the peak as its own isotope peak: that peak moves only with
+its main peak, and the run's summary counts it as *hand_claimed_isotope*. A run imported from
 another engine is that engine's record and is never rewritten. The batch peak then
 folds under the compound as any isotopologue does, named by its line in place of its
 offset and outlined (**[13C]** rather than *M+1*); its tooltip says what the samples' runs had read it as. The

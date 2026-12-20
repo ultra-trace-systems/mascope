@@ -85,6 +85,14 @@ under **Decide known species** or a water ladder: the claim leaves your isotope
 peak as you assigned it, its message counts it, and withdrawing the claim
 links it again.
 
+The batch's passes respect what you decided. A peak you assigned by hand, and a
+peak your change left unassigned, stay as you left them: **Strip isotopologue
+rows** does not strip their batch peak, and **Decide known species** or a water
+ladder does not claim them. An isotope peak your main peak claimed is different:
+you chose the main peak's formula, not that peak's. So it does not stop
+**Strip isotopologue rows** from stripping its batch peak in the other samples.
+It still moves only with its main peak, and no pass rewrites it on its own.
+
 Assigning a main peak as one of its own compound's isotopes does the same,
 since the peak is no longer the main peak. Its other isotope peaks are
 unassigned, or stand on their own if you assigned them by hand, and the message
