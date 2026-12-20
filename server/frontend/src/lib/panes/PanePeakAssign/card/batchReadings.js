@@ -369,18 +369,25 @@ function tierTally(members, formula, votes) {
 const NOT_RECORDED_BATCH =
   'The batch did not record why it found no formula here: its samples were folded, or ' +
   'it was searched, before the batch kept the reason. Re-assign the batch for one.'
+// The same off an earlier run's snapshot, which keeps no record of why on any
+// row, whenever that run was made: no cause, and no remedy, since nothing
+// done now changes the snapshot.
+export const NOT_RECORDED_SNAPSHOT =
+  "An earlier run's snapshot keeps no record of why the batch found no formula here."
 
 // What kept a batch peak out: why the batch found no formula on it, the batch
 // search's own result or its samples' (lib/unexplained.js, MAS-1656), then
 // what its samples' runs left unread.
-function unassignedNotes(row, members) {
+function unassignedNotes(row, members, snapshot) {
   const count = (why) => members.filter((member) => member.unstated === why).length
   const runs = (n, verb) => (n === 1 ? `1 sample's run ${verb}s` : `${n} samples' runs ${verb}`)
   const [silent, runless, uncounted] = ['no_formula', 'no_run', 'other_formula'].map(count)
   const why = batchUnexplainedNotes(row)
   return [
     'No sample votes for a formula on this peak.',
-    ...(why.length || row.line_owner_id || stampParentId(row) ? why : [NOT_RECORDED_BATCH]),
+    ...(why.length || row.line_owner_id || stampParentId(row)
+      ? why
+      : [snapshot ? NOT_RECORDED_SNAPSHOT : NOT_RECORDED_BATCH]),
     silent ? `${runs(silent, 'commit')} no formula on it.` : '',
     runless
       ? `${samples(runless)} ${runless === 1 ? 'has no run of its own' : 'have no run of their own'}.`
@@ -401,13 +408,15 @@ function unassignedNotes(row, members) {
  *
  * @param {object} row the batch ledger row
  * @param {Array<object>} members from `batchMembers`
+ * @param {{snapshot?: boolean}} [opts] whether the row is off an earlier run's
+ *   snapshot, which keeps no record of why a peak reads nothing
  * @returns {Array<string>} one sentence per line
  */
-export function batchWhyNotes(row, members) {
+export function batchWhyNotes(row, members, { snapshot = false } = {}) {
   if (row.merged_isotopologue_of) return [strippedTooltip(row.merged_isotopologue_of)]
   if (row.consensus_role) return sourceNotes(row)
   const formula = row.consensus_formula
-  if (!formula) return unassignedNotes(row, members)
+  if (!formula) return unassignedNotes(row, members, snapshot)
   if (row.curated && !row.n_winner) {
     return [`${formula} is pinned by hand, and no sample reads it: held at candidate.`]
   }

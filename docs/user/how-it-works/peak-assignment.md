@@ -108,7 +108,7 @@ that was searched and fitted nothing can be told apart from one nobody looked at
 |---|---|---|
 | `search_off` | *Search off* | the run searched no formula for it: the untargeted search was off, as on an arriving sample, or no ionization of the sample's polarity was open |
 | `below_height_limit` | *Under the threshold* | the peak is under the run's **Peak intensity threshold** |
-| `past_peak_limit` | *Past the peak limit* | the peak is above the threshold, but the run's **Max untargeted peaks** left it out |
+| `past_peak_limit` | *Past the peak limit* | the peak is above the threshold, but the run's **Max untargeted peaks** left it out, or, with that left empty, the ceiling on the peaks one run searches |
 | `no_formula_in_window` | *No formula in the window* | it was searched, and no formula of the opened elements has an ion within the mass window |
 | `every_candidate_refused` | *Every formula refused* | it was searched, and a test refused every formula found |
 | `reading_taken_away` | *Reading taken away* | a reading stood on the peak and a later step took it away: the election of one reading per peak, an isotope line released when its compound's main peak was read as a neighbour's line, or another judging step |
@@ -2129,7 +2129,9 @@ flowchart LR
       reason and sorts the rows brightest first, so the bright peaks the run searched
       and fitted nothing are one click away: **Searched, nothing fitted** keeps both
       searched reasons. A column header sorts them otherwise after. A run made before
-      the reason was kept offers no such filter.
+      the reason was kept offers no such filter. The chosen reason stays lit while it
+      is on, also once no row holds it any more, so it can be cleared. A row you
+      assign by hand records no reason, and the filter hides it: the ledger says so.
     - **Group by**: *None*, *Compound* or, in the batch's ledger, *Series*
       (*Seeing a group*, below).
 - **...** holds **Export ledger (CSV)** in the batch's ledger, and **Write listed names
@@ -2423,9 +2425,11 @@ A peak the run left without a formula has no tier to explain, so the card shows
 **Why no formula** where the Why box stands. It says in one sentence why the peak has no
 formula (the reasons are in the table under *The two stages*, above):
 
-- **Not searched**: the run's search was off, the peak is under its **Peak intensity
-  threshold**, or its **Max untargeted peaks** left it out. The sentence gives the
-  threshold or the limit the run used.
+- **Not searched**: the run's search was off, or on with no ionization of the sample's
+  polarity open; the peak is under its **Peak intensity threshold**; or its **Max
+  untargeted peaks** left it out, or the ceiling on the peaks one run searches did. The
+  sentence gives the threshold, the limit or the ceiling the run used, and which of the
+  two the search was where the run's settings say.
 - **Searched**: over which element grid and within which mass window, as the run's
   chemistry recorded them, and either that no formula of those elements lies in the
   window or how many formulas were found and refused.
@@ -2441,10 +2445,12 @@ peak, and none is counted anywhere.
 
 Where a setting would reach the peak, the next step follows, with **Assign sample** to
 open the run's settings. A peak the run did not search leads to its limits: lower
-**Peak intensity threshold**, raise **Max untargeted peaks**, or turn on **Untargeted
-search**. A peak with no formula of the opened elements leads to the chemistry: widen
-the **Formula range** or choose another **Chemistry profile**. A refused or a taken
-reading has no next step: no setting would change it.
+**Peak intensity threshold**, raise **Max untargeted peaks** where the run set it below
+the ceiling, or turn on **Untargeted search** where the run had it off. A peak with no
+formula of the opened elements leads to the chemistry: widen the **Formula range** or
+choose another **Chemistry profile**. A refused or a taken reading has no next step: no
+setting would change it. Neither has a peak the ceiling left out, or one not searched
+because no ionization of its polarity was open: there the switch is already on.
 
 A run made before runs kept the reason says that it did not record why, and guesses
 nothing. Assigning the sample again records it.
@@ -2452,8 +2458,10 @@ nothing. Assigning the sample again records it.
 A batch peak's card says the same in its **Why unassigned** box, under the line on its
 samples' votes: whether the batch's own untargeted search found nothing there or the
 reason comes from its samples' runs, how many samples hold each reason, the closest
-refused formulas, and the next step in the batch's **Assignment settings…**. A batch
-folded before the batch kept the reason says so.
+refused formulas, and the next step in the batch's **Assignment settings…**: the
+threshold or the chemistry, since those settings have no search switch and the card
+does not know the samples' limits. A batch folded before the batch kept the reason says
+so. An earlier batch run's snapshot keeps no reason on any row, and says only that.
 
 ### What the inspector shows in other states
 

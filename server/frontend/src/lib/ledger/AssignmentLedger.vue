@@ -22,6 +22,7 @@ import { num } from '@/lib/formatters'
 import { usePopoverFit } from '@/lib/popoverFit.js'
 import { tierName } from '@/lib/tiers'
 import { LEVEL_FILTER_OPTIONS } from '@/lib/levels'
+import { withChosenReason } from '@/lib/unexplained'
 import { useApp } from '@/stores'
 
 import LedgerListingCell from './LedgerListingCell.vue'
@@ -341,11 +342,15 @@ function setLevelFilter(value) {
 // brightest first too, so "bright, searched, nothing found" is one click; a
 // header sorts them otherwise after. The filter is the scope's column filter
 // under `fields.unexplained`, written as the level's is.
+// The chip that is on stays offered, and lit, after the rows that held its
+// reason go: the user sees what empties the table, and can clear it.
+const heldReasons = () => attrs.filters?.[props.fields.unexplained]?.constraints?.[0]?.value
+const reasonChoices = () => withChosenReason(props.reasonOptions, heldReasons())
 const reasonFilterValue = () => {
-  const held = attrs.filters?.[props.fields.unexplained]?.constraints?.[0]?.value
+  const held = heldReasons()
   if (!Array.isArray(held)) return null
   const key = held.join('|')
-  return props.reasonOptions.find((option) => option.reasons.join('|') === key)?.value ?? null
+  return reasonChoices().find((option) => option.reasons.join('|') === key)?.value ?? null
 }
 function setReasonFilter(value) {
   const filters = attrs.filters
@@ -503,7 +508,7 @@ const engineChipTooltip = (row) =>
                   class="reason-filter"
                   label="Only the reason, brightest first"
                   ariaLabel="Filter the peaks without a formula by why they have none"
-                  :options="reasonOptions"
+                  :options="reasonChoices()"
                   clearable
                   @update:modelValue="setReasonFilter"
                 />

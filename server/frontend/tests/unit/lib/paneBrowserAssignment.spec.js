@@ -5442,6 +5442,25 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
       }
     })
 
+    it('names Show > Why no formula when the reason filter hides it', async () => {
+      FAMILY_B.parent.unexplained = 'no_formula_in_window'
+      try {
+        seed(FAMILY_A, FAMILY_B)
+        const wrapper = await mountPane()
+        wrapper.vm.filters.unexplained.constraints[0].value = [
+          'no_formula_in_window',
+          'every_candidate_refused'
+        ]
+        await wrapper.vm.$nextTick()
+        await write(wrapper, FAMILY_A.parent)
+        expect(note(wrapper).text()).toContain(
+          'is hidden by Show > Why no formula (Searched, nothing fitted).'
+        )
+      } finally {
+        delete FAMILY_B.parent.unexplained
+      }
+    })
+
     it('names the lens when one is open on another group', async () => {
       const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
       seed(FAMILY_A, FAMILY_B)

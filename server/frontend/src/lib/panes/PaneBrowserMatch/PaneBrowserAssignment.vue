@@ -48,7 +48,7 @@ import {
   levelRank,
   rowLevel
 } from '@/lib/levels'
-import { reasonFilterOptions, reasonOf } from '@/lib/unexplained'
+import { reasonFilterOptions, reasonOf, withChosenReason } from '@/lib/unexplained'
 import { queueReason, queueRows, queueTooltip } from '@/lib/verificationQueue'
 import { scrollVirtualRowIntoView } from '@/lib/virtualScroll'
 import {
@@ -1101,8 +1101,17 @@ function hidingFilter(head) {
     const choice = VERDICT_FILTERS.find((entry) => entry.value === verdictFilter.value)
     return `Show > Verdict (${choice?.label ?? verdictFilter.value})`
   }
-  // The Level column's is the one menu this ledger has.
   if (filter === 'menu:level') return "the Level column's filter"
+  // Show > Why no formula: a row assigned by hand records no reason, so it
+  // leaves the peaks the filter keeps.
+  if (filter === 'menu:unexplained') {
+    const held = filters.value.unexplained?.constraints?.[0]?.value
+    const key = Array.isArray(held) ? held.join('|') : null
+    const chip = withChosenReason(reasonOptions.value, held).find(
+      (option) => option.reasons.join('|') === key
+    )
+    return `Show > Why no formula${chip ? ` (${chip.label})` : ''}`
+  }
   return null
 }
 
