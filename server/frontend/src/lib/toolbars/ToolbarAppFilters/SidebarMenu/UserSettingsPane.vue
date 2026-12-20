@@ -19,7 +19,8 @@ import {
   DialogMfaReauth,
   DialogDeletedDatasets,
   DialogReferenceLists,
-  DialogMetadataFields
+  DialogMetadataFields,
+  DialogEnvironments
 } from '@/lib/dialogs'
 import { useMfaReauth } from '@/lib/dialogs/useMfaReauth'
 import { deviceMetaLabel } from '@/lib/devices'
@@ -40,7 +41,8 @@ const dialog = reactive({
   mfa: false,
   deleted: false,
   reference: false,
-  metadata: false
+  metadata: false,
+  environments: false
 })
 
 // The shared step-up-and-retry protocol: token regeneration below runs through
@@ -460,6 +462,7 @@ const vHelpLayer = app.ui.help.directive(layer)
     <p>Deleted datasets lists a record of each dataset deleted in your workspaces: the data itself is gone, the record stays.</p>
     <p>Reference lists shows the compound lists this deployment has loaded, and the species each holds.</p>
     <p>Metadata fields, for editors, defines the typed fields acquisition metadata is recorded under: one registry for every instrument.</p>
+    <p>Environments lists what a sample can be drawn from, each with its chemistry context and the regimes whose reference lists it reads. Editors add and change them.</p>
   `
     "
   >
@@ -486,6 +489,13 @@ const vHelpLayer = app.ui.help.directive(layer)
       text
       icon="pi ph ph-tag"
     />
+    <Button
+      label="Environments"
+      @click="() => (dialog.environments = true)"
+      severity="secondary"
+      text
+      icon="pi ph ph-tree-evergreen"
+    />
   </section>
   <section
     v-if="app.auth.user.role_id >= ROLES.admin"
@@ -506,6 +516,7 @@ const vHelpLayer = app.ui.help.directive(layer)
   <DialogDeletedDatasets v-model:visible="dialog.deleted" />
   <DialogReferenceLists v-model:visible="dialog.reference" />
   <DialogMetadataFields v-model:visible="dialog.metadata" />
+  <DialogEnvironments v-model:visible="dialog.environments" />
   <DialogMfaReauth v-model:visible="reauthVisible" @verified="onReauthVerified" />
 </template>
 

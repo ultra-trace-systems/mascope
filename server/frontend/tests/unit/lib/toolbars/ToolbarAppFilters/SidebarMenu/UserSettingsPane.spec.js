@@ -9,7 +9,9 @@ import { createPinia, setActivePinia } from 'pinia'
 // lists dialog sits beside it, open to everyone too: the lists are the
 // deployment's, not a workspace's. The Metadata fields dialog, the registry
 // of typed fields, sits there too, for the global editor role or higher: they
-// are the ones who define a field.
+// are the ones who define a field. The Environments dialog follows it, open to
+// everyone: anyone signed in reads the registry, and the pane itself keeps the
+// writes to editors.
 
 const mocks = vi.hoisted(() => ({ app: null, peakAssignment: false }))
 
@@ -37,7 +39,8 @@ vi.mock('@/lib/dialogs', () => {
     DialogMfaReauth: dialog('DialogMfaReauth'),
     DialogDeletedDatasets: dialog('DialogDeletedDatasets'),
     DialogReferenceLists: dialog('DialogReferenceLists'),
-    DialogMetadataFields: dialog('DialogMetadataFields')
+    DialogMetadataFields: dialog('DialogMetadataFields'),
+    DialogEnvironments: dialog('DialogEnvironments')
   }
 })
 vi.mock('@/lib/dialogs/useMfaReauth', async () => {
@@ -149,6 +152,17 @@ describe('UserSettingsPane', () => {
     expect(wrapper.find('.DialogMetadataFields').exists()).toBe(true)
   })
 
+  it('opens the Environments dialog from its button, for a guest too', async () => {
+    const wrapper = mountPane()
+    const button = wrapper.findAll('button').find((b) => b.text() === 'Environments')
+    expect(button, 'no Environments button').toBeDefined()
+    expect(button.attributes('data-icon')).toContain('ph-tree-evergreen')
+    expect(wrapper.find('.DialogEnvironments').exists()).toBe(false)
+    await button.trigger('click')
+    expect(wrapper.find('.DialogEnvironments').exists()).toBe(true)
+    expect(wrapper.find('.DialogMetadataFields').exists()).toBe(false)
+  })
+
   it('offers a guest no Metadata fields button', () => {
     const wrapper = mountPane()
     expect(wrapper.findAll('button').map((b) => b.text())).not.toContain('Metadata fields')
@@ -166,12 +180,14 @@ describe('UserSettingsPane', () => {
     expect(data.findAll('button').map((b) => b.text())).toEqual([
       'Deleted datasets',
       'Reference lists',
-      'Metadata fields'
+      'Metadata fields',
+      'Environments'
     ])
     expect(data.element.dataset.help).toContain('<b>Data</b>')
     expect(data.element.dataset.help).toContain('Deleted datasets lists a record')
     expect(data.element.dataset.help).toContain('Reference lists shows the compound lists')
     expect(data.element.dataset.help).toContain('Metadata fields, for editors')
+    expect(data.element.dataset.help).toContain('Environments lists what a sample')
 
     const account = section('Account')
     expect(account.text()).not.toContain('Deleted datasets')

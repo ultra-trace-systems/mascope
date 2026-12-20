@@ -6,6 +6,7 @@ import {
   useBatchPeakSampleStatus,
   useBatchPeakVerification
 } from './modules/batchPeak'
+import { useEnvironment } from './modules/environment'
 import { useInstrument } from './modules/instrument'
 import { useIonizationMechanism, useIonizationMode } from './modules/ionization'
 import { useMetadataField } from './modules/metadataField'
@@ -41,6 +42,7 @@ export const useData = () => ({
   instrument: useInstrument(),
   template: useTemplate(),
   metadataField: useMetadataField(),
+  environment: useEnvironment(),
   batch: useBatch(),
   batchPeak: useBatchPeakLedger(),
   batchPeakVerification: useBatchPeakVerification(),

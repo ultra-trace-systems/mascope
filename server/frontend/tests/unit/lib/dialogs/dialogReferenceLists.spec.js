@@ -148,6 +148,7 @@ describe('DialogReferenceLists', () => {
       'Polarity',
       'Radicals',
       'Window',
+      'Regimes',
       'Species',
       'Loaded',
       'References'
@@ -162,6 +163,7 @@ describe('DialogReferenceLists', () => {
       'Negative',
       'No',
       'Unbounded',
+      '',
       '573',
       when,
       'Author 1, A paper. Journal 1 (2021) 1-2.10.1000/paper-1'
@@ -174,11 +176,47 @@ describe('DialogReferenceLists', () => {
       'Both',
       'Allowed',
       'C, H, O; C <= 20; any mass',
+      '',
       '12',
       '-',
       '-'
     ])
     expect(wrapper.find('.gated').exists()).toBe(false)
+  })
+
+  it("shows a list's regimes and marks one that is always active, and nothing for none", async () => {
+    store.value = makeStore({
+      list: [
+        source({ applies_to_contexts: ['monoterpene_ox', 'biogenic_soa'], always_active: false }),
+        source({
+          name: 'siloxanes',
+          label: 'Siloxanes',
+          applies_to_contexts: [],
+          always_active: true
+        }),
+        // A row that records neither, as a source loaded from no list file.
+        source({
+          name: 'my-list',
+          label: 'my-list',
+          applies_to_contexts: null,
+          always_active: null
+        })
+      ]
+    })
+    const { wrapper } = await mountDialog()
+
+    const regimesCell = (index) => bodyRows(wrapper)[index].findAll(':scope > td')[7]
+    expect(
+      regimesCell(0)
+        .findAll('li.regime')
+        .map((li) => li.text())
+    ).toEqual(['monoterpene_ox', 'biogenic_soa'])
+    expect(regimesCell(0).find('.always-active').exists()).toBe(false)
+    // No regimes is no list at all, not an empty one or a "none".
+    expect(regimesCell(1).find('ul.regimes').exists()).toBe(false)
+    expect(regimesCell(1).text()).toBe('Always active')
+    expect(regimesCell(2).find('ul.regimes').exists()).toBe(false)
+    expect(regimesCell(2).text()).toBe('')
   })
 
   it("cites a list's publications: a DOI linked, an ISBN shown, the rest behind a button", async () => {

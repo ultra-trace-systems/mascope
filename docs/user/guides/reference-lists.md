@@ -294,6 +294,10 @@ Each row is one loaded list:
 - **Window**: the formulas it may contribute, as described in
   [How a loaded source may be matched](#how-a-loaded-source-may-be-matched).
   A list someone authored is *Unbounded*.
+- **Regimes**: the kinds of chemistry the list's header says it applies to,
+  such as `monoterpene_ox`, and **Always active** on a list read for every
+  sample. Empty for a list that declares neither
+  ([Environments](../concepts/index.md#environments)).
 - **Species** and **Loaded**: how many compounds it holds, and when it was
   loaded.
 - **References**: the publications the list comes from, each with its DOI

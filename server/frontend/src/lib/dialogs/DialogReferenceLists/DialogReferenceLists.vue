@@ -6,6 +6,7 @@ import Button from 'primevue/button'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 import ProgressSpinner from 'primevue/progressspinner'
+import Tag from 'primevue/tag'
 
 // From their files, not the base index: the index loads components that read
 // the runtime config on import, which this dialog (and its spec) need not pull in.
@@ -27,6 +28,8 @@ import ReferenceSpecies from './ReferenceSpecies.vue'
 // a row is opened. Lists are the deployment's, so every signed-in user sees
 // the same rows. A list the deployment's licence gate does not admit is shown
 // all the same, with a note that peak assignment does not match against it.
+// A list's regimes, the kinds of chemistry its header says it applies to, and
+// whether it is read for every sample, are shown as its load recorded them.
 
 const visible = defineModel('visible')
 
@@ -122,6 +125,22 @@ watch(
       <Column header="Window">
         <template #body="{ data }">{{ windowLabel(data.known_window) }}</template>
       </Column>
+      <Column header="Regimes">
+        <template #body="{ data }">
+          <ul v-if="data.applies_to_contexts?.length" class="regimes">
+            <li v-for="regime in data.applies_to_contexts" :key="regime" class="regime">
+              {{ regime }}
+            </li>
+          </ul>
+          <Tag
+            v-if="data.always_active"
+            value="Always active"
+            severity="secondary"
+            class="always-active"
+            v-tooltip.top="'Read for every sample, whatever it was drawn from.'"
+          />
+        </template>
+      </Column>
       <Column header="Species">
         <template #body="{ data }">{{ data.record_count }}</template>
       </Column>
@@ -163,6 +182,22 @@ watch(
 .name {
   font-family: 'IBM Plex Mono', monospace;
   font-size: 0.85rem;
+}
+
+.regimes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.regime {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.always-active {
+  white-space: nowrap;
 }
 
 .gated {
