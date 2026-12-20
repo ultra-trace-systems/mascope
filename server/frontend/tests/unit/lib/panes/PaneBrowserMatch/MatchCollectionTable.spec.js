@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { reactive } from 'vue'
+import { reactive, provide, inject, h } from 'vue'
 import PrimeVue from 'primevue/config'
 import Tooltip from 'primevue/tooltip'
 
@@ -23,7 +23,7 @@ vi.mock('@/lib/base', () => ({
     props: ['breadcrumb', 'label', 'icon'],
     template: '<div class="panel"><slot name="menu" /><slot /></div>'
   },
-  BaseMatchTag: true,
+  BaseMatchTag: { props: ['tooltip'], template: '<span class="match-tag" :data-tip="tooltip" />' },
   BaseCopyableField: true
 }))
 
@@ -205,5 +205,65 @@ describe('the row height', () => {
     mocks.app = makeApp({ batch: BATCH })
     mountTable()
     expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
+  })
+})
+
+// A collection's match tag names its peak intensity in the unit the backend
+// serves on the row of the sample the match belongs to: with no sample focused
+// that is the batch's best match, from any of its samples.
+describe('the match tooltip', () => {
+  const Row = {
+    props: ['row'],
+    setup(props, { slots }) {
+      provide('row', props.row)
+      return () => h('div', { class: 'row', id: props.row.target_collection_id }, slots.default?.())
+    }
+  }
+  const mountRows = (collections, samples) => {
+    mocks.app = makeApp({ batch: BATCH, collections })
+    mocks.app.data.sample.list = samples
+    return mount(MatchCollectionTable, {
+      global: {
+        plugins: [PrimeVue],
+        directives: { tooltip: Tooltip },
+        stubs: {
+          DataTable: {
+            props: ['value'],
+            components: { Row },
+            template:
+              '<div><Row v-for="r in value" :key="r.target_collection_id" :row="r"><slot /></Row></div>'
+          },
+          Column: {
+            setup(_, { slots }) {
+              const row = inject('row')
+              return () => h('div', slots.body?.({ data: row }))
+            }
+          }
+        }
+      }
+    })
+  }
+  const matched = (id, sampleItemId) => ({
+    ...COLLECTION,
+    target_collection_id: id,
+    match: { sample_item_id: sampleItemId, match_score: 0.9, sample_peak_intensity_sum: 5600 }
+  })
+  const tip = (wrapper, id) => wrapper.find(`#${id} .match-tag`).attributes('data-tip')
+
+  it("names the peak intensity in its match's sample's unit", () => {
+    const wrapper = mountRows(
+      [matched('tc-o', 's-o'), matched('tc-t', 's-t')],
+      [
+        { sample_item_id: 's-o', intensity_units: { intensity: 'counts' } },
+        { sample_item_id: 's-t', intensity_units: { intensity: 'ions/s·ns' } }
+      ]
+    )
+    expect(tip(wrapper, 'tc-o')).toMatch(/^Peak intensity: .+ counts$/)
+    expect(tip(wrapper, 'tc-t')).toMatch(/^Peak intensity: .+ ions\/s·ns$/)
+  })
+
+  it('names no unit for a sample served none', () => {
+    const wrapper = mountRows([matched('tc-n', 's-n')], [{ sample_item_id: 's-n' }])
+    expect(tip(wrapper, 'tc-n')).toMatch(/^Peak intensity: [^ ]+$/)
   })
 })

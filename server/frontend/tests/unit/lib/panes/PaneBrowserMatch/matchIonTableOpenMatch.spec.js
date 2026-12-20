@@ -21,7 +21,7 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
 }))
 vi.mock('@/lib/base', () => ({
   BaseTabbedPanel: { template: '<div class="panel"><slot name="menu" /><slot /></div>' },
-  BaseMatchTag: true,
+  BaseMatchTag: { props: ['tooltip'], template: '<span class="match-tag" :data-tip="tooltip" />' },
   BaseCopyableField: true
 }))
 vi.mock('@/lib/dialogs', () => ({ PopoverTargetCompoundAdd: true }))
@@ -40,8 +40,19 @@ const { default: MatchIonTable } = await import('@/lib/panes/PaneBrowserMatch/Ma
 // The ion list as stored, and in the order the table shows it (sorted by
 // score): the row's data-p-index is its place in the shown rows, not the list.
 const IONS = [
-  { target_ion_id: 'ti-low', match: { match_score: 0.1, sample_item_id: 'si-1' } },
-  { target_ion_id: 'ti-high', match: { match_score: 0.9, sample_item_id: 'si-1' } }
+  {
+    target_ion_id: 'ti-low',
+    match: { match_score: 0.1, sample_item_id: 'si-2', sample_peak_intensity_sum: 700 }
+  },
+  {
+    target_ion_id: 'ti-high',
+    match: { match_score: 0.9, sample_item_id: 'si-1', sample_peak_intensity_sum: 900 }
+  }
+]
+// The batch's samples, with the units the backend serves on each
+const SAMPLES = [
+  { sample_item_id: 'si-1', intensity_units: { intensity: 'counts' } },
+  { sample_item_id: 'si-2' }
 ]
 const SHOWN = [IONS[1], IONS[0]]
 
@@ -76,10 +87,11 @@ const DataTableStub = {
   computed: { processedData: () => SHOWN }
 }
 
-// Renders the expander column's body once per shown row.
+// Renders the expander column's body, and the match column's, once per shown
+// row.
 const ColumnStub = {
   name: 'Column',
-  props: ['expander'],
+  props: ['expander', 'sortField'],
   setup(props, { slots }) {
     const rows = inject('rows')
     return () =>
@@ -88,7 +100,14 @@ const ColumnStub = {
             'div',
             rows.map((data) => h('div', { class: 'expander' }, slots.body?.({ data })))
           )
-        : null
+        : props.sortField === 'match.match_score'
+          ? h(
+              'div',
+              rows.map((data) =>
+                h('div', { class: 'match-cell', id: data.target_ion_id }, slots.body?.({ data }))
+              )
+            )
+          : null
   }
 }
 
@@ -104,6 +123,7 @@ function makeApp({ sample = true } = {}) {
       sample: {
         focused: sample ? { sample_item_id: 'si-1', sample_item_name: 'Sample 1' } : null,
         focusedId: sample ? 'si-1' : null,
+        list: SAMPLES,
         focus: vi.fn(),
         unfocus: vi.fn()
       },
@@ -249,5 +269,21 @@ describe('the row height', () => {
   it("asks the density for the virtual scroller's row height", () => {
     mountTable()
     expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
+  })
+})
+
+// An ion's match tag names its peak intensity in the unit the backend serves on
+// the row of the sample the match belongs to, and no unit where it serves none.
+describe('the match tooltip', () => {
+  const tip = (id) => wrapper.find(`#${id} .match-tag`).attributes('data-tip')
+
+  it("names the peak intensity in its match's sample's unit", () => {
+    mountTable({ sample: false })
+    expect(tip('ti-high')).toMatch(/^Peak intensity: .+ counts$/)
+  })
+
+  it('names no unit for a sample served none', () => {
+    mountTable({ sample: false })
+    expect(tip('ti-low')).toMatch(/^Peak intensity: [^ ]+$/)
   })
 })

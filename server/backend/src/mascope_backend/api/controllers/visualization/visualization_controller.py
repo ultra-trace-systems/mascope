@@ -12,6 +12,7 @@ import mascope_signal.compute as m_compute
 from mascope_backend.api.controllers.samples.lib.samples_fetch import fetch_sample
 from mascope_backend.api.lib.api_features import api_controller_background_task
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
+from mascope_backend.api.lib.intensity_units import Quantity, intensity_unit
 from mascope_backend.db import MatchIsotope, Sample, TargetIsotope, async_session
 from mascope_backend.socket import sio
 from mascope_file.name import get_instrument_type
@@ -43,7 +44,6 @@ def _css_rgb(color: tuple[float, float, float]) -> tuple[int, int, int]:
 
 DMZ_TOF = 0.5
 DMZ_ORBI = 0.01
-UNITS = "counts/s"
 
 
 @api_controller_background_task(
@@ -133,6 +133,7 @@ async def emit_isotope_visualization(
         averaged_signal,
     ) = await _load_peaks_and_averaged_signal(sample, isotopes)
     isotope_relative_abundances = [iso.relative_abundance for iso in isotopes]
+    instrument_type = get_instrument_type(sample.filename)
 
     # --- Process each isotope and generate visualization traces --- #
     match_counter = 0
@@ -151,9 +152,8 @@ async def emit_isotope_visualization(
             peak_min_intensity=peak_min_intensity,
             mz_tolerance=mz_tolerance,
             isotope_ratio_tolerance=isotope_ratio_tolerance,
-            dmz=(
-                DMZ_ORBI if get_instrument_type(sample.filename) == "orbi" else DMZ_TOF
-            ),
+            dmz=DMZ_ORBI if instrument_type == "orbi" else DMZ_TOF,
+            instrument_type=instrument_type,
         )
         isotope_result = _process_isotope(iso, ctx, sum_timeseries)
         match_counter += isotope_result.match_count
@@ -175,7 +175,7 @@ async def emit_isotope_visualization(
                 "line": {"color": "rgb(136, 136, 136)"},
                 "x": sum_timeseries_time.tobytes(),
                 "y": sum_timeseries_y.tobytes(),
-                "unit": UNITS,
+                "unit": intensity_unit(instrument_type, Quantity.INTENSITY),
             },
         )
 
@@ -210,6 +210,8 @@ class IsotopeContext:
     mz_tolerance: float
     isotope_ratio_tolerance: float
     dmz: float
+    #: "orbi" or "tof": what the traces' units are read off
+    instrument_type: str | None = None
     color_offset: int = COLOR_OFFSET
 
 
@@ -392,6 +394,12 @@ def _process_isotope(
     isotope_result = IsotopeResult(
         main_isotope_height=ctx.main_isotope_height, sum_timeseries=sum_timeseries
     )
+    # The profile is the averaged spectrum; the sticks, the matched peak and
+    # the expected line are heights on it; the time series is each scan's
+    # intensity, a height on an Orbitrap and an area on a TOF.
+    spectrum_unit = intensity_unit(ctx.instrument_type, Quantity.SPECTRUM)
+    height_unit = intensity_unit(ctx.instrument_type, Quantity.HEIGHT)
+    timeseries_unit = intensity_unit(ctx.instrument_type, Quantity.INTENSITY)
     mz_min, mz_max = iso.mz - ctx.dmz, iso.mz + ctx.dmz
     isotope_averaged_spec = ctx.averaged_signal.sel(mz=slice(mz_min, mz_max))
     if ctx.mean_peak_heights.mz.size > 0:
@@ -447,7 +455,7 @@ def _process_isotope(
             "fillcolor": "rgba({},{},{}, .3)".format(*iso_color),
             "x": averaged_spec_mz.tobytes(),
             "y": averaged_spec_y.tobytes(),
-            "unit": UNITS,
+            "unit": spectrum_unit,
         }
     )
 
@@ -475,7 +483,7 @@ def _process_isotope(
             "line": {"color": "grey"},
             "x": peak_x.tobytes(),
             "y": peak_y.tobytes(),
-            "unit": UNITS,
+            "unit": height_unit,
         }
     )
 
@@ -500,7 +508,7 @@ def _process_isotope(
             "line": {"color": "white"},
             "x": [iso.sample_peak_mz, iso.sample_peak_mz],
             "y": [0, peak_height],
-            "unit": UNITS,
+            "unit": height_unit,
         }
         isotope_result.spectrum_traces.append(peak_trace)
 
@@ -513,7 +521,7 @@ def _process_isotope(
             "line": {"color": "red"},
             "x": [float(iso.mz), float(iso.mz)],
             "y": [0, isotope_expected_height],
-            "unit": UNITS,
+            "unit": height_unit,
         }
     )
 
@@ -537,7 +545,7 @@ def _process_isotope(
             "fillcolor": "rgba({},{},{},.3)".format(*timeseries_rgb),
             "x": timeseries_time.tobytes(),
             "y": timeseries_y.tobytes(),
-            "unit": UNITS,
+            "unit": timeseries_unit,
         }
         isotope_result.timeseries_traces.append(timeseries_trace)
         if isotope_result.sum_timeseries is None:

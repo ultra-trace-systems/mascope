@@ -2,6 +2,7 @@ import { ref, shallowRef, triggerRef, computed, watch, watchEffect, onUnmounted 
 import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
+import { sampleUnit } from '@/lib/intensityUnits'
 import { useApp } from '@/stores'
 import { chartInk, glasbey } from '../colors.js'
 
@@ -349,7 +350,11 @@ export const useChartData = defineStore('chart.batch.overview', () => {
     )
 
     // Shared per-sample arrays and lookups, built once per recompute
-    const customdata = samples.value.map((sample) => [sample.datetime, 'counts/s'])
+    // [datetime, unit]: each point in its own sample's unit, as the backend serves it
+    const customdata = samples.value.map((sample) => [
+      sample.datetime,
+      sampleUnit(sample, 'intensity') ?? ''
+    ])
     const text = samples.value.map((sample) => sample.sample_item_name)
     const sampleIndexById = new Map(
       samples.value.map((sample, index) => [sample.sample_item_id, index])

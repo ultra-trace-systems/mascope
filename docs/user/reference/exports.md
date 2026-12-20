@@ -61,7 +61,8 @@ One row per sample.
 | Column | Content |
 |---|---|
 | Sample name, Filename, Datetime, Sample type, TIC, Filter ID | The sample as the sample browser shows it. *Datetime* is the acquisition's start in the instrument's local time. *TIC* is the mean total ion current per MS1 scan, in the unit of the sample's averaged spectrum: counts for an Orbitrap, ions/s for a TOF. For a sample stitched from several scan ranges it is the stitched spectrum's: each range's mean TIC for the m/z that range supplies |
-| Total peak intensity (cps), Match score | The sample's match summary, empty for a sample with no match |
+| Total peak intensity, Match score | The sample's match summary, empty for a sample with no match. *Total peak intensity* sums the matched peaks' heights on an Orbitrap and their areas on a TOF; exports before the *Intensity unit* column headed it *Total peak intensity (cps)* |
+| Intensity unit | The unit of the row's *Total peak intensity*, by its sample's instrument: `counts` on an Orbitrap, `ions/s·ns` on a TOF ([the units](../concepts/tables.md#height-area-and-intensity)). One batch can hold both, so each row names its own |
 | Sample item ID, Sample file ID | The sample's id, and the id of the raw file it was cut from |
 | Datetime UTC | The acquisition's start in UTC, written without a zone (Excel stores none) |
 | Instrument, Instrument type, Method file, Polarity, m/z range min, m/z range max | The acquisition context, as the raw file records it |
@@ -82,7 +83,8 @@ match data.
 |---|---|
 | Sample name, Filename, Sample type | The sample |
 | Compound name, Compound formula | The target compound |
-| Total peak intensity (cps), Match score | The compound's match in that sample |
+| Total peak intensity, Match score | The compound's match in that sample |
+| Intensity unit | The unit of the row's *Total peak intensity*, by its sample's instrument: `counts` on an Orbitrap, `ions/s·ns` on a TOF ([the units](../concepts/tables.md#height-area-and-intensity)). One batch can hold both, so each row names its own |
 | Sample item ID, Target compound ID | The records behind the row |
 
 ### Match ions
@@ -94,7 +96,8 @@ data.
 |---|---|
 | Sample name, Filename, Sample type | The sample |
 | Compound name, Compound formula, Ionization mechanism, Ion formula | The target ion |
-| Total peak intensity (cps), Match score | The ion's match in that sample |
+| Total peak intensity, Match score | The ion's match in that sample |
+| Intensity unit | The unit of the row's *Total peak intensity*, by its sample's instrument: `counts` on an Orbitrap, `ions/s·ns` on a TOF ([the units](../concepts/tables.md#height-area-and-intensity)). One batch can hold both, so each row names its own |
 | Sample item ID, Target compound ID, Target ion ID | The records behind the row |
 
 Rows carry the ids of the records they describe (sample item, target compound,

@@ -16,6 +16,8 @@ export const useChartData = defineStore('chart.match.timeseries', () => {
     clear: () => {
       traces.value = []
       length.value = 0
+      // The next visualization's traces bring their own unit
+      unit.value = ''
     }
   })
 

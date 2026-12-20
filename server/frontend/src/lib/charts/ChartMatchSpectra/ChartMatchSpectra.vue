@@ -6,6 +6,7 @@ import Tag from 'primevue/tag'
 import { BaseMatchTag } from '@/lib/base'
 import { clone } from '@/lib/utils'
 import { num } from '@/lib/formatters'
+import { axisTitle, sampleUnit } from '@/lib/intensityUnits'
 import { formatIsotopeFormula } from '@/lib/chem'
 import { useApp } from '@/stores'
 
@@ -123,7 +124,14 @@ const layout = computed(() => {
   return {
     yaxis: {
       title: {
-        text: `Signal intensity [${scale.value.mode == 'average' ? 'counts/s' : 'counts'}]`
+        // The traces' own unit for the average; the sample's for the sum,
+        // which is the average times the sample's length
+        text: axisTitle(
+          'Signal intensity',
+          scale.value.mode == 'average'
+            ? data.unit
+            : sampleUnit(app.data.sample.selected[0], 'spectrum_sum')
+        )
       },
       gridcolor: ink.value.grid,
       rangemode: 'nonnegative',

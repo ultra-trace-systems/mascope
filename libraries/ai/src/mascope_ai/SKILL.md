@@ -45,7 +45,8 @@ that all look like "how high" are not the same number:
   equal to it.
 
 All three share the averaged spectrum's unit: counts on an Orbitrap, ions/s
-on a TOF; the spectrum route's `counts/s` is a label. A stage
+on a TOF. An area's is counts·m/z on an Orbitrap and ions/s·ns on a TOF, and a
+match's intensity is a height on an Orbitrap and an area on a TOF. A stage
 (`load_peaks_by_stage`) is a peak list averaged over one time range of the
 sample, its bounds on the file's clock too. The Mascope docs page "Tables
 and columns" lays the tables out in full: each deployment serves it at

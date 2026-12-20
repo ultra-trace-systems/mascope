@@ -7,6 +7,7 @@ import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { chartInk } from '../colors.js'
 import { useChartData } from './data.js'
 import { ToolbarIntensityScale } from '@/lib/toolbars'
+import { axisTitle } from '@/lib/intensityUnits'
 
 const app = useApp()
 // The chart colours of the theme in use.
@@ -63,7 +64,9 @@ const layout = computed(() => ({
     gridwidth: 1
   },
   yaxis: {
-    title: { text: `Peak intensity [counts/s]` },
+    // The unit the traces are served in: a height on an Orbitrap, an area on
+    // a TOF
+    title: { text: axisTitle('Peak intensity', data.unit) },
     showgrid: true,
     autorange: true,
     rangemode: 'tozero',

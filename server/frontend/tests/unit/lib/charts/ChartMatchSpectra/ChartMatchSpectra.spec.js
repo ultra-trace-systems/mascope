@@ -21,11 +21,14 @@ import { ink } from '@/lib/charts/colors.js'
 let visualized
 // The theme the chart mounts in.
 let dark = false
+// The units: the traces' (the stream's), and those on the selected sample's row.
+let chartUnit = 'counts'
+let sampleUnits
 
 vi.mock('@/stores', () => ({
   useApp: () => ({
     data: {
-      sample: { selected: [{ length: 10 }] },
+      sample: { selected: [{ length: 10, intensity_units: sampleUnits }] },
       match: {
         visualized,
         params: {
@@ -60,6 +63,9 @@ vi.mock('@/lib/charts/ChartMatchSpectra/data.js', () => ({
   useChartData: () => ({
     get traces() {
       return chartTraces
+    },
+    get unit() {
+      return chartUnit
     }
   })
 }))
@@ -261,5 +267,37 @@ describe('ChartMatchSpectra grid', () => {
     const drawn = await grids()
     expect(drawn).toHaveLength(2)
     expect(drawn).toEqual(drawn.map(() => [ink[theme].grid, ink[theme].grid]))
+  })
+})
+
+// The y axis names the unit the backend serves: the traces' for the average,
+// and the selected sample row's `spectrum_sum` for the sum, the average times
+// the sample's length. Neither served, the axis names none.
+describe('ChartMatchSpectra unit', () => {
+  const title = async (mode) => {
+    visualized.isotopes = [isotope(181.0707, 'C6H13O6+')]
+    const wrapper = mount(ChartMatchSpectra, {
+      props: { sidebarOpen: false, modelValue: { mode, max: null } },
+      global: { stubs: { Tag: true } }
+    })
+    await wrapper.vm.$nextTick()
+    return wrapper.findComponent(BaseChartPlotly).props('layout').yaxis.title.text
+  }
+
+  it("names the traces' unit for the average", async () => {
+    chartUnit = 'ions/s'
+    expect(await title('average')).toBe('Signal intensity [ions/s]')
+  })
+
+  it("names the sample's sum unit for the sum", async () => {
+    sampleUnits = { spectrum_sum: 'counts·s' }
+    expect(await title('sum')).toBe('Signal intensity [counts·s]')
+  })
+
+  it('names no unit where none is served', async () => {
+    chartUnit = ''
+    sampleUnits = undefined
+    expect(await title('average')).toBe('Signal intensity')
+    expect(await title('sum')).toBe('Signal intensity')
   })
 })

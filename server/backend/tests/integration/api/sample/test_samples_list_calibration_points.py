@@ -269,3 +269,53 @@ async def test_listing_leaves_the_stored_record_as_it_was(
         )
 
     assert stored == _TOF_RECORD
+
+
+# The same samples, one Orbitrap and two TOF, also carry the units their
+# intensities are read in (``mascope_backend.api.lib.intensity_units``), so a
+# client labels what it draws of a sample without a rule of its own.
+
+_ORBI_UNITS = {
+    "spectrum": "counts",
+    "spectrum_sum": "counts·s",
+    "height": "counts",
+    "area": "counts·m/z",
+    "intensity": "counts",
+    "intensity_sum": "counts·s",
+}
+_TOF_UNITS = {
+    "spectrum": "ions/s",
+    "spectrum_sum": "ions",
+    "height": "ions/s",
+    "area": "ions/s·ns",
+    "intensity": "ions/s·ns",
+    "intensity_sum": "ions·ns",
+}
+
+
+@pytest.mark.asyncio
+async def test_each_listed_sample_names_its_instruments_units(editor_client, seeded):
+    response = await editor_client.get(
+        "/api/samples", params={"sample_batch_id": seeded["batch"]}
+    )
+
+    assert response.status_code == 200, response.text
+    by_id = {seeded[name]: name for name in _RECORDS}
+    units = {
+        by_id[row["sample_item_id"]]: row["intensity_units"]
+        for row in response.json()["data"]
+    }
+    assert units == {"orbi": _ORBI_UNITS, "tof": _TOF_UNITS, "none": _TOF_UNITS}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "units"), [("orbi", _ORBI_UNITS), ("tof", _TOF_UNITS)]
+)
+async def test_the_single_sample_route_names_its_units(
+    editor_client, seeded, name, units
+):
+    response = await editor_client.get(f"/api/samples/{seeded[name]}")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["intensity_units"] == units

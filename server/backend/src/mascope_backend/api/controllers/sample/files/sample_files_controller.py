@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import undefer
 
+import mascope_backend.api.lib.intensity_units as m_units
 import mascope_signal.compute as m_compute
 import mascope_signal.metadata as m_metadata
 from mascope_backend.acquisition_record import record_ids
@@ -2100,7 +2101,9 @@ async def get_sample_file_spectrum(
     # Step 1: Fetch sample file info from the database
     sample_file_data = await get_sample_file(sample_file_id)
     filename = sample_file_data.get("data").get("filename")
-    intensity_unit = "counts/s"
+    intensity_unit = m_units.intensity_unit(
+        sample_file_data.get("data").get("instrument_type"), m_units.Quantity.SPECTRUM
+    )
 
     # Step 2-4: Compute the averaged spectrum, filter it and materialize it,
     # all in one worker thread. This is the path that takes the cross-process
