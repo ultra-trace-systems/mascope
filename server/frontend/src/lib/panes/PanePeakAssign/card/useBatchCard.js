@@ -297,7 +297,7 @@ export function useBatchCard() {
   const batchWhy = computed(
     () =>
       row.value && {
-        notes: batchWhyNotes(row.value, members.value),
+        notes: batchWhyNotes(row.value, members.value, { snapshot: snapshotId.value != null }),
         readings: holdingMarks(row.value)
       }
   )

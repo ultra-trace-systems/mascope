@@ -162,16 +162,26 @@ export function reasonOf(row) {
 
 /**
  * What a run searched with, as its record keeps it: the element grid and the
- * window of its resolved chemistry, and its two limits. Each null where the
- * run recorded none (an import, the batch ledger's derived run).
+ * window of its resolved chemistry, its two limits, and whether its
+ * untargeted search was on. Each null where the run recorded none (an import,
+ * the batch ledger's derived run).
+ *
+ * `ceiling` is the cap no limit on untargeted peaks may pass, as the run's
+ * search scope records it. `atCeiling` says the ceiling is what limited the
+ * run: its limit is unset, as by default, or at the ceiling, so no setting
+ * can raise it.
  *
  * @param {object|null} run the run as the runs listing serves it
- * @returns {{elements: ?string, ppm: ?number, threshold: ?number, limit: ?number}}
+ * @returns {{elements: ?string, ppm: ?number, threshold: ?number, limit: ?number,
+ *   untargeted: ?boolean, ceiling: ?number, atCeiling: boolean}}
  */
 export function searchedWith(run) {
   const chemistry = runChemistry(run)
-  const config = run?.config && typeof run.config === 'object' ? run.config : {}
+  const recorded = run?.config && typeof run.config === 'object'
+  const config = recorded ? run.config : {}
   const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+  const limit = number(config.max_untargeted_peaks)
+  const ceiling = number(config.search_scope?.ceiling)
   return {
     elements:
       typeof chemistry?.element_ranges === 'string' && chemistry.element_ranges
@@ -179,7 +189,14 @@ export function searchedWith(run) {
         : null,
     ppm: number(chemistry?.mz_precision_ppm),
     threshold: number(config.peak_intensity_threshold),
-    limit: number(config.max_untargeted_peaks)
+    limit,
+    untargeted: typeof config.run_untargeted === 'boolean' ? config.run_untargeted : null,
+    ceiling,
+    atCeiling: Boolean(
+      recorded &&
+      'max_untargeted_peaks' in config &&
+      (limit == null || (ceiling != null && limit >= ceiling))
+    )
   }
 }
 
@@ -206,6 +223,19 @@ export function unexplainedSentence(record, searched = {}) {
   const over = overWhat(searched)
   switch (record.reason) {
     case 'search_off':
+      // The run's config says which of the two it was, where it was read.
+      if (searched.untargeted === true) {
+        return (
+          "Not searched: this run's untargeted search was on, but no ionization of the " +
+          "sample's polarity was open, so it searched no formula."
+        )
+      }
+      if (searched.untargeted === false) {
+        return (
+          'Not searched: this run searched no formula. Its untargeted search was off, as on ' +
+          'an arriving sample.'
+        )
+      }
       return (
         'Not searched: this run searched no formula. Its untargeted search was off, as on an ' +
         "arriving sample, or no ionization of the sample's polarity was open."
@@ -216,6 +246,14 @@ export function unexplainedSentence(record, searched = {}) {
         (searched.threshold != null ? ` of ${num.peakIntensity.format(searched.threshold)}.` : '.')
       )
     case 'past_peak_limit':
+      if (searched.atCeiling) {
+        return (
+          "Not searched: the peak is above the run's intensity threshold, but the ceiling on " +
+          'the untargeted peaks a run searches' +
+          (searched.ceiling != null ? `, ${searched.ceiling},` : '') +
+          ' left it out.'
+        )
+      }
       return (
         "Not searched: the peak is above the run's intensity threshold, but its limit" +
         (searched.limit != null ? ` of ${searched.limit}` : '') +
@@ -281,7 +319,14 @@ export const REFUSED_TOOLTIP =
 /**
  * The next step where there is one: a peak the run did not search leads to
  * its limits, one with no formula of the opened elements to the chemistry
- * settings. Null where changing a setting would not reach the peak.
+ * settings. Null where changing a setting would not reach the peak, and where
+ * the run's config does not say that it would:
+ * - not searched with the search off: only a run whose config has its
+ *   untargeted search off. With it on, no ionization of the sample's polarity
+ *   was open, and the switch is no remedy. The batch's settings have no such
+ *   switch: its pass is the untargeted search.
+ * - past the peak limit: only a run whose limit is set, under the ceiling.
+ *   Unset, as by default, or at the ceiling, no setting goes higher.
  *
  * The parts are text, and the controls the user changes, by the labels the
  * settings form gives them (`bold`). `scope` says whose settings they are:
@@ -289,9 +334,10 @@ export const REFUSED_TOOLTIP =
  *
  * @param {object} record from `unexplainedRecord`
  * @param {'sample'|'batch'} [scope]
+ * @param {object} [searched] from `searchedWith`: the run's config
  * @returns {{kind: 'search'|'limits'|'chemistry', parts: Array<{text: string, bold?: boolean}>}|null}
  */
-export function nextStep(record, scope = 'sample') {
+export function nextStep(record, scope = 'sample', searched = {}) {
   const again =
     scope === 'batch'
       ? [
@@ -308,6 +354,7 @@ export function nextStep(record, scope = 'sample') {
         ]
   switch (record?.reason) {
     case 'search_off':
+      if (scope === 'batch' || searched.untargeted !== false) return null
       return {
         kind: 'search',
         parts: [{ text: 'Turn on ' }, { text: 'Untargeted search', bold: true }, ...again]
@@ -318,6 +365,7 @@ export function nextStep(record, scope = 'sample') {
         parts: [{ text: 'Lower ' }, { text: 'Peak intensity threshold', bold: true }, ...again]
       }
     case 'past_peak_limit':
+      if (searched.limit == null || searched.atCeiling) return null
       return {
         kind: 'limits',
         parts: [{ text: 'Raise ' }, { text: 'Max untargeted peaks', bold: true }, ...again]
@@ -385,6 +433,27 @@ export function batchUnexplainedNotes(row) {
   ].filter(Boolean)
 }
 
+/** The chip for every peak the run searched and fitted nothing on. */
+const SEARCHED_OPTION = Object.freeze({
+  value: 'searched',
+  label: 'Searched, nothing fitted',
+  tooltip:
+    'The peaks the run searched and found no formula for: none in the window, or every ' +
+    'one refused.',
+  reasons: SEARCHED_REASONS
+})
+
+const reasonChip = (reason) => ({
+  value: reason,
+  label: REASON_META[reason].label,
+  tooltip: REASON_META[reason].tooltip,
+  reasons: [reason]
+})
+
+// The filter's order: the searched chip first, then the reasons' own order.
+const chipRank = (option) =>
+  option.value === SEARCHED_OPTION.value ? -1 : UNEXPLAINED_REASONS.indexOf(option.value)
+
 /**
  * The ledger's reason filter: one chip for the peaks that were searched and
  * fitted nothing, then one per reason some row holds. Each chip's `reasons`
@@ -395,22 +464,31 @@ export function batchUnexplainedNotes(row) {
  */
 export function reasonFilterOptions(held) {
   const present = new Set([...held].filter(Boolean))
-  const options = UNEXPLAINED_REASONS.filter((reason) => present.has(reason)).map((reason) => ({
-    value: reason,
-    label: REASON_META[reason].label,
-    tooltip: REASON_META[reason].tooltip,
-    reasons: [reason]
-  }))
+  const options = UNEXPLAINED_REASONS.filter((reason) => present.has(reason)).map(reasonChip)
   if (!SEARCHED_REASONS.some((reason) => present.has(reason))) return options
-  return [
-    {
-      value: 'searched',
-      label: 'Searched, nothing fitted',
-      tooltip:
-        'The peaks the run searched and found no formula for: none in the window, or every ' +
-        'one refused.',
-      reasons: [...SEARCHED_REASONS]
-    },
-    ...options
-  ]
+  return [{ ...SEARCHED_OPTION, reasons: [...SEARCHED_REASONS] }, ...options]
+}
+
+/**
+ * The filter's chips with the one that is on kept among them, though no row
+ * holds its reason any more (another sample, the sample assigned again,
+ * another partition): left out, the filter would stay on with no chip lit,
+ * and empty the table with nothing in Show to clear it.
+ *
+ * @param {Array<object>} options from `reasonFilterOptions`
+ * @param {?Array<string>} chosen the reasons the filter keeps now
+ * @returns {Array<object>} `options`, or a copy with the chosen chip in its place
+ */
+export function withChosenReason(options, chosen) {
+  if (!Array.isArray(chosen) || !chosen.length) return options
+  const key = chosen.join('|')
+  if (options.some((option) => option.reasons.join('|') === key)) return options
+  const kept =
+    key === SEARCHED_REASONS.join('|')
+      ? { ...SEARCHED_OPTION, reasons: [...SEARCHED_REASONS] }
+      : chosen.length === 1 && UNEXPLAINED_REASONS.includes(chosen[0])
+        ? reasonChip(chosen[0])
+        : null
+  if (!kept) return options
+  return [...options, kept].sort((a, b) => chipRank(a) - chipRank(b))
 }
