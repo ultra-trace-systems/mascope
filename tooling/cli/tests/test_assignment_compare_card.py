@@ -1926,8 +1926,12 @@ def test_the_shipped_targets_on_the_level_are_the_plan_owner_s_four():
         # A TOF's reference states no level, and its arms wait for a value.
         assert target(shipped, key, "A", "tof") is None
     for instrument in ("orbitrap", "tof"):
-        assert target(shipped, "G6_level", "A", instrument)["max"] == 5
-        assert target(shipped, "G7_level", "A", instrument)["max"] == 0
+        for key, bound in (("G6_level", 5), ("G7_level", 0)):
+            assert target(shipped, key, "A", instrument) == {
+                "max": bound,
+                "reading": False,
+                "stage": "stage3",
+            }
 
 
 def test_a_decoy_arm_at_level_4_fails_a_ref_that_adds_to_it():
