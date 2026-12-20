@@ -13,6 +13,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
 )
 from mascope_backend.api.new.peak_assignments.batch_search_records import found_nothing
 from mascope_backend.api.new.peak_assignments.batch_stage_records import line_owner_of
+from mascope_backend.api.new.peak_assignments.batch_unexplained import standing_record
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.engine import (
     build_unassigned_assignments,
@@ -698,3 +699,101 @@ async def test_a_run_records_what_its_ledger_said_of_its_unexplained_rows(
     await service.keep_run(ctx)
 
     assert record.await_args.kwargs["unexplained"] is said
+
+
+# --- what the views read of the record (MAS-1656) -------------------------------
+
+
+def test_a_ledger_row_serves_its_record_in_columns_of_its_own():
+    candidates = [{"formula": "C5H10O2", "mz_error_ppm": 1.2, "refused_by": "senior"}]
+    columns = unexplained.ledger_columns(
+        {
+            UNEXPLAINED: {
+                "reason": EVERY_CANDIDATE_REFUSED,
+                "refused": 5,
+                REFUSED_CANDIDATES: candidates,
+            }
+        }
+    )
+    assert columns == {
+        "unexplained": EVERY_CANDIDATE_REFUSED,
+        "unexplained_rule": None,
+        "unexplained_refused": 5,
+        "refused_candidates": candidates,
+    }
+    assert tuple(columns) == unexplained.LEDGER_COLUMNS
+
+
+def test_a_ledger_row_serves_the_step_that_took_its_reading():
+    columns = unexplained.ledger_columns(
+        {UNEXPLAINED: {"reason": READING_TAKEN_AWAY, "rule": TAKEN_BY_ELECTION}}
+    )
+    assert (columns["unexplained"], columns["unexplained_rule"]) == (
+        READING_TAKEN_AWAY,
+        TAKEN_BY_ELECTION,
+    )
+
+
+@pytest.mark.parametrize(
+    "provenance",
+    [
+        None,
+        {},
+        {"evidence": 0.9},
+        {UNEXPLAINED: "search_off"},
+        {UNEXPLAINED: {"reason": "a reason nobody wrote"}},
+    ],
+)
+def test_a_row_with_no_record_serves_none_and_guesses_nothing(provenance):
+    assert unexplained.ledger_columns(provenance) == dict.fromkeys(
+        unexplained.LEDGER_COLUMNS
+    )
+
+
+def test_the_refused_candidates_read_as_one_flat_cell_closest_first():
+    assert (
+        unexplained.refused_text(
+            [
+                {"formula": "C5H10O2", "mz_error_ppm": 1.2, "refused_by": "senior"},
+                {"formula": "C6H4O", "mz_error_ppm": None, "refused_by": "valence"},
+                {"formula": None, "refused_by": "senior"},
+                "not a record",
+            ]
+        )
+        == "C5H10O2 +1.20 ppm senior | C6H4O valence"
+    )
+    assert unexplained.refused_text(None) is None
+    assert unexplained.refused_text([]) is None
+
+
+def _stored_anchor(**over):
+    base = dict(
+        consensus_formula=None,
+        consensus_role=None,
+        isotopologue_of=None,
+        provenance={UNEXPLAINED: {"reason": NO_FORMULA_IN_WINDOW, "from": "samples"}},
+    )
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+def test_a_stored_anchor_states_its_record_while_it_reads_nothing():
+    assert standing_record(_stored_anchor()) == {
+        "reason": NO_FORMULA_IN_WINDOW,
+        "from": "samples",
+    }
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"consensus_formula": "C6H12O6"},
+        {"consensus_role": "reagent"},
+        {"isotopologue_of": "bp-0"},
+        {"provenance": {}},
+        {"provenance": None},
+        {"provenance": {UNEXPLAINED: {"reason": "not on the list"}}},
+    ],
+)
+def test_a_stored_anchor_that_reads_something_or_kept_none_states_none(over):
+    assert standing_record(_stored_anchor(**over)) is None

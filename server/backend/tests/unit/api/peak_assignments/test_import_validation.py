@@ -557,6 +557,12 @@ class TestServerOwnedProvenanceIsDropped:
             # The in-app engine's identification level, whose lines the
             # ledger serves beside the row's level (step 5.8).
             "identification_level": {"level": "4a", "evidence": "e", "lift": "l"},
+            # Why the in-app engine left a row without a formula (MAS-1656).
+            "unexplained": {
+                "reason": "every_candidate_refused",
+                "refused": 2,
+                "refused_candidates": [{"formula": "C2H4O2"}],
+            },
             # Sent under the names the ledger *renders*, too, in case a future
             # read reaches for them directly rather than through the nests.
             "p_correct_provisional": False,

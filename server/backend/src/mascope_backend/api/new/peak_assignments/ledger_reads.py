@@ -73,6 +73,7 @@ from mascope_backend.api.new.peak_assignments.tiering import (
     PREDICTED_ENVELOPE,
     SEPARATED_THROUGH,
 )
+from mascope_backend.api.new.peak_assignments.unexplained import ledger_columns
 from mascope_backend.api.new.reference import service as reference_service
 from mascope_backend.api.new.reference.licenses import reference_license_gate
 from mascope_backend.db import (
@@ -390,6 +391,14 @@ def _provenance_scalars(
     (:func:`~mascope_backend.api.new.peak_assignments.identification_level.level_lines`):
     what a reader may state of the row is a column, filtered and exported as
     the tier is, and the facts and rivals behind it stay inspector detail.
+
+    ``unexplained``, ``unexplained_rule``, ``unexplained_refused`` and
+    ``refused_candidates`` are why a row without a formula has none
+    (:func:`~mascope_backend.api.new.peak_assignments.unexplained.ledger_columns`):
+    the ledger filters its unassigned rows on the reason, which one page of a
+    paginated ledger could not give without a detail read per row. The
+    refused candidates are a few small records on a bright peak only, and
+    never stand in a formula column.
     """
     provenance = provenance or {}
     calibration = _row_calibration(provenance, run_calibration) or {}
@@ -407,6 +416,7 @@ def _provenance_scalars(
         "manual_action": _manual_action(provenance),
         **_rule_records(provenance),
         **level_lines(provenance),
+        **ledger_columns(provenance),
     }
 
 

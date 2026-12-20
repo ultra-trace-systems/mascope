@@ -448,7 +448,12 @@ def _member_row(**over):
 
 
 def test_the_export_carries_the_flag_on_every_member():
-    assert COLUMNS[-3:] == ("flat_series", "flat_series_cv", "flat_series_source_ion")
+    at = COLUMNS.index("flat_series")
+    assert COLUMNS[at : at + 3] == (
+        "flat_series",
+        "flat_series_cv",
+        "flat_series_source_ion",
+    )
     row = member_export_row(_member_row(), _ledger_anchor(), "S1")
     assert row["flat_series"] == VERDICT_FLAT
     assert row["flat_series_cv"] == 0.08

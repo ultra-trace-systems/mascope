@@ -365,6 +365,9 @@ def snapshot_anchor_meta(row: Any, sample_batch_id: str) -> dict:
         "tier_reasons": row.tier_reasons,
         "flat_series": row.flat_series,
         "water_ladder": row.water_ladder,
+        # A snapshot keeps no record of why a batch peak reads nothing: the
+        # view says the run did not record it, and guesses nothing.
+        "unexplained": None,
         "reference_listing": consensus_listing(
             row.candidates,
             row.consensus_formula,

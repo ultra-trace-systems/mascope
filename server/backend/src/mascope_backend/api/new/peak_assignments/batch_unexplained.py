@@ -28,6 +28,7 @@ from mascope_backend.api.new.peak_assignments.unexplained import (
     UNEXPLAINED,
     batch_record,
     reason_of_code,
+    stored_record,
 )
 from mascope_backend.db import BatchPeakOccurrence
 
@@ -54,6 +55,29 @@ def anchor_record(
     ):
         return None
     return batch_record(members, searched)
+
+
+def standing_record(anchor: Any) -> Optional[dict]:
+    """The record a stored anchor states, as the ledger and the export read
+    it: its ``provenance`` record (``unexplained.stored_record``), and only
+    while the anchor still reads no formula and no role and is no line of
+    another anchor's ion, as :func:`anchor_record` states one.
+
+    :param anchor: A stored batch peak.
+    :return: The record (``reason``, ``from``, ``samples``, and where the
+        batch search refused every candidate ``refused`` and
+        ``refused_candidates``), or None.
+    """
+    if (
+        getattr(anchor, "consensus_formula", None)
+        or getattr(anchor, "consensus_role", None)
+        or line_owner_of(anchor)
+    ):
+        return None
+    provenance = getattr(anchor, "provenance", None)
+    if not isinstance(provenance, Mapping):
+        return None
+    return stored_record(provenance.get(UNEXPLAINED))
 
 
 async def restate(session, anchors: Iterable[Any]) -> list[Any]:
@@ -91,4 +115,4 @@ async def restate(session, anchors: Iterable[Any]) -> list[Any]:
     return changed
 
 
-__all__ = ["anchor_record", "restate"]
+__all__ = ["anchor_record", "restate", "standing_record"]

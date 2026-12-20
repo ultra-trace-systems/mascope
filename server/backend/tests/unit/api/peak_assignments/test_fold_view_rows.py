@@ -512,3 +512,47 @@ def test_the_target_shown_is_the_members_own_over_its_entrys():
     # A member of an entry with no target still shows its own.
     assert member_target_id(fructose, _anchor()) == "tc-fructose"
     assert member_row(fructose, anchor)["target_compound_id"] is None
+
+
+# --- why a member reads nothing (MAS-1656) --------------------------------------
+
+
+def _unread(**overrides):
+    """A member whose run read no formula, its reason kept as a code."""
+    return _member(candidate=None, tier=None, role=None, **overrides)
+
+
+_SEARCHED = {
+    "reason": "every_candidate_refused",
+    "from": "batch_search",
+    "samples": {"every_candidate_refused": 2},
+    "refused": 4,
+    "refused_candidates": [{"formula": "C9H8O", "refused_by": "senior"}],
+}
+
+
+def test_a_derived_row_carries_the_reason_its_member_keeps():
+    row = member_row(_unread(unexplained=4), _anchor(consensus_formula=None))
+    assert row["unexplained"] == "no_formula_in_window"
+    # The step, the count and the candidates stay on the run's row.
+    assert (
+        row["unexplained_rule"],
+        row["unexplained_refused"],
+        row["refused_candidates"],
+    ) == (None, None, None)
+
+
+def test_a_derived_row_reading_a_formula_carries_no_reason():
+    assert member_row(_member(unexplained=4), _anchor())["unexplained"] is None
+
+
+def test_a_member_folded_before_the_record_carries_none():
+    assert member_row(_unread(), _anchor(consensus_formula=None))["unexplained"] is None
+
+
+def test_a_derived_detail_states_its_members_record_not_the_batch_peaks():
+    anchor = _anchor(consensus_formula=None, provenance={"unexplained": _SEARCHED})
+    detail = member_detail(_unread(unexplained=2), anchor)
+    assert detail["provenance"]["unexplained"] == {"reason": "below_height_limit"}
+    # A member with no reason of its own states none, not its anchor's.
+    assert "unexplained" not in member_detail(_unread(), anchor)["provenance"]

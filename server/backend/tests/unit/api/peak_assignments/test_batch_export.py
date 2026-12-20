@@ -228,3 +228,118 @@ def test_a_member_read_at_a_curve_no_longer_provisional_exports_its_probability(
         _member(), _anchor(), "Sample 1", _curved({"provisional": False})
     )
     assert row["p_correct"] == 0.9
+
+
+# --- why a row has no formula (MAS-1656) ------------------------------------------
+
+_REFUSED = [
+    {"formula": "C5H10O2", "mz_error_ppm": 1.2, "refused_by": "senior"},
+    {"formula": "C6H4O", "mz_error_ppm": -2.314, "refused_by": "required_lines"},
+]
+
+
+def _unread_run_row(block):
+    """The run row of a member whose run read no formula, with its record."""
+    return SimpleNamespace(
+        peak_assignment_id="pa-1",
+        assigned_formula=None,
+        level=None,
+        level_block=None,
+        unexplained_block=block,
+    )
+
+
+def _unread_member(**over):
+    return _member(candidate=None, tier=None, role=None, fit_score=None, **over)
+
+
+def _why(row):
+    return tuple(
+        row[k]
+        for k in (
+            "unexplained",
+            "unexplained_rule",
+            "unexplained_refused",
+            "refused_candidates",
+        )
+    )
+
+
+def test_a_member_row_carries_why_its_run_read_no_formula():
+    block = {
+        "reason": "every_candidate_refused",
+        "refused": 7,
+        "refused_candidates": _REFUSED,
+    }
+    row = member_export_row(
+        _unread_member(unexplained=5),
+        _anchor(consensus_formula=None, consensus_tier="unassigned"),
+        "Sample 1",
+        _unread_run_row(block),
+    )
+    assert _why(row) == (
+        "every_candidate_refused",
+        None,
+        7,
+        "C5H10O2 +1.20 ppm senior | C6H4O -2.31 ppm required_lines",
+    )
+    # Never in the formula columns.
+    assert row["assigned_formula"] is None
+    assert row["consensus_formula"] is None
+
+
+def test_a_member_row_names_the_step_that_took_its_reading():
+    row = member_export_row(
+        _unread_member(unexplained=6),
+        _anchor(),
+        "Sample 1",
+        _unread_run_row({"reason": "reading_taken_away", "rule": "election"}),
+    )
+    assert _why(row) == ("reading_taken_away", "election", None, None)
+
+
+def test_a_member_whose_run_row_is_gone_carries_the_reason_it_keeps():
+    row = member_export_row(_unread_member(unexplained=3), _anchor(), "Sample 1")
+    assert _why(row) == ("past_peak_limit", None, None, None)
+
+
+def test_a_member_reading_a_formula_carries_no_reason():
+    row = member_export_row(
+        _member(unexplained=4),
+        _anchor(),
+        "Sample 1",
+        _unread_run_row({"reason": "no_formula_in_window"}),
+    )
+    assert _why(row) == (None, None, None, None)
+
+
+def test_a_row_carries_why_its_anchor_reads_nothing():
+    anchor = _anchor(
+        consensus_formula=None,
+        consensus_tier="unassigned",
+        provenance={
+            "unexplained": {
+                "reason": "every_candidate_refused",
+                "from": "batch_search",
+                "samples": {"no_formula_in_window": 2},
+                "refused": 2,
+                "refused_candidates": _REFUSED[:1],
+            }
+        },
+    )
+    row = member_export_row(_unread_member(unexplained=4), anchor, "Sample 1")
+    assert (
+        row["batch_unexplained"],
+        row["batch_unexplained_from"],
+        row["batch_refused_candidates"],
+    ) == ("every_candidate_refused", "batch_search", "C5H10O2 +1.20 ppm senior")
+    # The member's own reason stands beside it, not under it.
+    assert row["unexplained"] == "no_formula_in_window"
+
+
+def test_an_anchor_that_reads_a_formula_states_no_reason_it_still_keeps():
+    """A record left on an anchor that has since read a formula is not its
+    reason (``batch_unexplained.standing_record``)."""
+    anchor = _anchor(provenance={"unexplained": {"reason": "search_off"}})
+    row = member_export_row(_member(), anchor, "Sample 1")
+    assert row["batch_unexplained"] is None
