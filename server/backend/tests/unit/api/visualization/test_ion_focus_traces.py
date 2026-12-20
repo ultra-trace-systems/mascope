@@ -21,10 +21,15 @@ from types import SimpleNamespace
 
 import numpy as np
 import xarray as xr
+from colorcet import glasbey_hv as colormap
 
 from mascope_backend.api.controllers.visualization.visualization_controller import (
+    COLOR_OFFSET,
     DMZ_ORBI,
+    ISOTOPE_INDEX_KEY,
+    MATCHED_PEAK_KEY,
     IsotopeContext,
+    _css_rgb,
     _process_isotope,
 )
 from mascope_backend.socket.server import _NanSafeJson
@@ -156,3 +161,141 @@ def test_a_sample_with_no_detected_peaks_falls_back_to_its_profile():
         _encode(isotope_result.spectrum_traces)
         assert isotope_result.match_count == 0
         assert isotope_result.timeseries_traces == []
+
+
+# --- The isotope index a coloured trace carries (#3874) --- #
+#
+# The backend colours each isotope's traces from one list for both themes, and
+# does not know the theme. So each trace it colours from `colormap` also says
+# which isotope it belongs to, and the frontend colours it from the list of the
+# theme in use. The colour itself stays as it was, for any reader that ignores
+# the key.
+
+
+def _matched_context(index: int, main_isotope_height: float) -> IsotopeContext:
+    """A sample whose detected peaks sit on both isotopes, matched within
+    tolerance, with a short time series under each."""
+    peak_mzs = np.array([MAIN_MZ, SECOND_MZ])
+    mean_heights = xr.DataArray(
+        np.array([PROFILE_HEIGHT, 2.0]),
+        coords={"mz": peak_mzs},
+        dims="mz",
+        name="peak_heights",
+    )
+    peak_timeseries = xr.DataArray(
+        np.array([[PROFILE_HEIGHT, 2.0], [PROFILE_HEIGHT, 2.0], [12.0, 1.5]]),
+        coords={"time": np.array([0.0, 1.0, 2.0]), "mz": peak_mzs},
+        dims=("time", "mz"),
+        name="peaks",
+    )
+    averaged_signal = xr.concat(
+        [_profile_bump(MAIN_MZ, PROFILE_HEIGHT), _profile_bump(SECOND_MZ, 2.0)],
+        dim="mz",
+    )
+    return IsotopeContext(
+        index=index,
+        main_isotope_height=main_isotope_height,
+        relative_abundances=RELATIVE_ABUNDANCES,
+        averaged_signal=averaged_signal,
+        peak_timeseries=peak_timeseries,
+        mean_peak_heights=mean_heights,
+        peak_min_intensity=0.0,
+        mz_tolerance=5.0,
+        isotope_ratio_tolerance=10.0,
+        dmz=DMZ_ORBI,
+    )
+
+
+def _matched_isotope(mz: float, relative_abundance: float) -> SimpleNamespace:
+    return SimpleNamespace(
+        target_isotope_id=f"isotope-{mz}",
+        mz=mz,
+        relative_abundance=relative_abundance,
+        sample_peak_mz=mz,
+        sample_peak_intensity=1.0,
+        match_score=0.9,
+        match_mz_error=0.1,
+        match_abundance_error=0.01,
+    )
+
+
+def _two_matched_isotopes():
+    """Both isotopes run through as `emit_isotope_visualization` runs them."""
+    main = _process_isotope(
+        _matched_isotope(MAIN_MZ, RELATIVE_ABUNDANCES[0]), _matched_context(0, 0), None
+    )
+    second = _process_isotope(
+        _matched_isotope(SECOND_MZ, RELATIVE_ABUNDANCES[1]),
+        _matched_context(1, main.main_isotope_height),
+        main.sum_timeseries,
+    )
+    return main, second
+
+
+def test_each_coloured_trace_carries_its_isotope_index():
+    for index, result in enumerate(_two_matched_isotopes()):
+        assert result.match_count == 1
+        coloured = [
+            trace
+            for trace in result.spectrum_traces + result.timeseries_traces
+            if "fillcolor" in trace
+        ]
+        # The isotope's profile and its time series.
+        assert len(coloured) == 2
+        for trace in coloured:
+            assert trace[ISOTOPE_INDEX_KEY] == index
+
+
+def test_the_coloured_traces_keep_the_colour_they_had():
+    """Additive: the colour is still `colormap`'s, offset as before."""
+    for index, result in enumerate(_two_matched_isotopes()):
+        r, g, b = _css_rgb(colormap[index + COLOR_OFFSET])
+        (profile,) = [
+            trace for trace in result.spectrum_traces if "target_isotope_id" in trace
+        ]
+        (timeseries,) = result.timeseries_traces
+        assert profile["line"]["color"] == f"rgb({r},{g},{b})"
+        assert profile["fillcolor"] == f"rgba({r},{g},{b}, .3)"
+        assert timeseries["line"]["color"] == f"rgb({r},{g},{b})"
+        assert timeseries["fillcolor"] == f"rgba({r},{g},{b},.3)"
+
+
+def test_only_the_coloured_traces_carry_the_index():
+    """The fixed-colour traces (all peaks, target m/z, the highlight) do not:
+    the frontend would otherwise colour them as the isotope."""
+    for result in _two_matched_isotopes():
+        for trace in result.spectrum_traces:
+            if "fillcolor" not in trace:
+                assert ISOTOPE_INDEX_KEY not in trace
+
+
+def test_the_matched_peak_highlight_is_marked():
+    for result in _two_matched_isotopes():
+        highlights = [
+            trace for trace in result.spectrum_traces if trace.get(MATCHED_PEAK_KEY)
+        ]
+        assert len(highlights) == 1
+        assert highlights[0]["mode"] == "lines+markers"
+        # Still sent as before, for a reader that ignores the key.
+        assert highlights[0]["line"]["color"] == "white"
+        others = [t for t in result.spectrum_traces if t is not highlights[0]]
+        assert all(MATCHED_PEAK_KEY not in trace for trace in others)
+
+
+def test_the_fixed_colours_are_the_ones_the_frontend_checks():
+    """The fixed colours the backend sends besides the highlight.
+
+    The frontend's colors.spec.js measures these against every ground of both
+    themes (`backend fixed colours`); a colour added here has to be added there.
+    """
+    fixed = set()
+    for result in _two_matched_isotopes():
+        for trace in result.spectrum_traces:
+            if "fillcolor" not in trace and not trace.get(MATCHED_PEAK_KEY):
+                fixed.add(trace["line"]["color"])
+    assert fixed == {"grey", "red"}
+
+
+def test_the_index_survives_the_wire():
+    for result in _two_matched_isotopes():
+        _encode(result.spectrum_traces + result.timeseries_traces)

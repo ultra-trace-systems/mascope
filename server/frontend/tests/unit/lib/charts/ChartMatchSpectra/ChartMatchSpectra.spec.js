@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick, reactive } from 'vue'
 
 import { monoisotopicIsotope } from '@/lib/chem'
-import { ink } from '@/lib/charts/colors.js'
+import { glasbey, ink } from '@/lib/charts/colors.js'
 
 // The match tab draws the visualized ion's M0 first and the selected isotope
 // beside it, and heads each figure with its isotope's label, counted from that
@@ -19,8 +20,8 @@ import { ink } from '@/lib/charts/colors.js'
 // does with it; chem.spec.js pins the rule itself.
 
 let visualized
-// The theme the chart mounts in.
-let dark = false
+// The theme the chart mounts in, reactive so a case can switch it.
+const darkmode = reactive({ active: false })
 
 vi.mock('@/stores', () => ({
   useApp: () => ({
@@ -34,7 +35,7 @@ vi.mock('@/stores', () => ({
         }
       }
     },
-    ui: { split: { right: 50 }, darkmode: { active: dark } }
+    ui: { split: { right: 50 }, darkmode }
   })
 }))
 
@@ -100,7 +101,7 @@ async function figureTraceNames() {
 }
 
 beforeEach(() => {
-  dark = false
+  darkmode.active = false
   chartTraces = []
   visualized = {
     ion: null,
@@ -257,9 +258,128 @@ describe('ChartMatchSpectra grid', () => {
   }
 
   it.each(['light', 'dark'])("draws each figure's grid in the %s theme's colour", async (theme) => {
-    dark = theme === 'dark'
+    darkmode.active = theme === 'dark'
     const drawn = await grids()
     expect(drawn).toHaveLength(2)
     expect(drawn).toEqual(drawn.map(() => [ink[theme].grid, ink[theme].grid]))
+  })
+})
+
+// The backend colours each isotope from one list for both themes and sends the
+// matched peak white, so the chart recolours both by the theme in use (#3874).
+describe('ChartMatchSpectra colours', () => {
+  const M0 = 'CHBr4-'
+  const SECOND = '[81Br]CHBr3-'
+
+  /** An isotope's trace group as the backend streams it. */
+  const group = (isotopeId, index, { key = true } = {}) => [
+    {
+      name: `${isotopeId}-profile`,
+      target_isotope_id: isotopeId,
+      ...(key ? { isotope_index: index } : {}),
+      line: { color: 'rgb(1,2,3)' },
+      fill: 'tozeroy',
+      fillcolor: 'rgba(1,2,3, .3)',
+      x: [1, 2],
+      y: [3, 4]
+    },
+    { name: `${isotopeId}-peaks`, line: { color: 'grey' }, x: [1], y: [2] },
+    {
+      name: `${isotopeId}-matched`,
+      mode: 'lines+markers',
+      line: { color: 'white' },
+      ...(key ? { matched_peak: true } : {}),
+      x: [1, 1],
+      y: [0, 2]
+    },
+    { name: `${isotopeId}-target`, line: { color: 'red' }, x: [1, 1], y: [0, 2] }
+  ]
+
+  beforeEach(() => {
+    visualized.ion = { target_ion_formula: M0 }
+    visualized.isotopes = [isotope(328.6817, M0), isotope(330.6797, SECOND)]
+    visualized.isotopeSelected = visualized.isotopes[1]
+  })
+
+  async function mountChart(mode = 'average') {
+    const wrapper = mount(ChartMatchSpectra, {
+      props: { sidebarOpen: false, modelValue: { mode, max: null } },
+      global: { stubs: { Tag: true } }
+    })
+    await nextTick()
+    return wrapper
+  }
+
+  /** Each figure's line colours by trace name, as the chart hands them to Plotly. */
+  const colours = (wrapper) =>
+    wrapper
+      .findAllComponents(BaseChartPlotly)
+      .map((plot) =>
+        Object.fromEntries(plot.props('data').map((trace) => [trace.name, trace.line.color]))
+      )
+
+  it.each(['light', 'dark'])(
+    "draws each isotope in the %s theme's list by its index, and the matched peak in its colour",
+    async (theme) => {
+      darkmode.active = theme === 'dark'
+      chartTraces = [...group(M0, 0), ...group(SECOND, 1)]
+
+      expect(colours(await mountChart())).toEqual([
+        {
+          [`${M0}-profile`]: glasbey[theme][0],
+          [`${M0}-peaks`]: 'grey',
+          [`${M0}-matched`]: ink[theme].matchedPeak,
+          [`${M0}-target`]: 'red'
+        },
+        {
+          [`${SECOND}-profile`]: glasbey[theme][1],
+          [`${SECOND}-peaks`]: 'grey',
+          [`${SECOND}-matched`]: ink[theme].matchedPeak,
+          [`${SECOND}-target`]: 'red'
+        }
+      ])
+    }
+  )
+
+  it('fills under each isotope in its colour at 0.3', async () => {
+    chartTraces = [...group(M0, 0), ...group(SECOND, 1)]
+    const fills = (await mountChart())
+      .findAllComponents(BaseChartPlotly)
+      .map((plot) => plot.props('data')[0].fillcolor)
+    expect(fills).toEqual([`${glasbey.light[0]}4d`, `${glasbey.light[1]}4d`])
+  })
+
+  it('recolours the isotopes and the matched peak when the theme changes', async () => {
+    chartTraces = [...group(M0, 0)]
+    const wrapper = await mountChart()
+    const drawn = () => colours(wrapper)[0]
+    expect(drawn()[`${M0}-profile`]).toBe(glasbey.light[0])
+    expect(drawn()[`${M0}-matched`]).toBe(ink.light.matchedPeak)
+
+    darkmode.active = true
+    await nextTick()
+    expect(drawn()[`${M0}-profile`]).toBe(glasbey.dark[0])
+    expect(drawn()[`${M0}-matched`]).toBe(ink.dark.matchedPeak)
+  })
+
+  it('colours the summed scale too', async () => {
+    darkmode.active = true
+    chartTraces = [...group(M0, 0)]
+    const wrapper = await mountChart('sum')
+    const [trace] = wrapper.findAllComponents(BaseChartPlotly)[0].props('data')
+    expect(trace.line.color).toBe(glasbey.dark[0])
+    // And scales it: the sample is 10 s long.
+    expect(Array.from(trace.y)).toEqual([30, 40])
+  })
+
+  it('draws the traces of a backend without the keys as they came', async () => {
+    darkmode.active = true
+    chartTraces = [...group(M0, 0, { key: false })]
+    expect(colours(await mountChart())[0]).toEqual({
+      [`${M0}-profile`]: 'rgb(1,2,3)',
+      [`${M0}-peaks`]: 'grey',
+      [`${M0}-matched`]: 'white',
+      [`${M0}-target`]: 'red'
+    })
   })
 })

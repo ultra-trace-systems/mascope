@@ -9,7 +9,12 @@ import { nextTick, reactive } from 'vue'
 // container, which follows the splitter and takes its size when the Match tab
 // shows, so neither the splitter's height nor the tab reaches the chart.
 
-const { app, resize } = vi.hoisted(() => ({ app: {}, resize: vi.fn() }))
+const { app, resize, chart } = vi.hoisted(() => ({
+  app: {},
+  resize: vi.fn(),
+  // The traces the chart's store holds; a case can stream its own.
+  chart: { traces: [] }
+}))
 
 vi.mock('@/stores', async () => {
   const { reactive } = await import('vue')
@@ -28,7 +33,7 @@ vi.mock('@/stores', async () => {
 
 vi.mock('@/lib/toolbars', () => ({ ToolbarIntensityScale: true }))
 vi.mock('@/lib/charts/ChartMatchTimeseries/data.js', () => ({
-  useChartData: () => ({ traces: [{ name: 'M0', x: [0, 1], y: [1, 2] }] })
+  useChartData: () => chart
 }))
 // The figure is Plotly's; the stub keeps the layout it was handed and counts
 // any resize asked of it.
@@ -41,7 +46,7 @@ vi.mock('@/lib/charts/BaseChartPlotly.vue', () => ({
 }))
 
 const { default: BaseChartPlotly } = await import('@/lib/charts/BaseChartPlotly.vue')
-const { ink } = await import('@/lib/charts/colors.js')
+const { glasbey, ink } = await import('@/lib/charts/colors.js')
 const { default: ChartMatchTimeseries } =
   await import('@/lib/charts/ChartMatchTimeseries/ChartMatchTimeseries.vue')
 
@@ -64,6 +69,8 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   resize.mockClear()
   app.ui.tab.active = 'match'
+  app.ui.darkmode.active = false
+  chart.traces = [{ name: 'M0', x: [0, 1], y: [1, 2] }]
 })
 
 describe('ChartMatchTimeseries height', () => {
@@ -113,5 +120,90 @@ describe('ChartMatchTimeseries grid', () => {
     } finally {
       app.ui.darkmode.active = false
     }
+  })
+})
+
+// The backend colours each isotope from one list for both themes, so the chart
+// recolours each by the theme in use, from the isotope's index: the colour the
+// spectra give it (#3874).
+describe('ChartMatchTimeseries colours', () => {
+  /** An isotope's time series as the backend sends it. */
+  const series = (name, index, { key = true } = {}) => ({
+    name,
+    ...(key ? { isotope_index: index } : {}),
+    type: 'scatter',
+    mode: 'lines',
+    line: { color: 'rgb(1,2,3)' },
+    fill: 'tozeroy',
+    fillcolor: 'rgba(1,2,3,.3)',
+    x: [0, 1],
+    y: [1, 2]
+  })
+  // The family's sum, which carries no index and keeps its grey.
+  const sum = () => ({
+    name: 'sum',
+    line: { color: 'rgb(136, 136, 136)' },
+    fill: 'tozeroy',
+    fillcolor: 'rgba(136, 136, 136, .3)',
+    x: [0, 1],
+    y: [2, 4]
+  })
+
+  /** Each trace's line and fill colours by name, as the chart hands them to Plotly. */
+  const drawn = (wrapper) =>
+    Object.fromEntries(
+      wrapper
+        .findComponent(BaseChartPlotly)
+        .props('data')
+        .map((trace) => [trace.name, [trace.line.color, trace.fillcolor]])
+    )
+
+  it.each(['light', 'dark'])("draws each isotope from the %s theme's list", async (theme) => {
+    app.ui.darkmode.active = theme === 'dark'
+    chart.traces = [series('M0', 0), series('M1', 1), sum()]
+    const wrapper = mountChart()
+    await nextTick()
+
+    expect(drawn(wrapper)).toEqual({
+      M0: [glasbey[theme][0], `${glasbey[theme][0]}4d`],
+      M1: [glasbey[theme][1], `${glasbey[theme][1]}4d`],
+      sum: ['rgb(136, 136, 136)', 'rgba(136, 136, 136, .3)']
+    })
+  })
+
+  it('recolours the isotopes when the theme changes', async () => {
+    chart.traces = [series('M0', 0)]
+    const wrapper = mountChart()
+    await nextTick()
+    expect(drawn(wrapper).M0[0]).toBe(glasbey.light[0])
+
+    app.ui.darkmode.active = true
+    await nextTick()
+    expect(drawn(wrapper).M0[0]).toBe(glasbey.dark[0])
+  })
+
+  it('colours the summed scale too, in reverse order', async () => {
+    chart.traces = [series('M0', 0), series('M1', 1)]
+    const wrapper = mount(ChartMatchTimeseries, {
+      props: { modelValue: reactive({ mode: 'sum', max: null, log: false }) }
+    })
+    await nextTick()
+
+    const traces = wrapper.findComponent(BaseChartPlotly).props('data')
+    expect(traces.map((trace) => [trace.name, trace.line.color])).toEqual([
+      ['M1', glasbey.light[1]],
+      ['M0', glasbey.light[0]]
+    ])
+    // The summed scale keeps the fill, the average one drops it.
+    expect(traces[0].fill).toBe('tozeroy')
+  })
+
+  it('draws a trace of a backend without the key as it came', async () => {
+    app.ui.darkmode.active = true
+    chart.traces = [series('M0', 0, { key: false })]
+    const wrapper = mountChart()
+    await nextTick()
+
+    expect(drawn(wrapper).M0).toEqual(['rgb(1,2,3)', 'rgba(1,2,3,.3)'])
   })
 })
