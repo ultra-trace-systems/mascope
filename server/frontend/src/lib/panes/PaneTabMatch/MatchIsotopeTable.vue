@@ -7,6 +7,7 @@ import ProgressSpinner from 'primevue/progressspinner'
 
 import { BaseMatchTag, BaseCopyableField } from '@/lib/base'
 import { num } from '@/lib/formatters'
+import { unitOfSample, withUnit } from '@/lib/intensityUnits'
 import { formatIsotopeFormula } from '@/lib/chem'
 
 import { useApp } from '@/stores'
@@ -96,7 +97,10 @@ const uiMatchCategory = (match) => {
             :alarming="data.match?.alarming"
             :tooltip="
               data.match?.sample_peak_intensity
-                ? `Peak intensity: ${num.peakIntensity.format(data.match.sample_peak_intensity)} (cps)`
+                ? withUnit(
+                    `Peak intensity: ${num.peakIntensity.format(data.match.sample_peak_intensity)}`,
+                    unitOfSample(app.data.sample.list, data.match.sample_item_id, 'intensity')
+                  )
                 : 'No peak intensity data'
             "
           />

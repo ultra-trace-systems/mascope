@@ -23,7 +23,8 @@ from .manifest import CLIENT_COMPUTED, COMPUTED
 
 #: The intensity unit: that of the sample's averaged spectrum, which is an
 #: average over scans, never over time. Heights, time-series points and
-#: spectrum points share it; the spectrum route's ``counts/s`` is a label.
+#: spectrum points share it, and the routes name it too: the spectrum's
+#: ``intensity_unit``, a sample row's ``intensity_units``.
 _UNIT = "counts (Orbitrap) or ions/s (TOF)"
 
 #: The op recorded for a derived column whose inputs give it different

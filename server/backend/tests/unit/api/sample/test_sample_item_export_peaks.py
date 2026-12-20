@@ -60,7 +60,10 @@ def _sample(name="Test item"):
 
 def _peak_store():
     return xr.Dataset(
-        {"peak_heights": (("mz", "time"), INTENSITIES)},
+        {
+            "peak_heights": (("mz", "time"), INTENSITIES),
+            "peak_areas": (("mz", "time"), INTENSITIES),
+        },
         coords={"mz": MZ_VALUES, "time": STORED_TIME},
     )
 
@@ -72,6 +75,7 @@ async def _run_export(
     streams=None,
     item_name="Test item",
     batch_name="Test batch",
+    instrument_type="orbi",
 ):
     """Export the stub sample, with the reader covering `live_scan_times`.
 
@@ -112,7 +116,7 @@ async def _run_export(
                 )
             ),
         ),
-        patch(f"{_MOD}.get_instrument_type", return_value="orbi"),
+        patch(f"{_MOD}.get_instrument_type", return_value=instrument_type),
         patch(f"{_MOD}.send_progress_user_notification", AsyncMock()),
         patch("mascope_file.io.load_peak_data", return_value=_peak_store()),
         patch("mascope_signal.compute.get_tic_per_scan", fake_get_tic_per_scan),
@@ -238,6 +242,23 @@ async def test_every_row_names_its_batch_and_dataset_after_the_old_columns(tmp_p
     assert list(frame.columns) == LEGACY_COLUMNS + ["sample_batch_id", "dataset_id"]
     assert (frame.sample_batch_id == "batch-1").all()
     assert (frame.dataset_id == "dataset-1").all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("instrument_type", "unit"),
+    # A height on an Orbitrap, an area on a TOF, each in its own unit
+    # (mascope_backend.api.lib.intensity_units)
+    [("orbi", "counts"), ("tof", "ions/s·ns")],
+)
+async def test_every_row_names_the_unit_of_its_intensity(
+    tmp_path, instrument_type, unit
+):
+    _, frame = await _run_export(
+        tmp_path, STORED_TIME, TIC_VALUES, instrument_type=instrument_type
+    )
+
+    assert (frame.unit == unit).all()
 
 
 @pytest.mark.asyncio

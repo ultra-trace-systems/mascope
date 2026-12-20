@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
 
@@ -25,15 +25,22 @@ import { monoisotopicIsotope } from '@/lib/chem'
 // and is not held by anything here.
 
 let visualized
+// The samples the isotopes' matches belong to, and the category the table
+// shows a match tag from
+let samples = []
+let category = 0
 
 vi.mock('@/stores', () => ({
   useApp: () => ({
-    data: { match: { visualized, params: { uiCategory: () => 0 } } }
+    data: {
+      match: { visualized, params: { uiCategory: () => category } },
+      sample: { list: samples }
+    }
   })
 }))
 
 vi.mock('@/lib/base', () => ({
-  BaseMatchTag: true,
+  BaseMatchTag: { props: ['tooltip'], template: '<span class="match-tag" :data-tip="tooltip" />' },
   BaseCopyableField: { props: ['field'], template: '<span>{{ field }}</span>' }
 }))
 
@@ -256,5 +263,38 @@ describe('MatchIsotopeTable measured ratio', () => {
 
     expect(await cells('measured')).toEqual(['100.000%', '0.000%'])
     expect(await cells('scans')).toEqual(['240', '0'])
+  })
+})
+
+// A matched isotope's tag names its peak intensity in the unit the backend
+// serves on the row of the sample the match belongs to.
+describe('the match tooltip', () => {
+  const matchedIsotope = (sampleItemId) => ({
+    ...isotope(181.07, 'C6H13O6+', 1),
+    match: { sample_item_id: sampleItemId, match_score: 0.9, sample_peak_intensity: 3400 }
+  })
+
+  beforeEach(() => {
+    category = 3
+  })
+  afterEach(() => {
+    category = 0
+    samples = []
+  })
+
+  it("names the peak intensity in its sample's unit", async () => {
+    samples = [{ sample_item_id: 's-1', intensity_units: { intensity: 'ions/s·ns' } }]
+    visualized.isotopes = [matchedIsotope('s-1')]
+    const wrapper = await mountTable()
+    expect(wrapper.find('.match-tag').attributes('data-tip')).toMatch(
+      /^Peak intensity: .+ ions\/s·ns$/
+    )
+  })
+
+  it('names no unit for a sample served none', async () => {
+    samples = [{ sample_item_id: 's-1' }]
+    visualized.isotopes = [matchedIsotope('s-1')]
+    const wrapper = await mountTable()
+    expect(wrapper.find('.match-tag').attributes('data-tip')).toMatch(/^Peak intensity: [^ ]+$/)
   })
 })

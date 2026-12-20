@@ -26,7 +26,12 @@ def _signal() -> xr.DataArray:
 @pytest.mark.asyncio
 async def test_the_sample_spectrum_asks_for_the_samples_signal():
     sample = SimpleNamespace(
-        filename="F", t0=0.0, t1=10.0, polarity="-", sample_item_name="S"
+        filename="F",
+        t0=0.0,
+        t1=10.0,
+        polarity="-",
+        sample_item_name="S",
+        instrument_type="orbi",
     )
     asked = []
 

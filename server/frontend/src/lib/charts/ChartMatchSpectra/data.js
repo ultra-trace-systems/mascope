@@ -39,6 +39,8 @@ export const useChartData = defineStore('chart.match.spectra', () => {
       traces.value = []
       length.value = 0
       profiles.clear()
+      // The next visualization's traces bring their own unit
+      unit.value = ''
     }
   })
 

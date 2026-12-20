@@ -8,6 +8,7 @@ import ProgressSpinner from 'primevue/progressspinner'
 import { useApp } from '@/stores'
 import { useWindowRange } from '@/lib/scope/useWindowRange'
 import { ToolbarDrawMode, ToolbarIntensityScale } from '@/lib/toolbars'
+import { axisTitle, sampleUnit, sharedUnit } from '@/lib/intensityUnits'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { chartInk } from '../colors.js'
@@ -70,10 +71,11 @@ const exportConfig = computed(() => {
   }
 })
 
-const unit = computed(() =>
-  // Adjust the y-axis unit based on "average / sum" toggle
-  scale.value.mode == 'average' ? '[cps]' : '[counts]'
-)
+// What the points are a reading of: the match's intensity, times the sample's
+// length in "sum" mode. The backend names each sample's unit for both.
+const quantity = computed(() => (scale.value.mode == 'average' ? 'intensity' : 'intensity_sum'))
+// The axis names a unit only when every sample shares it
+const unit = computed(() => sharedUnit(app.data.sample.list, quantity.value))
 
 /**
  * Scale traces based on average/sum mode.
@@ -87,7 +89,10 @@ const traces = computed(() => {
   const sampleList = app.data.sample.list
   const average = scale.value.mode == 'average'
   // Unit lives in the second element of customdata; datetime in the first
-  const customdata = sampleList.map((sample) => [sample.datetime, average ? 'counts/s' : 'counts'])
+  const customdata = sampleList.map((sample) => [
+    sample.datetime,
+    sampleUnit(sample, quantity.value) ?? ''
+  ])
 
   return data.traces.map((trace) => ({
     ...toRaw(trace),
@@ -96,7 +101,7 @@ const traces = computed(() => {
     // color plotly would pick unrelated colorway colors for the line segments
     ...(drawMode.value !== 'markers' ? { line: { color: trace.marker.color, width: 1 } } : {}),
     customdata,
-    // In "sum" mode multiply intensity rates by sample length to get counts
+    // In "sum" mode multiply each intensity by its sample's length in seconds
     y: average
       ? trace.y
       : trace.y.map((value, i) => (value !== null ? value * sampleList[i].length : null))
@@ -163,7 +168,7 @@ const layout = computed(() => {
       ...xRange
     },
     yaxis: {
-      title: { text: `Intensity ${unit.value}` },
+      title: { text: axisTitle('Intensity', unit.value) },
       type: scale.value.log ? 'log' : 'lin',
       showgrid: true,
       gridcolor: ink.value.grid,

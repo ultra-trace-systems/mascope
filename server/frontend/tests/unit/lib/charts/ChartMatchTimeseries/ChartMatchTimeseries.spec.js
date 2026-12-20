@@ -12,8 +12,9 @@ import { nextTick, reactive } from 'vue'
 const { app, resize, chart } = vi.hoisted(() => ({
   app: {},
   resize: vi.fn(),
-  // The traces the chart's store holds; a case can stream its own.
-  chart: { traces: [] }
+  // The traces the chart's store holds, and the unit they were served in; a
+  // case can stream its own.
+  chart: { traces: [], unit: 'counts' }
 }))
 
 vi.mock('@/stores', async () => {
@@ -71,6 +72,7 @@ beforeEach(() => {
   app.ui.tab.active = 'match'
   app.ui.darkmode.active = false
   chart.traces = [{ name: 'M0', x: [0, 1], y: [1, 2] }]
+  chart.unit = 'counts'
 })
 
 describe('ChartMatchTimeseries height', () => {
@@ -205,5 +207,21 @@ describe('ChartMatchTimeseries colours', () => {
     await nextTick()
 
     expect(drawn(wrapper).M0).toEqual(['rgb(1,2,3)', 'rgba(1,2,3,.3)'])
+  })
+})
+
+// The y axis names the unit the traces were served in, a height on an Orbitrap
+// and an area on a TOF, or none where none was served.
+describe('ChartMatchTimeseries unit', () => {
+  const title = () => mountChart().findComponent(BaseChartPlotly).props('layout').yaxis.title.text
+
+  it('names the served unit', () => {
+    chart.unit = 'ions/s·ns'
+    expect(title()).toBe('Peak intensity [ions/s·ns]')
+  })
+
+  it('names none where none was served', () => {
+    chart.unit = ''
+    expect(title()).toBe('Peak intensity')
   })
 })
