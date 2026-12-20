@@ -2694,8 +2694,11 @@ measured against the bindings before it may ever bind a file itself
 takes effect on restart, for files bound from then on. Each stored call names
 the rules version that made it. Version 3 calls nitrate on a TOF only where
 its reagent ions reach an area of 100, which holds the air's own nitrate in an
-ambient-ion spectrum off; a call stored under an earlier version is not
-re-read.
+ambient-ion spectrum off. Version 4 lets the reagent ions' disagreement
+widen the window they are claimed in by at most that window: 20 ppm on a TOF
+and 5 ppm on an Orbitrap, so 40 and 10 at the most. Read again on production,
+it changed no call, so a version 3 call and a version 4 call mean the same. A
+call stored under an earlier version is not re-read.
 
 ### Axis fingerprint
 

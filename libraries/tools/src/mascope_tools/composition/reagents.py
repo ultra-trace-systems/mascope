@@ -1893,6 +1893,7 @@ def calibrate_on_anchors(
     anchor_ppm: float,
     claim_ppm: float,
     floor: float,
+    spread_cap_ppm: float | None = None,
 ) -> ReagentCalibration:
     """Where this spectrum puts the reagent ions it cannot be wrong about.
 
@@ -1914,6 +1915,11 @@ def calibrate_on_anchors(
     :param claim_ppm: The instrument's own precision, the floor of the
         tolerance the correction is used with.
     :param floor: Intensity an anchor must reach.
+    :param spread_cap_ppm: The most the anchors' spread may add to
+        ``claim_ppm``. ``None`` leaves it unbounded, as the reagent pass
+        reads it; the chemistry detector caps it at its claim window, so its
+        tolerance is at most twice that window however far the anchors
+        disagree.
     :return: The correction, with the anchors it came from.
     """
     offsets: list[float] = []
@@ -1942,6 +1948,8 @@ def calibrate_on_anchors(
     # ions, the ladder inherits that jitter and a window narrower than it would
     # start dropping real rungs.
     spread = (max(offsets) - min(offsets)) / 2.0 if len(offsets) > 1 else 0.0
+    if spread_cap_ppm is not None:
+        spread = min(spread, spread_cap_ppm)
     return ReagentCalibration(offset, claim_ppm + spread, tuple(anchors))
 
 
@@ -2036,29 +2044,29 @@ def match_reagent_clusters(
     isotopologue_min_relative: float = DEFAULT_ISOTOPOLOGUE_MIN_RELATIVE,
     isotopologue_max_excess: float = DEFAULT_ISOTOPOLOGUE_MAX_EXCESS,
     resolution: Callable[[float], float] | None = None,
+    spread_cap_ppm: float | None = None,
 ) -> tuple[list[ReagentHit], ReagentCalibration]:
     """Which peaks of this spectrum the reagent library accounts for.
 
-    Two passes, and the first is what makes the second safe. The anchors - the
-    library's base ions, which nothing else can be - are found in a wide window
-    and say where this spectrum puts the reagent's masses. Every claim is then
-    made against a corrected mass at the instrument's own precision.
+    Two passes, and the first is what makes the second safe. The anchors - the library's
+    base ions, which nothing else can be - are found in a wide window and say where this
+    spectrum puts the reagent's masses. Every claim is then made against a corrected
+    mass at the instrument's own precision.
 
-    The alternative, a single wide window, does not work and the gate says why:
-    on a uronium set the peaks 21 to 28 ppm above the urea tetramer and pentamer
-    masses are one ambient compound read through three channels, each within a
-    ppm of its own exact mass, while that sample's real reagent ions sit within
-    5 ppm of theirs. Being alone in a wide window is not evidence that a peak is
-    the reagent; being on the reagent's mass, as the sample's own anchors define
-    it, is.
+    The alternative, a single wide window, does not work and the gate says why: on a
+    uronium set the peaks 21 to 28 ppm above the urea tetramer and pentamer masses are
+    one ambient compound read through three channels, each within a ppm of its own exact
+    mass, while that sample's real reagent ions sit within 5 ppm of theirs. Being alone
+    in a wide window is not evidence that a peak is the reagent; being on the reagent's
+    mass, as the sample's own anchors define it, is.
 
-    A peak is claimed at most once, and the precedence is deliberate: every
-    monoisotopic claim is made before any isotopologue claim, so a peak sitting
-    on a library ion's own mass is read as that ion rather than as some other
-    cluster's isotopologue. Within each round the library is walked in mass
-    order, so the outcome does not depend on the table's order. A cluster whose
-    monoisotopic peak is absent claims no isotopologues at all: the evidence for an
-    isotopologue is the parent it is an isotopologue of.
+    A peak is claimed at most once, and the precedence is deliberate: every monoisotopic
+    claim is made before any isotopologue claim, so a peak sitting on a library ion's
+    own mass is read as that ion rather than as some other cluster's isotopologue.
+    Within each round the library is walked in mass order, so the outcome does not
+    depend on the table's order. A cluster whose monoisotopic peak is absent claims no
+    isotopologues at all: the evidence for an isotopologue is the parent it is an
+    isotopologue of.
 
     :param library: The reagent ions, from :func:`reagent_library`.
     :param mz: The spectrum's m/z values.
@@ -2070,9 +2078,8 @@ def match_reagent_clusters(
         envelope prediction; ``None`` for an unlabelled reagent.
     :param min_relative_intensity: Height floor for a claim in its own right,
         relative to the base peak.
-    :param anchor_min_relative_intensity: The higher floor an anchor must clear,
-        since an anchor moves every other mass in the pass rather than only
-        claiming its own peak.
+    :param anchor_min_relative_intensity: The higher floor an anchor must clear, since
+        an anchor moves every other mass in the pass rather than only claiming its own.
     :param isotopologue_min_relative: Predicted-height floor for an isotopologue.
     :param isotopologue_max_excess: How far above prediction an isotopologue may be
         observed and still be claimed.
@@ -2080,8 +2087,8 @@ def match_reagent_clusters(
         is known, an isotopologue is one peak of the file: the lines that peak
         holds, at their weighted centre and summed height (:func:`_isotopologue_hits`).
         ``None`` looks for each isotopologue on its own.
-    :return: The hits, monoisotopic before their isotopologues, and the correction
-        the anchors gave.
+    :param spread_cap_ppm: Bound on the anchors' spread, as in :func:`calibrate_on_anchors`.
+    :return: The hits, monoisotopic before their isotopologues, and the anchors' correction.
     """
     mz_array = np.asarray(mz, dtype=float)
     intensity_array = np.asarray(intensity, dtype=float)
@@ -2097,6 +2104,7 @@ def match_reagent_clusters(
         anchor_ppm=anchor_ppm,
         claim_ppm=claim_ppm,
         floor=base_peak * anchor_min_relative_intensity,
+        spread_cap_ppm=spread_cap_ppm,
     )
     scale = 1.0 + calibration.offset_ppm * 1e-6
 

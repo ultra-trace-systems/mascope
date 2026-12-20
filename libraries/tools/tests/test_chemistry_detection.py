@@ -31,6 +31,7 @@ from mascope_tools.composition.profiles import REAGENT_PROFILES
 from mascope_tools.composition.reagents import (
     FAMILY_AIR,
     ion_mz,
+    match_reagent_clusters,
     reagent_library,
 )
 
@@ -232,7 +233,7 @@ class TestACall:
         version's default rules are pinned here, so a threshold or a window
         moved without a new version fails."""
         assert (DETECTOR_VERSION, DetectionRules().to_json()) == (
-            3,
+            4,
             {
                 "min_peaks": 30,
                 "min_score": 0.2,
@@ -631,6 +632,109 @@ class TestTheWindows:
         assert evidence_of(found, "NO3").claimed == (
             evidence_of(without, "NO3").claimed + int(claimed)
         )
+
+
+def _disagreeing_nitrate(dimer_ppm: float, hydrate_ppm: float | None):
+    """A nitrate source whose dimer anchor sits ``dimer_ppm`` off its core.
+
+    The anchors' median puts the correction halfway between them and their
+    spread at half the gap; the hydrate sits ``hydrate_ppm`` off that
+    correction, the trimer on it. ``None`` leaves the hydrate out.
+    """
+    offset = dimer_ppm / 2.0
+    peaks = [
+        (("NO3", -1), 1.0e7),
+        (ion_mz("HN2O6", -1) * (1.0 + dimer_ppm * 1e-6), 4.0e6),
+        (ion_mz("H2N3O9", -1) * (1.0 + offset * 1e-6), 6.0e5),
+        *_analytes(40, 140.0, 4.0e4),
+    ]
+    if hydrate_ppm is not None:
+        hydrate = ion_mz("H2NO4", -1) * (1.0 + (offset + hydrate_ppm) * 1e-6)
+        peaks.append((hydrate, 2.0e5))
+    return spectrum(*peaks)
+
+
+class TestTheAnchorSpread:
+    """Version 4: the anchors' disagreement widens the claim window by at
+    most the window itself, so a profile's tolerance is at most twice it."""
+
+    @pytest.mark.parametrize(
+        "instrument_type, dimer_ppm, hydrate_ppm, claimed",
+        [
+            # TOF: spread 30, capped at 20; tolerance 40, not 50.
+            ("tof", 60.0, 35.0, True),
+            ("tof", 60.0, 45.0, False),
+            # Orbitrap: spread 8, capped at 5; tolerance 10, not 13.
+            ("orbi", 16.0, 8.0, True),
+            ("orbi", 16.0, 12.0, False),
+        ],
+    )
+    def test_a_spread_past_the_claim_window_is_capped(
+        self, instrument_type, dimer_ppm, hydrate_ppm, claimed
+    ):
+        """The hydrate inside twice the claim window of the anchors'
+        correction is the reagent's; past it, it is not, though the anchors'
+        whole spread would have reached it."""
+        without = detect(
+            _disagreeing_nitrate(dimer_ppm, None), instrument_type=instrument_type
+        )
+        found = detect(
+            _disagreeing_nitrate(dimer_ppm, hydrate_ppm),
+            instrument_type=instrument_type,
+        )
+        assert without.profile == "NO3", without.reasons
+        assert evidence_of(found, "NO3").claimed == (
+            evidence_of(without, "NO3").claimed + int(claimed)
+        )
+
+    @pytest.mark.parametrize("instrument_type", ["tof", "orbi"])
+    def test_a_spread_inside_the_claim_window_is_unchanged(self, instrument_type):
+        """Anchors 6 ppm apart: a spread of 3 under either window, added
+        whole. The hydrate 2 ppm inside that tolerance is claimed, 2 ppm past
+        it is not."""
+        claim = DetectionRules().windows(instrument_type)[1]
+        tolerance = claim + 3.0
+        without = detect(
+            _disagreeing_nitrate(6.0, None), instrument_type=instrument_type
+        )
+        inside = detect(
+            _disagreeing_nitrate(6.0, tolerance - 2.0), instrument_type=instrument_type
+        )
+        past = detect(
+            _disagreeing_nitrate(6.0, tolerance + 2.0), instrument_type=instrument_type
+        )
+        base = evidence_of(without, "NO3").claimed
+        assert evidence_of(inside, "NO3").claimed == base + 1
+        assert evidence_of(past, "NO3").claimed == base
+
+    @pytest.mark.parametrize(
+        "instrument_type, claim_ppm, dimer_ppm, hydrate_ppm",
+        [
+            # Past the cap: the tolerance is twice the claim window.
+            ("tof", 20.0, 60.0, 45.0),
+            ("orbi", 5.0, 16.0, 12.0),
+        ],
+    )
+    def test_the_reagent_pass_keeps_the_whole_spread(
+        self, instrument_type, claim_ppm, dimer_ppm, hydrate_ppm
+    ):
+        """The reagent pass calls the same matcher with no cap: the hydrate
+        the detector leaves, the pass still claims."""
+        mz, intensity = _disagreeing_nitrate(dimer_ppm, hydrate_ppm)
+        library = fingerprint("NO3")
+        _, uncapped = match_reagent_clusters(
+            library, mz, intensity, claim_ppm=claim_ppm, anchor_ppm=300.0
+        )
+        _, capped = match_reagent_clusters(
+            library,
+            mz,
+            intensity,
+            claim_ppm=claim_ppm,
+            anchor_ppm=300.0,
+            spread_cap_ppm=claim_ppm,
+        )
+        assert uncapped.tolerance_ppm == pytest.approx(claim_ppm + dimer_ppm / 2.0)
+        assert capped.tolerance_ppm == pytest.approx(2.0 * claim_ppm)
 
 
 class TestNothingToRead:
