@@ -11,7 +11,7 @@ import pytest
 
 from mascope_backend.api.new.peak_assignments.batch_peaks import compute_consensus
 from mascope_backend.api.new.peak_assignments.batch_peaks_records import (
-    _batch_peak_meta,
+    _batch_peak_record,
 )
 from mascope_backend.api.new.peak_assignments.batch_runs import (
     BATCH_RUN_KEEP,
@@ -137,7 +137,7 @@ def test_the_ledger_names_the_instrument_partition_live_and_off_a_snapshot():
     ):
         anchor = _anchor(sample_batch_id="sb-1", intensity_variable=unit)
         row = SimpleNamespace(**anchor_snapshot_row("run-1", anchor, []))
-        assert _batch_peak_meta(anchor)["instrument_type"] == instrument_type
+        assert _batch_peak_record(anchor)["instrument_type"] == instrument_type
         assert snapshot_anchor_meta(row, "sb-1")["instrument_type"] == instrument_type
 
 
@@ -152,7 +152,7 @@ def test_a_snapshot_keeps_the_importing_engines_verdict():
 
 def test_a_snapshot_row_serves_every_field_the_live_ledger_does():
     anchor = _anchor(sample_batch_id="sb-1")
-    live = _batch_peak_meta(anchor)
+    live = _batch_peak_record(anchor)
     snap = snapshot_anchor_meta(
         SimpleNamespace(**anchor_snapshot_row("run-1", anchor, [])), "sb-1"
     )
@@ -195,7 +195,7 @@ def _ledger_rows(voters, manual=None):
         provenance=consensus.provenance,
     )
     snapshot = SimpleNamespace(**anchor_snapshot_row("run-1", anchor, voters))
-    return _batch_peak_meta(anchor), snapshot_anchor_meta(snapshot, "sb-1")
+    return _batch_peak_record(anchor), snapshot_anchor_meta(snapshot, "sb-1")
 
 
 def test_the_ledger_counts_the_members_that_read_a_formula_and_agree():
@@ -244,7 +244,7 @@ def test_the_counts_are_null_where_the_consensus_records_none():
         )
     )
     assert _counts(
-        _batch_peak_meta(_anchor(sample_batch_id="sb-1", provenance={"n_role": 2}))
+        _batch_peak_record(_anchor(sample_batch_id="sb-1", provenance={"n_role": 2}))
     ) == (
         None,
         None,
@@ -271,7 +271,7 @@ def test_the_ledger_and_a_snapshot_serve_a_series_only_beside_its_formula(
         provenance={"series": record},
     )
     expected = record if served else None
-    assert _batch_peak_meta(anchor)["series"] == expected
+    assert _batch_peak_record(anchor)["series"] == expected
     assert anchor_snapshot_row("run-1", anchor, [])["series"] == expected
 
 
@@ -317,7 +317,7 @@ def test_a_snapshot_taken_before_the_roles_serves_none_for_each():
 def test_the_ledger_serves_the_votes_runners_up_as_stored():
     def served(**over):
         anchor = _anchor(sample_batch_id="sb-1", **over)
-        return _batch_peak_meta(anchor)["alternatives"]
+        return _batch_peak_record(anchor)["alternatives"]
 
     stored = [{"formula": "C6H12O5", "evidence_share": 0.2, "n": 1}]
     assert served(alternatives=stored) == stored
@@ -337,7 +337,7 @@ def test_a_snapshot_keeps_the_votes_runners_up_as_the_live_ledger_serves_them():
         row = anchor_snapshot_row("run-1", anchor, [])
         assert row["alternatives"] == alternatives
         served = snapshot_anchor_meta(SimpleNamespace(**row), "sb-1")
-        assert served["alternatives"] == _batch_peak_meta(anchor)["alternatives"]
+        assert served["alternatives"] == _batch_peak_record(anchor)["alternatives"]
         assert served["alternatives"] == alternatives
     # The row holds its own list: a later vote that rewrites the anchor's in
     # place leaves the run's as it was.
@@ -432,9 +432,9 @@ def test_a_snapshot_keeps_the_persistence_admission_and_the_batch_s_reasons():
     assert (row["persistence"], row["tier_reasons"]) == (record, reasons)
     meta = snapshot_anchor_meta(SimpleNamespace(**row), "sb-1")
     assert (meta["persistence"], meta["tier_reasons"]) == (record, reasons)
-    live = _batch_peak_meta(anchor)
+    live = _batch_peak_record(anchor)
     assert (live["persistence"], live["tier_reasons"]) == (record, reasons)
-    bare = _batch_peak_meta(_anchor(sample_batch_id="sb-1"))
+    bare = _batch_peak_record(_anchor(sample_batch_id="sb-1"))
     assert (bare["persistence"], bare["tier_reasons"]) == (None, None)
 
 

@@ -52,6 +52,9 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     standing_flat_series_record,
     tier_name,
 )
+from mascope_backend.api.new.peak_assignments.batch_unexplained import (
+    standing_record,
+)
 from mascope_backend.api.new.peak_assignments.member_levels import (
     CURVE_COLUMNS,
     RUN_COLUMNS,
@@ -59,10 +62,20 @@ from mascope_backend.api.new.peak_assignments.member_levels import (
     member_p_correct,
 )
 from mascope_backend.api.new.peak_assignments.tiers import TIER_UNASSIGNED
+from mascope_backend.api.new.peak_assignments.unexplained import (
+    LEDGER_COLUMNS,
+    REASON,
+    REFUSED_CANDIDATES,
+    UNEXPLAINED,
+    ledger_columns,
+    reason_of_code,
+    refused_text,
+)
 from mascope_backend.api.new.temp.storage import download_name, user_temp_path
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
+    PeakAssignment,
     SampleItem,
     async_session,
 )
@@ -137,6 +150,13 @@ COLUMNS = (
     "flat_series",
     "flat_series_cv",
     "flat_series_source_ion",
+    "unexplained",
+    "unexplained_rule",
+    "unexplained_refused",
+    "refused_candidates",
+    "batch_unexplained",
+    "batch_unexplained_from",
+    "batch_refused_candidates",
 )
 
 
@@ -238,7 +258,49 @@ def member_export_row(
         "flat_series": flat.get("verdict"),
         "flat_series_cv": flat.get("cv"),
         "flat_series_source_ion": (flat.get("source_ion") or {}).get("label"),
+        **_unexplained_columns(member, anchor, identity.get("formula"), run_row),
     }
+
+
+def _unexplained_columns(
+    member: Any, anchor: Any, formula: Optional[str], run_row: Any
+) -> dict:
+    """Why a row has no formula, as flat cells.
+
+    ``unexplained``, ``unexplained_rule``, ``unexplained_refused`` and
+    ``refused_candidates`` are the member's: the record of the run row it was
+    folded from (``unexplained.ledger_columns``), or, where that row is gone,
+    the reason the member keeps as a code; all None where the member reads a
+    formula. ``batch_unexplained``, ``batch_unexplained_from`` and
+    ``batch_refused_candidates`` are the anchor's, the batch search's own
+    result or its samples' (``batch_unexplained.standing_record``), repeated
+    on each member as the consensus is. A refused candidate is never a
+    formula of the row: the cell lists the closest, each its formula, mass
+    error and the test that refused it (``unexplained.refused_text``).
+
+    :param member: The ``BatchPeakOccurrence``.
+    :param anchor: The ``BatchPeak`` it sits in.
+    :param formula: The formula the member reads.
+    :param run_row: The run row behind it, with its ``unexplained_block``, or
+        None.
+    """
+    batch = standing_record(anchor) or {}
+    columns = {
+        **dict.fromkeys(LEDGER_COLUMNS),
+        "batch_unexplained": batch.get(REASON),
+        "batch_unexplained_from": batch.get("from"),
+        "batch_refused_candidates": refused_text(batch.get(REFUSED_CANDIDATES)),
+    }
+    if formula:
+        return columns
+    if run_row is not None:
+        columns.update(
+            ledger_columns({UNEXPLAINED: getattr(run_row, "unexplained_block", None)})
+        )
+    if columns["unexplained"] is None:
+        columns["unexplained"] = reason_of_code(getattr(member, "unexplained", None))
+    columns["refused_candidates"] = refused_text(columns["refused_candidates"])
+    return columns
 
 
 def _level_columns(member: Any, formula: Optional[str], run_row: Any) -> dict:
@@ -280,7 +342,11 @@ def _members_query(sample_batch_id: str, sample_item_id: Optional[str]):
     level's record read out of its provenance alone (``RUN_COLUMNS``), and
     the curve its ``p_correct`` was read off (``CURVE_COLUMNS``). A member
     with no run row keeps its batch-stated level on itself."""
-    run_row = select(*RUN_COLUMNS, *CURVE_COLUMNS).subquery()
+    run_row = select(
+        *RUN_COLUMNS,
+        *CURVE_COLUMNS,
+        PeakAssignment.provenance[UNEXPLAINED].label("unexplained_block"),
+    ).subquery()
     query = (
         select(
             BatchPeakOccurrence,
@@ -293,6 +359,7 @@ def _members_query(sample_batch_id: str, sample_item_id: Optional[str]):
             run_row.c.row_calibrated,
             run_row.c.row_calibration,
             run_row.c.run_calibration,
+            run_row.c.unexplained_block,
         )
         .join(BatchPeak, BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id)
         .join(

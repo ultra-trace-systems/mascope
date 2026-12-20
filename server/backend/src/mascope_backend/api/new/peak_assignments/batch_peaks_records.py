@@ -58,6 +58,9 @@ from mascope_backend.api.new.peak_assignments.batch_series import (
     snapshot_group_row,
 )
 from mascope_backend.api.new.peak_assignments.batch_stages import stage_standing
+from mascope_backend.api.new.peak_assignments.batch_unexplained import (
+    standing_record,
+)
 from mascope_backend.api.new.peak_assignments.batch_untargeted import (
     partition_sample_counts,
 )
@@ -249,6 +252,18 @@ def _batch_peak_meta(bp) -> dict:
             bp.ionization_mechanism_id,
         ),
     }
+
+
+def _batch_peak_record(bp) -> dict:
+    """A live anchor as the ledger serves it: its metadata
+    (:func:`_batch_peak_meta`) and ``unexplained``, why a batch peak that
+    reads nothing reads nothing (``batch_unexplained.standing_record``): the
+    ``reason``, ``from`` the batch search's own result or its ``samples``,
+    how many samples hold each reason, and where the batch search refused
+    every candidate the count and the closest of them. None on a batch peak
+    with a formula, a role or a line link, and on one folded before the
+    record."""
+    return {**_batch_peak_meta(bp), "unexplained": standing_record(bp)}
 
 
 async def _with_member_levels(session, data: list[dict], rows) -> list[dict]:
@@ -500,7 +515,7 @@ async def get_batch_peak_series(
         series_by_peak = await _live_series(session, requested_ids, sample_item_ids)
         data = [
             {
-                **_batch_peak_meta(bp),
+                **_batch_peak_record(bp),
                 "peak_series": series_by_peak.get(bp.batch_peak_id, _empty_series()),
             }
             for bp in bp_rows
@@ -634,7 +649,7 @@ async def get_batch_peak_ledger(
             *engine_tier_filters(BatchPeak, engine_tier, tier_disagrees)
         )
         bp_rows = (await session.execute(query.order_by(BatchPeak.mz))).scalars().all()
-        data = [_batch_peak_meta(bp) for bp in bp_rows]
+        data = [_batch_peak_record(bp) for bp in bp_rows]
         await _with_consensus_targets(session, data, bp_rows)
         await _with_member_levels(session, data, bp_rows)
         # The groups span the whole batch, whatever the rows' filters: a

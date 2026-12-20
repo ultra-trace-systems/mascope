@@ -80,6 +80,12 @@ from mascope_backend.api.new.peak_assignments.member_levels import (
 from mascope_backend.api.new.peak_assignments.row_terms import ROLE_UNASSIGNED
 from mascope_backend.api.new.peak_assignments.target_listing import with_target_listings
 from mascope_backend.api.new.peak_assignments.tiers import TIER_UNASSIGNED
+from mascope_backend.api.new.peak_assignments.unexplained import (
+    LEDGER_COLUMNS,
+    UNEXPLAINED,
+    reason_of_code,
+    record,
+)
 from mascope_backend.db import BatchPeak, BatchPeakOccurrence
 
 
@@ -330,7 +336,20 @@ def member_row(member: Any, anchor: Any, run_row: Any = None) -> dict:
         # recorded it when a member matched it from one.
         "reference_listing": identity.get("listing"),
         "batch_peak_id": member.batch_peak_id,
+        **_member_unexplained(member, identity),
     }
+
+
+def _member_unexplained(member: Any, identity: dict) -> dict:
+    """The ledger's record columns (``unexplained.LEDGER_COLUMNS``) of a
+    derived row: the reason its member keeps as a code
+    (``batch_peak_occurrence.unexplained``), where it reads no formula, and
+    nothing more - the step, the count and the refused candidates stay on the
+    run's row."""
+    columns = dict.fromkeys(LEDGER_COLUMNS)
+    if not identity.get("formula"):
+        columns["unexplained"] = reason_of_code(getattr(member, "unexplained", None))
+    return columns
 
 
 def member_target_id(member: Any, anchor: Any) -> str | None:
@@ -429,6 +448,11 @@ def member_detail(member: Any, anchor: Any, run_row: Any = None) -> dict:
         # stands over the anchor's member maximum spread in above.
         "p_correct": member_p_correct(member, run_row),
     }
+    # Why this member reads nothing is its own record, not the batch peak's:
+    # the anchor's speaks for all its samples (``batch_unexplained``).
+    row["provenance"].pop(UNEXPLAINED, None)
+    if row["unexplained"] is not None:
+        row["provenance"][UNEXPLAINED] = record(row["unexplained"])
     return row
 
 

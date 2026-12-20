@@ -39,6 +39,9 @@ from mascope_backend.api.new.peak_assignments import (
     continuity,
     member_removal,
 )
+from mascope_backend.api.new.peak_assignments.batch_export import (
+    get_batch_peak_members,
+)
 from mascope_backend.api.new.peak_assignments.batch_fold import (
     backfill_outcome,
     backfill_sample_batch_peaks,
@@ -2541,4 +2544,53 @@ async def test_an_unassigned_member_keeps_its_reason_and_the_anchor_states_it(
         "unexplained" not in (p.provenance or {})
         for p in peaks
         if p.consensus_formula is not None
+    )
+
+
+async def test_the_ledger_and_the_export_say_why_a_batch_peak_reads_nothing(
+    async_session_factory, seeded
+):
+    """MAS-1656: the batch ledger serves the record an anchor that reads
+    nothing states, the export carries it beside the member's own reason, and
+    an anchor with a formula serves none."""
+    batch, samples = seeded
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(
+                PeakAssignment.sample_item_id == samples["A"],
+                PeakAssignment.sample_peak_id == "A3",
+            )
+            .values(provenance={"unexplained": {"reason": "past_peak_limit"}})
+        )
+        await session.commit()
+
+    await fold_sample_into_batch_peaks(samples["A"])
+
+    ledger = (await get_batch_peak_ledger(sample_batch_id=batch, min_n_present=1))[
+        "data"
+    ]
+    [unread] = [row for row in ledger if row["consensus_formula"] is None]
+    assert unread["unexplained"] == {
+        "reason": "past_peak_limit",
+        "from": "samples",
+        "samples": {"past_peak_limit": 1},
+    }
+    assert all(row["unexplained"] is None for row in ledger if row["consensus_formula"])
+
+    members = (await get_batch_peak_members(sample_batch_id=batch))["data"]
+    [row] = [
+        member
+        for member in members
+        if member["batch_peak_id"] == unread["batch_peak_id"]
+    ]
+    assert (row["unexplained"], row["batch_unexplained"]) == (
+        "past_peak_limit",
+        "past_peak_limit",
+    )
+    assert row["batch_unexplained_from"] == "samples"
+    assert all(
+        member["unexplained"] is None and member["batch_unexplained"] is None
+        for member in members
+        if member["consensus_formula"]
     )

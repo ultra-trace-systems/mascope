@@ -537,6 +537,79 @@ async def test_the_rows_identification_level_is_served_and_filtered(
 
 
 @pytest.mark.asyncio
+async def test_why_a_row_has_no_formula_is_served_in_columns_of_its_own(
+    guest_client, pa_test_data, async_session_factory
+):
+    """MAS-1656: an unassigned row's reason, the step that took its reading,
+    how many formulas were refused and the closest of them are columns of
+    the slim row, beside its formula columns and never in them; the detail
+    row serves the record whole in its provenance."""
+    run_id = pa_test_data["completed_run_id"]
+    sample_id = pa_test_data["sample_item_id"]
+    row_id = gen_id(32)
+    candidates = [
+        {
+            "formula": "C9H8O4",
+            "ion": "C9H7O4-",
+            "mechanism": "[M-H]-",
+            "mz_error_ppm": 1.2,
+            "score": 0.4,
+            "refused_by": "senior",
+        }
+    ]
+    block = {
+        "reason": "every_candidate_refused",
+        "refused": 6,
+        "refused_candidates": candidates,
+    }
+    async with async_session_factory() as session:
+        session.add(
+            PeakAssignment(
+                peak_assignment_id=row_id,
+                peak_assignment_run_id=run_id,
+                sample_item_id=sample_id,
+                sample_peak_id="peak-why",
+                sample_peak_mz=179.03,
+                sample_peak_intensity=1e6,
+                role="unassigned",
+                tier="unassigned",
+                provenance={"unexplained": block},
+            )
+        )
+        await session.commit()
+    columns = ("unexplained", "unexplained_rule", "unexplained_refused")
+    try:
+        listing = await guest_client.get(f"/api/peak-assignments/sample/{sample_id}")
+        by_peak = {row["sample_peak_id"]: row for row in listing.json()["data"]}
+        row = by_peak["peak-why"]
+        assert {key: row[key] for key in columns} == {
+            "unexplained": "every_candidate_refused",
+            "unexplained_rule": None,
+            "unexplained_refused": 6,
+        }
+        assert row["refused_candidates"] == candidates
+        assert (row["assigned_formula"], row["ion_formula"]) == (None, None)
+        # A row with a formula, or from before the record, says none.
+        assert {key: by_peak["peak-1"][key] for key in columns} == dict.fromkeys(
+            columns
+        )
+        assert by_peak["peak-1"]["refused_candidates"] is None
+
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}/assignment/{row_id}"
+        )
+        (record,) = detail.json()["data"]
+        assert record["unexplained"] == "every_candidate_refused"
+        assert record["provenance"]["unexplained"] == block
+    finally:
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, row_id)
+            if row is not None:
+                await session.delete(row)
+            await session.commit()
+
+
+@pytest.mark.asyncio
 async def test_formula_only_alternatives_are_stored_packed_and_served_whole(
     guest_client, pa_test_data, async_session_factory
 ):
