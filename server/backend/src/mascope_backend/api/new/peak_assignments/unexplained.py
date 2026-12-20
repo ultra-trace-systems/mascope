@@ -277,6 +277,77 @@ def explain_peaks(
     return records
 
 
+#: The columns a ledger row serves of its record, beside its formula columns
+#: and never in them: the reason, the step that took a reading away, how many
+#: formulas the search refused, and the closest of them as recorded.
+LEDGER_COLUMNS = (
+    "unexplained",
+    "unexplained_rule",
+    "unexplained_refused",
+    "refused_candidates",
+)
+
+
+def stored_record(block) -> dict | None:
+    """A stored record as its readers take it, or None where it is not one:
+    no block, or one whose reason is not on the closed list."""
+    if not isinstance(block, Mapping) or block.get(REASON) not in REASONS:
+        return None
+    return dict(block)
+
+
+def ledger_columns(provenance) -> dict:
+    """What a ledger row serves of its record (:data:`LEDGER_COLUMNS`), each
+    None where the row records none: a row with a formula, a source's or the
+    detector's row, or one written before the record existed.
+
+    ``refused_candidates`` is the list the record keeps, each candidate with
+    its ``formula``, ``ion``, ``mechanism``, ``mz_error_ppm``, ``score`` and
+    ``refused_by``: refused readings, never a formula of the row.
+    """
+    block = stored_record(
+        provenance.get(UNEXPLAINED) if isinstance(provenance, Mapping) else None
+    )
+    if block is None:
+        return dict.fromkeys(LEDGER_COLUMNS)
+    candidates = block.get(REFUSED_CANDIDATES)
+    kept = (
+        [dict(entry) for entry in candidates if isinstance(entry, Mapping)]
+        if isinstance(candidates, list)
+        else []
+    )
+    return {
+        "unexplained": block[REASON],
+        "unexplained_rule": block.get(RULE),
+        "unexplained_refused": block.get(REFUSED),
+        "refused_candidates": kept or None,
+    }
+
+
+def refused_text(candidates) -> str | None:
+    """The refused candidates as one flat cell, the closest first: each its
+    formula, its mass error and the test that refused it, ``|`` between them
+    (``C5H10O2 +1.20 ppm senior | C6H4O -2.31 ppm required_lines``). None
+    where there are none. For a flat row, whose cells hold no lists."""
+    parts = []
+    for entry in candidates or []:
+        if not isinstance(entry, Mapping) or not entry.get("formula"):
+            continue
+        error = entry.get("mz_error_ppm")
+        parts.append(
+            " ".join(
+                str(part)
+                for part in (
+                    entry["formula"],
+                    None if error is None else f"{float(error):+.2f} ppm",
+                    entry.get("refused_by"),
+                )
+                if part is not None
+            )
+        )
+    return " | ".join(parts) or None
+
+
 def summary(
     records: Iterable[dict],
     *,
@@ -307,6 +378,7 @@ __all__ = [
     "EVERY_CANDIDATE_REFUSED",
     "FROM_BATCH_SEARCH",
     "FROM_SAMPLES",
+    "LEDGER_COLUMNS",
     "NO_FORMULA_IN_WINDOW",
     "PAST_PEAK_LIMIT",
     "READING_TAKEN_AWAY",
@@ -326,9 +398,12 @@ __all__ = [
     "batch_record",
     "explain_peaks",
     "is_bright",
+    "ledger_columns",
     "reason_code",
     "reason_of",
     "reason_of_code",
     "record",
+    "refused_text",
+    "stored_record",
     "summary",
 ]

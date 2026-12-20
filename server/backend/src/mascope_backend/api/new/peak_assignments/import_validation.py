@@ -45,6 +45,10 @@ SERVER_OWNED_PROVENANCE_KEYS = (
     # row's ``level``, so an imported blob carrying the key would put words
     # on the row this server never stated.
     "identification_level",
+    # Why the in-app engine left a row without a formula (``unexplained``):
+    # the ledger serves it in columns of its own, the reason a closed list of
+    # this server's steps, which an importer never took.
+    "unexplained",
 )
 
 
