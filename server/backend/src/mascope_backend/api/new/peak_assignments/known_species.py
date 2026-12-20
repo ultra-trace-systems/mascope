@@ -169,6 +169,8 @@ class Member:
 
     :ivar formula: The neutral formula its registry entry names, or None.
     :ivar hand: Whether the sample's row on the peak is a hand assignment.
+    :ivar claimed_line: Whether the sample's row is an isotope peak a hand M0
+        claimed: another reading's line, whatever the member still reads.
     :ivar target: Whether the sample's row was matched to a target compound.
     :ivar isotope_label: The isotope its sample's row names it as (``13C``,
         ``13C+81Br``), for an isotope line; None where no row is linked.
@@ -194,6 +196,7 @@ class Member:
     fit_score: Optional[float] = None
     peak_assignment_id: Optional[str] = None
     hand: bool = False
+    claimed_line: bool = False
     target: bool = False
     isotope_label: Optional[str] = None
     row_reading: Optional[tuple[Optional[str], ...]] = None
@@ -225,7 +228,8 @@ def member_reading(
         hand=member.hand,
         target=member.target,
         listed=listed,
-        line_of_another=member.role == ROLE_ISO_CHILD
+        line_of_another=member.claimed_line
+        or member.role == ROLE_ISO_CHILD
         or bool(member.owner_batch_peak_id),
         claimed_otherwise=member.role in SOURCE_ROLES,
         lines=tuple(lines),
