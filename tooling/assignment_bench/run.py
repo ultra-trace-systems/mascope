@@ -1254,13 +1254,16 @@ class CompareRuns:
         log: Path,
         stall_s: float,
         absolute: bool = False,
+        levels: Path | None = None,
     ) -> int:
         """Run it into ``log``; stop it when the log has not grown for
         ``stall_s`` seconds. ``deny`` lists what is denied whole whatever it
         is made of (``--deny``), ``deny_names`` the names read as the
         manifest's are (``--deny-names``). ``absolute`` judges the gate on the
         card alone even with a baseline (``--absolute-gate``): a card of
-        develop's head."""
+        develop's head. ``levels`` is where the reference's levels are kept
+        by run id (``--levels``), so each is read through the detail route
+        once, not once a card."""
         command = [
             self.python,
             str(self.script),
@@ -1276,6 +1279,8 @@ class CompareRuns:
         ]
         if decoy:
             command.append("--decoy")
+        if levels is not None:
+            command += ["--levels", str(levels)]
         if baseline is not None:
             command += ["--baseline", str(baseline)]
             if absolute:
@@ -2612,6 +2617,7 @@ class BenchRun:
             log=runlog.path,
             stall_s=self.stall_s,
             absolute=absolute,
+            levels=self.home.reference_levels,
         )
         staged = staging / "card.json"
         if not staged.exists():

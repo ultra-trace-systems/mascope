@@ -2399,21 +2399,103 @@ def _provenance_level(provenance: dict | None):
     return engine.get(ENGINE_PROVENANCE_LEVEL) if isinstance(engine, dict) else None
 
 
+#: What a run id may be to name its file of kept levels: a run id is a UUID,
+#: and anything else is read through the detail route, never kept.
+_KEPT_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+class KeptLevels:
+    """The reference's levels read once and kept, one file per run id (MAS-1741).
+
+    A completed run's rows do not change, so the level a reference row stated
+    in its provenance is read through the detail route once and kept, and
+    every later card takes it from here. ``<run id>.json`` holds
+    ``{"run": <run id>, "levels": {<assignment id>: <level or null>}}``: null
+    where the read answered with no level, which is a read too. A row whose
+    read failed is never kept, so the next card asks for it again. A file is
+    written whole and swapped in, so a card stopped mid-write leaves the one
+    before; one that cannot be read is taken as empty and written again.
+
+    With no folder (``--levels`` not given), nothing is kept and every level
+    is read through the detail route, as before.
+
+    :ivar kept: Rows whose level a card took from a kept file.
+    :ivar read: Rows read through the detail route for their level.
+    :ivar failed: Of those, the reads that failed.
+    """
+
+    def __init__(self, folder: Path | str | None):
+        self.folder = Path(folder) if folder else None
+        self.kept = 0
+        self.read = 0
+        self.failed = 0
+
+    def path(self, run_id) -> Path | None:
+        """The run's file, or None where nothing is kept for it."""
+        text = str(run_id or "")
+        if self.folder is None or not _KEPT_RUN_ID.fullmatch(text):
+            return None
+        return self.folder / f"{text}.json"
+
+    def load(self, run_id) -> dict[str, str | None]:
+        """The run's kept levels by assignment id; empty where none are."""
+        path = self.path(run_id)
+        if path is None or not path.exists():
+            return {}
+        try:
+            levels = json.loads(path.read_text(encoding="utf-8"))["levels"]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"kept levels of run {run_id} not read ({error})", file=sys.stderr)
+            return {}
+        if not isinstance(levels, dict):
+            return {}
+        return {str(k): _level_text(v) for k, v in levels.items()}
+
+    def keep(self, run_id, levels: dict[str, str | None]) -> None:
+        """Add ``levels`` to the run's file, beside those it holds."""
+        path = self.path(run_id)
+        if path is None or not levels:
+            return
+        merged = {**self.load(run_id), **levels}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(f"{path.name}.{os.getpid()}.part")
+        part.write_text(
+            json.dumps({"run": str(run_id), "levels": merged}, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(part, path)
+
+    def summary(self) -> str:
+        return (
+            f"reference levels: {self.kept} kept, {self.read} read through the "
+            f"detail route, {self.failed} of those failed"
+        )
+
+
 def reference_levels(
-    client: MascopeClient, sample_id: str, ledger: pd.DataFrame
+    client: MascopeClient,
+    sample_id: str,
+    ledger: pd.DataFrame,
+    run_id: str | None = None,
+    kept: KeptLevels | None = None,
 ) -> pd.DataFrame:
     """The reference's ledger with its own level on every M0 row that states
     one (decision 39: the card reads the reference's level, not its tier).
 
     A row keeps the ``engine_level`` the ledger serves. A monoisotopic row
-    with none is read through the detail route
-    (:func:`read_provenance`), and takes the level its engine wrote in its
-    provenance (:data:`ENGINE_PROVENANCE_LEVEL`), so a run published before
-    the import took the reference's scale needs no new publish. The level is
-    taken as written, the card maps it onto Mascope's scale
+    with none takes the level kept for its run (``kept``, :class:`KeptLevels`)
+    where one is, and is read through the detail route
+    (:func:`read_provenance`) where none is: it takes the level its engine
+    wrote in its provenance (:data:`ENGINE_PROVENANCE_LEVEL`), so a run
+    published before the import took the reference's scale needs no new
+    publish, and that level is kept for the next card. The level is taken as
+    written, the card maps it onto Mascope's scale
     (``metrics.reference_level``); a read that fails leaves the row with no
-    level and marks it (:data:`LEVEL_READ_FAILED`), which the card counts.
+    level and marks it (:data:`LEVEL_READ_FAILED`), which the card counts, and
+    is not kept.
 
+    :param run_id: The reference run the ledger is of, which its levels are
+        kept by.
     :return: A copy of ``ledger`` with ``engine_level`` filled and
         :data:`LEVEL_READ_FAILED` added.
     """
@@ -2431,16 +2513,28 @@ def reference_levels(
     if not unread.any():
         return ledger
     ids = ledger["peak_assignment_id"].astype(str)
-    provenance = read_provenance(client, sample_id, ids[unread].tolist())
+    stored = kept.load(run_id) if kept is not None else {}
+    held = unread & ids.isin(stored)
+    asked = unread & ~held
+    provenance = read_provenance(client, sample_id, ids[asked].tolist())
+    read = {
+        row_id: _level_text(_provenance_level(record))
+        for row_id, record in provenance.items()
+        if record is not None
+    }
+    failed = {row_id for row_id, record in provenance.items() if record is None}
     filled = ledger["engine_level"].copy()
-    filled[unread] = ids[unread].map(
-        lambda row_id: _provenance_level(provenance.get(row_id))
-    )
+    filled[held] = ids[held].map(stored)
+    filled[asked] = ids[asked].map(read)
     ledger["engine_level"] = pd.Series(
         [_level_text(one) for one in filled], index=ledger.index, dtype=object
     )
-    failed = {row_id for row_id, record in provenance.items() if record is None}
-    ledger[LEVEL_READ_FAILED] = ids.isin(failed) & unread
+    ledger[LEVEL_READ_FAILED] = ids.isin(failed) & asked
+    if kept is not None:
+        kept.keep(run_id, read)
+        kept.kept += int(held.sum())
+        kept.read += len(provenance)
+        kept.failed += len(failed)
     return ledger
 
 
@@ -2653,7 +2747,9 @@ def collect_set(client: MascopeClient, name: str, spec: dict, args) -> dict:
             client.peak_assignments.get(sample_id, run_id=run_b) if run_b else None
         )
         if ledger_b is not None:
-            ledger_b = reference_levels(client, sample_id, ledger_b)
+            ledger_b = reference_levels(
+                client, sample_id, ledger_b, run_b, getattr(args, "kept_levels", None)
+            )
         version_b = None
         if run_b:
             row = runs[runs["peak_assignment_run_id"] == run_b]
@@ -3106,11 +3202,14 @@ def run_card(args) -> int:
     hosts = host_names(os.environ.get("MASCOPE_URL"))
     refuse_denied_sets(manifest["sets"], denied + hosts)
     collected, names, ids = {}, list(gathered), []
+    # Each reference level read once, not once a card (MAS-1741).
+    args.kept_levels = KeptLevels(getattr(args, "levels", None))
     for name, spec in manifest["sets"].items():
         client = MascopeClient(workspace=spec["workspace"])
         collected[name] = one = collect_set(client, name, spec, args)
         names += [spec["workspace"], spec.get("batch"), spec.get("dataset")]
         ids += one["samples"]
+    print(args.kept_levels.summary())
     if not any(one["frame"] is not None for one in collected.values()):
         sys.exit(f"nothing to card: no sample carries a completed {args.engine_a} run")
     card = build_card(collected, manifest, args)
@@ -3233,6 +3332,13 @@ def main(argv=None) -> int:
         "manifest's names and the hosts: each whole, whatever it is made of",
     )
     parser.add_argument(
+        "--levels",
+        metavar="DIR",
+        help="keep the reference's levels read through the detail route in DIR, "
+        "one file per run id, and take them from there on the next card "
+        "(README, 'The reference's level')",
+    )
+    parser.add_argument(
         "--deny-names",
         metavar="FILE",
         help="further names the card must not hold, one per line, read as the "
@@ -3251,10 +3357,11 @@ def main(argv=None) -> int:
         or args.deny
         or args.deny_names
         or args.absolute_gate
+        or args.levels
     ):
         parser.error(
-            "--sets, --gate, --baseline, --absolute-gate, --deny and --deny-names "
-            "belong to --card"
+            "--sets, --gate, --baseline, --absolute-gate, --deny, --deny-names "
+            "and --levels belong to --card"
         )
     if not args.workspace:
         parser.error("give a --workspace")
