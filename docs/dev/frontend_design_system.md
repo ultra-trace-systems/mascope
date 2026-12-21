@@ -3,7 +3,7 @@
 # Frontend design system
 
 - **Status:** building
-- **As of:** 2026-12-09
+- **As of:** 2026-12-21
 - **Tracked in:** [Dashboard UX improvements](https://linear.app/ultra-trace/project/dashboard-ux-improvements-435aa9db35a9)
   (Linear: MAS-160 the type scale and density, MAS-156 the dialog grammar,
   MAS-153 the chip legend, MAS-712 and MAS-713 the sidebar and main area that
@@ -55,7 +55,8 @@ distinct font sizes (`0.85rem` and `0.8rem` most often, then `smaller`,
 declarations). MAS-160 put three tokens on `:root` in `style.css` and moved
 the filter bar, the browser headers' menu links, `BaseMatchTag`, the
 inspector card's sizes, the composition search and the settings pane onto
-them; the other literals move as their files are touched:
+them; the other literals move as their files are touched, and are counted
+(below the table):
 
 | Token | Size | For |
 |---|---|---|
@@ -75,6 +76,13 @@ loaded at 400, 500 and 700 only, so the `600` that fifteen components set today
 is synthesised by the browser; it becomes `700` as those files are touched, or
 the SemiBold file is added to `main.js` if the synthesised weight is what
 people have come to read.
+
+**The literals left are counted.** `tests/unit/style-literals.spec.js` counts
+the `font-size` declarations with a literal value (no `var(`, not `inherit`,
+`initial` or `unset`) in every `.vue` and `.css` file under `src`, inline
+`style` attributes included and JavaScript left out. Each file's count must
+equal its entry in `tests/unit/style-literals.baseline.json`, and the counts
+may only fall. The rule and the command are in section 11.
 
 ## 2. Density
 
@@ -244,7 +252,11 @@ inside a tag or between an icon and its label, 8px between a header's
 controls and a row's cells, 16px between form fields and as pane padding, 24px
 as dialog content padding (departure 4). MAS-160 wrote these as `--space-1`
 to `--space-4` (4, 8, 16 and 24px) beside the type tokens; the rem literals
-move onto them as their files are touched. Radii: controls take Aura's; a pill (chip, count
+move onto them as their files are touched. The spec of section 1 counts the
+spacing literals the same way: a `margin`, `padding` (with their sided and
+logical forms), `gap`, `row-gap` or `column-gap` declaration whose value holds
+a px, rem or em length counts once; `0`, `auto`, a percentage and tokens alone
+do not. Radii: controls take Aura's; a pill (chip, count
 badge, update banner) is `999px`; an inline mark is `3px`. Pane headers share
 one height through a token (`--header-h`, which replaced the `25.15px` literal
 in `BaseTabbedPanel.vue` and `BaseBreadcrumb.vue`). A fixed pixel width belongs
@@ -432,3 +444,17 @@ section 8; a departure from the brand guide is a row in section 10 with its
 measurement; and a visual decision not covered here is added to this page in
 the same PR. The review bot's findings on these points are answered by pointing
 at the section, or by amending it.
+
+**The literal counter.** `tests/unit/style-literals.spec.js` holds each file's
+font-size and spacing literals (sections 1 and 4) to its entry in
+`tests/unit/style-literals.baseline.json`:
+
+- A new size or spacing uses a token. One that no token covers is a line in
+  this note first, with the token it adds.
+- A PR that lowers a count runs `npm run style:baseline` in `server/frontend`
+  and commits the baseline with the change. The fall is then on record and
+  cannot be spent on a new literal later.
+- A PR never raises a total. The command refuses, writes nothing and exits
+  non-zero when either total would rise; a rename or a split, which moves
+  counts between files, goes through.
+- A baseline edited upward by hand is a review finding.

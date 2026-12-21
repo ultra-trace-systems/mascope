@@ -29,6 +29,7 @@
     "lint:check": "eslint .",
     "format": "prettier --write src/",
     "palette": "node scripts/palette.js",
+    "style:baseline": "node scripts/style-literals.js --write",
     "clean": "npm run clean:windows && npm run clean:linux",
     "clean:windows": "node -e \"if (process.platform === 'win32') process.exit(1)\" || , if exist node_modules rmdir /Q /S node_modules",
     "clean:linux": "node -e \"if (process.platform !== 'win32') process.exit(1)\" || rm -rf node_modules"
