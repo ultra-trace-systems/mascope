@@ -143,8 +143,9 @@ class BatchLine:
         (``merged_isotopologues.ShareReading.to_json``).
     :param batch_peak_run_id: The batch run that read it.
     :param version: The version of the batch stage whose record a sample's
-        run read the line off (``batch_decisions``), which the row cites;
-        None for the batch's own rewrite, whose run names it.
+        run read the line off (``batch_decisions``), which the row cites:
+        0 for a record no stage version stamped, so a run's reading always
+        cites one; None for the batch's own rewrite, whose run names it.
     """
 
     label: str
