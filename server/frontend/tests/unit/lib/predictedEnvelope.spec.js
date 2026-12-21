@@ -5,15 +5,24 @@ import {
   askedNumbers,
   envelopeGate,
   foundElsewhereLines,
+  foundPatternShare,
   hasEnvelopeRecord,
+  listableNotAsked,
   noneAskedSummary,
+  notAskedLineOf,
+  notAskedLines,
   notAskedNote,
+  notAskedSummary,
+  notAskedTooltip,
   notFoundLineOf,
   notFoundLines,
   lineOwnerText,
   notFoundTooltip,
   notFoundWord,
-  predictedLines
+  patternShareText,
+  patternShareTotal,
+  predictedLines,
+  unlistedNotAskedText
 } from '@/lib/predictedEnvelope'
 
 // The lines a monoisotopic row's run asked the spectrum for, as the tiering
@@ -380,5 +389,142 @@ describe('foundElsewhereLines', () => {
     const absent = { ...found('81Br', '9'), state: 'absent' }
     expect(foundElsewhereLines(lines(found('81Br', null), absent), family)).toEqual([])
     expect(foundElsewhereLines(null, family)).toEqual([])
+  })
+})
+
+// MAS-1368: a record from then on lists every isotope of the pattern the run
+// did not ask for, and the sum of every isotope's share of M0.
+describe('the isotopes a record lists as not asked', () => {
+  const C13 = { line: '13C', predicted_mz: 259.98563, predicted_share: 0.0654, expected_snr: 0.16 }
+  const BR81 = {
+    line: '81Br',
+    predicted_mz: 260.98023,
+    predicted_share: 0.9728,
+    expected_snr: 2.43
+  }
+  const O18 = {
+    line: '18O',
+    predicted_mz: 260.98652,
+    predicted_share: 0.0122,
+    under_list_floor: true
+  }
+  const record = (extra = {}) => ({
+    predicted_envelope: {
+      snr: 2.5,
+      detect_snr: 3,
+      asks_share: 1.2,
+      lines: [],
+      not_asked: [C13, BR81],
+      pattern_share_total: 2.0382,
+      ...extra
+    }
+  })
+
+  it("reads the record's not-asked isotopes, and null where it lists none", () => {
+    expect(notAskedLines(record())).toEqual([C13, BR81])
+    expect(notAskedLines(record({ not_asked: [] }))).toEqual([])
+    expect(notAskedLines(record({ not_asked: [C13, { line: 'x' }, null] }))).toEqual([C13])
+    expect(notAskedLines(record({ not_asked: undefined }))).toBeNull()
+    expect(notAskedLines(null)).toBeNull()
+  })
+
+  it("reads the pattern's total, and null where the record carries none", () => {
+    expect(patternShareTotal(record())).toBe(2.0382)
+    expect(patternShareTotal(record({ pattern_share_total: undefined }))).toBeNull()
+    expect(patternShareTotal(record({ pattern_share_total: 0.5 }))).toBeNull()
+    expect(patternShareTotal(null)).toBeNull()
+  })
+
+  it('says every isotope was asked where the record lists none, and why not otherwise', () => {
+    expect(notAskedNote(record({ not_asked: [] }))).toBe(
+      'Every isotope of the predicted pattern was asked for.'
+    )
+    expect(notAskedNote(record())).toBe(
+      "Not asked: any isotope with abundance under 120% of M0. At the M0 peak's measured signal-to-noise of 2.5, such isotope peak would show under the SNR threshold 3."
+    )
+  })
+
+  it("adds the isotopes the peak list's floor left", () => {
+    expect(notAskedNote(record({ not_asked: [C13, O18] }))).toMatch(
+      / One more was not asked because the peak list keeps no peak that small near it\.$/
+    )
+    const two = [C13, O18, { ...O18, line: '17O' }]
+    expect(notAskedNote(record({ not_asked: two, snr: null, asks_share: 0.1 }))).toMatch(
+      /alone\. 2 more were not asked because the peak list keeps no peak that small near them\.$/
+    )
+  })
+
+  it('says in numbers why one was not asked', () => {
+    expect(notAskedTooltip(BR81, record())).toBe(
+      'Not asked: predicted at 97.3% of M0, expected signal-to-noise 2.4, under the SNR threshold 3. Its absence says nothing of the reading.'
+    )
+    expect(notAskedTooltip(O18, record())).toBe(
+      'Not asked: predicted at 1.2% of M0, smaller than any peak the peak list keeps near it, so the list could not hold it. Its absence says nothing of the reading.'
+    )
+    const noSnr = record({ snr: null, detect_snr: null, asks_share: 0.1 })
+    expect(notAskedTooltip({ ...C13, expected_snr: undefined }, noSnr)).toBe(
+      'Not asked: predicted at 6.5% of M0, under the 10% of M0 the run asks isotopes from. Its absence says nothing of the reading.'
+    )
+    expect(notAskedTooltip(C13, null)).toBe(
+      'Not asked: predicted at 6.5% of M0. Its absence says nothing of the reading.'
+    )
+  })
+
+  it('lists those of 0.1% of M0 or more by m/z, and counts the rest', () => {
+    const tiny = { line: '2H', predicted_mz: 259.99, predicted_share: 0.0009 }
+    const atFloor = { line: '17O', predicted_mz: 259.98, predicted_share: 0.001 }
+    expect(listableNotAsked([BR81, tiny, C13, atFloor])).toEqual({
+      listed: [atFloor, C13, BR81],
+      unlisted: 1
+    })
+    expect(listableNotAsked(null)).toEqual({ listed: [], unlisted: 0 })
+    expect(unlistedNotAskedText(1)).toBe(
+      '1 more isotope not asked, each under 0.1% of M0, is not listed.'
+    )
+    expect(unlistedNotAskedText(0)).toBeNull()
+  })
+
+  it('names the tallest, and how many more', () => {
+    expect(notAskedSummary([C13, BR81])).toBe('81Br +1 not asked')
+    expect(notAskedSummary([C13], (label) => `[${label}]`)).toBe('[13C] not asked')
+    expect(notAskedSummary([])).toBeNull()
+    expect(notAskedSummary(null)).toBeNull()
+  })
+
+  it('gives the share of the pattern the found peaks carry', () => {
+    const m0 = { sample_peak_id: 'p-1', isotope_label: null }
+    // M0 alone, of a bromide's pattern: about half.
+    expect(foundPatternShare(record(), [m0])).toBeCloseTo(1 / 2.0382, 6)
+    // An asked isotope found on the family's peak counts; one found on a peak
+    // the reading does not hold does not.
+    const found = { ...C13, state: 'found', peak_id: 'p-2' }
+    const elsewhere = { ...BR81, state: 'found', peak_id: 'p-9' }
+    const asked = record({ lines: [found, elsewhere], not_asked: [] })
+    const child = { sample_peak_id: 'p-2', isotope_label: '13C' }
+    expect(foundPatternShare(asked, [m0, child])).toBeCloseTo(1.0654 / 2.0382, 6)
+    // An isotope not asked that a row of the family sits on counts.
+    expect(foundPatternShare(record(), [m0], [BR81])).toBeCloseTo(1.9728 / 2.0382, 6)
+    expect(foundPatternShare(record({ pattern_share_total: 1 }), [m0], [BR81])).toBe(1)
+    expect(foundPatternShare(record({ pattern_share_total: undefined }), [m0])).toBeNull()
+  })
+
+  it('writes the share as a sentence', () => {
+    expect(patternShareText(0.4906)).toBe(
+      'The peaks found carry 49.1% of the predicted isotope pattern, M0 included.'
+    )
+    expect(patternShareText(null)).toBeNull()
+  })
+
+  it('finds the isotope not asked that a row sits on, by label or nominal mass', () => {
+    expect(notAskedLineOf({ isotope_label: '81Br' }, record(), 258.98)).toBe(BR81)
+    expect(
+      notAskedLineOf({ isotope_label: 'M+2', sample_peak_mz: 260.9801 }, record(), 258.98227)
+    ).toBe(BR81)
+    expect(
+      notAskedLineOf({ isotope_label: 'M+3', sample_peak_mz: 261.98 }, record(), 258.98227)
+    ).toBeNull()
+    expect(
+      notAskedLineOf({ isotope_label: '81Br' }, record({ not_asked: undefined }), 258.98)
+    ).toBeNull()
   })
 })

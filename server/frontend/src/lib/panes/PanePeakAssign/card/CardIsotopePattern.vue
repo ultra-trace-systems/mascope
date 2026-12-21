@@ -7,6 +7,9 @@ import {
   LINE_UNTESTABLE,
   lineOwnerText,
   noneAskedSummary,
+  notAskedLines,
+  notAskedSummary,
+  notAskedTooltip,
   notFoundTooltip,
   notFoundWord
 } from '@/lib/predictedEnvelope'
@@ -22,6 +25,8 @@ import { useCard } from './useCard.js'
 // its peak is another reading's isotope line names that reading's line. A line
 // the run did not find whose peak a person assigned is listed once, as that
 // peak's row, marked as assigned by hand, and has no hollow stick (MAS-1476).
+// An isotope the run did not ask for is listed under them with its numbers,
+// and drawn dashed, where the run's record lists it (MAS-1368).
 // Folded by default (section 4.1 of docs/dev/assignment_ledger_and_card.md).
 const {
   app,
@@ -32,6 +37,9 @@ const {
   elsewhereLines,
   elsewhereTooltip,
   notAskedText,
+  listedUnaskedLines,
+  unlistedUnaskedText,
+  patternShare,
   m0Provenance,
   isoLabel,
   theoreticalRel,
@@ -58,6 +66,15 @@ const missingTooltip = (line) =>
 // What the row of a peak a person assigned on a line the run did not find
 // says under its columns: the isotope the run asked for, which a label of a
 // mass offset (M+2) does not name, and the run's own finding, which stays.
+// A not-asked isotope's hover text: why the run did not ask for it, and what
+// a click does.
+const unaskedTooltip = (line) =>
+  `${notAskedTooltip(line, m0Provenance.value)}\n${
+    isPreviewedLine(line)
+      ? 'Click to take it off the spectrum'
+      : 'Click to show where it would be in the spectrum'
+  }`
+
 const handNote = (line) =>
   `${formatIsotopeLabel(line.line) || line.line} assigned by hand; ${
     line.state === LINE_UNTESTABLE ? 'the run could not test it' : 'the run found none'
@@ -69,12 +86,25 @@ const handNote = (line) =>
 // record of the isotopes asked for, or none loaded yet, gives the peaks found,
 // of no total. An isotope peak whose M0 has no row says that. A peak the
 // reading does not hold is named apart: the tile does not count it as found.
+// Where the record lists the isotopes not asked, the summary names the tallest
+// of them, and its hover text gives the share of the pattern found.
 const noneAsked = computed(() => noneAskedSummary(m0Provenance.value))
+const unasked = computed(() => notAskedSummary(listedUnaskedLines.value, formatIsotopeLabel))
+const summaryTooltip = computed(
+  () => [noneAsked.value, patternShare.value].filter(Boolean).join('\n') || null
+)
 const summary = computed(() => {
   const tile = isotopeMeasure.value
   // An isotope peak whose M0 has no row has nothing to count against.
   if (tile.headless) return 'isotope peak, no M0 row'
+  if (noneAsked.value && unasked.value) {
+    return tile.found ? `${tile.value}, ${unasked.value}` : `M0 only: ${unasked.value}`
+  }
   if (noneAsked.value) return tile.found ? `${tile.value}, none asked` : 'M0 only: none asked'
+  const base = baseSummary(tile)
+  return unasked.value ? `${base}; ${unasked.value}` : base
+})
+function baseSummary(tile) {
   if (tile.predicted == null && tile.found) {
     return `${tile.found} isotope peak${tile.found === 1 ? '' : 's'} found`
   }
@@ -83,8 +113,10 @@ const summary = computed(() => {
   if (others) {
     return `${tile.value} found, ${others} on ${others === 1 ? 'another peak' : 'other peaks'}`
   }
-  return `${tile.value} ${notAskedText.value ? 'asked isotopes' : 'isotopes'} found`
-})
+  // Where the record lists no isotope as not asked, every one was asked.
+  const everyAsked = !notAskedText.value || notAskedLines(m0Provenance.value)?.length === 0
+  return `${tile.value} ${everyAsked ? 'isotopes' : 'asked isotopes'} found`
+}
 
 // The plot's sticks: every line at its m/z, its predicted share as the
 // outline and its measured share - its intensity over the family's tallest -
@@ -123,6 +155,15 @@ const sticks = computed(() => {
       measured: null,
       absent: true,
       label: formatIsotopeLabel(line.line) || line.line
+    })),
+    ...listedUnaskedLines.value.map((line) => ({
+      key: `unasked-${line.line}-${line.predicted_mz}`,
+      mz: line.predicted_mz,
+      predicted: lineRel(line),
+      measured: null,
+      absent: true,
+      unasked: true,
+      label: formatIsotopeLabel(line.line) || line.line
     }))
   ].filter((line) => Number.isFinite(line.mz))
   if (!lines.length) return []
@@ -146,7 +187,7 @@ const STICK = 2.4
     v-if="familyRows.length"
     title="Isotope pattern"
     :summary="summary"
-    :summary-tooltip="noneAsked"
+    :summary-tooltip="summaryTooltip"
     testid="section-isotopes"
   >
     <div
@@ -160,7 +201,8 @@ const STICK = 2.4
             isotope's predicted share as an outline and its measured share
             filled beside it, in grey where this reading does not hold the
             peak. A grey fill taller than the plot is cut off at the top. An
-            isotope the run did not find, or could not test, is drawn hollow.
+            isotope the run did not find, or could not test, is drawn hollow,
+            and one it did not ask for is drawn dashed.
             </p>
             <p>
             The list gives each isotope's measured m/z, its m/z error and its
@@ -183,10 +225,18 @@ const STICK = 2.4
             records no signal-to-noise for the peak. On a TOF a bromine or
             chlorine reading's own M+2 isotope is always asked for, and on any
             instrument a bromine reading's own 81Br isotope wherever the peak
-            list could hold it. The note
-            under the list gives the abundance under which no other isotope was
-            asked for. It is relative to M0, not to the most abundant isotope as
-            <b>abu.</b> is.
+            list could hold it. An isotope too small for any peak the list keeps
+            near it is not asked either. The run's newer records list each
+            isotope not asked under the others, with its numbers on hover, those
+            of 0.1% of M0 or more by name and the rest as a count; an
+            older run's do not, and the note under the list gives the abundance
+            under which no other isotope was asked for. It is relative to M0,
+            not to the most abundant isotope as <b>abu.</b> is.
+            </p>
+            <p>
+            Where the run recorded the whole predicted pattern, a line under
+            the list says what share of it the peaks found carry, M0 included.
+            For a bromide with only M0 found that is about half.
             </p>`,
         doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-fit-score-a-pure-measurement')
       }"
@@ -203,8 +253,10 @@ const STICK = 2.4
         <line class="baseline" x1="0" :y1="PLOT_HEIGHT" x2="100" :y2="PLOT_HEIGHT" />
         <g v-for="stick in sticks" :key="stick.key" :data-line="stick.label">
           <rect
-            :class="['stick-predicted', { hollow: stick.absent }]"
-            :data-testid="stick.absent ? 'stick-absent' : 'stick-predicted'"
+            :class="['stick-predicted', { hollow: stick.absent, unasked: stick.unasked }]"
+            :data-testid="
+              stick.unasked ? 'stick-unasked' : stick.absent ? 'stick-absent' : 'stick-predicted'
+            "
             :x="stick.x - STICK"
             :y="PLOT_HEIGHT * (1 - stick.predictedHeight)"
             :width="STICK"
@@ -308,11 +360,40 @@ const STICK = 2.4
             lineOwnerText(line)
           }}</span>
         </div>
+        <!-- An isotope the run did not ask for, where its record lists it. -->
+        <div
+          v-for="line in listedUnaskedLines"
+          :key="`unasked-${line.line}-${line.predicted_mz}`"
+          class="iso-row missing unasked"
+          :class="{ current: isPreviewedLine(line) }"
+          data-testid="iso-unasked"
+          role="button"
+          tabindex="0"
+          :aria-pressed="isPreviewedLine(line) ? 'true' : 'false'"
+          v-tooltip.left="unaskedTooltip(line)"
+          @click="previewMissingLine(line)"
+          @keydown.enter.prevent="previewMissingLine(line)"
+          @keydown.space.prevent="previewMissingLine(line)"
+        >
+          <span class="iso-label">{{ formatIsotopeLabel(line.line) || line.line }}</span>
+          <span class="iso-mz">{{ num.mz.format(line.predicted_mz) }}</span>
+          <span class="iso-err iso-missing">not asked</span>
+          <span class="iso-rel">{{ formatRel(lineRel(line)) }}</span>
+        </div>
       </div>
-      <!-- The lines under the run's gate: its record does not list them, so
-           they are named by the share of M0 it asked lines from. -->
+      <!-- The lines under the run's gate: why they were not asked. A record
+           from before MAS-1368 does not list them, so the note names them by
+           the share of M0 the run asked lines from. -->
       <p v-if="notAskedText" class="iso-not-asked" data-testid="iso-not-asked">
         {{ notAskedText }}
+      </p>
+      <!-- The isotopes not asked too small to list. -->
+      <p v-if="unlistedUnaskedText" class="iso-not-asked" data-testid="iso-unasked-more">
+        {{ unlistedUnaskedText }}
+      </p>
+      <!-- The share of the whole predicted pattern the found peaks carry. -->
+      <p v-if="patternShare" class="iso-not-asked" data-testid="iso-pattern-share">
+        {{ patternShare }}
       </p>
       <!-- A row the batch ledger serves: its numbers are measured for the view,
            and no run asked which lines it expected, so none reads not found. -->
@@ -366,6 +447,10 @@ const STICK = 2.4
    prediction alone. */
 .stick-predicted.hollow {
   stroke: var(--p-text-muted-color);
+}
+/* A line the run did not ask for: dashed, as nothing was looked for. */
+.stick-predicted.unasked {
+  stroke-dasharray: 2 1.5;
 }
 /* Four columns that share the card's width: nothing scrolls sideways, at the
    column's narrowest. */

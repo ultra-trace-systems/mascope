@@ -3579,6 +3579,17 @@ class TestALineTheFileCannotShowApart:
         assert [line["line"] for line in record["lines"]] == ["81Br"]
         assert record["under_list_floor"] == 2
         assert tier_of(rows, "pa-br") == "assigned"
+        # MAS-1368: the record names the two the floor left, apart from the
+        # lines the S/N gate left.
+        floored = [
+            line["line"] for line in record["not_asked"] if line.get("under_list_floor")
+        ]
+        assert sorted(floored) == ["13C", "13C+81Br"]
+        assert all(
+            line.get("under_list_floor") is None
+            for line in record["not_asked"]
+            if line["line"] not in floored
+        )
 
     def test_a_list_with_no_other_peak_near_sets_no_floor(self):
         lines = SpectrumLines(
@@ -4066,6 +4077,84 @@ class TestABromineReadingShowsIts81BrLine:
             gate,
         )
         assert expected["lines"] == []
+
+
+class TestTheLinesARunDidNotAsk:
+    """MAS-1368: the record names every line of the pattern the gate left, and
+    the pattern's total, so the card can name them and say what share of the
+    pattern the found peaks carry.
+
+    C6H5Cl2O-'s 37Cl line is 64% of its own: at a signal-to-noise of 4 its
+    expected signal-to-noise is 2.6, under the default gate of 3.
+    """
+
+    CL = TestOnATofAHalogenShowsItsM2Line
+
+    def judged(self, instrument: str, snr: float = 4.0) -> dict:
+        rows = [self.CL().chlorophenol()]
+        run(
+            rows,
+            lines=spectrum(("p-m0", self.CL.M0, 1000.0, snr), HIGHER),
+            resolution=self.CL.tof,
+            instrument_type=instrument,
+        )
+        return envelope_of(rows, "pa-cl")
+
+    def pattern(self) -> tuple[list[str], list[float]]:
+        _, shares, labels = predicted_envelope("C6H5Cl2O-", 0.01, self.CL.tof)
+        return [str(label) for label in labels], [float(s) for s in shares]
+
+    def test_a_faint_row_names_the_line_under_the_gate(self):
+        record = self.judged("orbi")
+        assert record["lines"] == []
+        cl37 = next(line for line in record["not_asked"] if line["line"] == "37Cl")
+        assert cl37["predicted_mz"] == pytest.approx(self.CL.CL37, abs=1e-4)
+        assert cl37["predicted_share"] == pytest.approx(0.644, abs=1e-3)
+        assert cl37["expected_snr"] == pytest.approx(0.644 * 4.0, abs=0.01)
+        assert "state" not in cl37
+        assert "under_list_floor" not in cl37
+
+    def test_every_line_beyond_m0_is_in_one_list_in_the_pattern_s_order(self):
+        labels, _ = self.pattern()
+        for instrument in ("orbi", "tof"):
+            record = self.judged(instrument)
+            asked = [line["line"] for line in record["lines"]]
+            left = [line["line"] for line in record["not_asked"]]
+            assert not set(asked) & set(left)
+            assert sorted(asked + left) == sorted(labels[1:])
+            assert left == [label for label in labels[1:] if label in left]
+
+    def test_the_total_is_the_sum_of_the_pattern_s_shares(self):
+        _, shares = self.pattern()
+        record = self.judged("orbi")
+        assert record["pattern_share_total"] == pytest.approx(sum(shares), abs=1e-6)
+        assert record["pattern_share_total"] == pytest.approx(
+            1.0 + sum(line["predicted_share"] for line in record["not_asked"]),
+            abs=1e-5,
+        )
+        # A dichloride's M0 is about half of its pattern.
+        assert 1.0 / record["pattern_share_total"] == pytest.approx(0.55, abs=0.05)
+
+    def test_on_a_tof_the_m2_line_is_asked_and_not_listed_as_left(self):
+        record = self.judged("tof")
+        (m2,) = record["lines"]
+        assert (m2["line"], m2["tof_m2"]) == ("37Cl", True)
+        assert "37Cl" not in [line["line"] for line in record["not_asked"]]
+        assert record["not_asked"]
+
+    def test_a_row_whose_every_line_is_asked_leaves_none(self):
+        record = self.judged("orbi", snr=1e6)
+        labels, _ = self.pattern()
+        assert [line["line"] for line in record["lines"]] == labels[1:]
+        assert record["not_asked"] == []
+
+    def test_a_peak_with_no_signal_to_noise_records_no_expected_one(self):
+        rows = [TestAnExpectedLineThatIsAbsent().bromide()]
+        run(rows, lines=TestAnExpectedLineThatIsAbsent().peaks(snr=None))
+        record = envelope_of(rows, "pa-br")
+        assert [line["line"] for line in record["lines"]] == ["81Br"]
+        assert record["not_asked"]
+        assert all("expected_snr" not in line for line in record["not_asked"])
 
 
 class TestTheGateARunAskedAt:

@@ -5786,6 +5786,182 @@ describe('PanePeakAssign lines the run did not find', () => {
 
     expect(wrapper.findAll('[data-testid="iso-missing"]')).toHaveLength(0)
   })
+
+  // MAS-1368: a record that lists the isotopes its run did not ask for, and
+  // the pattern's total.
+  describe('the isotopes the run did not ask for', () => {
+    // A faint bromide: at a signal-to-noise of 2.5 the gate asks from 120 % of
+    // M0, so neither its 81Br isotope nor its 13C ones were asked.
+    const UNASKED = [
+      { line: '13C', predicted_mz: 259.98563, predicted_share: 0.0654, expected_snr: 0.16 },
+      { line: '81Br', predicted_mz: 260.98023, predicted_share: 0.9728, expected_snr: 2.43 },
+      { line: '13C+81Br', predicted_mz: 261.98358, predicted_share: 0.0637, expected_snr: 0.16 }
+    ]
+    const TOTAL = 1 + 0.0654 + 0.9728 + 0.0637
+    const faint = (extra = {}) => ({
+      provenance: {
+        predicted_envelope: {
+          snr: 2.5,
+          detect_snr: 3,
+          asks_share: 1.2,
+          lines: [],
+          not_asked: UNASKED,
+          pattern_share_total: TOTAL,
+          ...extra
+        }
+      }
+    })
+
+    it('lists each with its numbers, names the tallest and the share found', async () => {
+      const { m0 } = bromide()
+      focusedAssignment = m0
+      familyRows = [m0]
+      detailRecord = faint()
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      const unasked = wrapper.findAll('[data-testid="iso-unasked"]')
+      expect(unasked).toHaveLength(3)
+      expect(unasked.map((row) => row.text())).toEqual([
+        expect.stringContaining('[13C]'),
+        expect.stringContaining('[81Br]'),
+        expect.stringContaining('[13C][81Br]')
+      ])
+      for (const row of unasked) expect(row.text()).toContain('not asked')
+      expect(unasked[1].text()).toContain(num.mz.format(260.98023))
+      expect(unasked[1].text()).toContain('97.3%')
+      expect(unasked[1].attributes('data-tooltip')).toContain(
+        'Not asked: predicted at 97.3% of M0, expected signal-to-noise 2.4, under the SNR threshold 3. Its absence says nothing of the reading.'
+      )
+      expect(wrapper.findAll('[data-testid="stick-unasked"]')).toHaveLength(3)
+
+      const summary = wrapper.find('[data-testid="section-isotopes"] .section-summary')
+      expect(summary.text()).toBe('M0 only: [81Br] +2 not asked')
+      expect(summary.attributes('data-tooltip')).toContain(
+        'The peaks found carry 47.6% of the predicted isotope pattern, M0 included.'
+      )
+      expect(wrapper.find('[data-testid="iso-pattern-share"]').text()).toBe(
+        'The peaks found carry 47.6% of the predicted isotope pattern, M0 included.'
+      )
+    })
+
+    it('lists one a row of the family sits on once, as the row, and counts it found', async () => {
+      const { m0, child } = bromide()
+      focusedAssignment = m0
+      familyRows = [m0, child]
+      detailRecord = faint()
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      const unasked = wrapper.findAll('[data-testid="iso-unasked"]')
+      expect(unasked.map((row) => row.text())).toEqual([
+        expect.stringContaining('[81Br]'),
+        expect.stringContaining('[13C][81Br]')
+      ])
+      expect(wrapper.find('[data-testid="iso-pattern-share"]').text()).toContain(
+        `carry ${(((1 + 0.0654) / TOTAL) * 100).toFixed(1)}%`
+      )
+      expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
+        '1 found, [81Br] +1 not asked'
+      )
+    })
+
+    it('names the tallest beside the asked isotopes found', async () => {
+      const { m0, child } = bromide()
+      focusedAssignment = m0
+      familyRows = [m0, child]
+      detailRecord = faint({
+        snr: 100,
+        asks_share: 0.03,
+        lines: [{ ...C13, expected_snr: 6.54 }],
+        not_asked: [{ line: '18O', predicted_mz: 260.98652, predicted_share: 0.0122 }]
+      })
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
+        '1 of 1 asked isotopes found; [18O] not asked'
+      )
+    })
+
+    it('reads the abundance column against a not-asked isotope taller than M0', async () => {
+      // A dibromide's M+2 is about twice its M0: not asked, it is still the
+      // most abundant isotope, and M0 reads as about half of it.
+      const { m0 } = bromide()
+      focusedAssignment = m0
+      familyRows = [m0]
+      detailRecord = faint({
+        not_asked: [{ line: '81Br', predicted_mz: 260.98023, predicted_share: 1.95 }],
+        pattern_share_total: 2.95
+      })
+      const wrapper = await mountPane()
+
+      const rows = wrapper.findAll('.isotopologues .iso-row')
+      expect(rows[0].find('.iso-rel').text()).toBe('51.3%')
+      expect(rows[1].find('.iso-rel').text()).toBe('100%')
+    })
+
+    it('lists those of 0.1% of M0 or more in m/z order, and counts the rest', async () => {
+      const { m0 } = bromide()
+      focusedAssignment = m0
+      familyRows = [m0]
+      const tiny = { line: '2H', predicted_mz: 259.98855, predicted_share: 0.0002 }
+      const tinier = { line: '13C2', predicted_mz: 260.98898, predicted_share: 0.00004 }
+      detailRecord = faint({ not_asked: [UNASKED[1], tiny, UNASKED[2], UNASKED[0], tinier] })
+      const wrapper = await mountPane()
+
+      expect(wrapper.findAll('[data-testid="iso-unasked"]').map((row) => row.text())).toEqual([
+        expect.stringContaining('[13C]'),
+        expect.stringContaining('[81Br]'),
+        expect.stringContaining('[13C][81Br]')
+      ])
+      expect(wrapper.find('[data-testid="iso-unasked-more"]').text()).toBe(
+        '2 more isotopes not asked, each under 0.1% of M0, are not listed.'
+      )
+      expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
+        'M0 only: [81Br] +2 not asked'
+      )
+    })
+
+    it('says every isotope was asked where the record lists none', async () => {
+      const { m0, child } = bromide()
+      focusedAssignment = m0
+      familyRows = [m0, child]
+      detailRecord = faint({
+        snr: 100,
+        asks_share: 0.03,
+        lines: [{ ...C13, expected_snr: 6.54 }],
+        not_asked: [],
+        pattern_share_total: 1.0654
+      })
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
+        '1 of 1 isotopes found'
+      )
+      expect(wrapper.find('[data-testid="iso-not-asked"]').text()).toBe(
+        'Every isotope of the predicted pattern was asked for.'
+      )
+      expect(wrapper.find('[data-testid="iso-pattern-share"]').text()).toContain('carry 100%')
+      expect(wrapper.findAll('[data-testid="iso-unasked"]')).toHaveLength(0)
+    })
+
+    it("renders an earlier run's record, with neither key, as before", async () => {
+      const { m0 } = bromide()
+      focusedAssignment = m0
+      familyRows = [m0]
+      detailRecord = faint({ not_asked: undefined, pattern_share_total: undefined })
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(wrapper.findAll('[data-testid="iso-unasked"]')).toHaveLength(0)
+      expect(wrapper.findAll('[data-testid="stick-unasked"]')).toHaveLength(0)
+      expect(wrapper.find('[data-testid="iso-pattern-share"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="iso-unasked-more"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
+        'M0 only: none asked'
+      )
+      expect(wrapper.find('[data-testid="iso-not-asked"]').text()).toContain(
+        'Not asked: any isotope with abundance under 120% of M0.'
+      )
+    })
+  })
 })
 
 // The isotope pattern's lines as the reader moves down them: the section keeps

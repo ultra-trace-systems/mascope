@@ -10,12 +10,18 @@ import {
   askedNumbers,
   envelopeGate,
   foundElsewhereLines,
+  foundPatternShare,
   hasEnvelopeRecord,
   LINE_UNTESTABLE,
+  listableNotAsked,
+  notAskedLineOf,
+  notAskedLines,
   notAskedNote,
   notFoundLineOf,
   notFoundLines,
-  predictedLines
+  patternShareText,
+  predictedLines,
+  unlistedNotAskedText
 } from '@/lib/predictedEnvelope'
 import { standardMechanism } from '@/lib/mechanism'
 import { listingOf, listingTooltip, targetOf } from '@/lib/referenceListings'
@@ -753,11 +759,39 @@ export function useAssignmentCard({ showSearch }) {
     })
   )
   // The gate the run asked the M0's lines at, and what it says of the lines it
-  // did not ask: the record lists only the lines asked, so those under the gate
-  // are named by the share of M0 it asked from (MAS-1341).
+  // did not ask: a record from before MAS-1368 lists only the lines asked, so
+  // those under the gate are named by the share of M0 it asked from (MAS-1341).
   const lineGate = computed(() => envelopeGate(m0Provenance.value))
   const askedLines = computed(() => (lineGate.value ? predictedLines(m0Provenance.value) : null))
   const notAskedText = computed(() => notAskedNote(m0Provenance.value))
+  // The isotopes of the M0's pattern the run did not ask for, as its record
+  // lists them, or null for a record from before it did (MAS-1368). One a row
+  // of the family sits on, which the scoring found all the same, is that
+  // row's: the pattern lists it once, as the row, and counts it as found.
+  const unaskedLines = computed(() => notAskedLines(m0Provenance.value))
+  const unaskedOnRows = computed(() => {
+    if (!unaskedLines.value?.length) return []
+    const m0Mz = m0.value?.sample_peak_mz ?? null
+    const taken = new Set()
+    for (const iso of unaskedRows.value) {
+      const line = notAskedLineOf(iso, m0Provenance.value, m0Mz)
+      if (line) taken.add(line)
+    }
+    return [...taken]
+  })
+  // The isotopes not asked that the pattern lists on their own, in m/z order:
+  // those of 0.1% of M0 or more. The rest are counted under the list.
+  const unaskedOwn = computed(() => {
+    const taken = new Set(unaskedOnRows.value)
+    return listableNotAsked((unaskedLines.value ?? []).filter((line) => !taken.has(line)))
+  })
+  const listedUnaskedLines = computed(() => unaskedOwn.value.listed)
+  const unlistedUnaskedText = computed(() => unlistedNotAskedText(unaskedOwn.value.unlisted))
+  // What share of the whole predicted pattern the found peaks carry, where the
+  // record says the pattern's total.
+  const patternShare = computed(() =>
+    patternShareText(foundPatternShare(m0Provenance.value, family.value, unaskedOnRows.value))
+  )
 
   // Corroboration signal: present only when the same neutral was committed through
   // more than one ionization channel, which is independent evidence for the
@@ -1354,11 +1388,14 @@ export function useAssignmentCard({ showSearch }) {
   const familyRows = computed(() => family.value.map(withMeasured))
   // The family's largest predicted abundance relative to the M0 - what the
   // abundance column is a fraction of (see theoreticalRel). A line listed without
-  // a row of the family counts: a dibromide whose M+2 is missing is still read against it.
+  // a row of the family counts: a dibromide whose M+2 is missing, or was not
+  // asked, is still read against it.
   const familyRelReference = computed(() => {
     const values = [
       ...familyRows.value.map(relativeToM0),
-      ...[...missingLines.value, ...elsewhereLines.value].map((line) => line.predicted_share)
+      ...[...missingLines.value, ...elsewhereLines.value, ...listedUnaskedLines.value].map(
+        (line) => line.predicted_share
+      )
     ].filter((v) => v != null && v > 0)
     return values.length ? Math.max(...values) : null
   })
@@ -1587,13 +1624,14 @@ export function useAssignmentCard({ showSearch }) {
   }
   // Isotopologue rows found on lines the run did not ask for. A hand row on a
   // line the run asked for and did not find is no such row.
-  const unaskedFound = computed(() =>
+  const unaskedRows = computed(() =>
     lineGate.value
       ? familyRows.value.filter(
           (iso) => !isFamilyHead(iso) && !askedLineOf(iso, m0Provenance.value) && !handLineOf(iso)
-        ).length
-      : 0
+        )
+      : []
   )
+  const unaskedFound = computed(() => unaskedRows.value.length)
 
   // The hover text of a line found on a peak that is no row of the family.
   const elsewhereTooltip = (line) =>
@@ -2484,6 +2522,9 @@ export function useAssignmentCard({ showSearch }) {
     elsewhereLines,
     elsewhereTooltip,
     notAskedText,
+    listedUnaskedLines,
+    unlistedUnaskedText,
+    patternShare,
     corroboration,
     corroborationLabel,
     corroborationTooltip,
