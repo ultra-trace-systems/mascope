@@ -103,6 +103,12 @@ RUNNING = {None, "converted", "queued", "bound", "calibrated"}
 #: How long the pipeline may take over one pass of uploads, and how often
 #: and how many times in a row it must look settled.
 WAIT_S = 3600.0
+
+#: What a truth set's own dataset and batch say of themselves in the app.
+OWN_BATCH_NOTE = (
+    "Made by the assignment bench: one set's samples, imported from their daily "
+    "batches, so that a pass and the reference read the set alone."
+)
 POLL_S = 15.0
 SETTLED_POLLS = 3
 
@@ -981,7 +987,7 @@ class HttpApi:
 
     def post(self, path: str, payload: dict) -> dict | None:
         r = self.session.post(f"{self.base}{path}", json=payload, timeout=900)
-        if r.status_code not in (200, 201):
+        if r.status_code not in (200, 201, 202):
             self.errors.append(f"POST {path}: {r.status_code} {r.text[:300]}")
             return None
         try:
@@ -1788,13 +1794,32 @@ class DevInstance:
         rows = self._query(
             "select f.sha256, f.sample_file_id, f.filename, f.processing_status, "
             "f.processing_detail, coalesce(json_agg(json_build_object("
-            "'sample_item_id', i.sample_item_id, 'mode', m.ionization_mode_name)) "
+            "'sample_item_id', i.sample_item_id, 'mode', m.ionization_mode_name, "
+            "'batch', i.sample_batch_id)) "
             "filter (where i.sample_item_id is not null), '[]') as items "
             "from sample_file f left join sample_item i on i.sample_file_id = f.sample_file_id "
             "left join ionization_mode m on m.ionization_mode_id = i.ionization_mode_id "
             "where f.sha256 is not null group by f.sample_file_id"
         )
         return {r["sha256"]: r for r in rows}
+
+    def mechanisms(self) -> dict[str, str]:
+        """Each ionization mechanism's notation, by its id."""
+        rows = self._query(
+            "select ionization_mechanism_id, ionization_mechanism from ionization_mechanism"
+        )
+        return {r["ionization_mechanism_id"]: r["ionization_mechanism"] for r in rows}
+
+    def sample_items(self, ids: list[str]) -> list[dict]:
+        """The fields an import copies of each sample, as the database holds them."""
+        if not ids:
+            return []
+        wanted = ",".join("'" + i.replace("'", "") + "'" for i in ids)
+        return self._query(
+            "select sample_item_id, sample_file_id, sample_item_name, sample_item_type, "
+            "sample_item_attributes, filter_id, tic, polarity, ionization_mode_id, t0, t1 "
+            f"from sample_item where sample_item_id in ({wanted})"
+        )
 
     def sample_workspaces(self) -> dict[str, str]:
         rows = self._query(
@@ -1960,6 +1985,8 @@ class Bench:
         # so a list the card would refuse stops init here; kept in the state
         # alone, never seeded into the instance.
         truth = bench_manifest.read_truth(m, bench_run._compare_module().truth_key)
+        # A truth set's scorer, checked by its hashes before anything starts.
+        scorers = bench_manifest.read_scorers(m)
         self.home.make()
         state = load_state(self.home, self.instance.env)
         if rebuild:
@@ -1980,12 +2007,32 @@ class Bench:
                 save_state(self.home, state)
 
         todo = plan(m, state)
+        # A set that asks for a batch of its own and has none yet gets one,
+        # also when no file is new.
+        unbatched = [
+            name
+            for name, records in (
+                (
+                    s.name,
+                    list(
+                        (
+                            (state["sets"].get(s.name) or {}).get("samples") or {}
+                        ).values()
+                    ),
+                )
+                for s in m.sets.values()
+                if s.own_batch
+            )
+            if records
+            and not any(r.get("problems") for r in records)
+            and not all(r.get("acquisition_items") for r in records)
+        ]
         if todo.refused:
             raise BenchError(
                 "the instance holds what the manifest no longer says; --rebuild to start over:\n  "
                 + "\n  ".join(todo.refused)
             )
-        if todo.empty:
+        if todo.empty and not unbatched:
             if (state["manifest"] or {}).get("digest") == m.digest:
                 built = state["build"] or {}
                 log(
@@ -1996,7 +2043,7 @@ class Bench:
             # The same files and seeds, read another way (a profile, a
             # window, a label): recorded, with nothing to start.
             self._record_manifest(m, manifest_path, state)
-            self._describe_sets(m, state, truth)
+            self._describe_sets(m, state, truth, scorers)
             self._save(state)
             log(
                 f"manifest {m.name!r} ({m.digest[:12]}) changed only how its sets are "
@@ -2025,7 +2072,8 @@ class Bench:
         try:
             api = self.connect(base)
             problems = self._seed(api, m, todo, state, checkout)
-            problems += self._ingest(api, m, files, todo, state, sha, truth)
+            problems += self._ingest(api, m, files, todo, state, sha, truth, scorers)
+            problems += self._own_batches(api, m, state)
         finally:
             if not keep_running:
                 self.instance.stop()
@@ -2055,12 +2103,20 @@ class Bench:
         }
 
     def _describe_sets(
-        self, m: Manifest, state: dict, truth: dict[str, dict] | None = None
+        self,
+        m: Manifest,
+        state: dict,
+        truth: dict[str, dict] | None = None,
+        scorers: dict[str, dict] | None = None,
     ) -> None:
         """Each set's label, profile, class and window, as the manifest says,
         and its authors' list (``bench_manifest.read_truth``) where it names
-        one, which ``bench run`` hands to the card."""
+        one, which ``bench run`` hands to the card. A truth set also keeps
+        that it is read only when named, that it has a batch of its own, and
+        its scorer (``bench_manifest.read_scorers``); every other set keeps
+        none of the three, as before."""
         truth = truth or {}
+        scorers = scorers or {}
         for s in m.sets.values():
             entry = state["sets"].setdefault(
                 s.name,
@@ -2080,6 +2136,15 @@ class Bench:
                 entry["truth"] = truth[s.name]
             else:
                 entry.pop("truth", None)
+            for key, value in (
+                ("named_only", s.named_only),
+                ("own_batch", s.own_batch),
+                ("scorer", scorers.get(s.name)),
+            ):
+                if value:
+                    entry[key] = value
+                else:
+                    entry.pop(key, None)
 
     def _seed(
         self, api: Api, m: Manifest, todo: Plan, state: dict, checkout: Path | None
@@ -2133,6 +2198,7 @@ class Bench:
         state: dict,
         sha: str,
         truth: dict[str, dict] | None = None,
+        scorers: dict[str, dict] | None = None,
     ) -> list[str]:
         """Upload, wait, check; each record names the build that ingested it."""
         held = self.instance.samples()
@@ -2155,7 +2221,14 @@ class Bench:
         for key in todo.uploads + todo.recheck:
             set_name = next(n for n, ref in m.files() if ref.key == key)
             s = m.sets[set_name]
-            record = self._check(api, s, files[key], held.get(files[key].sha256))
+            own = (
+                ((state["sets"].get(set_name) or {}).get("own_batch_id"))
+                if s.own_batch
+                else None
+            )
+            record = self._check(
+                api, s, files[key], held.get(files[key].sha256), own_batch=own
+            )
             entry = state["sets"].setdefault(
                 set_name,
                 {"mode": s.mode, "instrument_class": s.instrument_class, "samples": {}},
@@ -2163,6 +2236,10 @@ class Bench:
             entry["mode"] = s.mode
             # A recheck looks again at what an earlier build ingested.
             earlier = entry["samples"].get(key) or {}
+            if earlier.get("acquisition_items"):
+                # Its samples in the set's own batch stay the ones it reads.
+                record["acquisition_items"] = record["items"]
+                record["items"] = earlier["items"]
             record["build"] = (
                 earlier.get("build") if key in todo.recheck else None
             ) or sha
@@ -2170,8 +2247,146 @@ class Bench:
             problems += [
                 f"set {set_name}: {files[key].name}: {p}" for p in record["problems"]
             ]
-        self._describe_sets(m, state, truth)
+        self._describe_sets(m, state, truth, scorers)
         return problems
+
+    def _own_batches(self, api: Api, m: Manifest, state: dict) -> list[str]:
+        """A batch of its own for each set that asks for one (``own_batch``).
+
+        The server files an upload in a daily batch of its instrument and
+        mode, so a set spread over days sits in many, beside other sets' files
+        of the same days. A pass of the batch stages and the reference's
+        batch read a batch whole, so a set read alone needs a batch holding
+        it alone: an analysis batch in a dataset of its own, in its
+        instrument's workspace, into which each of its samples is imported.
+        The set's records then name the imported samples (``items``), and
+        keep the acquisition ones they were imported from
+        (``acquisition_items``). A set with a file not ready gets none yet: a
+        later ``init`` makes it once every file is.
+        """
+        problems: list[str] = []
+        for s in m.sets.values():
+            if not s.own_batch:
+                continue
+            entry = state["sets"].get(s.name) or {}
+            records = list((entry.get("samples") or {}).values())
+            if not records or any(r.get("problems") for r in records):
+                problems.append(
+                    f"set {s.name}: no batch of its own until every file is ready"
+                )
+                continue
+            sources = {
+                item["sample_item_id"]: record
+                for record in records
+                for item in record.get("acquisition_items") or record["items"]
+            }
+            batch_id = entry.get("own_batch_id")
+            done = {
+                item.get("from")
+                for record in records
+                if record.get("acquisition_items")
+                for item in record["items"]
+            }
+            todo = [i for i in sources if i not in done]
+            if not todo:
+                continue
+            if batch_id is None:
+                workspace = self.instance.sample_workspaces().get(next(iter(sources)))
+                dataset = api.post(
+                    f"/api/workspaces/{workspace}/datasets",
+                    {
+                        "dataset_name": f"bench set {s.name}",
+                        "dataset_description": OWN_BATCH_NOTE,
+                        "dataset_type": "ANALYSIS",
+                    },
+                )
+                made = (
+                    api.post(
+                        "/api/sample/batches",
+                        {
+                            "dataset_id": dataset["dataset_id"],
+                            "sample_batch_name": f"bench set {s.name}",
+                            "sample_batch_description": OWN_BATCH_NOTE,
+                            "sample_batch_type": "ANALYSIS",
+                            "target_collection_ids": [],
+                        },
+                    )
+                    if dataset and dataset.get("dataset_id")
+                    else None
+                )
+                if not made or not made.get("sample_batch_id"):
+                    problems.append(f"set {s.name}: its own batch could not be made")
+                    continue
+                batch_id = entry["own_batch_id"] = made["sample_batch_id"]
+                self._save(state)
+            fields = {r["sample_item_id"]: r for r in self.instance.sample_items(todo)}
+            payload = []
+            for item in todo:
+                row = dict(fields[item])
+                row.pop("sample_item_id")
+                payload.append({**row, "sample_batch_id": batch_id})
+            log(f"set {s.name}: importing {len(payload)} sample(s) into its own batch")
+            if (
+                api.post(
+                    f"/api/sample/batches/{batch_id}/import", {"sample_items": payload}
+                )
+                is None
+            ):
+                problems.append(
+                    f"set {s.name}: the import into its own batch was refused"
+                )
+                continue
+            problems += self._take_own_items(s, entry, batch_id, sources, fields)
+        return problems
+
+    def _take_own_items(
+        self, s, entry: dict, batch_id: str, sources: dict, fields: dict
+    ) -> list[str]:
+        """Wait for the imported samples, then name them in the set's records."""
+        want = {(f["sample_file_id"], f["t0"], f["t1"]): i for i, f in fields.items()}
+        deadline = time.monotonic() + self.wait_s
+        while True:
+            batches = self.instance.sample_batches()
+            mine = [i for i, b in batches.items() if b == batch_id]
+            got = {
+                (f["sample_file_id"], f["t0"], f["t1"]): f["sample_item_id"]
+                for f in self.instance.sample_items(mine)
+            }
+            if set(want) <= set(got):
+                break
+            if time.monotonic() > deadline:
+                return [
+                    f"set {s.name}: {len(set(want) - set(got))} sample(s) never "
+                    "reached its own batch"
+                ]
+            self.sleep(self.poll_s)
+        held = self.instance.samples()
+        modes = {
+            item["sample_item_id"]: item["mode"]
+            for row in held.values()
+            for item in row["items"]
+        }
+        for key, source in want.items():
+            record = sources[source]
+            record.setdefault("acquisition_items", record["items"])
+            peaks = {
+                i["sample_item_id"]: i.get("peaks") for i in record["acquisition_items"]
+            }
+            new = got[key]
+            items = [
+                i for i in record["items"] if i.get("from") and i["from"] != source
+            ]
+            items.append(
+                {
+                    "sample_item_id": new,
+                    "mode": modes.get(new),
+                    "peaks": peaks.get(source),
+                    "from": source,
+                }
+            )
+            record["items"] = items
+        log(f"set {s.name}: {len(want)} sample(s) in its own batch")
+        return []
 
     def _upload(self, api: Api, uploads: list[ResolvedFile]) -> list[str]:
         """Upload each file, holding on while the server refuses; the names never sent."""
@@ -2225,9 +2440,18 @@ class Bench:
             self.sleep(self.poll_s)
 
     def _check(
-        self, api: Api, s: bench_manifest.BenchSet, file: ResolvedFile, row: dict | None
+        self,
+        api: Api,
+        s: bench_manifest.BenchSet,
+        file: ResolvedFile,
+        row: dict | None,
+        own_batch: str | None = None,
     ) -> dict:
-        """A sample file's record for the state, and what is wrong with it."""
+        """A sample file's record for the state, and what is wrong with it.
+
+        A file of a set with a batch of its own holds a sample in its daily
+        batch and one in the set's: the record reads the daily one, which
+        ``_own_batches`` imports again."""
         if row is None:
             return {
                 "name": file.name,
@@ -2244,6 +2468,12 @@ class Bench:
             )
         items = []
         for item in row["items"]:
+            if (
+                s.own_batch
+                and item.get("batch") is not None
+                and item.get("batch") == own_batch
+            ):
+                continue
             try:
                 peaks = api.peak_count(item["sample_item_id"])
             except ApiError as error:

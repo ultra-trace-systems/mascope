@@ -25,6 +25,7 @@ uv run python tooling/assignment_bench/bench.py run <your branch> --post <pr>
 uv run python tooling/assignment_bench/bench.py run <your branch> --post <pr> --fresh
 uv run python tooling/assignment_bench/bench.py run <your branch> --post <pr> --check
 uv run python tooling/assignment_bench/bench.py run <your branch> --batch --sets Db
+uv run python tooling/assignment_bench/bench.py run <your branch> --sets truth
 uv run python tooling/assignment_bench/bench.py run <your branch> --post <pr> --config '{"stage_b_confidence": true}'
 uv run python tooling/assignment_bench/bench.py post <your branch> --pr <pr>
 uv run python tooling/assignment_bench/bench.py review
@@ -90,7 +91,9 @@ uv run python tooling/assignment_bench/bench.py inspect
   batch stages, and the samples carded again as the batch left them, beside
   the control ("The batch arm", below). **`run <ref> --config <json>`**
   (or `--config-file <path>`) asks every in-app run with that run config
-  instead of the engine's defaults ("A run config", below). **`run <ref> --post <pr>`** also posts the card on
+  instead of the engine's defaults ("A run config", below). **`run <ref>
+  --sets truth`** reads every truth set, which the default card leaves out
+  ("Truth sets", below). **`run <ref> --post <pr>`** also posts the card on
   a pull request; "Asking for a card on a PR" below. **`post <ref> --pr
   <pr>`** posts a card a run already made, running nothing; the same
   section.
@@ -479,7 +482,8 @@ So does any card with no baseline to read.
 **Develop's rolling baseline.** `bench run origin/develop --baseline`
 diffs the card against develop's last baseline card, then becomes the
 baseline itself. That happens only when the ref is develop's head, the run
-read every bench set, and nothing was left out. `bench run <branch>
+read every set on the default card and no truth set, and nothing was left
+out. `bench run <branch>
 --baseline` diffs against it and leaves it alone. A run of some sets diffs
 those sets' columns alone: the baseline's pooled column pools other sets, so
 the card names its own as not on the baseline. Without a baseline yet, the
@@ -487,8 +491,8 @@ run says so and makes no diff. `bench baseline` prints the baseline, and
 `bench baseline <card>` makes an earlier card of develop the baseline. The
 card is named by its folder under `cards/`, and its commit must be on
 develop. It is held to the rule a run is held to, but for being develop's
-head: a gate verdict, every set the bench holds now on the card, and
-nothing left out. The baseline records the sets the card read.
+head: a gate verdict, every set of the default card the bench holds now on
+the card, and nothing left out. The baseline records the sets the card read.
 
 **One run at a time.** A run waits for the bench's lock while another bench
 command holds it; `--no-wait` refuses instead. `init`, `reference`,
@@ -679,6 +683,81 @@ stage's message and its strings can name the batch or a sample, and
 **A card with the arm serves a request without it**, as one with the decoy
 arms does, and never the reverse. A card whose arm is off on a set serves no
 request with the arm, whatever the reason ("A card without a run").
+
+## Truth sets
+
+A truth set carries the truth table of a run its scorer was pinned against:
+the hand-over's lab Orbitrap, field TOF, chamber TOF and MS2 sets (MAS-1632).
+It is the files that run assigned, never the whole batch it read. Three keys
+of the manifest make a set one ("The manifest", below), and the bench reads
+it apart from every other set.
+
+- **Off the default card.** A run without `--sets` reads the other sets
+  alone, and the rolling baseline never holds a truth set. `--sets` names
+  some of them by letter, or all of them with the word `truth`. A PR whose
+  brief's `**Bench.**` line names them reads them; develop reads them every
+  week ("Develop's weekly truth card", below).
+- **A batch of its own.** The server files an upload in a daily batch of its
+  instrument and mode, so a set spread over days sits in many, beside other
+  sets' files of those days. `init` gives each truth set an analysis batch in
+  a dataset of its own, in its instrument's workspace, and imports the set's
+  samples into it. The set then reads those samples, and its state record
+  keeps the acquisition samples they came from. A set with a file not ready
+  gets its batch at a later `init`.
+- **The reference is peaky's batch.** `bench reference --settings` runs
+  peaky over the set's own batch with the hand-over's settings, as for any
+  set. The per-sample mode runs no truth set: its log names them.
+- **The in-app engine, read off the batch ledger** (decision MAS-1737). Each
+  sample's engine runs once, as a control without the decoy arms, whatever
+  `--decoys` asks. One pass of the batch stages then folds those runs, on the
+  set's own batch, within the set's budget and the pass limit. The run reads
+  the batch's ledger, one row per batch peak whose consensus reads a formula
+  of an analyte: its m/z, its consensus reading and tier, and its
+  `batch_level`. It also reads every sample's peaks, for the ceiling. No run
+  follows the pass, and no per-sample card is made of the set: the truth set
+  is not in the comparison's input. The database is put back after the run,
+  as after `--batch`, whatever the ref.
+- **Three columns, each by the set's own scorer.** The in-app engine's
+  ledger, the live reference's merged ledger, and the merged ledger of the
+  archived run the scorer was pinned against, which checks the scorer and is
+  fixed at the pin of that run (`v0.11.0b1`). Each is written as a merged
+  ledger in peaky's columns and handed to the set's wrapper, a script in the
+  private folder beside the set's pinned scorer, run with the Python of the
+  reference's tool environment (`python -I -B`). Its contract, what it is
+  given and what it answers, is in `truth.py`. Before each call the bench
+  checks the wrapper and every pinned file by its hash, as `init` recorded
+  them; a file that moved leaves the set not scored, with why.
+- **What the section says.** Per set: the truth lines with a peak on the
+  bench at all, within the scorer's match window (the ceiling for both
+  engines); precision and recall at level 4 or above, each engine on its own
+  scale; the units above their truth, `-` for the in-app engine until its
+  levels are on peaky's scale (MAS-1634); precision and recall at the top
+  tier, labelled as not equivalent, since Mascope's batch tier needs a
+  weighted majority of the files and the reference's merged tier is the best
+  any file gave; and the files each column assigned. Under the table, how
+  many batch peaks read a formula, and how many readings sit on two or more
+  batch peaks (MAS-1732): each such batch peak is a row of its own, as each
+  is a peak. The section is appended to `card.md`, and written whole as
+  `truth.md` and `truth.json`, each scrubbed as the card is. It names each
+  set by its letter and each scorer by the name its wrapper gives; the
+  scorer's code stays in `run.log`.
+- **No gate.** The truth sets are readings. A card of truth sets alone has
+  the verdict `written`; beside other sets, the card's gate judges those
+  sets alone. A truth set with no in-app reading (a pass that failed, a
+  ledger that could not be read) is a problem the run exits 1 on, as for a
+  batch arm left off.
+
+**Develop's weekly truth card.** `tooling/systemd/bench-truth.service` and
+`bench-truth.timer` are user units beside the nightly's. Every Saturday at
+05:00 the service moves the nightly's checkout to develop's head and runs
+`bench run origin/develop --sets truth --fresh` from it: every truth set, as
+a control, never the baseline. It reads the nightly's environment file. The
+install steps are in `docs/dev/assignment_bench.md`, "Operations".
+
+**What it costs.** Not measured yet: the first run on the hand-over's sets
+is MAS-1632's, and its time goes here. The set budget (120 minutes) and the
+pass limit (60) were measured on smaller sets; the largest truth set holds
+198 files.
 
 ## A run config (`--config`)
 
@@ -1090,6 +1169,19 @@ tiers.
   never seeded into the instance: the in-app engine reads a batch's own
   target collections as known targets, so a list attached there would hand
   it the answers.
+
+- **`named_only`**, **`own_batch`** and **`scorer`** make a set a truth set
+  ("Truth sets", above), and go together: a set with a scorer is refused
+  without both flags. `named_only: true` keeps a set off the default card;
+  `own_batch: true` gives its samples a batch of their own. `scorer` is
+  `{"code": C, "wrapper": {"path": P, "sha256": H}, "files": [...],
+  "archived": {"path": P, "sha256": H}}`: the set's code in its scorer, the
+  wrapper script, the scorer's own files and truth tables, and the archived
+  run's merged ledger, whose folder holds that run's summary, each a file in
+  the manifest's folder checked by its hash. `init` refuses a pin that does
+  not hash as the manifest says, and keeps each file's absolute path and hash
+  in the state, since its copy of the manifest does not resolve paths. Like
+  an authors' list, nothing of a scorer is seeded into the instance.
 
 `manifests/demo.json` is the public manifest. It holds the demo bundle's
 MS1 acquisitions at the CLI's default bundle version, one set per
