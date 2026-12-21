@@ -2846,6 +2846,20 @@ async def test_a_peak_with_no_signal_to_noise_is_asked_from_the_runs_share(
         "81Br": "found",
         "13C+81Br": "absent",
     }
+    # MAS-1368: a hand M0's record names the lines the gate left from 0.1 %
+    # of M0, counts those under it, and holds the pattern's total, as the
+    # run's own rows do. Each line left out adds less than 0.1 % to the total.
+    assert record["not_asked"]
+    assert all(0.001 <= line["predicted_share"] < 0.05 for line in record["not_asked"])
+    named = (
+        1.0
+        + sum(line["predicted_share"] for line in record["lines"])
+        + sum(line["predicted_share"] for line in record["not_asked"])
+    )
+    left_out = record["not_asked_left_out"]
+    assert (
+        named - 1e-5 <= record["pattern_share_total"] <= named + 0.001 * left_out + 1e-5
+    )
     assert row.tier == "candidate"
     assert [reason["line"] for reason in row.provenance["tier_reasons"]] == ["13C"]
 
