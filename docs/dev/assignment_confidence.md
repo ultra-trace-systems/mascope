@@ -519,8 +519,11 @@ no backend or DB, only `mascope_tools` + tests.
   of the finder's `other_candidates` shortlist, which reaches the row as formula names
   only. The inspector measures one peak's shortlist on request (`alternatives_scoring.py`);
   a run now affords the same measurement once it is bounded. With
-  `stage_b_confidence` on (off by default until the runtime cost is measured on the gate
-  sets), `alternatives_scoring.seed_shortlists` takes the run's elected
+  `stage_b_confidence` on (off by default: MAS-946 measured it on every bench set with the
+  decoy arms, and decoy rows reach level 4 about as often as real ones, so decision
+  MAS-1681 kept it off; MAS-1686 measures again once the level reads peaky's rules, see
+  `assignment_levels.md`, "The search winners' rivals, measured"),
+  `alternatives_scoring.seed_shortlists` takes the run's elected
   untargeted M0 winners before the judging (since MAS-1072; it ran after the judging
   passes before), the most intense first up to
   `stage_b_confidence_peaks` (200) of them, and seeds each one's stored formula-only
