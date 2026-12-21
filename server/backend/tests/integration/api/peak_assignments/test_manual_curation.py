@@ -4678,6 +4678,77 @@ async def test_an_undo_leaves_the_rows_equal_to_the_runs(
     assert (slim["source"], slim["manual_action"]) == ("database", None)
 
 
+def _archived_readings(record: dict) -> dict:
+    """The earlier readings a hand edit keeps on a detail record (MAS-1581)."""
+    manual = record["provenance"]["manual"]
+    previous = manual["previous"]["engine_judgement"]
+    replaced = manual["replaced"]["provenance"]
+    head = record["alternatives"][0]["engine_judgement"]
+    return {
+        "previous": previous["p_correct"],
+        "previous boost": previous["corroboration"]["boost"],
+        "replaced": replaced["p_correct"],
+        "replaced boost": replaced["corroboration"]["boost"],
+        "head": head["p_correct"],
+        "head boost": head["corroboration"]["boost"],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provisional", [True, False])
+async def test_a_hand_edits_archives_serve_no_value_off_a_provisional_curve(
+    editor_client, curated_run, async_session_factory, provisional
+):
+    """MAS-1581: the detail and the edit's answer withhold the value in both
+    archives while the run's curve is provisional, and the stored row keeps it,
+    so an undo puts it back."""
+    m0 = curated_run["m0_id"]
+    async with async_session_factory() as session:
+        run = await session.get(PeakAssignmentRun, curated_run["run_id"])
+        run.confidence_calibration = {"method": "test", "provisional": provisional}
+        row = await session.get(PeakAssignment, m0)
+        # A row written after the curve moved to the run: no block of its own.
+        provenance = {
+            k: v
+            for k, v in row.provenance.items()
+            if k not in ("calibrated", "calibration")
+        }
+        provenance["corroboration"] = {**provenance["corroboration"], "boost": 0.04}
+        row.provenance = provenance
+        await session.commit()
+    stored = deepcopy(provenance)
+
+    edit = await editor_client.patch(
+        _url(curated_run, m0),
+        json={**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]},
+    )
+    assert edit.status_code == 200, edit.text
+    detail = await editor_client.get(_url(curated_run, m0))
+    assert detail.status_code == 200, detail.text
+
+    value, boost = (None, None) if provisional else (0.93, 0.04)
+    expected = {
+        "previous": value,
+        "previous boost": boost,
+        "replaced": value,
+        "replaced boost": boost,
+        "head": value,
+        "head boost": boost,
+    }
+    (answered,) = [r for r in edit.json()["data"] if r["peak_assignment_id"] == m0]
+    assert _archived_readings(answered) == expected
+    assert _archived_readings(detail.json()["data"][0]) == expected
+    # The archives themselves were not scrubbed.
+    archived = (await _row(async_session_factory, m0)).provenance["manual"]
+    assert archived["previous"]["engine_judgement"]["p_correct"] == pytest.approx(0.93)
+    assert archived["replaced"]["provenance"]["p_correct"] == pytest.approx(0.93)
+
+    await _undo(editor_client, curated_run, m0, "C6H12O6")
+    row = await _row(async_session_factory, m0)
+    assert row.provenance["p_correct"] == pytest.approx(0.93)
+    assert row.provenance["corroboration"] == stored["corroboration"]
+
+
 @pytest.mark.asyncio
 async def test_the_undone_edit_stays_on_record(
     editor_client, curated_run, async_session_factory

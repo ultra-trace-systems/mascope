@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from mascope_backend.api.new.peak_assignments.confidence_served import (
     _carries_own_calibration,
+    served_detail,
     served_p_correct,
 )
 from mascope_backend.api.new.peak_assignments.config import (
@@ -88,6 +89,26 @@ def provenance_with_calibration(
         "calibrated": run_calibration is not None,
         "calibration": run_calibration,
     }
+
+
+def detail_with_calibration(record: dict, run_calibration: dict | None) -> dict:
+    """A run row's ``alternatives`` and ``provenance`` as its detail serves them.
+
+    Every ``p_correct`` and corroboration ``boost`` inside them served or
+    withheld (:func:`served_detail`), and the run's calibration folded back into
+    the provenance (:func:`provenance_with_calibration`). One call for the
+    detail read and an edit's answer, so the same row reads the same from both.
+
+    :param record: The row as a dict (``PeakAssignment.to_dict``).
+    :param run_calibration: The run's ``confidence_calibration``, or None.
+    :return: ``{"alternatives": ..., "provenance": ...}`` to update the record
+        with; the record itself is not mutated.
+    """
+    served = served_detail(record, run_calibration)
+    served["provenance"] = provenance_with_calibration(
+        served["provenance"], run_calibration
+    )
+    return served
 
 
 def _claim_reagent_lines(

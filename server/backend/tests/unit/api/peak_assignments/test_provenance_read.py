@@ -11,6 +11,7 @@ These pin both, including the rows that never had the pair and the rows written
 before the move that still carry their own.
 """
 
+import copy
 import importlib.util
 from pathlib import Path
 
@@ -18,11 +19,13 @@ import pytest
 
 from mascope_backend.api.new.peak_assignments import tiering
 from mascope_backend.api.new.peak_assignments.confidence_served import (
+    served_detail,
     served_p_correct,
     serves_p_correct,
 )
 from mascope_backend.api.new.peak_assignments.ledger_reads import _provenance_scalars
 from mascope_backend.api.new.peak_assignments.model_readers import (
+    detail_with_calibration,
     provenance_with_calibration,
 )
 
@@ -434,3 +437,193 @@ class TestServesPCorrect:
         assert served_p_correct(None, _SERVED_CURVE) is None
         # A row the run did not calibrate has no curve, whatever the run's.
         assert served_p_correct(_UNTARGETED_ROW, _SERVED_CURVE) is None
+
+
+# --- the earlier readings a detail record keeps (MAS-1581) --------------------
+
+
+def _judged(p_correct, boost):
+    """A reading as the engine judged it: its value and the corroboration
+    boost read off the same curve."""
+    return {
+        "p_correct": p_correct,
+        "corroboration": {
+            "adducts": ["[M+H]+", "[M+Na]+"],
+            "n_adducts": 2,
+            "boost": boost,
+        },
+    }
+
+
+def _member_state(p_correct):
+    """A member state a batch record displaced (``batch_marks.member_state``)."""
+    return {"sample_item_id": "si-1", "candidate": 1, "tier": 1, "p_correct": p_correct}
+
+
+def _detail_record():
+    """A detail record holding every place an earlier reading is kept."""
+    return {
+        "alternatives": [
+            {
+                "assigned_formula": "C6H12O6",
+                "source": "peak_assignment",
+                "engine_judgement": {**_judged(0.81, 0.04), "evidence": 0.7},
+            },
+            {"assigned_formula": "C5H12N2O4", "fit_score": 0.4},
+        ],
+        "provenance": {
+            **_judged(0.91, 0.05),
+            "evidence": 0.85,
+            "manual": {
+                "previous": {
+                    "assigned_formula": "C6H12O6",
+                    "engine_judgement": _judged(0.81, 0.04),
+                },
+                "replaced": {
+                    "assigned_formula": "C6H12O6",
+                    "alternatives": [{"engine_judgement": _judged(0.72, 0.03)}],
+                    "provenance": {
+                        **_judged(0.81, 0.04),
+                        "manual": {"replaced": {"provenance": {"p_correct": 0.6}}},
+                    },
+                },
+                # A pin's archive is a list of member states.
+                "displaced_members": [_member_state(0.33)],
+            },
+            "batch_written_before": {
+                "assigned_formula": "C6H12O6",
+                "provenance": _judged(0.66, 0.02),
+            },
+            "known_species": {"displaced_members": {"si-1": _member_state(0.44)}},
+            "water_ladder": {"displaced_members": {"si-2": _member_state(0.45)}},
+            "merged_isotopologues": {
+                "displaced_members": {"si-3": _member_state(0.46)}
+            },
+            # The external engine's own record: its number, not one off our curve.
+            "engine_provenance": _judged(0.99, 0.1),
+        },
+    }
+
+
+def _readings(value, path=()):
+    """Every ``p_correct`` and ``boost`` in ``value``, by path, outside the
+    external engine's record."""
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _readings(item, (*path, index))
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key == "engine_provenance":
+                continue
+            if key in ("p_correct", "boost"):
+                yield (*path, key), item
+            else:
+                yield from _readings(item, (*path, key))
+
+
+class TestServedDetail:
+    """``confidence_served.served_detail``: every reading in a detail record's
+    archives is served by the same test as the row's own."""
+
+    def test_the_record_holds_a_reading_in_every_place(self):
+        found = dict(_readings(_detail_record()))
+        # 11 values and 6 boosts: the tests below are only as good as this.
+        assert sum(1 for path in found if path[-1] == "p_correct") == 11
+        assert sum(1 for path in found if path[-1] == "boost") == 6
+
+    @pytest.mark.parametrize("curve", [_CURVE, None], ids=["provisional", "no run"])
+    def test_a_provisional_curve_leaves_no_value_at_any_depth(self, curve):
+        served = served_detail(_detail_record(), curve)
+        assert {path: v for path, v in _readings(served) if v is not None} == {}
+        # What is not read off the curve stays.
+        corroboration = served["provenance"]["manual"]["previous"]["engine_judgement"][
+            "corroboration"
+        ]
+        assert corroboration["adducts"] == ["[M+H]+", "[M+Na]+"]
+        assert corroboration["n_adducts"] == 2
+        assert served["alternatives"][0]["engine_judgement"]["evidence"] == 0.7
+
+    def test_a_served_curve_serves_each_as_stored(self):
+        record = _detail_record()
+        assert served_detail(record, _SERVED_CURVE) == {
+            "alternatives": record["alternatives"],
+            "provenance": record["provenance"],
+        }
+
+    @pytest.mark.parametrize("curve", [_CURVE, _SERVED_CURVE, None])
+    def test_the_external_engines_record_is_served_as_stored(self, curve):
+        served = served_detail(_detail_record(), curve)
+        assert served["provenance"]["engine_provenance"] == _judged(0.99, 0.1)
+
+    def test_a_reading_with_its_own_block_answers_with_that_block(self):
+        record = {
+            "alternatives": [
+                {
+                    "engine_judgement": {
+                        **_judged(0.8, 0.04),
+                        "calibration": _SERVED_CURVE,
+                    }
+                },
+                {
+                    "engine_judgement": {
+                        **_judged(0.7, 0.03),
+                        "calibrated": True,
+                        "calibration": _CURVE,
+                    }
+                },
+            ],
+            "provenance": None,
+        }
+        own_served, own_provisional = (
+            alt["engine_judgement"]
+            for alt in served_detail(record, _CURVE)["alternatives"]
+        )
+        assert own_served["p_correct"] == 0.8
+        assert own_served["corroboration"]["boost"] == 0.04
+        own_provisional = served_detail(record, _SERVED_CURVE)["alternatives"][1][
+            "engine_judgement"
+        ]
+        assert own_provisional["p_correct"] is None
+        assert own_provisional["corroboration"]["boost"] is None
+
+    def test_a_boost_with_no_value_beside_it_is_withheld(self):
+        """A boost is served only beside a served value, never on its own."""
+        record = {
+            "alternatives": None,
+            "provenance": {"corroboration": {"n_adducts": 2, "boost": 0.05}},
+        }
+        served = served_detail(record, _SERVED_CURVE)
+        assert served["provenance"]["corroboration"] == {"n_adducts": 2, "boost": None}
+
+    def test_the_stored_record_is_not_touched(self):
+        record = _detail_record()
+        before = copy.deepcopy(record)
+        served_detail(record, _CURVE)
+        assert record == before
+
+    def test_nothing_to_serve(self):
+        assert served_detail({}, _CURVE) == {"alternatives": None, "provenance": None}
+
+
+class TestDetailWithCalibration:
+    """``model_readers.detail_with_calibration``: the run's curve folded back
+    into the row, and its archives served, in one call for both readers."""
+
+    def test_the_archives_are_served_and_the_curve_folded_in(self):
+        served = detail_with_calibration(_detail_record(), _CURVE)
+        provenance = served["provenance"]
+        assert provenance["p_correct"] is None
+        assert provenance["calibrated"] is True
+        assert provenance["calibration"] == _CURVE
+        assert provenance["corroboration"]["boost"] is None
+        assert provenance["manual"]["replaced"]["provenance"]["p_correct"] is None
+        assert served["alternatives"][0]["engine_judgement"]["p_correct"] is None
+
+    def test_a_served_curve_serves_the_archives(self):
+        served = detail_with_calibration(_detail_record(), _SERVED_CURVE)
+        assert served["provenance"]["p_correct"] == 0.91
+        assert (
+            served["provenance"]["manual"]["replaced"]["provenance"]["p_correct"]
+            == 0.81
+        )
+        assert served["alternatives"][0]["engine_judgement"]["p_correct"] == 0.81

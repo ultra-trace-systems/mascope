@@ -7,7 +7,12 @@ value - the ledger, the detail, an edit's response, the fold view, the batch
 members and their CSV, and a verdict's snapshot of it in the verdict records,
 the Verifications sheet and the deposit's copy of that sheet
 (``verification.served_verdicts``) - asks :func:`serves_p_correct` first, so
-one function decides it.
+one function decides it. A detail record's ``alternatives`` and
+``provenance`` also hold earlier readings of the row - a hand edit's displaced
+winner and the row it replaced, the row a batch claim rewrote, a batch peak's
+displaced members - each with the ``p_correct`` it was read at, and a
+corroboration ``boost`` read off the same curve: :func:`served_detail` serves
+every one of them by the same test.
 
 The decision of 2026-11-22 (``docs/dev/assignment_confidence.md``): a value
 read off a provisional curve is not served. The fields stay where a client
@@ -85,9 +90,71 @@ def served_p_correct(provenance: dict | None, run_calibration: dict | None):
     return provenance.get("p_correct")
 
 
+#: The key under which an imported row keeps the external engine's own record.
+#: Its ``p_correct`` is that engine's number, not one read off Mascope's curve,
+#: so it is served as stored.
+EXTERNAL_RECORD_KEY = "engine_provenance"
+
+
+def _served_value(value, run_calibration: dict | None):
+    """A copy of ``value`` with every reading in it served, at any depth.
+
+    A dict that carries a ``p_correct`` key serves it as
+    :func:`served_p_correct` does: off its own ``calibration`` block where it
+    states one, else off the run's curve. A ``corroboration`` block's ``boost``
+    is the difference of two values read off the same curve
+    (``engine._fold_adduct_corroboration``), so it is served only beside a
+    ``p_correct`` that is. The external engine's record is not entered.
+    """
+    if isinstance(value, list):
+        return [_served_value(item, run_calibration) for item in value]
+    if not isinstance(value, dict):
+        return value
+    served = {
+        key: item
+        if key == EXTERNAL_RECORD_KEY
+        else _served_value(item, run_calibration)
+        for key, item in value.items()
+    }
+    serves = "p_correct" in value and serves_p_correct(
+        _row_calibration(value, run_calibration)
+    )
+    if "p_correct" in value and not serves:
+        served["p_correct"] = None
+    corroboration = served.get("corroboration")
+    if isinstance(corroboration, dict) and "boost" in corroboration and not serves:
+        served["corroboration"] = {**corroboration, "boost": None}
+    return served
+
+
+def served_detail(record: dict, run_calibration: dict | None) -> dict:
+    """A detail record's ``alternatives`` and ``provenance`` as a read serves
+    them.
+
+    Every ``p_correct`` inside them, the earlier readings a hand edit or a batch
+    claim keeps on the row included, is served off its own curve or the run's
+    (:func:`serves_p_correct`), and each corroboration ``boost`` only beside a
+    served ``p_correct``. The stored row is not touched: an undo restores from
+    it, value and all. The record is not mutated.
+
+    :param record: The detail record, with the row's stored ``alternatives``
+        and ``provenance``.
+    :param run_calibration: The run's ``confidence_calibration``, or None for a
+        row with no run (a batch-derived row): then no value read off the run's
+        curve is served.
+    :return: ``{"alternatives": ..., "provenance": ...}``, new containers.
+    """
+    return {
+        "alternatives": _served_value(record.get("alternatives"), run_calibration),
+        "provenance": _served_value(record.get("provenance"), run_calibration),
+    }
+
+
 __all__ = [
+    "EXTERNAL_RECORD_KEY",
     "_carries_own_calibration",
     "_row_calibration",
+    "served_detail",
     "served_p_correct",
     "serves_p_correct",
 ]

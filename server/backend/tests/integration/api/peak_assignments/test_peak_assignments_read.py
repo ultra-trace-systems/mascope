@@ -383,6 +383,77 @@ async def test_the_run_calibration_is_folded_back_into_the_row(
 
 
 @pytest.mark.asyncio
+async def test_the_detail_serves_a_batch_claims_archive_off_the_runs_curve(
+    guest_client, pa_test_data, async_session_factory
+):
+    """MAS-1581: the row a batch claim rewrote keeps its earlier provenance,
+    and the corroboration boost is read off the same curve: the detail serves
+    neither while the run's curve is provisional. The external engine's own
+    record is served as stored either way."""
+    run_id = pa_test_data["completed_run_id"]
+    sample_id = pa_test_data["sample_item_id"]
+    row_id = gen_id(32)
+    boost = {"adducts": ["[M+H]+", "[M+Na]+"], "n_adducts": 2, "boost": 0.04}
+    async with async_session_factory() as session:
+        session.add(
+            PeakAssignment(
+                peak_assignment_id=row_id,
+                peak_assignment_run_id=run_id,
+                sample_item_id=sample_id,
+                sample_peak_id="peak-claimed",
+                sample_peak_mz=334.3,
+                sample_peak_intensity=10.0,
+                role="M0",
+                assigned_formula="C9H8O4",
+                source="database",
+                fit_score=0.8,
+                tier="assigned",
+                provenance={
+                    "p_correct": 0.77,
+                    "corroboration": boost,
+                    "batch_written_before": {
+                        "assigned_formula": "C9H10O3",
+                        "provenance": {"p_correct": 0.66, "corroboration": boost},
+                    },
+                    "engine_provenance": {"p_correct": 0.99},
+                },
+            )
+        )
+        await session.commit()
+
+    async def readings():
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}/assignment/{row_id}"
+        )
+        assert detail.status_code == 200, detail.text
+        provenance = detail.json()["data"][0]["provenance"]
+        before = provenance["batch_written_before"]["provenance"]
+        return (
+            provenance["corroboration"]["boost"],
+            before["p_correct"],
+            before["corroboration"]["boost"],
+            provenance["engine_provenance"]["p_correct"],
+        )
+
+    try:
+        await _set_run_curve(async_session_factory, run_id, {"provisional": True})
+        assert await readings() == (None, None, None, pytest.approx(0.99))
+        await _set_run_curve(async_session_factory, run_id, {"provisional": False})
+        assert await readings() == pytest.approx((0.04, 0.66, 0.04, 0.99))
+    finally:
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, row_id)
+            if row is not None:
+                await session.delete(row)
+            await session.execute(
+                update(PeakAssignmentRun)
+                .where(PeakAssignmentRun.peak_assignment_run_id == run_id)
+                .values(confidence_calibration=None)
+            )
+            await session.commit()
+
+
+@pytest.mark.asyncio
 async def test_the_rows_rule_records_are_served_on_the_ledger(
     guest_client, pa_test_data, async_session_factory
 ):

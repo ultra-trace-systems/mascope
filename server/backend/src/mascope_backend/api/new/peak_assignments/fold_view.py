@@ -63,6 +63,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     tier_code,
     tier_name,
 )
+from mascope_backend.api.new.peak_assignments.confidence_served import served_detail
 from mascope_backend.api.new.peak_assignments.config import (
     FOLD_ENGINE,
     PEAK_ASSIGNMENT_ENGINE_VERSION,
@@ -408,11 +409,20 @@ def member_detail(member: Any, anchor: Any, run_row: Any = None) -> dict:
             }
         )
     provenance = anchor.provenance if isinstance(anchor.provenance, dict) else {}
-    row["alternatives"] = alternatives
+    # A record the consensus keeps marked stale stands for no reading the row
+    # could carry (``batch_peaks.kept_record``). The rest is served as a run
+    # row's archives are, with no run: the members a batch record displaced
+    # keep the p_correct they were read at, and no curve answers for it here.
+    served = served_detail(
+        {
+            "alternatives": alternatives,
+            "provenance": {k: v for k, v in provenance.items() if not is_stale(v)},
+        },
+        None,
+    )
+    row["alternatives"] = served["alternatives"]
     row["provenance"] = {
-        # A record the consensus keeps marked stale stands for no reading the
-        # row could carry (``batch_peaks.kept_record``).
-        **{key: value for key, value in provenance.items() if not is_stale(value)},
+        **served["provenance"],
         "batch_peak": {
             "batch_peak_id": anchor.batch_peak_id,
             "mz": anchor.mz,

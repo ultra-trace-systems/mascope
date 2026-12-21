@@ -115,7 +115,7 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     is_level,
 )
 from mascope_backend.api.new.peak_assignments.model_readers import (
-    provenance_with_calibration,
+    detail_with_calibration,
 )
 from mascope_backend.api.new.peak_assignments.pipeline import (
     PERSONS_CHOICE,
@@ -923,17 +923,18 @@ def _pushed(row: PeakAssignment) -> list | None:
 def _detail_records(rows: list[PeakAssignment], run: PeakAssignmentRun) -> list[dict]:
     """The rows an edit wrote, as full detail records.
 
-    The run's confidence calibration is folded back in, exactly as the
-    assignment detail read does it: a row restored from its archive carries a
-    ``p_correct`` whose curve lives on the run. Without this the same row
-    reads differently here and from the detail endpoint a request later.
+    Served exactly as the assignment detail read serves them
+    (:func:`detail_with_calibration`): the run's confidence calibration is
+    folded back in, since a row restored from its archive carries a
+    ``p_correct`` whose curve lives on the run, and every ``p_correct`` and
+    corroboration ``boost`` in the archives the edit just wrote is withheld
+    where its curve is. Without this the same row reads differently here and
+    from the detail endpoint a request later.
     """
     records = []
     for row in rows:
         record = row.to_dict()
-        record["provenance"] = provenance_with_calibration(
-            record.get("provenance"), run.confidence_calibration
-        )
+        record.update(detail_with_calibration(record, run.confidence_calibration))
         records.append(record)
     return records
 
