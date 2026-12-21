@@ -948,7 +948,8 @@ async def get_peak_assignment_detail(
 
     # The calibration the run applied is recorded once on the run; fold it back
     # into the row so the provenance keeps the shape the inspector and the SDK
-    # read, and serve every p_correct nested in the row's archives off its curve. The detail row is a superset of the list row, so the flattened
+    # read, and serve every p_correct nested in the row's archives off its
+    # curve. The detail row is a superset of the list row, so the flattened
     # scalars are carried here too and a client can treat it as a drop-in
     # replacement.
     record.update(detail_with_calibration(record, run_calibration))

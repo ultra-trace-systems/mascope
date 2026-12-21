@@ -898,8 +898,9 @@ rewrote, and the member readings a batch record displaced. The corroboration `bo
 is the difference of two values read off the same curve, so it is empty wherever the
 `p_correct` beside it is. The stored row keeps every value, so an undo puts it back
 unchanged. An imported row's `engine_provenance` holds the outside engine's own
-numbers, not one read off Mascope's curve, and is served as it came. It holds for verdicts too: a verdict keeps the `p_correct` it was given
-when recorded, but its records, the **Verifications** sheet of the batch spreadsheet
+numbers, not one read off Mascope's curve, and is served as it came. The withholding
+holds for verdicts too: a verdict keeps the `p_correct` it was given when recorded,
+but its records, the **Verifications** sheet of the batch spreadsheet
 and a deposit package's copy of that sheet serve it only when the curve of the run the
 verdict was recorded on is not provisional, so never when that run is gone or the
 verdict was recorded on a row of the batch ledger. The engine still computes the value and the run records the curve it
