@@ -3,7 +3,7 @@
 # The assignment bench: both engines on demand, on the agent box
 
 - **Status:** building
-- **As of:** 2026-12-17
+- **As of:** 2026-12-21
 - **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, milestone 6: MAS-64, MAS-835 to MAS-841, MAS-849, MAS-955, MAS-1055, MAS-1057, MAS-1140, MAS-1256, MAS-893; the card on the level and the truth sets are milestone 1 of [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b))
 - **What:** One command on the agent box that runs a branch's in-app assignment engine beside peaky at a pinned release on fixed sample sets, prints the plan's metrics as a card, and posts it on the PR; a worker runs it in its own session.
 
@@ -131,6 +131,14 @@ set, 24 samples. The authors' peak lists are not loaded into the bench's
 instance, since the engine reads a batch's own target collections as known
 targets and a list attached there would hand it the answers; the card reads
 both engines against them instead (section 6).
+
+The hand-over's truth sets (MAS-1632, decided in MAS-1737) are the files its
+final runs assigned, about 1,450 of them in 24 sets, in the same folder and
+private manifest. Each is off the default card, sits in a batch of its own,
+and is scored by the hand-over's pinned scorer on three columns: the in-app
+engine read off its batch ledger after one pass, the reference live with the
+hand-over's settings, and the reference's archived final run. The README's
+"Truth sets" has the rest.
 
 The manifest (step 6.2) names, per set: its letter, its files, its
 ionization mode and profile, the target collections and reference lists to
@@ -540,6 +548,17 @@ to run the commands against any instance and how to ask for a card.
   printf 'MASCOPE_PATH=%s\nBENCH_CHECKOUT=%s\n' "$MASCOPE_PATH" "$MASCOPE_PATH/.runtime/bench-checkout" > ~/.config/mascope/bench-baseline.env
   cp tooling/systemd/bench-baseline.service tooling/systemd/bench-baseline.timer ~/.config/systemd/user/
   systemctl --user daemon-reload && systemctl --user enable --now bench-baseline.timer
+  ```
+
+  The weekly truth card (MAS-1632) is the units `bench-truth.service` and
+  `.timer` beside these, which read the same environment file and run
+  `bench run origin/develop --sets truth --fresh` every Saturday at 05:00:
+  every truth set, as a control without the decoy arms, never the baseline.
+  Install them the same way, once:
+
+  ```sh
+  cp tooling/systemd/bench-truth.service tooling/systemd/bench-truth.timer ~/.config/systemd/user/
+  systemctl --user daemon-reload && systemctl --user enable --now bench-truth.timer
   ```
 
   The account needs lingering (`loginctl enable-linger`) for the timer to

@@ -1565,11 +1565,44 @@ def test_the_nightly_baseline_s_command_is_one_bash_can_read(tmp_path):
     subprocess.run(["bash", "-n", "-c", script], check=True)
 
 
+def test_the_weekly_truth_card_names_every_truth_set_on_develop():
+    service = _unit("bench-truth.service")
+    assert "Type=oneshot" in service
+    assert "EnvironmentFile=%h/.config/mascope/bench-baseline.env" in service
+    run = next(line for line in service.splitlines() if line.startswith("ExecStart="))
+    assert "checkout -q --force --detach origin/develop" in run
+    # Every truth set, as a control: no decoy arms, never the baseline.
+    assert "bench.py run origin/develop --sets truth --fresh" in run
+    assert "--decoys" not in run and "--baseline" not in run
+    assert "SuccessExitStatus=1" in service
+    script = run.split("-lc '", 1)[1].rsplit("'", 1)[0].replace("$$", "$")
+    subprocess.run(["bash", "-n", "-c", script], check=True)
+    timer = _unit("bench-truth.timer")
+    # Weekly, at another hour than the nightly's.
+    calendar = next(
+        line for line in timer.splitlines() if line.startswith("OnCalendar=")
+    )
+    assert calendar.startswith("OnCalendar=Sat ")
+    assert calendar != next(
+        line
+        for line in _unit("bench-baseline.timer").splitlines()
+        if line.startswith("OnCalendar=")
+    )
+    assert "Persistent=true" in timer and "WantedBy=timers.target" in timer
+
+
 def test_the_bench_s_units_are_not_a_deployment_s(monkeypatch):
     from mascope_cli.cmd.prod import units
 
-    assert not {"bench-baseline.service", "bench-baseline.timer"} & set(units.UNITS)
+    ours = {
+        "bench-baseline.service",
+        "bench-baseline.timer",
+        "bench-truth.service",
+        "bench-truth.timer",
+    }
+    assert not ours & set(units.UNITS)
     assert os.path.exists(SYSTEMD / "bench-baseline.timer")
+    assert os.path.exists(SYSTEMD / "bench-truth.timer")
 
 
 # ------------------------------------------- decoy rows per tier (MAS-1516)

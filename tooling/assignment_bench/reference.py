@@ -1113,6 +1113,8 @@ class ReferencePlan:
     stale: int = 0
     unrunnable: dict[str, str] = field(default_factory=dict)
     not_ready: list[str] = field(default_factory=list)
+    #: The truth sets a per-sample call leaves to the batch mode.
+    truth: list[str] = field(default_factory=list)
 
 
 def mode_of(reference: dict | None) -> str:
@@ -1259,6 +1261,11 @@ def plan(
         raise ReferenceError(f"the bench has no set {unknown}")
     for set_name, held in state["sets"].items():
         if only and set_name not in only:
+            continue
+        if held.get("scorer"):
+            # A truth set's reference is peaky's batch (``--settings``), as
+            # its scorer's run was: the per-sample mode runs none of it.
+            p.truth.append(set_name)
             continue
         profile = held.get("profile")
         if not profiles.get(profile):
@@ -1425,6 +1432,11 @@ class Reference:
             )
         )
 
+        if todo.truth:
+            log(
+                f"set(s) {', '.join(todo.truth)}: a truth set's reference is peaky's "
+                "batch alone (`--settings`): not run per sample"
+            )
         failures: list[str] = []
         if todo.jobs:
             failures = self._run_jobs(state, reference, todo.jobs)
