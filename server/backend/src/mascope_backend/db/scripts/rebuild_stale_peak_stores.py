@@ -60,6 +60,10 @@ file that needs it:
   that is killed leaves the file queued, as a run of the pipeline that dies
   does: the next start of the backend marks it failed, and a later claim
   takes it over after a day. A dry run takes no claim.
+- **A SIGINT stops a run after the file under way** (``_to_its_end``): the
+  file's detection runs in a thread nothing stops, and it gives the file
+  back its status only once its store is written. A second SIGINT leaves
+  the file queued, as a killed run does.
 - **Once the run is done**, rematch the batches it set to ``rematch``: their
   status icon, **Refresh matches**, or a dataset's rematch, which takes every
   batch of the dataset in turn.
@@ -484,12 +488,65 @@ async def rebuild_all(
                     "again"
                 )
                 continue
-        try:
-            await _rebuild_one(candidate, position, steps, outcome)
-        finally:
-            if claim is not None and steps.release is not None:
-                await steps.release(claim)
+        await _to_its_end(
+            candidate["sample_file_id"],
+            _claimed(claim, _rebuild_one(candidate, position, steps, outcome), steps),
+        )
     return outcome
+
+
+async def _claimed(claim: Any, rebuild: Awaitable[None], steps: Steps) -> None:
+    """Rebuild a file under its claim, and give the claim back once the
+    rebuild has ended, whichever way it ended - but not when it is cancelled
+    itself.
+
+    A cancelled rebuild may still be writing: its detection runs in a thread
+    (:func:`_detect_and_write`), which nothing stops, and which goes on to
+    reset the file's batches and matches and to write its store. So it
+    keeps the claim, as a run that is killed does. A first Ctrl+C never
+    cancels it (:func:`_to_its_end`); a second one does.
+    """
+    try:
+        await rebuild
+    except asyncio.CancelledError:
+        raise
+    except BaseException:
+        await _give_back(claim, steps)
+        raise
+    await _give_back(claim, steps)
+
+
+async def _give_back(claim: Any, steps: Steps) -> None:
+    if claim is not None and steps.release is not None:
+        await steps.release(claim)
+
+
+async def _to_its_end(sample_file_id: str, rebuild: Awaitable[None]) -> None:
+    """Await the rebuild of a file, and when cancelled wait for it to end all
+    the same, as ``file_converter.reconvert`` waits for a conversion.
+
+    On Ctrl+C, or a SIGINT, ``asyncio.run`` cancels the run. The file's
+    detection goes on in its thread all the same, and gives the claim back
+    only once it has written the store (:func:`_claimed`): given back at
+    the cancel, it would let a Re-process start on the file while the
+    rebuild still writes. The run stops after this file.
+    """
+    task = asyncio.ensure_future(rebuild)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        what = f"The rebuild of file {sample_file_id}"
+        runtime.logger.info(
+            f"{what} was cancelled, but it cannot be stopped: waiting for its end"
+        )
+        await asyncio.wait([task])
+        if not task.cancelled() and (error := task.exception()) is not None:
+            runtime.logger.opt(exception=error).error(
+                f"{what} failed after it was cancelled: {error}"
+            )
+        else:
+            runtime.logger.info(f"{what} ran to its end")
+        raise
 
 
 async def _rebuild_one(

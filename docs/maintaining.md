@@ -2858,10 +2858,17 @@ mascope prod db script run rebuild_stale_peak_stores
   and read again by the next run. Once its rebuild ends, worked or failed,
   the file gets back the status it had, such as done or needs a chemistry,
   unless something else set one meanwhile. The dry run takes no claim.
+- **To stop a run, send it one SIGINT in the container:**
+  `docker exec <backend container> pkill -INT -f rebuild_stale_peak_stores`.
+  Ctrl+C does not reach the script, as for every script run through
+  `docker exec`. The run finishes the file under way, gives it back its
+  status, and starts no other. The log names that file at once, and says
+  when its rebuild has ended.
 - **A run that is killed leaves the file it was rebuilding queued**, as a
-  pipeline run that dies does. The next start of the backend marks it
-  failed, and a **Re-process** takes it over a day after the rebuild began.
-  The next run of the command rebuilds it from the start.
+  pipeline run that dies does. So does a second SIGINT. The next start of
+  the backend marks it failed, and a **Re-process** takes it over a day
+  after the rebuild began. The next run of the command rebuilds it from the
+  start.
 - The `pg_dump` taken before it covers the batch statuses, the matches and
   the TICs. The stores are in the filestore.
 - *Detect peaks* on one file does the same for that file alone, and
@@ -2996,8 +3003,9 @@ BLANK_CENTROID=1 mascope prod db script run reconvert_raw_files
   nothing.
 - **Do not send a second SIGINT.** The run still waits for the peak detection
   under way. But it no longer finishes the file or puts it back, so the file
-  can be left partly changed, and the log does not say so. Convert that file
-  again after one.
+  can be left partly changed, and the log does not say so. It also leaves
+  the file queued, as a killed run does (next item). Convert that file again
+  after one.
 - **A run that is killed leaves the file it was converting queued**, as a
   pipeline run that dies does. The next start of the backend marks it
   failed, and a **Re-process** takes it over a day after the conversion
