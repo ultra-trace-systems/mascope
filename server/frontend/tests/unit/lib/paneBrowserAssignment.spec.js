@@ -1013,6 +1013,19 @@ describe('PaneBrowserAssignment through a reload', () => {
     expect(wrapper.findComponent({ name: 'DataTable' }).exists()).toBe(false)
     expect(wrapper.findComponent({ name: 'ProgressSpinner' }).exists()).toBe(true)
   })
+
+  // The notice belongs to the rows shown: while they stay drawn, rows that
+  // cannot be opened keep the line that says why.
+  it('keeps the stale-peaks notice while the same sample and run are read again', async () => {
+    peakList = [{ peak_id: 'p-b', mz: 100 }]
+    assignmentsPending = true
+    assignmentsReloading = true
+    const wrapper = await mountPane()
+
+    expect(wrapper.find('[data-testid="stale-peaks"]').text()).toContain(
+      "5 rows of this run name a peak the sample's peak list no longer has"
+    )
+  })
 })
 
 // Sorting is the pane's job, not DataTable's: PrimeVue sorts the flat array it

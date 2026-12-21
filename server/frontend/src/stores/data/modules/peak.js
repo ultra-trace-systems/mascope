@@ -22,10 +22,11 @@ export const usePeak = defineStore('app.data.peak', () => {
   // is the `index` of one of them (see @/lib/segments).
   //
   // Written only by a response for the sample that is focused when it
-  // arrives. The loader discards the peaks of a response that a later
-  // request superseded, and that happens after this function returns: a slow
-  // answer for the sample just left would otherwise leave its segments beside
-  // the peaks of the sample now shown.
+  // arrives. The loader discards the peaks of a superseded response that read
+  // another sample, or that lands after a later one was written, and that
+  // happens after this function returns: a slow answer for the sample just
+  // left would otherwise leave its segments beside the peaks of the sample
+  // now shown.
   const segments = shallowRef(null)
   const keep = (sampleItemId, value) => {
     if (sampleItemId === useSample().focusedId) {
