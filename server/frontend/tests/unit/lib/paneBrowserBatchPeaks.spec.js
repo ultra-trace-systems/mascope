@@ -4409,6 +4409,14 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     await flushPromises()
     expect(focused).toEqual([])
 
+    // A reload of the same batch and run keeps the rows drawn, so the row is
+    // there to go back to.
+    app.data.batchPeak.pending = true
+    app.data.batchPeak.reloading = true
+    expect(backTo('bp-mid')).toBe(true)
+    app.data.batchPeak.pending = false
+    app.data.batchPeak.reloading = false
+
     // With the ledger off screen, no row is there to go back to.
     expect(backTo('bp-mid')).toBe(true)
     wrapper.unmount()
@@ -5103,6 +5111,24 @@ describe('PaneBrowserBatchPeaks back from a sample', () => {
     expect(selectedIds()).toEqual([])
     expect(back.reveal).toBeNull()
     expect(scrollVirtualRowIntoView).not.toHaveBeenCalled()
+  })
+})
+
+// A batch pass sends several reload events, each a read of the same batch
+// and run: the rows on screen stay drawn through them, and only a load of
+// another batch or run puts the spinner in their place.
+describe('PaneBrowserBatchPeaks through a reload', () => {
+  const PEAKS = () => [peak('bp-1', 'assigned', 0.9), peak('bp-2', 'candidate', 0.5)]
+  const ledgerOf = () => wrapper.findComponent({ name: 'AssignmentLedger' })
+
+  it('keeps its rows while the same batch and run are read again', async () => {
+    wrapper = await mountPane({ peaks: PEAKS(), ledger: { pending: true, reloading: true } })
+    expect(ledgerOf().props('pending')).toBe(false)
+  })
+
+  it('shows the spinner while another batch or run loads', async () => {
+    wrapper = await mountPane({ peaks: PEAKS(), ledger: { pending: true, reloading: false } })
+    expect(ledgerOf().props('pending')).toBe(true)
   })
 })
 

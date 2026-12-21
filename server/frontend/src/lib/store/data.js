@@ -57,7 +57,7 @@ export const useData = (
   const filteredIds = computed(() => filtered.value.map((record) => record[key]))
 
   // Data loading
-  const { sync, reloadRecord, load } = useLoader(
+  const { sync, reloadRecord, load, reloading } = useLoader(
     name,
     key,
     method,
@@ -118,6 +118,9 @@ export const useData = (
   return {
     list,
     pending,
+    // True while a sync reads again the dependencies of the rows shown: a pane
+    // may keep them drawn through it rather than show its spinner.
+    reloading,
     error,
     load,
     filtered,
