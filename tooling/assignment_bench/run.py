@@ -3373,6 +3373,8 @@ class BenchRun:
 
     def _post_card(self, post, summary, card, out, problems, no_diff, runlog) -> None:
         """Post what the run made: the card, its refusal, or why there is none."""
+        # The head as it is now, not as it was when the run was queued.
+        post.refresh()
         cr = _compare_module()
         own = (
             set(card.get("own") or ())
@@ -3489,14 +3491,21 @@ class BenchRun:
         no comment yet."""
         summary = {"ref": ref, "sha": progress.get("sha"), "sets": {}}
         kind = type(error).__name__
+        say = lambda line: print(
+            f"{datetime.datetime.now():%H:%M:%S} {line}", flush=True
+        )  # noqa: E731
+        try:
+            # The head as it is now, not as it was when the run was queued.
+            post.refresh()
+        except bench_post.PostError as failed:
+            say(
+                f"the PR could not be read again, its head is the one read first: {failed}"
+            )
         if isinstance(error, (Stopped, KeyboardInterrupt)):
             why = error.why if isinstance(error, Stopped) else kind
             what, detail = f"The run was stopped: {why}.", None
         else:
             what, detail = f"The run stopped: {kind}.", bench_post.tail(str(error))
-        say = lambda line: print(
-            f"{datetime.datetime.now():%H:%M:%S} {line}", flush=True
-        )  # noqa: E731
         try:
             state = self.load_state()
             deny = self._deny(state, {}, progress.get("results") or {})
