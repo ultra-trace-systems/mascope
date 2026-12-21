@@ -8,10 +8,10 @@ stack's health reads this probe: ``mascope prod update`` waits on it, and
 
 The probe is run here as compose would run it, against a stub server on a
 free port, so what it accepts is tested rather than read off its text. A 200
-passes, and so does a 404: that is a backend image older than the route, which
-the published release is until one ships it, and which answers HTTP, all the
-earlier probe asked of it. A 503, the route's own not ready, fails, as does
-any other answer or none. The compose files tested are the packaged copies,
+passes, and nothing else does. A 503, the route's own not ready, fails, and so
+does a 404: every release these files deploy since v1.17.0 has the route, so a
+404 means the backend is not the one they expect (#3517). Any other answer, or
+none, fails as well. The compose files tested are the packaged copies,
 which ``test_package_data.py`` holds equal to the repository's.
 """
 
@@ -83,11 +83,9 @@ def _run(command: str) -> int:
 @pytest.mark.parametrize("name", COMPOSE_FILES)
 @pytest.mark.parametrize(
     ("status", "passes"),
-    [(200, True), (404, True), (503, False), (204, False), (500, False)],
+    [(200, True), (404, False), (503, False), (204, False), (500, False)],
 )
-def test_the_probe_passes_on_ready_or_on_a_backend_without_the_route(
-    stub, name, status, passes
-):
+def test_the_probe_passes_on_ready_alone(stub, name, status, passes):
     _Stub.status = status
 
     code = _run(_probe_command(name, stub.server_address[1]))

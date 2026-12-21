@@ -4413,7 +4413,14 @@ a backend that runs but cannot reach Postgres or Redis says which in a
 roll back manually: if a migration ran, first restore the pre-migration dump
 (`mascope prod db backup list`, then `mascope prod db restore <dump> --yes`),
 then redeploy the previous release with
-`mascope prod update --version v<previous>`. The timer will not apply the
+`mascope prod update --version v<previous>`. A release older than v1.17.0 is
+the exception: check its tag out and reinstall the CLI from it first, as
+[Manual update](#manual-update) shows, then run `mascope prod update`.
+`--version` alone starts the old images under the current checkout's compose
+file, whose backend healthcheck asks `GET /ready`. Releases before v1.17.0 do
+not have that route, so their backend never reads healthy and the update
+fails. A wheel install meets none of this: it deploys only its own release.
+The timer will not apply the
 failed release again: `--auto` records the failure and holds that release, and
 `mascope prod doctor` reports it as failed. Each timer run exits 2 until you
 act: `mascope prod update --snooze <days>` quiets it while you wait for a
