@@ -224,6 +224,18 @@ class Poster:
         )
         return self.pr
 
+    def refresh(self) -> PullRequest:
+        """Read the PR again, just before a comment that names its head.
+
+        A queued run reads the PR before it waits for the bench, which can be
+        hours before it posts; the head may move meanwhile. The comment says
+        whether the benched commit is the PR's head, so it compares with the
+        head as it is when the comment is written.
+
+        :raises PostError: On a PR ``gh`` cannot read (or now a fork).
+        """
+        return self.open()
+
     def post(self, body: str) -> tuple[str, bool]:
         """Edit the PR's bench comment, or make it when there is none.
 

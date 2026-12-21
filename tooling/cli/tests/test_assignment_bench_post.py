@@ -37,17 +37,26 @@ class FakeGh:
     def __init__(self, cross=False, head=BRANCH):
         self.cross = cross
         self.head = head
+        #: The heads the next reads answer, in turn, before ``head``: a
+        #: head pushed while a run waits or runs.
+        self.heads = []
+        #: Whether each read after the first fails, as an unreachable gh does.
+        self.reread_fails = False
         self.comments = []
         self.calls = []
         #: Comment ids whose edit is refused, as another identity's would be.
         self.uneditable = set()
 
     def pull(self, number):
+        if self.reread_fails and any(c[0] == "pull" for c in self.calls):
+            self.calls.append(("pull", number))
+            raise post.PostError("gh pr view failed")
         self.calls.append(("pull", number))
+        head = self.heads.pop(0) if self.heads else self.head
         return {
             "number": number,
             "url": f"https://github.example/pull/{number}",
-            "headRefOid": self.head,
+            "headRefOid": head,
             "headRefName": "topic",
             "baseRefName": "develop",
             "isCrossRepository": self.cross,
@@ -135,7 +144,8 @@ def test_the_first_run_posts_the_card_as_one_comment(rig, gh, capsys):
 
     assert _post(rig, gh) == 0
 
-    assert [c[0] for c in gh.calls] == ["pull", "create"]
+    # Read before the run, and again just before the card is written.
+    assert [c[0] for c in gh.calls] == ["pull", "pull", "create"]
     (comment,) = gh.comments
     body = comment["body"]
     assert body.startswith(post.MARKER + "\n### Bench card: PASS\n")
@@ -185,6 +195,30 @@ def test_a_ref_that_is_not_the_pr_s_head_is_said_so(rig, gh):
     gh.head = "e" * 40
     _post(rig, gh)
     assert f"not the PR's head, which is `{'e' * 9}`" in gh.comments[0]["body"]
+
+
+def test_a_head_pushed_while_the_run_waited_is_the_one_the_card_names(rig, gh):
+    # Queued at an older head; the branch was amended before the run built it.
+    gh.heads = ["f" * 40]
+    _post(rig, gh)
+    body = gh.comments[0]["body"]
+    assert f"`topic` at `{BRANCH[:9]}`, the PR's head" in body
+    assert "f" * 9 not in body
+
+
+def test_a_head_pushed_after_the_build_is_not_called_the_pr_s_head(rig, gh):
+    gh.heads = [BRANCH]
+    gh.head = "e" * 40
+    _post(rig, gh)
+    assert f"not the PR's head, which is `{'e' * 9}`" in gh.comments[0]["body"]
+
+
+def test_a_pr_that_cannot_be_read_again_leaves_the_card_written(rig, gh):
+    gh.reread_fails = True
+    with pytest.raises(post.PostError, match="the card is written: `bench.py post"):
+        _post(rig, gh)
+    assert gh.comments == []
+    assert rig.state()["cards"][-1]["verdict"] in brun.WRITTEN
 
 
 def test_a_run_that_left_samples_out_lists_them(rig, gh):
@@ -656,6 +690,29 @@ def test_a_failed_run_posts_the_error_s_tail(rig, gh):
     assert f"`topic` at `{BRANCH[:9]}`" in body
     # The stack is still taken down.
     assert rig.instance.calls[-2:] == ["stop", "remove_worktree"]
+
+
+def test_a_failure_names_the_pr_s_head_as_it_is_when_it_is_posted(rig, gh):
+    rig.instance.db = ["r9"]
+    gh.heads = ["f" * 40]
+    with pytest.raises(brun.RunError):
+        _post(rig, gh)
+    body = gh.comments[0]["body"]
+    assert f"`topic` at `{BRANCH[:9]}`, the PR's head." in body
+    assert "f" * 9 not in body
+
+
+def test_a_failure_still_posts_when_the_pr_cannot_be_read_again(rig, gh, capsys):
+    rig.instance.db = ["r9"]
+    gh.head = "f" * 40
+    gh.reread_fails = True
+    with pytest.raises(brun.RunError, match="alembic revision r9"):
+        _post(rig, gh)
+    body = gh.comments[0]["body"]
+    assert "### Bench run failed" in body
+    # The head read first stands in.
+    assert f"not the PR's head, which is `{'f' * 9}`" in body
+    assert "the PR could not be read again" in capsys.readouterr().out
 
 
 def test_a_run_that_fails_before_the_checkout_is_posted_too(rig, gh):
