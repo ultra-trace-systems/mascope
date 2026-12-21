@@ -73,7 +73,9 @@ had, unless another writer has set one since (``process.status.release_claim``):
 a conversion ends no processing, so a ``done`` file stays ``done``, and one
 parked for a chemistry stays parked. A process that dies leaves the file
 queued, as a run that dies does: the next start of the backend marks it
-failed, and a later claim takes it over after ``STALLED_AFTER``.
+failed, and a later claim takes it over after ``STALLED_AFTER``. So does a
+conversion cancelled itself, as a second SIGINT cancels it: its detection
+goes on in a thread, and would still be writing when the claim let a run in.
 """
 
 import asyncio
@@ -478,9 +480,17 @@ async def _reconvert(sample_file_id: str) -> Converted:
         if claim is None:
             raise NotConvertible(BUSY)
         try:
-            return await _convert(reading)
-        finally:
+            converted = await _convert(reading)
+        except asyncio.CancelledError:
+            # Cancelled itself, by a second SIGINT (a first one waits for it,
+            # ``_to_its_end``): its detection may go on writing in its thread,
+            # so the file stays claimed, as a run that is killed leaves it
+            raise
+        except BaseException:
             await _release(claim)
+            raise
+        await _release(claim)
+        return converted
 
 
 async def _release(claim: HeldClaim) -> None:

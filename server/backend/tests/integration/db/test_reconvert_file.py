@@ -2104,6 +2104,56 @@ async def test_a_claim_whose_status_was_changed_is_not_released(
 
 
 @pytest.mark.asyncio
+async def test_a_conversion_cancelled_once_gives_the_claim_back_at_its_end(
+    acquisition, stored, rows_of, monkeypatch
+):
+    """A first cancel waits for the conversion, which then puts the status
+    back as one that was not cancelled does."""
+    before = await rows_of(stored)
+    started = asyncio.Event()
+    write = module._write_store
+
+    async def announced(*args):
+        started.set()
+        await write(*args)
+
+    monkeypatch.setattr(module, "_write_store", announced)
+
+    conversion = asyncio.ensure_future(module.reconvert(stored.file))
+    await started.wait()
+    conversion.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await conversion
+
+    assert _status_of(await rows_of(stored)) == _status_of(before)
+
+
+@pytest.mark.asyncio
+async def test_a_conversion_cancelled_itself_keeps_the_claim(
+    acquisition, stored, rows_of, monkeypatch
+):
+    """As a second SIGINT cancels it: its detection may still be writing in
+    its thread, so the file stays queued, as a killed run leaves it."""
+    started = asyncio.Event()
+
+    async def going(reading):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(module, "_convert", going)
+
+    conversion = asyncio.ensure_future(module._reconvert(stored.file))
+    await started.wait()
+    conversion.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await conversion
+
+    after = await rows_of(stored)
+    assert after.file["processing_status"] == "queued"
+    assert after.file["processing_detail"] == module.CLAIM_DETAIL
+
+
+@pytest.mark.asyncio
 async def test_a_release_that_cannot_be_written_fails_no_conversion(
     acquisition, stored, rows_of, monkeypatch
 ):

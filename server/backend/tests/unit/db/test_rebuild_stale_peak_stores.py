@@ -8,6 +8,7 @@ scripted acquisition, are in
 """
 
 import asyncio
+import threading
 
 import pytest
 from test_utils import captured_logs
@@ -346,6 +347,85 @@ def test_the_claim_is_released_whichever_way_the_rebuild_ends(monkeypatch, fail)
         asyncio.run(run)
 
     assert recorder.calls[-1] == ("release", "claim of id-first")
+
+
+class _Threaded(_Recorder):
+    """A rebuild whose detection runs in a thread, as the script's does, and
+    waits there until the test lets it go on."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.detecting = threading.Event()
+        self.go_on = threading.Event()
+
+    async def rebuild(self, filename, before_write):
+        self.calls.append(("detect", filename))
+
+        def detect():
+            self.detecting.set()
+            assert self.go_on.wait(10), "the test never let the detection go on"
+
+        await asyncio.to_thread(detect)
+        await before_write()
+        self.calls.append(("rebuild", filename))
+
+
+async def _cancelled_during_detection(recorder, times=1):
+    """Run :func:`rebuild_all` on both files, cancel it ``times`` times while
+    the first file's detection is in its thread, then let the detection end.
+
+    A second cancel comes with every task cancelled, as ``asyncio.run`` does
+    on a second Ctrl+C."""
+    run = asyncio.ensure_future(script.rebuild_all(STALE, recorder.steps()))
+    while not recorder.detecting.is_set():
+        await asyncio.sleep(0.01)
+    for _ in range(times):
+        run.cancel()
+        await asyncio.sleep(0.05)
+    if times > 1:
+        for task in asyncio.all_tasks() - {asyncio.current_task()}:
+            task.cancel()
+    recorder.calls.append(("cancelled",))
+    recorder.go_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    # Long enough for anything a thread let go of would still run on the loop
+    await asyncio.sleep(0.2)
+
+
+def test_a_cancelled_run_gives_the_claim_back_once_the_file_s_rebuild_ends():
+    """On Ctrl+C or a SIGINT, the detection goes on in its thread and writes
+    the store: given back at the cancel, the claim would let a Re-process in
+    meanwhile. The run starts no other file."""
+    recorder = _Threaded()
+
+    with captured_logs("INFO") as records:
+        asyncio.run(_cancelled_during_detection(recorder))
+
+    assert recorder.calls[recorder.calls.index(("cancelled",)) :] == [
+        ("cancelled",),
+        ("tic", "id-first", "first"),
+        ("ms2", "id-first", "first"),
+        ("queue", ("id-first-batch",)),
+        ("remove", ("id-first-item",)),
+        ("rebuild", "first"),
+        ("release", "claim of id-first"),
+    ]
+    assert not [call for call in recorder.calls if "second" in str(call)]
+    named = [r["message"] for r in records if "file id-first" in r["message"]]
+    assert "waiting for its end" in named[0]
+    assert named[-1].endswith("ran to its end")
+
+
+def test_a_run_cancelled_twice_keeps_the_claim():
+    """A second Ctrl+C cancels the rebuild itself, while its thread may still
+    write: the file stays claimed, as a run that is killed leaves it."""
+    recorder = _Threaded()
+
+    asyncio.run(_cancelled_during_detection(recorder, times=2))
+
+    assert ("claim", "id-first") in recorder.calls
+    assert not [call for call in recorder.calls if call[0] == "release"]
 
 
 def test_a_skipped_file_does_not_count_against_the_cap():
