@@ -29,7 +29,11 @@ from mascope_file_agent import (
     watcher,
 )
 from mascope_file_agent.wizard import CREDENTIAL_OK
-from mascope_sdk.exceptions import AuthenticationError, MascopeConnectionError
+from mascope_sdk.exceptions import (
+    AuthenticationError,
+    MascopeConnectionError,
+    ServerError,
+)
 
 
 class RecordingLogger:
@@ -747,8 +751,17 @@ def test_stop_names_a_file_it_did_not_get_to(make_agent, uploads, sample):
     )
 
 
+@pytest.mark.parametrize(
+    "error, waiting",
+    [
+        # A server that cannot be reached, waited for however long it takes.
+        (MascopeConnectionError("refused"), ("warning", "cannot be reached")),
+        # A failure that is tried a counted number of times.
+        (ServerError("broke", status_code=500), ("info", "Retrying upload in")),
+    ],
+)
 def test_a_deadline_ends_the_wait_for_a_retry(
-    make_agent, monkeypatch, uploads, sample, tmp_path
+    make_agent, monkeypatch, uploads, sample, tmp_path, error, waiting
 ):
     """A failing upload does not hold a stopping agent for its retries.
 
@@ -756,11 +769,11 @@ def test_a_deadline_ends_the_wait_for_a_retry(
     good, the agent stopped trying.
     """
     monkeypatch.setattr(uploader, "RETRY_DELAY", 3600)
-    uploads.error = MascopeConnectionError("refused")
+    uploads.error = error
     agent = make_agent()
     agent.start()
     agent.uploader.enqueue(sample)
-    assert wait_for(lambda: agent.logger.said("info", "Retrying upload in"))
+    assert wait_for(lambda: agent.logger.said(*waiting))
 
     agent.stop(timeout=0.2)
 
@@ -783,7 +796,9 @@ def test_without_a_deadline_stop_lets_the_retries_run(
     # Long enough that the nine retries are still going on once stop() is
     # well into its wait for them.
     monkeypatch.setattr(uploader, "RETRY_DELAY", 0.05)
-    uploads.error = MascopeConnectionError("refused")
+    # A failure tried a counted number of times; an outage would be waited
+    # for without end.
+    uploads.error = ServerError("broke", status_code=500)
     uploads.hold()
     agent = make_agent()
     agent.start()
@@ -804,6 +819,63 @@ def test_without_a_deadline_stop_lets_the_retries_run(
     assert stopped == [True]
     assert len(uploads.calls) == 10
     assert (tmp_path / "failed_uploads" / "x.raw").exists()
+
+
+def test_without_a_deadline_stop_ends_the_wait_for_an_outage(
+    make_agent, monkeypatch, uploads, sample, tmp_path
+):
+    """A stop with no deadline does not wait for the server to come back.
+
+    The wait for a server that cannot be reached has no end of its own, so a
+    patient stop - the console program's first Ctrl+C - would otherwise last
+    as long as the outage. The file stays where it is, named in the log.
+    """
+    monkeypatch.setattr(uploader, "RETRY_DELAY", 3600)
+    uploads.error = MascopeConnectionError("refused")
+    agent = make_agent()
+    agent.start()
+    agent.uploader.enqueue(sample)
+    assert wait_for(lambda: agent.logger.said("warning", "cannot be reached"))
+
+    stopped = []
+    stopping = threading.Thread(target=lambda: stopped.append(agent.stop()))
+    stopping.start()
+    stopping.join(10)
+
+    assert stopped == [True]
+    assert len(uploads.calls) == 1
+    assert agent.logger.said(
+        "warning", "x.raw: not uploaded, as the agent is stopping."
+    )
+    assert not (tmp_path / "failed_uploads").exists()
+
+
+def test_an_outage_met_during_a_stop_is_not_waited_for(
+    make_agent, monkeypatch, uploads, sample, tmp_path
+):
+    """An attempt under way when the stop begins, which then finds the
+    server unreachable, does not begin a wait the stop would sit through."""
+    monkeypatch.setattr(uploader, "RETRY_DELAY", 3600)
+    uploads.error = MascopeConnectionError("refused")
+    uploads.hold()
+    agent = make_agent()
+    agent.start()
+    agent.uploader.enqueue(sample)
+    assert uploads.started.wait(10)
+
+    stopped = []
+    stopping = threading.Thread(target=lambda: stopped.append(agent.stop()))
+    stopping.start()
+    assert wait_for(lambda: agent.uploader._finishing)
+    uploads.release.set()
+    stopping.join(10)
+
+    assert stopped == [True]
+    assert len(uploads.calls) == 1
+    assert agent.logger.said(
+        "warning", "x.raw: not uploaded, as the agent is stopping."
+    )
+    assert not (tmp_path / "failed_uploads").exists()
 
 
 # ---------------------------------------------------------------------------

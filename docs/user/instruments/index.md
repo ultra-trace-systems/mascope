@@ -260,11 +260,24 @@ instrument wrote.
 ### Troubleshooting uploads
 
 - Logs are written to `%APPDATA%\Mascope\FileAgent\logs\prod\`.
-- If an upload keeps failing, the file is copied to a `failed_uploads`
-  subfolder inside the watched folder. After fixing the cause (network,
-  token), copy the file back into the watched folder to retry. The
-  `failed_uploads` folder itself is never watched, even with `recursive`
-  enabled.
+- *The server cannot be reached*: during an internet or server outage the
+  agent keeps every file and keeps trying, for as long as the outage lasts.
+  It waits 30 seconds after the first failed try, then twice as long each
+  time, up to 5 minutes between tries. Each file is uploaded once the server
+  answers again, at most 5 minutes after the outage ends. Nothing is set
+  aside and you have nothing to copy back. The log has one warning per file,
+  *"the server cannot be reached"*, when it starts to wait, and one line,
+  *"got through to the server"*, when it is uploaded. The same holds when the
+  server, or a proxy in front of it, answers that it is unavailable, busy,
+  out of disk space or limiting requests (HTTP 408, 425, 429, 502, 503, 504
+  or 507). Stopping the agent ends the wait at once. A file still waiting
+  then stays in the watched folder, and the log says it was not uploaded.
+- If an upload keeps failing for another reason, the file is copied to a
+  `failed_uploads` subfolder inside the watched folder. That is a server
+  error on the file (HTTP 500), tried 10 times 30 seconds apart, or a refusal
+  (below), not tried again. After fixing the cause, copy the file back into
+  the watched folder to retry. The `failed_uploads` folder itself is never
+  watched, even with `recursive` enabled.
 - *"The watched folder could not be opened"*: the agent stopped at its
   start, because Windows did not open the watched folder within the two
   seconds the folder watcher waits. Check that the account the agent runs
