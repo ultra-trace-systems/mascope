@@ -65,6 +65,8 @@ agent.stop(timeout=30)
 - `Agent.start()` returns at once and `Agent.run_until_complete()` blocks until
   interrupted. `Agent.stop(timeout)` waits for the uploads under way, gives up
   on the rest when the time runs out, and returns whether everything ended.
+  A file waiting for a server that cannot be reached is not waited for: it
+  stays in the watched folder and the log names it.
   `Agent.running` says whether it is still at work. An agent runs once; build
   another to run again.
 - On the main thread, `Agent.run_until_complete()` takes Ctrl+C for itself

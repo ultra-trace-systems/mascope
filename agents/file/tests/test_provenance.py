@@ -226,18 +226,18 @@ def test_the_wait_is_one_of_the_uploads_attempts(build, sample, sidecar):
     (call,) = uploads.calls
     assert call["acquisition"] == sidecar.read_bytes()
     assert not (sample.parent / FAILED_UPLOADS_DIR).exists()
-    assert [
-        line for line in file_uploader.logger.said("info") if "attempt" in line
-    ] == [
-        (
-            "Upload attempt 1/10 for file x.raw failed: The server could not be "
-            "asked whether it keeps the acquisition record of x.raw."
-        ),
-        (
-            "Upload attempt 2/10 for file x.raw failed: The server could not be "
-            "asked whether it keeps the acquisition record of x.raw."
-        ),
-    ]
+    # A server that could not be asked is one that cannot be reached: the
+    # file waits for it, and the log says so once and not at every attempt.
+    (waiting,) = file_uploader.logger.said("warning")
+    assert waiting.startswith(
+        "x.raw: the server cannot be reached (The server could not be asked "
+        "whether it keeps the acquisition record of x.raw.)"
+    )
+    assert any(
+        line.startswith("x.raw: got through to the server after")
+        and line.endswith("and 3 attempts.")
+        for line in file_uploader.logger.said("info")
+    )
 
 
 def test_a_file_with_no_record_does_not_wait(build, sample):
@@ -294,7 +294,16 @@ def test_an_unusable_record_is_said_once_for_all_of_a_files_attempts(build, samp
     file_uploader.process_file_upload(str(sample))
 
     assert len(uploads.calls) == 2
-    assert len(file_uploader.logger.said("warning")) == 1
+    assert (
+        len(
+            [
+                line
+                for line in file_uploader.logger.said("warning")
+                if "acquisition record" in line
+            ]
+        )
+        == 1
+    )
 
 
 def test_an_unusable_record_does_not_wait_for_the_server(build, sample):
@@ -551,8 +560,8 @@ def hashes(monkeypatch):
 def test_a_file_is_hashed_once_however_many_attempts_its_upload_takes(
     build, sample, sidecar, hashes
 ):
-    """An outage is ten attempts, and a file of a few GB read whole for each
-    is the instrument computer's disk kept busy for nothing."""
+    """An outage can be hundreds of attempts, and a file of a few GB read
+    whole for each is the instrument computer's disk kept busy for nothing."""
     down = MascopeConnectionError("down")
     file_uploader, uploads, _ = build(True, down, down, down, None)
 

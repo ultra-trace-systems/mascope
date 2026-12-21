@@ -338,7 +338,8 @@ class Agent:
         """Stop watching, let the uploads under way end, and stop the rest.
 
         Files that had not been handed to an upload worker yet are not
-        uploaded, and each is named in the log. With a ``timeout``, uploads
+        uploaded, and each is named in the log; so is a file waiting for a
+        server that cannot be reached, whose wait ends at once. With a ``timeout``, uploads
         that have not ended when it runs out are abandoned: one waiting for a
         retry or for a free worker is named in the log, and one in the middle
         of a request is left to its thread, which does not keep the process

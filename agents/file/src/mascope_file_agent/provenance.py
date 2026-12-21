@@ -12,7 +12,7 @@ behind with a line in the log and the file goes without it, whatever it was
 that reading it raised; a server that keeps neither is sent neither.
 
 **A file is hashed once for an upload**, however many attempts the upload
-takes: an outage is ten attempts, and a file of a few GB read whole for each
+takes: an outage can be hundreds of attempts, and a file of a few GB read whole for each
 would be the instrument computer's disk kept busy for nothing.
 """
 
