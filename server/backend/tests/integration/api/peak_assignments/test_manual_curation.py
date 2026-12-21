@@ -2846,6 +2846,16 @@ async def test_a_peak_with_no_signal_to_noise_is_asked_from_the_runs_share(
         "81Br": "found",
         "13C+81Br": "absent",
     }
+    # MAS-1368: a hand M0's record names the lines the gate left, and the
+    # pattern's total, as the run's own rows do.
+    assert record["not_asked"]
+    assert all(line["predicted_share"] < 0.05 for line in record["not_asked"])
+    assert record["pattern_share_total"] == pytest.approx(
+        1.0
+        + sum(line["predicted_share"] for line in record["lines"])
+        + sum(line["predicted_share"] for line in record["not_asked"]),
+        abs=1e-5,
+    )
     assert row.tier == "candidate"
     assert [reason["line"] for reason in row.provenance["tier_reasons"]] == ["13C"]
 

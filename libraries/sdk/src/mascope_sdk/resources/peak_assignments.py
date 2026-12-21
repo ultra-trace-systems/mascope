@@ -809,7 +809,16 @@ class PeakAssignmentsResource(BaseResource):
         neutral the run committed, with that peak's ``peak_id``, the other
         neutral (``owner``), its line (``owner_line``) and its row
         (``owner_peak_assignment_id``, ``owner_mz``). A found line that was
-        read past such peaks lists them under ``passed_over``). Where the run
+        read past such peaks lists them under ``passed_over``). Beside the
+        lines asked it lists every other line of the pattern under
+        ``not_asked``, each with its ``line``, ``predicted_mz``,
+        ``predicted_share`` and, where the peak has a signal-to-noise,
+        ``expected_snr``, no ``state`` as no peak is read for it, and
+        ``under_list_floor`` where the list's floor rather than the
+        signal-to-noise left it; and ``pattern_share_total``, the sum of
+        every line's share, the row's own 1 included. The pattern is the one
+        predicted to the run's envelope floor; a run from before these keys
+        carries neither. Where the run
         read the file's line widths such a row also carries
         ``provenance.peak_separation``: the width at
         its peak's m/z (``fwhm_ppm``), whether the instrument ``separated`` the
