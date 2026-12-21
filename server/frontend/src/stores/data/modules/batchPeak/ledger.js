@@ -37,9 +37,11 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
   const key = 'batch_peak_id'
 
   // The batch each loaded list was read for. The loader writes the list a
-  // load returned as it is, and only the newest load's, so a list it writes
-  // names its batch here - which, while another batch loads, is not the
-  // focused one. A record event writes a list of its own, of the same batch.
+  // load returned as it is: the newest load's, or an older load's that read
+  // the same batch and run as the newest and landed before any later one.
+  // So a list it writes names its batch here - which, while another batch
+  // loads, is not the focused one. A record event writes a list of its own,
+  // of the same batch.
   const batchOfRows = new WeakMap()
   // The run each was read for, the same way: null is the live ledger.
   const runOfRows = new WeakMap()

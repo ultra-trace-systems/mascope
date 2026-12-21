@@ -1515,7 +1515,7 @@ const HEADERS = {
         {{ writtenNote }}
       </Message>
       <Message
-        v-if="staleNotice && !assignments.pending && !assignments.error"
+        v-if="staleNotice && !ledgerSpinning && !assignments.error"
         severity="warn"
         class="stale-notice"
         data-testid="stale-peaks"
