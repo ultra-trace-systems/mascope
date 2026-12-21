@@ -913,8 +913,9 @@ PR before it waits for the bench, to refuse a fork before anything waits,
 and reads it again just before it writes the comment. A head pushed while
 the run waited or ran is the one the comment compares with, so a card says
 "the PR's head" only of the head the PR has when it is posted. When that
-second read fails, a card is not posted (the error says how to post it),
-and a failure is posted against the head read first.
+second read fails, a written card is not posted (the error says how to
+post it with `bench.py post`), and a refusal or a failure, which nothing
+could post later, is posted against the head read first.
 
 **A failure does not erase a card.** A run that ends with no card (it
 stopped on an error or a signal, its comparison wrote none, nothing could
