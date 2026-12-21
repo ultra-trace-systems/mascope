@@ -1008,15 +1008,15 @@
   "envelope_neighbour": {
    "Db": {
     "0-0.5": {
-     "fired": 92,
+     "fired": 89,
      "fired_labels": {
       "compound": 8,
       "line": 62,
-      "none": 22
+      "none": 19
      },
      "fired_owner_tier": {
       "assigned": 12,
-      "candidate": 80
+      "candidate": 77
      },
      "missed": 0,
      "missed_labels": {}
@@ -1087,56 +1087,56 @@
      "missed_labels": {}
     },
     "1.25-1.5": {
-     "fired": 93,
+     "fired": 94,
      "fired_labels": {
       "compound": 1,
       "line": 49,
-      "none": 43
+      "none": 44
      },
      "fired_owner_tier": {
       "assigned": 54,
-      "candidate": 39
+      "candidate": 40
      },
      "missed": 0,
      "missed_labels": {}
     },
     "1.5-1.75": {
-     "fired": 106,
+     "fired": 105,
      "fired_labels": {
       "compound": 2,
-      "line": 55,
-      "none": 49
+      "line": 53,
+      "none": 50
      },
      "fired_owner_tier": {
-      "assigned": 48,
-      "candidate": 58
+      "assigned": 46,
+      "candidate": 59
      },
      "missed": 0,
      "missed_labels": {}
     },
     "1.75-1.9": {
-     "fired": 52,
+     "fired": 54,
      "fired_labels": {
       "compound": 2,
-      "line": 25,
-      "none": 25
+      "line": 26,
+      "none": 26
      },
      "fired_owner_tier": {
-      "assigned": 29,
-      "candidate": 23
+      "assigned": 30,
+      "candidate": 24
      },
      "missed": 0,
      "missed_labels": {}
     },
     "1.9-2": {
-     "fired": 42,
+     "fired": 43,
      "fired_labels": {
       "compound": 6,
-      "line": 20,
+      "line": 21,
       "none": 16
      },
      "fired_owner_tier": {
-      "assigned": 16,
+      "assigned": 17,
       "candidate": 26
      },
      "missed": 0,
@@ -1343,14 +1343,14 @@
      "missed_labels": {}
     },
     "1-1.1": {
-     "fired": 137,
+     "fired": 136,
      "fired_labels": {
       "compound": 12,
-      "line": 100,
+      "line": 99,
       "none": 25
      },
      "fired_owner_tier": {
-      "assigned": 114,
+      "assigned": 113,
       "candidate": 23
      },
      "missed": 0,
@@ -1385,14 +1385,14 @@
      "missed_labels": {}
     },
     "1.5-1.75": {
-     "fired": 423,
+     "fired": 424,
      "fired_labels": {
       "compound": 78,
-      "line": 274,
+      "line": 275,
       "none": 71
      },
      "fired_owner_tier": {
-      "assigned": 288,
+      "assigned": 289,
       "candidate": 135
      },
      "missed": 0,
@@ -1887,15 +1887,15 @@
      "missed_labels": {}
     },
     "1.25-1.5": {
-     "fired": 12,
+     "fired": 11,
      "fired_labels": {
       "compound": 6,
-      "line": 5,
+      "line": 4,
       "none": 1
      },
      "fired_owner_tier": {
       "assigned": 2,
-      "candidate": 10
+      "candidate": 9
      },
      "missed": 0,
      "missed_labels": {}
@@ -1915,15 +1915,15 @@
      "missed_labels": {}
     },
     "1.75-1.9": {
-     "fired": 12,
+     "fired": 13,
      "fired_labels": {
       "compound": 6,
-      "line": 3,
+      "line": 4,
       "none": 3
      },
      "fired_owner_tier": {
       "assigned": 3,
-      "candidate": 9
+      "candidate": 10
      },
      "missed": 0,
      "missed_labels": {}

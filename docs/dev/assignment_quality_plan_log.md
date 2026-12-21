@@ -5298,7 +5298,9 @@ bench's pin, read off its per-sample ledgers and joined to these runs by file
 and peak m/z (every peak of every run joined, within 1 ppm: both benches made
 the same peaks). Everything is first order: what a flip does is read off the
 records of one run, and the rounds a claim runs again come only from a run
-with the rule switched, the rule change's own card.
+with the rule switched, the rule change's own card. A row is binned once, by one
+unrounded ratio, and every table and the row list use that bin: a fired row
+by the line the engine read it against, a missed row by its nearest line.
 
 **Reconciliation.** Each reader's replay at today's factor is the engine's
 answer, call by call, on every set, and it is the stored record: the 2,131
@@ -5308,7 +5310,7 @@ on, and so are the 688 reagent isotopologue rows. The tolerance the tiering
 pass was handed is the one each run's record names. All three readers are
 measured on all six sets. The engine was run twice over all 185 samples and
 the script read each pass twice: the metrics, the row list and the tables
-came out the same byte for byte (metrics sha256 `98e83d38`). A copy of the
+came out the same byte for byte (metrics sha256 `8f7eeeda`). A copy of the
 collector with the neighbour's factor raised to 2.2 and the reagent's to 6.0
 fails the reconciliation on Na in 8 of 8 calls and 1 line.
 
@@ -5382,16 +5384,16 @@ Rows by observed / predicted height (a bin holds the ratios above its lower edge
 
 | bin | Db | Du | Nq | Nm | Nc | Na | all |
 |---|---|---|---|---|---|---|---|
-| 0-0.5 | 92 / 0 | 149 / 0 | 56 / 0 | 2 / 0 | 14 / 0 | 31 / 0 | 344 / 0 |
+| 0-0.5 | 89 / 0 | 149 / 0 | 56 / 0 | 2 / 0 | 14 / 0 | 31 / 0 | 341 / 0 |
 | 0.5-0.8 | 168 / 0 | 203 / 0 | 62 / 0 | 3 / 0 | 0 / 0 | 14 / 0 | 450 / 0 |
 | 0.8-0.9 | 12 / 0 | 74 / 0 | 49 / 0 | 0 / 0 | 0 / 0 | 1 / 0 | 136 / 0 |
 | 0.9-1 | 16 / 0 | 138 / 0 | 24 / 0 | 0 / 0 | 1 / 0 | 0 / 0 | 179 / 0 |
-| 1-1.1 | 29 / 0 | 137 / 0 | 2 / 0 | 3 / 0 | 1 / 0 | 0 / 0 | 172 / 0 |
+| 1-1.1 | 29 / 0 | 136 / 0 | 2 / 0 | 3 / 0 | 1 / 0 | 0 / 0 | 171 / 0 |
 | 1.1-1.25 | 26 / 0 | 123 / 0 | 2 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 151 / 0 |
-| 1.25-1.5 | 93 / 0 | 377 / 0 | 1 / 0 | 21 / 0 | 12 / 0 | 11 / 0 | 515 / 0 |
-| 1.5-1.75 | 106 / 0 | 423 / 0 | 5 / 0 | 60 / 0 | 27 / 0 | 37 / 0 | 658 / 0 |
-| 1.75-1.9 | 52 / 0 | 175 / 0 | 7 / 0 | 40 / 0 | 12 / 0 | 19 / 0 | 305 / 0 |
-| 1.9-2 | 42 / 0 | 84 / 0 | 3 / 0 | 12 / 0 | 5 / 0 | 15 / 0 | 161 / 0 |
+| 1.25-1.5 | 94 / 0 | 377 / 0 | 1 / 0 | 21 / 0 | 11 / 0 | 11 / 0 | 515 / 0 |
+| 1.5-1.75 | 105 / 0 | 424 / 0 | 5 / 0 | 60 / 0 | 27 / 0 | 37 / 0 | 658 / 0 |
+| 1.75-1.9 | 54 / 0 | 175 / 0 | 7 / 0 | 40 / 0 | 13 / 0 | 19 / 0 | 308 / 0 |
+| 1.9-2 | 43 / 0 | 84 / 0 | 3 / 0 | 12 / 0 | 5 / 0 | 15 / 0 | 162 / 0 |
 | 2-2.1 | 0 / 43 | 0 / 81 | 0 / 1 | 0 / 16 | 0 / 8 | 0 / 12 | 0 / 161 |
 | 2.1-2.25 | 0 / 61 | 0 / 84 | 0 / 3 | 0 / 30 | 0 / 7 | 0 / 13 | 0 / 198 |
 | 2.25-2.5 | 0 / 67 | 0 / 112 | 0 / 3 | 0 / 45 | 0 / 14 | 0 / 34 | 0 / 275 |
@@ -5416,17 +5418,17 @@ The line's expected signal-to-noise and the run's fitted band at it (multiples o
 | 0.8-0.9 | 136 | 9 | 0.79 | 1.00 | 136 |
 | 0.9-1 | 179 | 9 | 0.81 | 1.00 | 179 |
 | 1-1.1 | 171 | 5 | 0.78 | 1.00 | 171 |
-| 1.1-1.25 | 152 | 4 | 0.78 | 1.00 | 152 |
-| 1.25-1.5 | 515 | 5 | 0.78 | 1.00 | 515 |
-| 1.5-1.75 | 657 | 6 | 0.81 | 1.00 | 657 |
+| 1.1-1.25 | 151 | 4 | 0.78 | 1.00 | 151 |
+| 1.25-1.5 | 515 | 4 | 0.78 | 1.00 | 515 |
+| 1.5-1.75 | 658 | 6 | 0.81 | 1.00 | 658 |
 | 1.75-1.9 | 308 | 6 | 0.80 | 1.00 | 308 |
 | 1.9-2 | 162 | 6 | 0.79 | 1.00 | 162 |
-| 2-2.1 | 162 | 5 | 0.80 | 1.00 | 162 |
-| 2.1-2.25 | 197 | 5 | 0.81 | 1.00 | 197 |
+| 2-2.1 | 161 | 5 | 0.80 | 1.00 | 161 |
+| 2.1-2.25 | 198 | 5 | 0.81 | 1.00 | 198 |
 | 2.25-2.5 | 275 | 4 | 0.81 | 1.00 | 275 |
 | 2.5-2.75 | 218 | 4 | 0.79 | 1.00 | 218 |
-| 2.75-2.9 | 139 | 3 | 0.81 | 1.00 | 139 |
-| 2.9-3 | 85 | 4 | 0.81 | 1.00 | 85 |
+| 2.75-2.9 | 138 | 3 | 0.81 | 1.00 | 138 |
+| 2.9-3 | 86 | 4 | 0.81 | 1.00 | 86 |
 | 3-3.1 | 60 | 4 | 0.81 | 1.00 | 60 |
 | 3.1-3.25 | 130 | 4 | 0.81 | 1.00 | 130 |
 | 3.25-3.5 | 198 | 4 | 0.81 | 1.00 | 198 |
@@ -5436,16 +5438,16 @@ The reference's reading of the same peak, per bin: compound of its own / isotope
 
 | bin | orbitrap fired | orbitrap missed | tof fired | tof missed | fired, owner assigned / candidate |
 |---|---|---|---|---|---|
-| 0-0.5 | 19 / 114 / 164 | - | 24 / 2 / 21 | - | 147 / 197 |
+| 0-0.5 | 19 / 114 / 161 | - | 24 / 2 / 21 | - | 147 / 194 |
 | 0.5-0.8 | 14 / 290 / 129 | - | 5 / 3 / 9 | - | 173 / 277 |
 | 0.8-0.9 | 7 / 90 / 38 | - | 0 / 1 / 0 | - | 79 / 57 |
 | 0.9-1 | 7 / 149 / 22 | - | 0 / 1 / 0 | - | 136 / 43 |
-| 1-1.1 | 12 / 122 / 34 | - | 3 / 1 / 0 | - | 131 / 41 |
+| 1-1.1 | 12 / 121 / 34 | - | 3 / 1 / 0 | - | 130 / 41 |
 | 1.1-1.25 | 15 / 105 / 31 | - | - | - | 105 / 46 |
-| 1.25-1.5 | 106 / 271 / 94 | - | 19 / 13 / 12 | - | 356 / 159 |
-| 1.5-1.75 | 80 / 330 / 124 | - | 43 / 41 / 40 | - | 359 / 299 |
-| 1.75-1.9 | 27 / 147 / 60 | - | 37 / 16 / 18 | - | 159 / 146 |
-| 1.9-2 | 23 / 69 / 37 | - | 15 / 5 / 12 | - | 88 / 73 |
+| 1.25-1.5 | 106 / 271 / 95 | - | 19 / 12 / 12 | - | 356 / 159 |
+| 1.5-1.75 | 80 / 329 / 125 | - | 43 / 41 / 40 | - | 358 / 300 |
+| 1.75-1.9 | 27 / 148 / 61 | - | 37 / 17 / 18 | - | 160 / 148 |
+| 1.9-2 | 23 / 70 / 37 | - | 15 / 5 / 12 | - | 89 / 73 |
 | 2-2.1 | - | 27 / 58 / 40 | - | 22 / 5 / 9 | 0 / 0 |
 | 2.1-2.25 | - | 24 / 78 / 46 | - | 25 / 5 / 20 | 0 / 0 |
 | 2.25-2.5 | - | 36 / 84 / 62 | - | 46 / 15 / 32 | 0 / 0 |
