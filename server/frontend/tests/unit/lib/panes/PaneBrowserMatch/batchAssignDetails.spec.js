@@ -87,10 +87,22 @@ const OUTCOMES = {
     { status: 'success', message: 'Nothing was checked: no batch peak ...', data: {} }
   ],
   blends: [{ status: 'success', message: '...', data: { anchors: 120 } }],
+  // The facts the levels read are recorded first, the levels read last
+  // (batch_stages._run_level).
   level: [
     {
       status: 'success',
-      message: '...',
+      message: 'Recorded the calibrated windows of 24 of 24 samples: ...',
+      data: { samples_recorded: 24, peaks_recorded: 90 }
+    },
+    {
+      status: 'success',
+      message: 'Recorded the instrument class of 24 of 24 samples: orbitrap. No level moved.',
+      data: { peaks_recorded: 0 }
+    },
+    {
+      status: 'success',
+      message: 'Read the identification level of 90 batch peaks: ...',
       data: { anchors_read: 90, lifted: 6, refuted: 1 }
     }
   ]
@@ -944,6 +956,17 @@ describe('batchPass helpers', () => {
       })
     ).toBe('No untargeted search was run')
     expect(stageResult({ stage: 'search', outcomes: [] })).toBeNull()
+  })
+
+  it('reads the level line off the level stage’s last step', () => {
+    const level = (outcomes) => stageResult({ stage: 'level', outcomes })
+    expect(level(OUTCOMES.level)).toBe(
+      "90 batch peaks given a level, 6 lifted and 1 refuted by the batch's isotope checks"
+    )
+    // Without the counts, the levels' own message stands in, not the windows'.
+    expect(
+      level([OUTCOMES.level[0], OUTCOMES.level[1], { message: 'Nothing was read: ...', data: {} }])
+    ).toBe('Nothing was read')
   })
 
   it('counts tiers without isotope lines, and signs the change', () => {
