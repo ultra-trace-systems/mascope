@@ -1,0 +1,4646 @@
+{
+ "bin_edges": [
+  0.0,
+  0.5,
+  0.8,
+  0.9,
+  1.0,
+  1.1,
+  1.25,
+  1.5,
+  1.75,
+  1.9,
+  2.0,
+  2.1,
+  2.25,
+  2.5,
+  2.75,
+  2.9,
+  3.0,
+  3.1,
+  3.25,
+  3.5,
+  4.0,
+  6.0,
+  10.0
+ ],
+ "bins": {
+  "envelope_claim": {
+   "Db": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   },
+   "Du": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   },
+   "Na": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   },
+   "Nc": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   },
+   "Nm": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   },
+   "Nq": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   }
+  },
+  "envelope_neighbour": {
+   "Db": {
+    "0-0.5": {
+     "fired": 89,
+     "fired_labels": {
+      "compound": 8,
+      "line": 62,
+      "none": 19
+     },
+     "fired_owner_tier": {
+      "assigned": 12,
+      "candidate": 77
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 168,
+     "fired_labels": {
+      "compound": 3,
+      "line": 136,
+      "none": 29
+     },
+     "fired_owner_tier": {
+      "assigned": 43,
+      "candidate": 125
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 12,
+     "fired_labels": {
+      "compound": 1,
+      "line": 11
+     },
+     "fired_owner_tier": {
+      "assigned": 8,
+      "candidate": 4
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 16,
+     "fired_labels": {
+      "line": 16
+     },
+     "fired_owner_tier": {
+      "assigned": 10,
+      "candidate": 6
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 29,
+     "fired_labels": {
+      "line": 21,
+      "none": 8
+     },
+     "fired_owner_tier": {
+      "assigned": 16,
+      "candidate": 13
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 26,
+     "fired_labels": {
+      "line": 21,
+      "none": 5
+     },
+     "fired_owner_tier": {
+      "assigned": 14,
+      "candidate": 12
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 94,
+     "fired_labels": {
+      "compound": 1,
+      "line": 49,
+      "none": 44
+     },
+     "fired_owner_tier": {
+      "assigned": 54,
+      "candidate": 40
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 105,
+     "fired_labels": {
+      "compound": 2,
+      "line": 53,
+      "none": 50
+     },
+     "fired_owner_tier": {
+      "assigned": 46,
+      "candidate": 59
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 54,
+     "fired_labels": {
+      "compound": 2,
+      "line": 26,
+      "none": 26
+     },
+     "fired_owner_tier": {
+      "assigned": 30,
+      "candidate": 24
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 43,
+     "fired_labels": {
+      "compound": 6,
+      "line": 21,
+      "none": 16
+     },
+     "fired_owner_tier": {
+      "assigned": 17,
+      "candidate": 26
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 43,
+     "missed_labels": {
+      "compound": 5,
+      "line": 15,
+      "none": 23
+     }
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 61,
+     "missed_labels": {
+      "compound": 6,
+      "line": 28,
+      "none": 27
+     }
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 67,
+     "missed_labels": {
+      "compound": 7,
+      "line": 28,
+      "none": 32
+     }
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 37,
+     "missed_labels": {
+      "line": 19,
+      "none": 18
+     }
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 22,
+     "missed_labels": {
+      "compound": 2,
+      "line": 11,
+      "none": 9
+     }
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 10,
+     "missed_labels": {
+      "compound": 1,
+      "line": 6,
+      "none": 3
+     }
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 15,
+     "missed_labels": {
+      "compound": 1,
+      "line": 7,
+      "none": 7
+     }
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 29,
+     "missed_labels": {
+      "compound": 2,
+      "line": 12,
+      "none": 15
+     }
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 26,
+     "missed_labels": {
+      "compound": 1,
+      "line": 19,
+      "none": 6
+     }
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 59,
+     "missed_labels": {
+      "compound": 10,
+      "line": 20,
+      "none": 29
+     }
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 148,
+     "missed_labels": {
+      "compound": 31,
+      "line": 32,
+      "none": 85
+     }
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 267,
+     "missed_labels": {
+      "compound": 79,
+      "line": 114,
+      "none": 74
+     }
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 5078,
+     "missed_labels": {
+      "compound": 1514,
+      "line": 974,
+      "none": 2590
+     }
+    }
+   },
+   "Du": {
+    "0-0.5": {
+     "fired": 149,
+     "fired_labels": {
+      "compound": 11,
+      "line": 30,
+      "none": 108
+     },
+     "fired_owner_tier": {
+      "assigned": 125,
+      "candidate": 24
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 203,
+     "fired_labels": {
+      "compound": 9,
+      "line": 126,
+      "none": 68
+     },
+     "fired_owner_tier": {
+      "assigned": 116,
+      "candidate": 87
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 74,
+     "fired_labels": {
+      "compound": 5,
+      "line": 51,
+      "none": 18
+     },
+     "fired_owner_tier": {
+      "assigned": 59,
+      "candidate": 15
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 138,
+     "fired_labels": {
+      "compound": 6,
+      "line": 121,
+      "none": 11
+     },
+     "fired_owner_tier": {
+      "assigned": 119,
+      "candidate": 19
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 136,
+     "fired_labels": {
+      "compound": 12,
+      "line": 99,
+      "none": 25
+     },
+     "fired_owner_tier": {
+      "assigned": 113,
+      "candidate": 23
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 123,
+     "fired_labels": {
+      "compound": 15,
+      "line": 82,
+      "none": 26
+     },
+     "fired_owner_tier": {
+      "assigned": 91,
+      "candidate": 32
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 377,
+     "fired_labels": {
+      "compound": 105,
+      "line": 222,
+      "none": 50
+     },
+     "fired_owner_tier": {
+      "assigned": 292,
+      "candidate": 85
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 424,
+     "fired_labels": {
+      "compound": 78,
+      "line": 275,
+      "none": 71
+     },
+     "fired_owner_tier": {
+      "assigned": 289,
+      "candidate": 135
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 175,
+     "fired_labels": {
+      "compound": 24,
+      "line": 121,
+      "none": 30
+     },
+     "fired_owner_tier": {
+      "assigned": 110,
+      "candidate": 65
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 84,
+     "fired_labels": {
+      "compound": 16,
+      "line": 48,
+      "none": 20
+     },
+     "fired_owner_tier": {
+      "assigned": 62,
+      "candidate": 22
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 81,
+     "missed_labels": {
+      "compound": 21,
+      "line": 43,
+      "none": 17
+     }
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 84,
+     "missed_labels": {
+      "compound": 16,
+      "line": 50,
+      "none": 18
+     }
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 112,
+     "missed_labels": {
+      "compound": 29,
+      "line": 54,
+      "none": 29
+     }
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 116,
+     "missed_labels": {
+      "compound": 29,
+      "line": 40,
+      "none": 47
+     }
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 73,
+     "missed_labels": {
+      "compound": 11,
+      "line": 31,
+      "none": 31
+     }
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 42,
+     "missed_labels": {
+      "compound": 9,
+      "line": 23,
+      "none": 10
+     }
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 25,
+     "missed_labels": {
+      "compound": 3,
+      "line": 13,
+      "none": 9
+     }
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 64,
+     "missed_labels": {
+      "compound": 9,
+      "line": 28,
+      "none": 27
+     }
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 98,
+     "missed_labels": {
+      "compound": 25,
+      "line": 34,
+      "none": 39
+     }
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 189,
+     "missed_labels": {
+      "compound": 107,
+      "line": 20,
+      "none": 62
+     }
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 828,
+     "missed_labels": {
+      "compound": 520,
+      "line": 59,
+      "none": 249
+     }
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 1097,
+     "missed_labels": {
+      "compound": 592,
+      "line": 99,
+      "none": 406
+     }
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 62263,
+     "missed_labels": {
+      "compound": 53216,
+      "line": 467,
+      "none": 8580
+     }
+    }
+   },
+   "Na": {
+    "0-0.5": {
+     "fired": 31,
+     "fired_labels": {
+      "compound": 17,
+      "line": 2,
+      "none": 12
+     },
+     "fired_owner_tier": {
+      "assigned": 1,
+      "candidate": 30
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 14,
+     "fired_labels": {
+      "compound": 3,
+      "line": 3,
+      "none": 8
+     },
+     "fired_owner_tier": {
+      "assigned": 1,
+      "candidate": 13
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 1,
+     "fired_labels": {
+      "line": 1
+     },
+     "fired_owner_tier": {
+      "candidate": 1
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 11,
+     "fired_labels": {
+      "compound": 3,
+      "line": 3,
+      "none": 5
+     },
+     "fired_owner_tier": {
+      "assigned": 3,
+      "candidate": 8
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 37,
+     "fired_labels": {
+      "compound": 7,
+      "line": 9,
+      "none": 21
+     },
+     "fired_owner_tier": {
+      "assigned": 6,
+      "candidate": 31
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 19,
+     "fired_labels": {
+      "compound": 5,
+      "line": 8,
+      "none": 6
+     },
+     "fired_owner_tier": {
+      "assigned": 4,
+      "candidate": 15
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 15,
+     "fired_labels": {
+      "compound": 4,
+      "line": 5,
+      "none": 6
+     },
+     "fired_owner_tier": {
+      "assigned": 4,
+      "candidate": 11
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 12,
+     "missed_labels": {
+      "compound": 6,
+      "line": 3,
+      "none": 3
+     }
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 13,
+     "missed_labels": {
+      "compound": 6,
+      "line": 2,
+      "none": 5
+     }
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 34,
+     "missed_labels": {
+      "compound": 15,
+      "line": 6,
+      "none": 13
+     }
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 23,
+     "missed_labels": {
+      "compound": 14,
+      "line": 2,
+      "none": 7
+     }
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 14,
+     "missed_labels": {
+      "compound": 7,
+      "line": 2,
+      "none": 5
+     }
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 14,
+     "missed_labels": {
+      "compound": 8,
+      "none": 6
+     }
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 10,
+     "missed_labels": {
+      "compound": 9,
+      "none": 1
+     }
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 12,
+     "missed_labels": {
+      "compound": 6,
+      "line": 1,
+      "none": 5
+     }
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 23,
+     "missed_labels": {
+      "compound": 12,
+      "line": 3,
+      "none": 8
+     }
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 41,
+     "missed_labels": {
+      "compound": 27,
+      "line": 1,
+      "none": 13
+     }
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 123,
+     "missed_labels": {
+      "compound": 77,
+      "line": 5,
+      "none": 41
+     }
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 165,
+     "missed_labels": {
+      "compound": 94,
+      "line": 8,
+      "none": 63
+     }
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 984,
+     "missed_labels": {
+      "compound": 540,
+      "line": 20,
+      "none": 424
+     }
+    }
+   },
+   "Nc": {
+    "0-0.5": {
+     "fired": 14,
+     "fired_labels": {
+      "compound": 5,
+      "none": 9
+     },
+     "fired_owner_tier": {
+      "assigned": 4,
+      "candidate": 10
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 1,
+     "fired_labels": {
+      "line": 1
+     },
+     "fired_owner_tier": {
+      "candidate": 1
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 1,
+     "fired_labels": {
+      "compound": 1
+     },
+     "fired_owner_tier": {
+      "candidate": 1
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 11,
+     "fired_labels": {
+      "compound": 6,
+      "line": 4,
+      "none": 1
+     },
+     "fired_owner_tier": {
+      "assigned": 2,
+      "candidate": 9
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 27,
+     "fired_labels": {
+      "compound": 8,
+      "line": 11,
+      "none": 8
+     },
+     "fired_owner_tier": {
+      "assigned": 5,
+      "candidate": 22
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 13,
+     "fired_labels": {
+      "compound": 6,
+      "line": 4,
+      "none": 3
+     },
+     "fired_owner_tier": {
+      "assigned": 3,
+      "candidate": 10
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 5,
+     "fired_labels": {
+      "compound": 3,
+      "none": 2
+     },
+     "fired_owner_tier": {
+      "candidate": 5
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 8,
+     "missed_labels": {
+      "compound": 5,
+      "line": 1,
+      "none": 2
+     }
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 7,
+     "missed_labels": {
+      "compound": 2,
+      "line": 2,
+      "none": 3
+     }
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 14,
+     "missed_labels": {
+      "compound": 7,
+      "line": 3,
+      "none": 4
+     }
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 8,
+     "missed_labels": {
+      "compound": 3,
+      "line": 1,
+      "none": 4
+     }
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 6,
+     "missed_labels": {
+      "compound": 4,
+      "line": 1,
+      "none": 1
+     }
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 5,
+     "missed_labels": {
+      "compound": 5
+     }
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 1,
+     "missed_labels": {
+      "compound": 1
+     }
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 6,
+     "missed_labels": {
+      "compound": 1,
+      "line": 4,
+      "none": 1
+     }
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 10,
+     "missed_labels": {
+      "compound": 9,
+      "none": 1
+     }
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 14,
+     "missed_labels": {
+      "compound": 8,
+      "line": 2,
+      "none": 4
+     }
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 25,
+     "missed_labels": {
+      "compound": 13,
+      "none": 12
+     }
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 24,
+     "missed_labels": {
+      "compound": 13,
+      "line": 3,
+      "none": 8
+     }
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 152,
+     "missed_labels": {
+      "compound": 93,
+      "line": 5,
+      "none": 54
+     }
+    }
+   },
+   "Nm": {
+    "0-0.5": {
+     "fired": 2,
+     "fired_labels": {
+      "compound": 2
+     },
+     "fired_owner_tier": {
+      "assigned": 1,
+      "candidate": 1
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 3,
+     "fired_labels": {
+      "compound": 2,
+      "none": 1
+     },
+     "fired_owner_tier": {
+      "candidate": 3
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 3,
+     "fired_labels": {
+      "compound": 2,
+      "line": 1
+     },
+     "fired_owner_tier": {
+      "assigned": 1,
+      "candidate": 2
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 21,
+     "fired_labels": {
+      "compound": 10,
+      "line": 5,
+      "none": 6
+     },
+     "fired_owner_tier": {
+      "assigned": 5,
+      "candidate": 16
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 60,
+     "fired_labels": {
+      "compound": 28,
+      "line": 21,
+      "none": 11
+     },
+     "fired_owner_tier": {
+      "assigned": 12,
+      "candidate": 48
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 40,
+     "fired_labels": {
+      "compound": 26,
+      "line": 5,
+      "none": 9
+     },
+     "fired_owner_tier": {
+      "assigned": 13,
+      "candidate": 27
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 12,
+     "fired_labels": {
+      "compound": 8,
+      "none": 4
+     },
+     "fired_owner_tier": {
+      "assigned": 6,
+      "candidate": 6
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 16,
+     "missed_labels": {
+      "compound": 11,
+      "line": 1,
+      "none": 4
+     }
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 30,
+     "missed_labels": {
+      "compound": 17,
+      "line": 1,
+      "none": 12
+     }
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 45,
+     "missed_labels": {
+      "compound": 24,
+      "line": 6,
+      "none": 15
+     }
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 30,
+     "missed_labels": {
+      "compound": 20,
+      "line": 2,
+      "none": 8
+     }
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 23,
+     "missed_labels": {
+      "compound": 16,
+      "line": 2,
+      "none": 5
+     }
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 14,
+     "missed_labels": {
+      "compound": 10,
+      "none": 4
+     }
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 9,
+     "missed_labels": {
+      "compound": 7,
+      "none": 2
+     }
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 19,
+     "missed_labels": {
+      "compound": 12,
+      "line": 1,
+      "none": 6
+     }
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 41,
+     "missed_labels": {
+      "compound": 33,
+      "line": 1,
+      "none": 7
+     }
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 52,
+     "missed_labels": {
+      "compound": 36,
+      "line": 5,
+      "none": 11
+     }
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 171,
+     "missed_labels": {
+      "compound": 118,
+      "line": 6,
+      "none": 47
+     }
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 227,
+     "missed_labels": {
+      "compound": 154,
+      "line": 5,
+      "none": 68
+     }
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 1286,
+     "missed_labels": {
+      "compound": 782,
+      "line": 6,
+      "none": 498
+     }
+    }
+   },
+   "Nq": {
+    "0-0.5": {
+     "fired": 56,
+     "fired_labels": {
+      "line": 22,
+      "none": 34
+     },
+     "fired_owner_tier": {
+      "assigned": 4,
+      "candidate": 52
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 62,
+     "fired_labels": {
+      "compound": 2,
+      "line": 28,
+      "none": 32
+     },
+     "fired_owner_tier": {
+      "assigned": 13,
+      "candidate": 49
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 49,
+     "fired_labels": {
+      "compound": 1,
+      "line": 28,
+      "none": 20
+     },
+     "fired_owner_tier": {
+      "assigned": 12,
+      "candidate": 37
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 24,
+     "fired_labels": {
+      "compound": 1,
+      "line": 12,
+      "none": 11
+     },
+     "fired_owner_tier": {
+      "assigned": 7,
+      "candidate": 17
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 2,
+     "fired_labels": {
+      "line": 1,
+      "none": 1
+     },
+     "fired_owner_tier": {
+      "candidate": 2
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 2,
+     "fired_labels": {
+      "line": 2
+     },
+     "fired_owner_tier": {
+      "candidate": 2
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 1,
+     "fired_labels": {
+      "none": 1
+     },
+     "fired_owner_tier": {
+      "candidate": 1
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 5,
+     "fired_labels": {
+      "line": 1,
+      "none": 4
+     },
+     "fired_owner_tier": {
+      "candidate": 5
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 7,
+     "fired_labels": {
+      "compound": 1,
+      "line": 1,
+      "none": 5
+     },
+     "fired_owner_tier": {
+      "candidate": 7
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 3,
+     "fired_labels": {
+      "compound": 1,
+      "line": 1,
+      "none": 1
+     },
+     "fired_owner_tier": {
+      "candidate": 3
+     },
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 1,
+     "missed_labels": {
+      "compound": 1
+     }
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 3,
+     "missed_labels": {
+      "compound": 2,
+      "none": 1
+     }
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 3,
+     "missed_labels": {
+      "line": 2,
+      "none": 1
+     }
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 4,
+     "missed_labels": {
+      "compound": 1,
+      "line": 1,
+      "none": 2
+     }
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 1,
+     "missed_labels": {
+      "none": 1
+     }
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 2,
+     "missed_labels": {
+      "compound": 1,
+      "line": 1
+     }
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 8,
+     "missed_labels": {
+      "compound": 2,
+      "line": 1,
+      "none": 5
+     }
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 6,
+     "missed_labels": {
+      "line": 1,
+      "none": 5
+     }
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 1744,
+     "missed_labels": {
+      "compound": 708,
+      "line": 3,
+      "none": 1033
+     }
+    }
+   }
+  },
+  "reagent_isotopologue": {
+   "Db": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 3,
+     "fired_labels": {
+      "line": 3
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 16,
+     "fired_labels": {
+      "line": 16
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 261,
+     "fired_labels": {
+      "line": 261
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 147,
+     "fired_labels": {
+      "line": 147
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 53,
+     "fired_labels": {
+      "line": 53
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   },
+   "Du": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   },
+   "Na": {
+    "0-0.5": {
+     "fired": 2,
+     "fired_labels": {
+      "line": 2
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 6,
+     "fired_labels": {
+      "line": 2,
+      "none": 4
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 3,
+     "fired_labels": {
+      "none": 3
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 16,
+     "fired_labels": {
+      "line": 8,
+      "none": 8
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 4,
+     "fired_labels": {
+      "line": 4
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 10,
+     "fired_labels": {
+      "none": 10
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 10,
+     "fired_labels": {
+      "compound": 1,
+      "line": 1,
+      "none": 8
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 2,
+     "fired_labels": {
+      "none": 2
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 3,
+     "fired_labels": {
+      "compound": 1,
+      "none": 2
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 1,
+     "fired_labels": {
+      "none": 1
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 1,
+     "fired_labels": {
+      "none": 1
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 1,
+     "fired_labels": {
+      "none": 1
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 2,
+     "fired_labels": {
+      "none": 2
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 1,
+     "missed_labels": {
+      "none": 1
+     }
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   },
+   "Nc": {
+    "0-0.5": {
+     "fired": 6,
+     "fired_labels": {
+      "line": 1,
+      "none": 5
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 16,
+     "fired_labels": {
+      "line": 7,
+      "none": 9
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 6,
+     "fired_labels": {
+      "line": 2,
+      "none": 4
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 9,
+     "fired_labels": {
+      "line": 4,
+      "none": 5
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 3,
+     "fired_labels": {
+      "none": 3
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 2,
+     "fired_labels": {
+      "compound": 1,
+      "none": 1
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 1,
+     "fired_labels": {
+      "none": 1
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 2,
+     "fired_labels": {
+      "none": 2
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 1,
+     "fired_labels": {
+      "line": 1
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   },
+   "Nm": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 10,
+     "fired_labels": {
+      "line": 1,
+      "none": 9
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 22,
+     "fired_labels": {
+      "line": 6,
+      "none": 16
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 4,
+     "fired_labels": {
+      "none": 4
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 1,
+     "fired_labels": {
+      "none": 1
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 1,
+     "fired_labels": {
+      "none": 1
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 1,
+     "missed_labels": {
+      "none": 1
+     }
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 2,
+     "missed_labels": {
+      "none": 2
+     }
+    }
+   },
+   "Nq": {
+    "0-0.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.5-0.8": {
+     "fired": 8,
+     "fired_labels": {
+      "none": 8
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.8-0.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "0.9-1": {
+     "fired": 21,
+     "fired_labels": {
+      "line": 6,
+      "none": 15
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1-1.1": {
+     "fired": 27,
+     "fired_labels": {
+      "line": 14,
+      "none": 13
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.1-1.25": {
+     "fired": 7,
+     "fired_labels": {
+      "line": 4,
+      "none": 3
+     },
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.25-1.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.5-1.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.75-1.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "1.9-2": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2-2.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.1-2.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.25-2.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.5-2.75": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.75-2.9": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "2.9-3": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3-3.1": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.1-3.25": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "3.25-3.5": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 1,
+     "missed_labels": {
+      "none": 1
+     }
+    },
+    "3.5-4": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "4-6": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    "6-10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    },
+    ">10": {
+     "fired": 0,
+     "fired_labels": {},
+     "fired_owner_tier": {},
+     "missed": 0,
+     "missed_labels": {}
+    }
+   }
+  }
+ },
+ "build": "c58b11cbb",
+ "flips": {
+  "envelope_claim": {
+   "Db": {
+    "a1": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a2": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a3": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Du": {
+    "a1": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a2": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a3": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Na": {
+    "a1": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a2": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a3": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Nc": {
+    "a1": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a2": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a3": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Nm": {
+    "a1": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a2": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a3": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Nq": {
+    "a1": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a2": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a3": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   }
+  },
+  "envelope_neighbour": {
+   "Db": {
+    "a1": {
+     "effects": {
+      "cap lost, no other cap": 12,
+      "cap lost, still capped by another rule": 406,
+      "claim lost, evidence assigned": 11,
+      "claim lost, evidence below_assignability": 45,
+      "claim lost, evidence candidate": 25
+     },
+     "gained": 0,
+     "lost": 499,
+     "lost_lower_end": 214
+    },
+    "a2": {
+     "effects": {
+      "cap gained on a below_assignability row, owner assigned": 7,
+      "cap gained on a below_assignability row, owner candidate": 12,
+      "cap gained on a candidate row, owner assigned": 6,
+      "cap gained on a candidate row, owner candidate": 10,
+      "cap lost, no other cap": 10,
+      "cap lost, still capped by another rule": 295,
+      "claim lost, evidence assigned": 1,
+      "claim lost, evidence below_assignability": 23,
+      "claim lost, evidence candidate": 13
+     },
+     "gained": 35,
+     "lost": 342,
+     "lost_lower_end": 198
+    },
+    "a3": {
+     "effects": {
+      "cap gained on a assigned row, owner assigned": 19,
+      "cap gained on a assigned row, owner candidate": 7,
+      "cap gained on a below_assignability row, owner assigned": 133,
+      "cap gained on a below_assignability row, owner candidate": 103,
+      "cap gained on a candidate row, owner assigned": 103,
+      "cap gained on a candidate row, owner candidate": 92,
+      "cap lost, no other cap": 6,
+      "cap lost, still capped by another rule": 217,
+      "claim lost, evidence below_assignability": 8
+     },
+     "gained": 457,
+     "lost": 231,
+     "lost_lower_end": 176
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Du": {
+    "a1": {
+     "effects": {
+      "cap gained on a below_assignability row, owner assigned": 18,
+      "cap gained on a candidate row, owner assigned": 16,
+      "cap lost, no other cap": 127,
+      "cap lost, still capped by another rule": 759,
+      "claim lost, evidence assigned": 50,
+      "claim lost, evidence below_assignability": 258,
+      "claim lost, evidence candidate": 47
+     },
+     "gained": 34,
+     "lost": 1241,
+     "lost_lower_end": 267
+    },
+    "a2": {
+     "effects": {
+      "cap gained on a assigned row, owner assigned": 16,
+      "cap gained on a below_assignability row, owner assigned": 52,
+      "cap gained on a below_assignability row, owner candidate": 1,
+      "cap gained on a candidate row, owner assigned": 69,
+      "cap gained on a candidate row, owner candidate": 2,
+      "cap lost, no other cap": 73,
+      "cap lost, still capped by another rule": 569,
+      "claim lost, evidence assigned": 22,
+      "claim lost, evidence below_assignability": 127,
+      "claim lost, evidence candidate": 36
+     },
+     "gained": 140,
+     "lost": 827,
+     "lost_lower_end": 222
+    },
+    "a3": {
+     "effects": {
+      "cap gained on a assigned row, owner assigned": 378,
+      "cap gained on a assigned row, owner candidate": 336,
+      "cap gained on a below_assignability row, owner assigned": 158,
+      "cap gained on a below_assignability row, owner candidate": 70,
+      "cap gained on a candidate row, owner assigned": 675,
+      "cap gained on a candidate row, owner candidate": 470,
+      "cap lost, no other cap": 36,
+      "cap lost, still capped by another rule": 433,
+      "claim lost, evidence assigned": 16,
+      "claim lost, evidence below_assignability": 64,
+      "claim lost, evidence candidate": 31
+     },
+     "gained": 2087,
+     "lost": 580,
+     "lost_lower_end": 151
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Na": {
+    "a1": {
+     "effects": {
+      "cap lost, no other cap": 6,
+      "cap lost, still capped by another rule": 115,
+      "claim lost, evidence assigned": 2,
+      "claim lost, evidence below_assignability": 5
+     },
+     "gained": 0,
+     "lost": 128,
+     "lost_lower_end": 46
+    },
+    "a2": {
+     "effects": {
+      "cap lost, no other cap": 6,
+      "cap lost, still capped by another rule": 115,
+      "claim lost, evidence assigned": 2,
+      "claim lost, evidence below_assignability": 5
+     },
+     "gained": 0,
+     "lost": 128,
+     "lost_lower_end": 46
+    },
+    "a3": {
+     "effects": {
+      "cap gained on a below_assignability row, owner candidate": 1,
+      "cap lost, no other cap": 6,
+      "cap lost, still capped by another rule": 114,
+      "claim lost, evidence assigned": 2,
+      "claim lost, evidence below_assignability": 5
+     },
+     "gained": 1,
+     "lost": 127,
+     "lost_lower_end": 45
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Nc": {
+    "a1": {
+     "effects": {
+      "cap lost, no other cap": 1,
+      "cap lost, still capped by another rule": 68,
+      "claim lost, evidence assigned": 2
+     },
+     "gained": 0,
+     "lost": 71,
+     "lost_lower_end": 14
+    },
+    "a2": {
+     "effects": {
+      "cap lost, no other cap": 1,
+      "cap lost, still capped by another rule": 67,
+      "claim lost, evidence assigned": 2
+     },
+     "gained": 0,
+     "lost": 70,
+     "lost_lower_end": 14
+    },
+    "a3": {
+     "effects": {
+      "cap lost, no other cap": 1,
+      "cap lost, still capped by another rule": 67,
+      "claim lost, evidence assigned": 2
+     },
+     "gained": 0,
+     "lost": 70,
+     "lost_lower_end": 14
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Nm": {
+    "a1": {
+     "effects": {
+      "cap lost, no other cap": 2,
+      "cap lost, still capped by another rule": 129,
+      "claim lost, evidence assigned": 2,
+      "claim lost, evidence below_assignability": 4
+     },
+     "gained": 0,
+     "lost": 137,
+     "lost_lower_end": 5
+    },
+    "a2": {
+     "effects": {
+      "cap gained on a assigned row, owner candidate": 1,
+      "cap gained on a candidate row, owner assigned": 20,
+      "cap gained on a candidate row, owner candidate": 10,
+      "cap lost, no other cap": 2,
+      "cap lost, still capped by another rule": 97,
+      "claim lost, evidence assigned": 1,
+      "claim lost, evidence below_assignability": 4
+     },
+     "gained": 31,
+     "lost": 104,
+     "lost_lower_end": 5
+    },
+    "a3": {
+     "effects": {
+      "cap gained on a assigned row, owner candidate": 1,
+      "cap gained on a candidate row, owner assigned": 97,
+      "cap gained on a candidate row, owner candidate": 64,
+      "cap lost, no other cap": 2,
+      "cap lost, still capped by another rule": 85,
+      "claim lost, evidence assigned": 1,
+      "claim lost, evidence below_assignability": 4
+     },
+     "gained": 162,
+     "lost": 92,
+     "lost_lower_end": 5
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Nq": {
+    "a1": {
+     "effects": {
+      "cap lost, no other cap": 7,
+      "cap lost, still capped by another rule": 85,
+      "claim lost, evidence assigned": 1,
+      "claim lost, evidence below_assignability": 2,
+      "claim lost, evidence candidate": 1
+     },
+     "gained": 0,
+     "lost": 96,
+     "lost_lower_end": 78
+    },
+    "a2": {
+     "effects": {
+      "cap gained on a below_assignability row, owner candidate": 1,
+      "cap lost, no other cap": 6,
+      "cap lost, still capped by another rule": 74,
+      "claim lost, evidence assigned": 1
+     },
+     "gained": 1,
+     "lost": 81,
+     "lost_lower_end": 67
+    },
+    "a3": {
+     "effects": {
+      "cap gained on a assigned row, owner assigned": 3,
+      "cap gained on a assigned row, owner candidate": 2,
+      "cap gained on a below_assignability row, owner assigned": 1,
+      "cap gained on a below_assignability row, owner candidate": 12,
+      "cap gained on a candidate row, owner assigned": 5,
+      "cap gained on a candidate row, owner candidate": 17,
+      "cap lost, no other cap": 5,
+      "cap lost, still capped by another rule": 64
+     },
+     "gained": 40,
+     "lost": 69,
+     "lost_lower_end": 60
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   }
+  },
+  "reagent_isotopologue": {
+   "Db": {
+    "a1": {
+     "effects": {
+      "claim lost, peak left for the stages": 164
+     },
+     "gained": 0,
+     "lost": 164,
+     "lost_lower_end": 20
+    },
+    "a2": {
+     "effects": {
+      "claim lost, peak left for the stages": 58
+     },
+     "gained": 0,
+     "lost": 58,
+     "lost_lower_end": 8
+    },
+    "a3": {
+     "effects": {
+      "claim lost, peak left for the stages": 2
+     },
+     "gained": 0,
+     "lost": 2,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Du": {
+    "a1": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a2": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "a3": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Na": {
+    "a1": {
+     "effects": {
+      "claim lost, peak left for the stages": 31
+     },
+     "gained": 0,
+     "lost": 31,
+     "lost_lower_end": 3
+    },
+    "a2": {
+     "effects": {
+      "claim lost, peak left for the stages": 20
+     },
+     "gained": 0,
+     "lost": 20,
+     "lost_lower_end": 0
+    },
+    "a3": {
+     "effects": {
+      "claim lost, peak left for the stages": 18
+     },
+     "gained": 0,
+     "lost": 18,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {
+      "claim lost, peak left for the stages": 5
+     },
+     "gained": 0,
+     "lost": 5,
+     "lost_lower_end": 0
+    }
+   },
+   "Nc": {
+    "a1": {
+     "effects": {
+      "claim lost, peak left for the stages": 34
+     },
+     "gained": 0,
+     "lost": 34,
+     "lost_lower_end": 26
+    },
+    "a2": {
+     "effects": {
+      "claim lost, peak left for the stages": 25
+     },
+     "gained": 0,
+     "lost": 25,
+     "lost_lower_end": 19
+    },
+    "a3": {
+     "effects": {
+      "claim lost, peak left for the stages": 17
+     },
+     "gained": 0,
+     "lost": 17,
+     "lost_lower_end": 11
+    },
+    "b": {
+     "effects": {
+      "claim lost, peak left for the stages": 1
+     },
+     "gained": 0,
+     "lost": 1,
+     "lost_lower_end": 0
+    }
+   },
+   "Nm": {
+    "a1": {
+     "effects": {
+      "claim lost, peak left for the stages": 5
+     },
+     "gained": 0,
+     "lost": 5,
+     "lost_lower_end": 0
+    },
+    "a2": {
+     "effects": {
+      "claim lost, peak left for the stages": 2
+     },
+     "gained": 0,
+     "lost": 2,
+     "lost_lower_end": 0
+    },
+    "a3": {
+     "effects": {
+      "claim lost, peak left for the stages": 1
+     },
+     "gained": 0,
+     "lost": 1,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   },
+   "Nq": {
+    "a1": {
+     "effects": {
+      "claim lost, peak left for the stages": 3
+     },
+     "gained": 0,
+     "lost": 3,
+     "lost_lower_end": 1
+    },
+    "a2": {
+     "effects": {
+      "claim lost, peak left for the stages": 1
+     },
+     "gained": 0,
+     "lost": 1,
+     "lost_lower_end": 1
+    },
+    "a3": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    },
+    "b": {
+     "effects": {},
+     "gained": 0,
+     "lost": 0,
+     "lost_lower_end": 0
+    }
+   }
+  }
+ },
+ "fragment_ladders_by_profile": {
+  "BR": 0,
+  "NO3": 0,
+  "UR": 0
+ },
+ "join_ppm": 1.0,
+ "ladder": {
+  "Db": {
+   "between_2_and_3": 0,
+   "bins": {},
+   "follow_b_lost": 0,
+   "just_over_3": 0,
+   "over_4": 0,
+   "rungs_engine": 0,
+   "rungs_wide": 0,
+   "wide_only": 0
+  },
+  "Du": {
+   "between_2_and_3": 0,
+   "bins": {},
+   "follow_b_lost": 0,
+   "just_over_3": 0,
+   "over_4": 0,
+   "rungs_engine": 0,
+   "rungs_wide": 0,
+   "wide_only": 0
+  },
+  "Na": {
+   "between_2_and_3": 0,
+   "bins": {
+    "0-0.5": 4,
+    "0.5-0.8": 8
+   },
+   "follow_b_lost": 0,
+   "just_over_3": 0,
+   "over_4": 0,
+   "rungs_engine": 12,
+   "rungs_wide": 12,
+   "wide_only": 0
+  },
+  "Nc": {
+   "between_2_and_3": 0,
+   "bins": {
+    "0-0.5": 1,
+    "0.5-0.8": 2
+   },
+   "follow_b_lost": 0,
+   "just_over_3": 0,
+   "over_4": 0,
+   "rungs_engine": 3,
+   "rungs_wide": 3,
+   "wide_only": 0
+  },
+  "Nm": {
+   "between_2_and_3": 0,
+   "bins": {},
+   "follow_b_lost": 0,
+   "just_over_3": 0,
+   "over_4": 0,
+   "rungs_engine": 0,
+   "rungs_wide": 0,
+   "wide_only": 0
+  },
+  "Nq": {
+   "between_2_and_3": 0,
+   "bins": {},
+   "follow_b_lost": 0,
+   "just_over_3": 0,
+   "over_4": 0,
+   "rungs_engine": 0,
+   "rungs_wide": 0,
+   "wide_only": 0
+  }
+ },
+ "measured": {
+  "envelope_claim": {
+   "Db": true,
+   "Du": true,
+   "Na": true,
+   "Nc": true,
+   "Nm": true,
+   "Nq": true
+  },
+  "envelope_neighbour": {
+   "Db": true,
+   "Du": true,
+   "Na": true,
+   "Nc": true,
+   "Nm": true,
+   "Nq": true
+  },
+  "reagent_isotopologue": {
+   "Db": true,
+   "Du": true,
+   "Na": true,
+   "Nc": true,
+   "Nm": true,
+   "Nq": true
+  }
+ },
+ "measurement": "MAS-1052 height factors",
+ "neighbour_fired_by_owner_tier": {
+  "orbitrap": {
+   "assigned": {
+    "compound": 229,
+    "line": 998,
+    "none": 435
+   },
+   "candidate": {
+    "compound": 81,
+    "line": 689,
+    "none": 298
+   }
+  },
+  "tof": {
+   "assigned": {
+    "compound": 41,
+    "line": 15,
+    "none": 15
+   },
+   "candidate": {
+    "compound": 105,
+    "line": 68,
+    "none": 97
+   }
+  }
+ },
+ "reconciliation": {
+  "envelope_claim": {
+   "Db": {
+    "children": 5,
+    "no_line_in_window": 5,
+    "recorded_carried": 0,
+    "recorded_carried_matched": 0
+   },
+   "Du": {
+    "recorded_carried": 0,
+    "recorded_carried_matched": 0
+   },
+   "Na": {
+    "recorded_carried": 0,
+    "recorded_carried_matched": 0
+   },
+   "Nc": {
+    "recorded_carried": 0,
+    "recorded_carried_matched": 0
+   },
+   "Nm": {
+    "recorded_carried": 0,
+    "recorded_carried_matched": 0
+   },
+   "Nq": {
+    "recorded_carried": 0,
+    "recorded_carried_matched": 0
+   }
+  },
+  "envelope_neighbour": {
+   "Db": {
+    "calls": 149,
+    "recorded_claimed": 153,
+    "recorded_claimed_matched": 153,
+    "recorded_reason": 483,
+    "recorded_reason_matched": 483,
+    "replay_final_not_recorded": 0
+   },
+   "Du": {
+    "calls": 162,
+    "recorded_claimed": 746,
+    "recorded_claimed_matched": 746,
+    "recorded_reason": 1137,
+    "recorded_reason_matched": 1137,
+    "replay_final_not_recorded": 0
+   },
+   "Na": {
+    "calls": 8,
+    "recorded_claimed": 7,
+    "recorded_claimed_matched": 7,
+    "recorded_reason": 121,
+    "recorded_reason_matched": 121,
+    "replay_final_not_recorded": 0
+   },
+   "Nc": {
+    "calls": 6,
+    "recorded_claimed": 2,
+    "recorded_claimed_matched": 2,
+    "recorded_reason": 70,
+    "recorded_reason_matched": 70,
+    "replay_final_not_recorded": 0
+   },
+   "Nm": {
+    "calls": 11,
+    "recorded_claimed": 6,
+    "recorded_claimed_matched": 6,
+    "recorded_reason": 135,
+    "recorded_reason_matched": 135,
+    "replay_final_not_recorded": 0
+   },
+   "Nq": {
+    "calls": 18,
+    "recorded_claimed": 26,
+    "recorded_claimed_matched": 26,
+    "recorded_reason": 185,
+    "recorded_reason_matched": 185,
+    "replay_final_not_recorded": 0
+   }
+  },
+  "reagent_isotopologue": {
+   "Db": {
+    "claimed_not_recorded": 0,
+    "lines": 480,
+    "other_sample": 972,
+    "recorded": 480,
+    "recorded_matched": 480
+   },
+   "Du": {
+    "claimed_not_recorded": 0,
+    "recorded": 0,
+    "recorded_matched": 0
+   },
+   "Na": {
+    "claimed_not_recorded": 0,
+    "lines": 62,
+    "recorded": 61,
+    "recorded_matched": 61
+   },
+   "Nc": {
+    "claimed_not_recorded": 0,
+    "lines": 46,
+    "recorded": 46,
+    "recorded_matched": 46
+   },
+   "Nm": {
+    "claimed_not_recorded": 0,
+    "lines": 41,
+    "recorded": 38,
+    "recorded_matched": 38
+   },
+   "Nq": {
+    "claimed_not_recorded": 0,
+    "lines": 64,
+    "recorded": 63,
+    "recorded_matched": 63
+   }
+  },
+  "tolerance": {
+   "Db": {
+    "runs": 80
+   },
+   "Du": {
+    "runs": 81
+   },
+   "Na": {
+    "runs": 4
+   },
+   "Nc": {
+    "runs": 5
+   },
+   "Nm": {
+    "runs": 6
+   },
+   "Nq": {
+    "runs": 9
+   }
+  }
+ },
+ "reference_join": {
+  "Db": {
+   "joined": 67845,
+   "peaks": 67845
+  },
+  "Du": {
+   "joined": 141949,
+   "peaks": 141949
+  },
+  "Na": {
+   "joined": 5178,
+   "peaks": 5178
+  },
+  "Nc": {
+   "joined": 1745,
+   "peaks": 1745
+  },
+  "Nm": {
+   "joined": 6787,
+   "peaks": 6787
+  },
+  "Nq": {
+   "joined": 8445,
+   "peaks": 8445
+  }
+ },
+ "reference_pin": "v0.11.0b1",
+ "rows": {
+  "envelope_claim": 0,
+  "envelope_neighbour": 4892,
+  "reagent_isotopologue": 691
+ },
+ "runs": {
+  "Db": {
+   "expected": 80,
+   "read": 80
+  },
+  "Du": {
+   "expected": 81,
+   "read": 81
+  },
+  "Na": {
+   "expected": 4,
+   "read": 4
+  },
+  "Nc": {
+   "expected": 5,
+   "read": 5
+  },
+  "Nm": {
+   "expected": 6,
+   "read": 6
+  },
+  "Nq": {
+   "expected": 9,
+   "read": 9
+  }
+ },
+ "tolerance_forms": {
+  "Db": {
+   "curve": 80
+  },
+  "Du": {
+   "curve": 81
+  },
+  "Na": {
+   "default": 4
+  },
+  "Nc": {
+   "default": 5
+  },
+  "Nm": {
+   "default": 6
+  },
+  "Nq": {
+   "curve": 9
+  }
+ },
+ "unreconciled": [],
+ "widths": [
+  1.0,
+  2.0,
+  3.0
+ ]
+}
