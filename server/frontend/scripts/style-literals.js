@@ -44,6 +44,28 @@ export function styleSources(dir = SRC) {
 }
 
 /**
+ * `source` with every `<script>` block removed, up to the `>` that closes its
+ * end tag. A scan rather than a pattern, so `</script >` ends a block too;
+ * an unclosed block runs to the end of the file.
+ */
+function withoutScripts(source) {
+  const lower = source.toLowerCase()
+  let kept = ''
+  let from = 0
+  for (
+    let start = lower.indexOf('<script', from);
+    start !== -1;
+    start = lower.indexOf('<script', from)
+  ) {
+    kept += source.slice(from, start)
+    const end = lower.indexOf('</script', start)
+    const close = end === -1 ? -1 : lower.indexOf('>', end)
+    from = close === -1 ? source.length : close + 1
+  }
+  return kept + source.slice(from)
+}
+
+/**
  * The text of `source` that is CSS syntax: CSS comments removed, and in a
  * `.vue` file the `<script>` blocks and the bound attributes (`:style`,
  * `v-bind:style`, ...) removed too, since what they hold is JavaScript.
@@ -51,7 +73,7 @@ export function styleSources(dir = SRC) {
 function cssText(source, isVue) {
   let text = source
   if (isVue) {
-    text = text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    text = withoutScripts(text)
     text = text.replace(/(?:\s)(?::|v-bind:)[\w.-]+\s*=\s*("[^"]*"|'[^']*')/g, ' ')
   }
   return text.replace(/\/\*[\s\S]*?\*\//g, '')

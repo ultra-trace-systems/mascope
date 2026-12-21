@@ -115,6 +115,11 @@ describe('countLiterals', () => {
     expect(countLiterals(vue, { isVue: true })).toEqual({ font_size: 0, spacing: 1 })
   })
 
+  it('ends a script block at an end tag with a space before its >', () => {
+    const vue = "<script>const s = 'padding: 2px'</script >\n<style>.a { margin: 1px }</style>"
+    expect(countLiterals(vue, { isVue: true })).toEqual({ font_size: 0, spacing: 1 })
+  })
+
   it('does not take a selector or a media query for a declaration', () => {
     const css =
       '.gap:hover { color: red; } @media (max-width: 600px) { .padding:focus { margin: 0; } }'
