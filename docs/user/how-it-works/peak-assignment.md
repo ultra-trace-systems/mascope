@@ -891,10 +891,13 @@ reading (`rivals_unlisted_tied`).
 
 **The untargeted stage's winners.** A database-stage row always reports its confidence
 and whether it is a tie. An untargeted row reports them only from a run started with the
-`stage_b_confidence` setting on, through the API or the Python SDK; it is off by default
-while its cost is measured. The untargeted search shortlists every composition whose mass
-fits a peak, but keeps only their formulas, so there is no measured fit to take a share
-of. With the setting on, the run measures that shortlist for its most intense winners,
+`stage_b_confidence` setting on, through the API or the Python SDK. It stays off by
+default: measured on the bench sets, it let decoy rows reach identification level 4 about
+as often as real ones, since the search's own rivals say only that it found nothing better.
+It is measured again once the identification level follows the reference engine's
+(peaky's) rules. The untargeted search shortlists every composition whose mass fits a
+peak, but keeps only their formulas, so there is no measured fit to take a share of.
+With the setting on, the run measures that shortlist for its most intense winners,
 up to `stage_b_confidence_peaks` of them (200 by default), and each formula joins its
 winner's set of rivals before the run's caps read it. It is the measurement the peak
 inspector makes of one peak's close alternatives, run on the whole ledger at once. A
