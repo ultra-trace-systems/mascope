@@ -44,6 +44,19 @@ export function styleSources(dir = SRC) {
 }
 
 /**
+ * The index of the next `<script` start tag in `lower` from `from`, or -1. The
+ * tag name must end there (whitespace, `>` or `/` follows), so a component
+ * such as `<ScriptPane>` or `<script-pane>` opens no block.
+ */
+function nextScriptTag(lower, from) {
+  for (let at = lower.indexOf('<script', from); at !== -1; at = lower.indexOf('<script', at + 1)) {
+    const after = lower.charAt(at + '<script'.length)
+    if (after === '>' || after === '/' || /\s/.test(after)) return at
+  }
+  return -1
+}
+
+/**
  * `source` with every `<script>` block removed, up to the `>` that closes its
  * end tag. A scan rather than a pattern, so `</script >` ends a block too;
  * an unclosed block runs to the end of the file.
@@ -52,11 +65,7 @@ function withoutScripts(source) {
   const lower = source.toLowerCase()
   let kept = ''
   let from = 0
-  for (
-    let start = lower.indexOf('<script', from);
-    start !== -1;
-    start = lower.indexOf('<script', from)
-  ) {
+  for (let start = nextScriptTag(lower, from); start !== -1; start = nextScriptTag(lower, from)) {
     kept += source.slice(from, start)
     const end = lower.indexOf('</script', start)
     const close = end === -1 ? -1 : lower.indexOf('>', end)
