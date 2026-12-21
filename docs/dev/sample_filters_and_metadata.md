@@ -279,7 +279,7 @@ counts simple, and `v` leaves room for it.
 | `mz_range` | the sample's m/z bounds: its file's today, its stream's once files are split | `covers: [a, b]` (the sample's range contains it) or `overlaps: [a, b]`. Needs numeric columns (section 6) |
 | `instrument_type` | `sample_file.instrument_type` | `orbi` / `tof` |
 | `method` | `method_keys.method_key(sample_file.method_file)` | groups "similar hardware settings" where the method name varies |
-| `ms2` | the sample's MS2 groups in `ms2_group`: its file's, in its polarity, whose span meets its window, as the samples listing counts them (`ms2_group_count`) | `{"has": true}` ("has MS2"), `{"precursor": {"mz": 137.096, "tolerance": 0.005}}` ("fragmented this precursor", on `parent_peak_mz`), optionally with `activation_kind` or an `nce` range. Typed columns, so no metadata schema is needed; Orbitrap only, a TOF sample has none (`ms2_analysis.md`, section 2.3) |
+| `ms2` | the sample's MS2 groups in `ms2_group`: its file's, in its polarity, whose span meets its window, as the samples listing counts them (`ms2_group_count`) | exactly one of two forms, as `mz_range` takes one. `{"has": true}` ("has MS2") or `{"has": false}` ("has none"), so each bucket of the `ms2` facet has a clause that selects it; `{"precursor": {"mz": 137.096, "tolerance": 0.005}}` ("fragmented this precursor", on `parent_peak_mz`, both ends of the tolerance included), optionally with `activation_kind` (compared as stored) or an `nce` range `[low, high]`, which a group with no one NCE never matches. `tolerance` [Th] is required and has no default: a default would be a number nobody measured. Typed columns, so no metadata schema is needed; Orbitrap only, a TOF sample has none (`ms2_analysis.md`, section 2.3) |
 | `metadata` | effective acquisition metadata (section 4.4) | phase 2; operators by field type: `eq`, `any_of`, `between`, `exists` |
 
 Facets: a second route returns counts per value for each clause under the
@@ -288,6 +288,13 @@ m/z range, per value of an enum or tag field). The facet counts are what make
 a filter discoverable - a person sees what exists before typing anything -
 and the rounded m/z-range facet is how "the 50-750 method" is picked without
 knowing its bounds.
+
+The `ms2` facet counts the samples with an MS2 group and those without, two
+buckets that add up to the samples counted, as every other facet's do. A
+count per precursor is not built: a sample holds many precursors, so those
+buckets would not add up to the samples counted, and on a record of
+data-dependent runs their number has no bound. If the finder pane wants it,
+it is a step of its own (mascope#4047).
 
 ### 4.2 The finder
 
@@ -681,7 +688,8 @@ phase 1 depends on nothing.
   metadata, and is the `ms2` clause's source (section 4.1). It is written
   at conversion and filled by its backfill, so the clause needs nothing
   from this design but its grammar and its facet (samples with and without
-  MS2, per precursor).
+  MS2). The facet per precursor is not built (section 4.1 says why;
+  mascope#4047).
 - **`peak_assignment_batch_primary.md`**: unchanged. A refresh is incremental arrival
   into a batch, the case its frozen anchors exist for.
 - **`ui_state_persistence.md`**: the location chain is unchanged, since a

@@ -53,6 +53,15 @@ async def search_samples_route(body: SampleSearchBody, user=Depends(guest_user))
     - ``instrument_type``: ``"orbi"``, ``"tof"``.
     - ``method``: method keys, the method file's name without its directory,
       case folded.
+    - ``ms2``: the sample's MS2 groups, those the samples listing counts in
+      ``ms2_group_count``, in one of two forms. ``{"has": true}`` (it has at
+      least one) or ``{"has": false}`` (it has none); or
+      ``{"precursor": {"mz": 137.096, "tolerance": 0.005}}``, it has a group
+      whose parent peak m/z is within ``tolerance`` [Th] of ``mz``, the ends
+      included. ``tolerance`` is required. ``precursor`` may also name an
+      ``activation_kind`` (``"hcd"``) and an ``nce`` range ``[low, high]``,
+      which a group with no one NCE never matches. A TOF sample has no
+      group.
 
     A clause this server does not know, another version, or the
     ``metadata`` clause (not available yet) is a 422. ``filter`` in the
@@ -77,7 +86,8 @@ async def sample_facets_route(body: SampleFacetsBody, user=Depends(guest_user)):
     One facet per clause: ``datetime_utc`` (per UTC month, ``"YYYY-MM"``),
     ``instrument`` (per instrument key), ``chemistry`` (per chemistry key),
     ``polarity``, ``mz_range`` (per m/z range, each end rounded to the
-    nearest 10), ``instrument_type`` and ``method`` (per method key). A
+    nearest 10), ``instrument_type``, ``method`` (per method key) and
+    ``ms2`` (``true``, the samples with an MS2 group, and ``false``). A
     clause's facet is counted under the filter's other clauses and not its
     own, so the values a clause could take instead stay in view. Each bucket
     is ``{"value", "count"}``; an instrument's also has a ``label``, the

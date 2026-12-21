@@ -16,7 +16,8 @@ defined once, here, and nothing else parses one.
   "polarity": ["-"],
   "mz_range": {"covers": [100, 600]},
   "instrument_type": ["orbi"],
-  "method": ["<method key>"]
+  "method": ["<method key>"],
+  "ms2": {"precursor": {"mz": 137.096, "tolerance": 0.005}}
 }
 ```
 
@@ -25,6 +26,13 @@ nesting in version 1. ``v`` is required and must be 1: a filter of a version
 this server does not speak is refused, never read as the nearest one it does,
 and so is a clause it does not know. The ``metadata`` clause of the note is
 phase 2 and is refused with a message saying so until it is built.
+
+``ms2`` reads the sample's MS2 groups, in one of two forms:
+``{"has": true}`` or ``{"has": false}``, whether it has any, and
+``{"precursor": {"mz", "tolerance", "activation_kind", "nce"}}``, whether it
+has one whose parent peak m/z is within ``tolerance`` of ``mz``, optionally of
+one activation kind and in an NCE range ``[low, high]``. ``tolerance`` [Th]
+has no default.
 
 Each value is normalised as it is read, so two spellings of one filter dump
 to the same JSON (:meth:`SampleFilter.canonical`), the JSON a recipe is
@@ -74,6 +82,9 @@ InstrumentType = Literal["orbi", "tof"]
 
 #: An m/z bound: finite and not negative.
 _MzBound = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+#: A normalised collision energy: finite.
+_Nce = Annotated[float, Field(allow_inf_nan=False)]
 
 
 def _sorted_once(values: list[str]) -> list[str]:
@@ -182,6 +193,75 @@ class MzRange(_Clause):
         return "overlaps", self.overlaps
 
 
+class Ms2Precursor(_Clause):
+    """A precursor a sample's MS2 groups are searched for.
+
+    A group matches when its parent peak m/z is within ``tolerance`` of
+    ``mz``, both ends included, and, where they are given, its activation
+    kind is the one named and its NCE is in the range.
+    """
+
+    mz: float = Field(
+        gt=0, allow_inf_nan=False, description="The precursor's m/z, above 0."
+    )
+    tolerance: float = Field(
+        ge=0,
+        allow_inf_nan=False,
+        description=(
+            "How far a group's parent peak m/z may lie from 'mz' [Th], either "
+            "side, the ends included. Required: there is no default."
+        ),
+    )
+    activation_kind: str | None = Field(
+        None,
+        description=(
+            "The group's activation kind, compared as the inventory stores it: "
+            "'hcd', or 'cid@hcd' for a chained one."
+        ),
+    )
+    nce: tuple[_Nce, _Nce] | None = Field(
+        None,
+        description=(
+            "[low, high]: the group's NCE is in this range, both ends "
+            "included. A group with no one NCE matches no range."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _ordered_nce(self) -> "Ms2Precursor":
+        if self.nce is not None and self.nce[1] < self.nce[0]:
+            raise ValueError("ms2.precursor.nce is [low, high]: high is below low")
+        return self
+
+
+class Ms2(_Clause):
+    """The sample's MS2 groups, in one of two forms.
+
+    A sample's groups are its file's, in its polarity, whose span meets its
+    window, as the samples listing counts them (``ms2_group_count``). A TOF
+    sample has none.
+    """
+
+    has: bool | None = Field(
+        None,
+        description=(
+            "true: the sample has at least one MS2 group; false: it has none."
+        ),
+    )
+    precursor: Ms2Precursor | None = Field(
+        None, description="The sample has an MS2 group of this precursor."
+    )
+
+    @model_validator(mode="after")
+    def _one_form(self) -> "Ms2":
+        given = [
+            form for form in ("has", "precursor") if getattr(self, form) is not None
+        ]
+        if len(given) != 1:
+            raise ValueError("ms2 takes exactly one of 'has' and 'precursor'")
+        return self
+
+
 class SampleFilter(BaseModel):
     """A versioned predicate over acquisition samples (version 1).
 
@@ -234,6 +314,12 @@ class SampleFilter(BaseModel):
             "directory, case folded. A path is keyed as its file name. The "
             "empty key selects the samples whose file records no method name, "
             "or one the instrument reports for every acquisition."
+        ),
+    )
+    ms2: Ms2 | None = Field(
+        None,
+        description=(
+            "The sample's MS2 groups: whether it has any, or one of a precursor."
         ),
     )
 
