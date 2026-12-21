@@ -3,7 +3,9 @@
 A complete file waits until nothing has touched it for the configured time,
 is uploaded by one of a few workers, is tried again while the failure is one
 that can clear, and is set aside in ``failed_uploads`` when it cannot be
-uploaded.
+uploaded. A server that cannot be reached at all is waited for as long as it
+takes: an outage is not the file's fault, and no person should have to put
+the file back once the server answers again.
 """
 
 import logging
@@ -18,6 +20,8 @@ from mascope_sdk import api_post_file_tus
 from mascope_sdk.acquisition import sidecar_path
 from mascope_sdk.exceptions import (
     AuthenticationError,
+    MascopeAPIError,
+    MascopeConnectionError,
     NotFoundError,
     ValidationError,
 )
@@ -30,8 +34,24 @@ FAILED_UPLOADS_DIR = "failed_uploads"
 #: Seconds between two looks at the files waiting to be uploaded.
 POLL_INTERVAL = 1
 
-#: Seconds between two attempts at a file whose upload failed.
+#: Seconds between two attempts at a file whose upload failed, and the first
+#: wait for a server that cannot be reached.
 RETRY_DELAY = 30
+
+#: The longest wait between two attempts while the server cannot be reached.
+#: The wait doubles from ``RETRY_DELAY`` up to this, so that a long outage
+#: costs a request every few minutes per file rather than one every half a
+#: minute, and a file still gets through within this long of its end.
+MAX_RETRY_DELAY = 5 * 60
+
+#: HTTP statuses that say the server, or a proxy in front of it, cannot take
+#: the upload just now, and will once it can: a gateway with no server behind
+#: it (502, 504), a server down for maintenance or overloaded (503), a disk
+#: nearly full (507), a rate limit (429) and the two "send it again" answers
+#: (408, 425). The SDK retries the same ones within one request. A 500 is not
+#: here: it can be the server failing on this one file, which waiting does
+#: not mend, so it keeps the counted attempts.
+OUTAGE_STATUSES = frozenset({408, 425, 429, 502, 503, 504, 507})
 
 #: How many files are uploaded at the same time.
 UPLOAD_WORKERS = 3
@@ -50,6 +70,52 @@ def mkdir(*args: tuple) -> str:
     path = os.path.join(*args)
     os.makedirs(path, exist_ok=True)
     return path
+
+
+def _is_outage(error: Exception) -> bool:
+    """Whether an upload failed because the server cannot be reached just now.
+
+    A connection that cannot be made or that dropped, a request that timed
+    out, and a status from :data:`OUTAGE_STATUSES`. Such a failure says
+    nothing about the file, so it is waited out however long it lasts.
+
+    :param error: What the upload raised.
+    :type error: Exception
+    :return: True for an outage, False for anything else.
+    :rtype: bool
+    """
+    if isinstance(error, MascopeConnectionError):
+        # MascopeTimeoutError included, which is one of these.
+        return True
+    return isinstance(error, MascopeAPIError) and error.status_code in OUTAGE_STATUSES
+
+
+def _outage_delay(failures: int) -> float:
+    """Seconds to wait after the given number of outage failures in a row.
+
+    :param failures: How many attempts in a row the outage has failed, 1 or
+        more.
+    :type failures: int
+    :return: ``RETRY_DELAY`` doubled for each failure after the first, at
+        most ``MAX_RETRY_DELAY``.
+    :rtype: float
+    """
+    # The exponent is capped so that a wait days long does not build a huge
+    # integer only to throw it away.
+    return min(RETRY_DELAY * 2 ** min(failures - 1, 32), MAX_RETRY_DELAY)
+
+
+def _minutes(seconds: float) -> str:
+    """A length of time for the log: seconds under two minutes, else minutes.
+
+    :param seconds: The length of time.
+    :type seconds: float
+    :return: For example ``45 s`` or ``12 min``.
+    :rtype: str
+    """
+    if seconds < 120:
+        return f"{seconds:.0f} s"
+    return f"{seconds / 60:.0f} min"
 
 
 def _rejection_guidance(error: Exception) -> str:
@@ -155,6 +221,10 @@ class FileUploader:
         # file is either handed to a worker ahead of the workers' release or
         # named in the log as not uploaded - never left in a queue nobody reads.
         self._finishing = False
+        # Set when finish() begins, with or without a deadline: a file waiting
+        # for a server that cannot be reached stops waiting then, as its wait
+        # has no end of its own and would hold the stop for the whole outage.
+        self._stopping = Event()
         # Set when the wait for the workers ran out: uploads waiting for a
         # retry or for a free worker are abandoned.
         self._abort = Event()
@@ -301,8 +371,10 @@ class FileUploader:
     def finish(self, timeout: float | None = None) -> bool:
         """Let the uploads already handed to the workers end, then stop them.
 
-        Files still waiting to have been left alone are not uploaded. When
-        ``timeout`` runs out first, the uploads waiting for a retry or for a
+        Files still waiting to have been left alone are not uploaded, and
+        neither is a file waiting for a server that cannot be reached: that
+        wait ends at once, as it would otherwise last as long as the outage.
+        When ``timeout`` runs out first, the uploads waiting for a retry or for a
         free worker are abandoned too; one a worker is in the middle of is left
         to its thread, which does not keep the process from exiting.
 
@@ -317,6 +389,7 @@ class FileUploader:
             # stops the agent on a refused upload is on a worker's thread, and
             # that thread cannot wait for its own end.
             workers = [w for w in self._workers if not w.is_current]
+        self._stopping.set()
         if first:
             self._release_workers()
         deadline = None if timeout is None else time.monotonic() + timeout
@@ -393,19 +466,31 @@ class FileUploader:
                 with self._lock:
                     self._in_flight.discard(fname)
 
-    def _wait_to_retry(self, filepath: str) -> bool:
+    def _wait_to_retry(self, filepath: str, delay: float, outage: bool) -> bool:
         """Wait out the time between two attempts at a file.
+
+        A wait for a server that cannot be reached ends as soon as a stop
+        begins: it has no end of its own, so letting it run would hold the
+        stop for as long as the outage lasts. A wait between counted
+        attempts ends only when the stop gives up on its uploads, so a stop
+        without a deadline lets those attempts run to their end.
 
         :param filepath: Full path to the file being retried
         :type filepath: str
-        :return: Whether the wait was cut short because the agent stopped
-            waiting for its uploads
+        :param delay: Seconds to wait
+        :type delay: float
+        :param outage: Whether the server could not be reached
+        :type outage: bool
+        :return: Whether the wait was cut short because the agent is stopping
         :rtype: bool
         """
+        # A stop that gives up on its uploads has begun first, so the stop's
+        # own event covers it too.
+        stop = self._stopping if outage else self._abort
         with self._lock:
             self._retrying.add(filepath)
         try:
-            return self._abort.wait(RETRY_DELAY)
+            return stop.wait(delay)
         finally:
             with self._lock:
                 self._retrying.discard(filepath)
@@ -450,24 +535,41 @@ class FileUploader:
         """Upload a file, trying again while that can help; set it aside when
         it cannot be uploaded.
 
+        A server that cannot be reached (:func:`_is_outage`) is tried again
+        for as long as it takes, with a wait that grows to
+        ``MAX_RETRY_DELAY``, and those attempts are not counted. A refusal
+        sets the file aside at once. Any other failure is tried again until
+        ``max_retries`` attempts have failed so.
+
         :param filepath: Full path to the file to be uploaded
         :type filepath: str
-        :param max_retries: How many attempts to make
+        :param max_retries: How many attempts that fail for a reason other
+            than an outage to make
         :type max_retries: int
         """
-        for attempt in range(1, max_retries + 1):
+        name = os.path.basename(filepath)
+        attempt = 0
+        counted = 0
+        # Outage failures in a row, which set the wait; and when the file
+        # began to wait for the server, None while it has not.
+        outages = 0
+        waiting_since = None
+        while True:
+            attempt += 1
             token_used = self.credentials.current_access_token()
             try:
                 self.upload_sample_file(filepath)
-                return
             except ValueError as ve:
                 self.logger.error(f"File upload failed: {ve}")
                 break  # do not retry on validation errors
             except AuthenticationError as e:
                 if self.credentials.offer_repair(token_used, str(e)):
-                    continue  # fresh credential in hand - try this file again
+                    counted += 1
+                    if counted < max_retries:
+                        continue  # fresh credential in hand - try this file again
+                    break
                 self.logger.error(
-                    f"File upload failed for file {os.path.basename(filepath)}: {e} "
+                    f"File upload failed for file {name}: {e} "
                     "Retrying will not help - the server rejected this machine's "
                     "credential. It may have been revoked, or have expired while "
                     "the agent was offline. "
@@ -476,27 +578,57 @@ class FileUploader:
                 break  # a rejected token stays rejected until the machine re-pairs
             except (NotFoundError, ValidationError) as e:
                 self.logger.error(
-                    f"File upload failed for file {os.path.basename(filepath)}: "
-                    f"{e} {_rejection_guidance(e)}"
+                    f"File upload failed for file {name}: {e} {_rejection_guidance(e)}"
                 )
                 break  # a rejected file cannot heal by waiting
             except Exception as e:
-                # Timeouts, connection and server errors are transient - retry.
-                # The message carries the specific cause (e.g. connection refused,
-                # HTTP status + server error message).
-                # INFO per attempt: retries are routine on a flaky network; the
-                # final give-up below logs at ERROR
-                self.logger.info(
-                    f"Upload attempt {attempt}/{max_retries} for file "
-                    f"{os.path.basename(filepath)} failed: {e}"
-                )
-                self.logger.info(f"Retrying upload in {RETRY_DELAY} seconds...")
-                if self._wait_to_retry(filepath):
+                if _is_outage(e):
+                    # The server cannot be reached: wait for it, however long
+                    # it takes. Said once for the file, not at every attempt,
+                    # so that an outage of hours does not bury the log.
+                    outages += 1
+                    delay = _outage_delay(outages)
+                    if waiting_since is None:
+                        waiting_since = time.monotonic()
+                        self.logger.warning(
+                            f"{name}: the server cannot be reached ({e}). The "
+                            "agent keeps trying, at most "
+                            f"{_minutes(MAX_RETRY_DELAY)} apart, until the "
+                            "upload gets through."
+                        )
+                    else:
+                        self.logger.debug(
+                            f"{name}: attempt {attempt} failed: {e}. Next in "
+                            f"{delay:g} s."
+                        )
+                else:
+                    # Any other failure - a server error on this file, a
+                    # request that failed for a reason nobody foresaw - is
+                    # tried a few times, then the file is set aside.
+                    # INFO per attempt: the give-up below logs at ERROR.
+                    outages = 0
+                    counted += 1
+                    self.logger.info(
+                        f"Upload attempt {counted}/{max_retries} for file "
+                        f"{name} failed: {e}"
+                    )
+                    if counted >= max_retries:
+                        break
+                    delay = RETRY_DELAY
+                    self.logger.info(f"Retrying upload in {delay} seconds...")
+                if self._wait_to_retry(filepath, delay, outage=outages > 0):
                     self.not_uploaded(filepath)
                     return
+                continue
+            if waiting_since is not None:
+                self.logger.info(
+                    f"{name}: got through to the server after "
+                    f"{_minutes(time.monotonic() - waiting_since)} and "
+                    f"{attempt} attempts."
+                )
+            return
         # Out of attempts, or refused outright: set the file aside where the
         # operator can find it, and say how to make it try again.
-        name = os.path.basename(filepath)
         try:
             failed_dir = mkdir(self.settings.source, FAILED_UPLOADS_DIR)
             shutil.copyfile(filepath, os.path.join(failed_dir, name))
