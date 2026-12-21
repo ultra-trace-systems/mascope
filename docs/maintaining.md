@@ -2851,6 +2851,17 @@ mascope prod db script run rebuild_stale_peak_stores
   may have been reset first. A store that is written but still stale has had
   its batches set to **rematch** and its matches removed, on every run that
   rebuilds it.
+- **A file being processed is skipped.** A run takes the file's processing
+  claim while it rebuilds it, as **Re-process** and the pipeline do: the
+  file shows as queued in Raw files meanwhile, and neither starts on it. A
+  file whose processing is queued or under way is skipped, named at the end,
+  and read again by the next run. Once its rebuild ends, worked or failed,
+  the file gets back the status it had, such as done or needs a chemistry,
+  unless something else set one meanwhile. The dry run takes no claim.
+- **A run that is killed leaves the file it was rebuilding queued**, as a
+  pipeline run that dies does. The next start of the backend marks it
+  failed, and a **Re-process** takes it over a day after the rebuild began.
+  The next run of the command rebuilds it from the start.
 - The `pg_dump` taken before it covers the batch statuses, the matches and
   the TICs. The stores are in the filestore.
 - *Detect peaks* on one file does the same for that file alone, and
@@ -2927,7 +2938,9 @@ BLANK_CENTROID=1 mascope prod db script run reconvert_raw_files
 - **The dry run writes nothing.** For each file it prints the stored and the
   newly read polarity, range, length and census streams. It also prints the
   ids of the samples and batches a run would touch, and the samples that read
-  something the file no longer has.
+  something the file no longer has. It names a file whose processing is
+  queued or under way as refused, as a run would refuse it, and takes no
+  claim.
 - **What a run writes:** the file's polarity, range, length and method, its
   census and the rest of what conversion records in `.props`, its MS2 store,
   its peaks and its stream rows. Peaks are detected whole or per stream, as
@@ -2939,8 +2952,14 @@ BLANK_CENTROID=1 mascope prod db script run reconvert_raw_files
   range that came with it. Calibrate it again if its old range was misread.
 - **Refused files are not changed:** a file that is not a raw Orbitrap file,
   one whose raw file (`data.raw`) is missing or does not match its stored
-  SHA-256, and one that is being converted again already. A file with no
-  stored SHA-256 is converted, and the report says it was not checked.
+  SHA-256, one that is being converted again already, and one whose
+  processing is queued or under way. A file with no stored SHA-256 is
+  converted, and the report says it was not checked.
+- **A file shows as queued while it is converted.** The conversion takes the
+  file's processing claim, as **Re-process** and the pipeline do, so neither
+  starts on it until the conversion ends. Then the file gets back the status
+  it had, worked or failed: a done file stays done, and one that needs a
+  chemistry still needs one. A status something else set meanwhile stays.
 - Once the file's peaks are detected, and before they are stored, each
   sample's TIC is read again. Every batch holding one of the samples is set
   to **rematch** (one already waiting on **recalibrate** keeps it) and its
@@ -2979,6 +2998,11 @@ BLANK_CENTROID=1 mascope prod db script run reconvert_raw_files
   under way. But it no longer finishes the file or puts it back, so the file
   can be left partly changed, and the log does not say so. Convert that file
   again after one.
+- **A run that is killed leaves the file it was converting queued**, as a
+  pipeline run that dies does. The next start of the backend marks it
+  failed, and a **Re-process** takes it over a day after the conversion
+  began. Until then the command refuses it: convert it again after either,
+  which starts from the raw file whatever state the rest is in.
 - A file that stays blank is found again by the next `BLANK_CENTROID=1` run,
   which sets its batches to **rematch** again.
 
