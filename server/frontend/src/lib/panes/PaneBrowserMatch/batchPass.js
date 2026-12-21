@@ -172,6 +172,11 @@ const RESULTS = {
       : null
 }
 
+// The stages whose last step speaks for them. The level stage records the
+// facts the levels read first, the calibrated windows and the TOF test set,
+// and reads the levels last (batch_stages._run_level).
+const LAST_STEP_SPEAKS = new Set(['level'])
+
 /** The head of an outcome's message: what it says before the detail. */
 function messageHead(message) {
   if (typeof message !== 'string' || !message.trim()) return null
@@ -189,8 +194,9 @@ export function stageResult(entry) {
   const data = outcomes.map((outcome) =>
     outcome?.data && typeof outcome.data === 'object' ? outcome.data : {}
   )
-  const words = RESULTS[entry.stage]?.(data[0], data)
-  return words ?? messageHead(outcomes[0]?.message)
+  const lead = LAST_STEP_SPEAKS.has(entry.stage) ? outcomes.length - 1 : 0
+  const words = RESULTS[entry.stage]?.(data[lead], data)
+  return words ?? messageHead(outcomes[lead]?.message)
 }
 
 /**
