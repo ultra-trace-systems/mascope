@@ -15,6 +15,16 @@
 // The inspector lists the lines that were not found under the found ones, and
 // the spectrum chart draws them as empty circles. Kept apart from both so the
 // two read one record one way.
+//
+// Beside the lines asked, a record from MAS-1368 on lists every other isotope
+// of the pattern from 0.1% of M0 up (`not_asked`: under the gate, or smaller
+// than any peak the list keeps near it, `under_list_floor`), counts those
+// under 0.1% (`not_asked_left_out`), and holds the sum of every isotope's
+// share of M0 (`pattern_share_total`), so the card can name them and say how
+// much of the pattern the found peaks carry. A record from before has none of
+// them.
+
+import { formatIsotopeLabel } from '@/lib/chem'
 
 export const LINE_FOUND = 'found'
 export const LINE_ABSENT = 'absent'
@@ -70,13 +80,107 @@ export function hasEnvelopeRecord(provenance) {
 export function predictedLines(provenance) {
   const lines = provenance?.predicted_envelope?.lines
   if (!Array.isArray(lines)) return []
-  return lines.filter(
-    (line) =>
-      line &&
-      typeof line === 'object' &&
-      Number.isFinite(line.predicted_mz) &&
-      Number.isFinite(line.predicted_share)
+  return lines.filter(isLineEntry)
+}
+
+// Whether a record's entry names an isotope: its predicted m/z and share.
+function isLineEntry(line) {
+  return (
+    line &&
+    typeof line === 'object' &&
+    Number.isFinite(line.predicted_mz) &&
+    Number.isFinite(line.predicted_share)
   )
+}
+
+/**
+ * The isotopes of a row's predicted pattern its run did not ask for, in the
+ * pattern's order: under the gate, or smaller than any peak the list keeps
+ * near them (`under_list_floor`). No peak was read for them. The record lists
+ * those of 0.1% of M0 or more and counts the rest (`notAskedLeftOut`).
+ *
+ * @param {object|null} provenance - a monoisotopic row's provenance
+ * @returns {Array<object>|null} null where the record does not list them: a
+ *   run from before they were recorded, or no record at all. An empty list
+ *   where none of 0.1% of M0 or more was left unasked
+ */
+export function notAskedLines(provenance) {
+  const lines = provenance?.predicted_envelope?.not_asked
+  if (!Array.isArray(lines)) return null
+  return lines.filter(isLineEntry)
+}
+
+/**
+ * How many isotopes the run did not ask for its record leaves out of
+ * `not_asked`: each predicted under 0.1% of M0.
+ *
+ * @param {object|null} provenance - a monoisotopic row's provenance
+ * @returns {number} 0 where the record counts none, or carries no count
+ */
+export function notAskedLeftOut(provenance) {
+  const count = provenance?.predicted_envelope?.not_asked_left_out
+  return Number.isInteger(count) && count > 0 ? count : 0
+}
+
+/**
+ * Whether the run asked for every isotope of a row's predicted pattern: its
+ * record lists none as not asked and leaves none out. A record from before
+ * MAS-1368 cannot say, and reads as not.
+ *
+ * @param {object|null} provenance - a monoisotopic row's provenance
+ * @returns {boolean}
+ */
+export function everyIsotopeAsked(provenance) {
+  return notAskedLines(provenance)?.length === 0 && notAskedLeftOut(provenance) === 0
+}
+
+/**
+ * The smallest predicted share of M0 the card lists a not-asked isotope at:
+ * the run predicts its pattern far deeper than a spectrum can show (to 10^-5
+ * of M0 by default), and the abundance column reads anything under 0.1% as
+ * 0%. Those under it are counted, not listed.
+ */
+export const NOT_ASKED_LIST_FLOOR = 0.001
+
+/**
+ * The not-asked isotopes the card lists, in m/z order, and how many it leaves
+ * unlisted under `NOT_ASKED_LIST_FLOOR`: those of `lines` under it, and those
+ * the record itself left out (`notAskedLeftOut`).
+ *
+ * @param {Array<object>} lines - entries of `notAskedLines`
+ * @param {number} [leftOut] - the record's `notAskedLeftOut`
+ * @returns {{listed: Array<object>, unlisted: number}}
+ */
+export function listableNotAsked(lines, leftOut = 0) {
+  const listed = (lines ?? [])
+    .filter((line) => line.predicted_share >= NOT_ASKED_LIST_FLOOR)
+    .sort((a, b) => a.predicted_mz - b.predicted_mz)
+  return { listed, unlisted: (lines?.length ?? 0) - listed.length + leftOut }
+}
+
+/**
+ * The line under the list counting the not-asked isotopes too small to list.
+ *
+ * @param {number} count
+ * @returns {string|null}
+ */
+export function unlistedNotAskedText(count) {
+  if (!count) return null
+  return `${count} more isotope${count === 1 ? '' : 's'} not asked, each under ${shareText(NOT_ASKED_LIST_FLOOR)} of M0, ${count === 1 ? 'is' : 'are'} not listed.`
+}
+
+/**
+ * The sum of every isotope's predicted share of M0 in a row's pattern, M0's 1
+ * included: what the found peaks' share of the pattern is a fraction of. The
+ * pattern is cut at the run's envelope floor, so an isotope under the floor is
+ * in no list and not in the total.
+ *
+ * @param {object|null} provenance - a monoisotopic row's provenance
+ * @returns {number|null} null where the record does not carry it
+ */
+export function patternShareTotal(provenance) {
+  const total = provenance?.predicted_envelope?.pattern_share_total
+  return Number.isFinite(total) && total >= 1 ? total : null
 }
 
 /**
@@ -249,8 +353,13 @@ export function askedNumbers(line, provenance) {
 
 /**
  * What the card says of the isotopes the run did not ask for: every one whose
- * abundance, relative to M0, is under the gate's share, and why. The
- * record does not list them, so they are named by the gate alone.
+ * abundance, relative to M0, is under the gate's share, and why. A record
+ * from before MAS-1368 does not list them, so they are named by the gate
+ * alone; a later one lists them (`notAskedLines`), and the card lists them
+ * above this note. Where the peak list's floor left one, the note says so
+ * too, counted as the record counts them (`under_list_floor`), those it left
+ * out of its list included. Where it lists none and leaves none out, the note
+ * says that every isotope was asked.
  *
  * @param {object|null} provenance - the row's provenance
  * @returns {string|null} null where the run asked nothing
@@ -258,12 +367,107 @@ export function askedNumbers(line, provenance) {
 export function notAskedNote(provenance) {
   const gate = envelopeGate(provenance)
   if (!gate) return null
+  if (everyIsotopeAsked(provenance)) return 'Every isotope of the predicted pattern was asked for.'
   const under = `Not asked: any isotope with abundance under ${shareText(gate.asksShare)} of M0.`
   const tofM2 = underGateNote(predictedLines(provenance), gate)
+  const floored = flooredCount(provenance)
+  const floor = floored
+    ? ` ${floored === 1 ? 'One more was' : `${floored} more were`} not asked because the peak list keeps no peak that small near ${floored === 1 ? 'it' : 'them'}.`
+    : ''
   if (gateHasSnr(gate)) {
-    return `${under} At the M0 peak's measured signal-to-noise of ${snrFormat.format(gate.snr)}, such isotope peak would show under the SNR threshold ${snrFormat.format(gate.detectSnr)}.${tofM2}`
+    return `${under} At the M0 peak's measured signal-to-noise of ${snrFormat.format(gate.snr)}, such isotope peak would show under the SNR threshold ${snrFormat.format(gate.detectSnr)}.${tofM2}${floor}`
   }
-  return `${under} ${NO_SNR_REASON}${tofM2}`
+  return `${under} ${NO_SNR_REASON}${tofM2}${floor}`
+}
+
+// How many isotopes the peak list's floor left unasked, where the record
+// lists the isotopes not asked: its own count, which holds those it left out
+// of the list too, else its marked entries. A record from before lists none,
+// and the note says nothing of them.
+function flooredCount(provenance) {
+  const listed = notAskedLines(provenance)
+  if (!listed) return 0
+  const count = provenance.predicted_envelope.under_list_floor
+  return Number.isInteger(count) ? count : listed.filter((line) => line.under_list_floor).length
+}
+
+/**
+ * A not-asked isotope's hover text: why the run did not ask for it, in
+ * numbers, and that its absence says nothing.
+ *
+ * @param {object} line - one entry of `notAskedLines`
+ * @param {object|null} provenance - the row's provenance
+ * @returns {string}
+ */
+export function notAskedTooltip(line, provenance) {
+  const share = `predicted at ${shareText(line.predicted_share)} of M0`
+  const gate = envelopeGate(provenance)
+  let why
+  if (line?.under_list_floor) {
+    why = `${share}, smaller than any peak the peak list keeps near it, so the list could not hold it.`
+  } else if (Number.isFinite(line?.expected_snr) && gate?.detectSnr != null) {
+    why = `${share}, expected signal-to-noise ${snrFormat.format(line.expected_snr)}, under the SNR threshold ${snrFormat.format(gate.detectSnr)}.`
+  } else if (gate) {
+    why = `${share}, under the ${shareText(gate.asksShare)} of M0 the run asks isotopes from.`
+  } else {
+    why = `${share}.`
+  }
+  return `Not asked: ${why} Its absence says nothing of the reading.`
+}
+
+/**
+ * The share of the predicted pattern the found peaks carry: M0, the asked
+ * isotopes the run found on a peak of the family, and the isotopes not asked
+ * that a row of the family sits on, over the pattern's total. An isotope found
+ * on a peak this reading does not hold is not counted, as the isotope tile
+ * does not count it, nor is one the run did not find whose peak a person
+ * assigned.
+ *
+ * @param {object|null} provenance - the M0's provenance
+ * @param {Array<object>} family - the family's rows, the M0 included
+ * @param {Array<object>} [unaskedFound] - the entries of `notAskedLines` a row
+ *   of the family sits on (`notAskedLineOf`)
+ * @returns {number|null} a fraction of 1, or null where the record carries no
+ *   total
+ */
+export function foundPatternShare(provenance, family, unaskedFound = []) {
+  const total = patternShareTotal(provenance)
+  if (total == null) return null
+  const elsewhere = new Set(foundElsewhereLines(provenance, family))
+  const found = predictedLines(provenance).filter(
+    (line) => line.state === LINE_FOUND && !elsewhere.has(line)
+  )
+  const carried = [...found, ...unaskedFound].reduce((sum, line) => sum + line.predicted_share, 1)
+  return Math.min(1, carried / total)
+}
+
+/**
+ * The sentence the card shows the found peaks' share of the pattern in.
+ *
+ * @param {number|null} share - `foundPatternShare`
+ * @returns {string|null}
+ */
+export function patternShareText(share) {
+  if (!Number.isFinite(share)) return null
+  return `The peaks found carry ${shareFormat.format(share)} of the predicted isotope pattern, M0 included.`
+}
+
+/**
+ * The isotopes not asked, as the card's folded line names them: the tallest
+ * one, and how many more.
+ *
+ * @param {Array<object>} lines - entries of `notAskedLines`
+ * @param {function(string): string} [label] - how an isotope's label is
+ *   written
+ * @returns {string|null} null where there are none
+ */
+export function notAskedSummary(lines, label = (text) => text) {
+  if (!lines?.length) return null
+  const tallest = lines.reduce((top, line) =>
+    line.predicted_share > top.predicted_share ? line : top
+  )
+  const more = lines.length > 1 ? ` +${lines.length - 1}` : ''
+  return `${label(tallest.line) || tallest.line}${more} not asked`
 }
 
 /**
@@ -406,15 +610,67 @@ export function askedLineOf(row, provenance) {
  * @returns {object|null} the record's entry, or null where none matches
  */
 export function notFoundLineOf(row, provenance, m0Mz) {
-  const missing = notFoundLines(provenance)
-  if (!missing.length || !row) return null
-  const byLabel = row.isotope_label ? missing.find((line) => line.line === row.isotope_label) : null
+  return lineOfRow(notFoundLines(provenance), row, m0Mz)
+}
+
+/**
+ * The isotope the run did not ask for that an isotopologue row sits on: one
+ * the scoring found all the same, or a person assigned. Matched by the
+ * record's label, then by the isotopes the row's own isotope formula carries,
+ * then as `notFoundLineOf` matches, by the nearest entry at the row's nominal
+ * mass. Where the record left isotopes under 0.1% of M0 out of its list
+ * (`notAskedLeftOut`), a row whose formula names an isotope the list does not
+ * hold sits on one of those, and matches none: the nearest at its nominal
+ * mass is another isotope (a 13C2 row beside the 18O entry).
+ *
+ * @param {object} row - an isotopologue row of the family that sits on no
+ *   line the run asked for
+ * @param {object|null} provenance - the M0's provenance
+ * @param {number|null} m0Mz - the M0's peak m/z
+ * @param {string|null} [rowIsotopes] - the row's isotope formula as its label
+ *   reads, in bracket spelling (`[13C]2`; `formatIsotopeFormula`), where it
+ *   has one
+ * @returns {object|null} the entry of `notAskedLines`, or null
+ */
+export function notAskedLineOf(row, provenance, m0Mz, rowIsotopes = null) {
+  const lines = notAskedLines(provenance) ?? []
+  const own = isotopeKey(rowIsotopes)
+  if (own && lines.length) {
+    const same = lines.find((line) => isotopeKey(formatIsotopeLabel(line.line)) === own)
+    if (same) return same
+    if (notAskedLeftOut(provenance)) return null
+  }
+  return lineOfRow(lines, row, m0Mz)
+}
+
+// A bracket-spelled isotope label (`[13C]2[18O]`) as its isotopes and counts,
+// in one order, so two spellings of the same isotopologue compare equal. Null
+// for anything else: "M0", an offset such as "M+2", a merged line's "/".
+const BRACKET_LABEL = /^(\[\d+[A-Z][a-z]?\]\d*)+$/
+const BRACKET_PART = /\[(\d+[A-Z][a-z]?)\](\d*)/g
+function isotopeKey(label) {
+  if (!label || !BRACKET_LABEL.test(label)) return null
+  const counts = new Map()
+  for (const [, isotope, count] of label.matchAll(BRACKET_PART)) {
+    counts.set(isotope, (counts.get(isotope) ?? 0) + (count ? Number(count) : 1))
+  }
+  return [...counts]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([isotope, count]) => `${isotope}${count}`)
+    .join(' ')
+}
+
+// The entry of `lines` a row sits on: the one its label names, else the
+// nearest at its nominal mass, the same whole-number offset from the M0.
+function lineOfRow(lines, row, m0Mz) {
+  if (!lines.length || !row) return null
+  const byLabel = row.isotope_label ? lines.find((line) => line.line === row.isotope_label) : null
   if (byLabel) return byLabel
   const mz = row.sample_peak_mz
   if (!Number.isFinite(mz) || !Number.isFinite(m0Mz)) return null
   const offset = Math.round(mz - m0Mz)
   let nearest = null
-  for (const line of missing) {
+  for (const line of lines) {
     if (Math.round(line.predicted_mz - m0Mz) !== offset) continue
     if (!nearest || Math.abs(line.predicted_mz - mz) < Math.abs(nearest.predicted_mz - mz)) {
       nearest = line
