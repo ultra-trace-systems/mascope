@@ -769,6 +769,9 @@ BINS = [f"{BIN_EDGES[i]:g}-{BIN_EDGES[i + 1]:g}" for i in range(len(BIN_EDGES) -
     f">{BIN_EDGES[-1]:g}"
 ]
 
+#: The bins the S/N table and the row list cover: up to and including 4x.
+BINS_UP_TO_4 = BINS[: BIN_EDGES.index(4.0)]
+
 
 def tolerance_of(record: dict | None):
     """The run's fitted tolerance, as the tiering pass was handed it."""
@@ -1066,7 +1069,10 @@ def analyse(args) -> None:
                 if today
                 else nearest
             )
-            name = bin_of(nearest["ratio"])
+            # A fired row is binned by the pair the engine read, a missed row
+            # by its nearest pair: the same unrounded ratio the row list
+            # reports, so the counts, the S/N table and the list agree.
+            name = bin_of(chosen["ratio"])
             tag = label(row["mz"])
             cell = bins["envelope_neighbour"][set_name][name]
             cell["fired" if today else "missed"] += 1
@@ -1117,7 +1123,7 @@ def analyse(args) -> None:
                         f"cap gained on a {m0['tier'] if m0 else row['tier']} row, "
                         f"owner {owner}"
                     ] += 1
-            if nearest["ratio"] <= 4.0 or today:
+            if chosen["ratio"] <= 4.0 or today:
                 rows_out["envelope_neighbour"].append(
                     {
                         "set": set_name,
@@ -1126,6 +1132,7 @@ def analyse(args) -> None:
                         "formula": row["formula"],
                         "fires": today,
                         "ratio": _num(chosen["ratio"], 4),
+                        "bin": name,
                         "expected_snr": _num(chosen["expected_snr"], 2),
                         "band": [_num(v, 4) for v in chosen["band"]],
                         "deviation": _num(chosen["deviation"], 3),
@@ -1212,6 +1219,7 @@ def analyse(args) -> None:
                     "owner": child["owner_formula"],
                     "fires": today,
                     "ratio": _num(nearest["ratio"], 4),
+                    "bin": name,
                     "expected_snr": _num(nearest["expected_snr"], 2),
                     "band": [_num(v, 4) for v in nearest["band"]],
                     "deviation": _num(nearest["deviation"], 3),
@@ -1312,6 +1320,7 @@ def analyse(args) -> None:
                         "line": line["line"],
                         "fires": today,
                         "ratio": _num(one["ratio"], 4),
+                        "bin": name,
                         "expected_snr": _num(one["expected_snr"], 2),
                         "band": [_num(v, 4) for v in one["band"]],
                         "deviation": _num(one["deviation"], 3),
@@ -1436,6 +1445,7 @@ ROW_COLUMNS = (
     "of",
     "fires",
     "ratio",
+    "bin",
     "expected_snr",
     "band_lower",
     "band_upper",
@@ -1588,10 +1598,13 @@ def markdown(metrics: dict, sets: list[str]) -> str:
             "| bin | rows | expected S/N | band lower | band upper | known S/N |"
         )
         out.append("|---|---|---|---|---|---|")
+        # Each row carries the bin the counts table put it in (binned on the
+        # unrounded ratio), so this table's rows are that table's fired plus
+        # missed, bin for bin.
         by_bin = defaultdict(list)
         for row in metrics["rows"][reader]:
-            if row["ratio"] is not None and row["ratio"] <= 4.0:
-                by_bin[bin_of(row["ratio"])].append(row)
+            if row["bin"] in BINS_UP_TO_4:
+                by_bin[row["bin"]].append(row)
         for name in BINS:
             rows = by_bin.get(name)
             if not rows:
