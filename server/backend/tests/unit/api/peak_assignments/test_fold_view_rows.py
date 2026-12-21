@@ -398,6 +398,35 @@ def test_a_run_row_with_its_own_block_answers_with_that_block():
     assert member_row(_member(), _anchor(), own_none)["p_correct"] is None
 
 
+def test_the_detail_serves_no_probability_a_batch_record_displaced():
+    """MAS-1581: the members a batch record displaced keep the p_correct they
+    were read at, and no run's curve answers for it on a derived row - even
+    where the member's own is served."""
+    provenance = {
+        "n_assigned": 3,
+        "known_species": {
+            "formula": "C6H12O6",
+            "displaced_members": {"si-2": {"candidate": 1, "p_correct": 0.7}},
+        },
+        "manual": {"candidate": 0, "displaced_members": [{"p_correct": 0.6}]},
+        "corroboration": {"n_adducts": 2, "boost": 0.05},
+    }
+    detail = member_detail(
+        _member(p_correct=0.9), _anchor(provenance=provenance), _curve_row(_SERVED)
+    )
+    served = detail["provenance"]
+    assert served["p_correct"] == 0.9  # the member's own, served
+    assert served["known_species"]["displaced_members"]["si-2"] == {
+        "candidate": 1,
+        "p_correct": None,
+    }
+    assert served["known_species"]["formula"] == "C6H12O6"
+    assert served["manual"]["displaced_members"] == [{"p_correct": None}]
+    assert served["corroboration"] == {"n_adducts": 2, "boost": None}
+    # The anchor's record itself is not touched.
+    assert provenance["known_species"]["displaced_members"]["si-2"]["p_correct"] == 0.7
+
+
 def test_the_detail_provenance_leaves_out_a_record_kept_stale():
     # A record the consensus keeps marked stale stands for no reading the row
     # could carry (MAS-983).

@@ -870,3 +870,39 @@ async def test_the_derived_rows_serve_a_probability_off_their_runs_curve(
 
     await _set_curve(async_session_factory, folded["run1"], {"provisional": False})
     assert await m0() == (pytest.approx(0.91),) * 3
+
+
+async def test_the_derived_detail_serves_no_probability_a_batch_record_displaced(
+    guest_client, async_session_factory, folded
+):
+    """MAS-1581: the members a known-species claim displaced keep the
+    p_correct they were read at, and no run answers for it on a derived row,
+    even where the member's own value is served off its run's curve."""
+    s1 = folded["s1"]
+    await _set_curve(async_session_factory, folded["run1"], {"provisional": False})
+    page = await _ledger(guest_client, s1, peak_assignment_run_id=fold_run_id(s1))
+    row = {r["sample_peak_id"]: r for r in page["data"]}["p1"]
+    displaced = {"sample_item_id": folded["s2"], "candidate": 1, "p_correct": 0.7}
+    async with async_session_factory() as session:
+        anchor = await session.get(BatchPeak, row["batch_peak_id"])
+        anchor.provenance = {
+            **(anchor.provenance or {}),
+            "known_species": {
+                "formula": "C6H12O6",
+                "displaced_members": {folded["s2"]: displaced},
+            },
+        }
+        await session.commit()
+
+    detail = await guest_client.get(
+        f"/api/peak-assignments/sample/{s1}/assignment/{row['peak_assignment_id']}"
+    )
+    assert detail.status_code == 200, detail.text
+    provenance = detail.json()["data"][0]["provenance"]
+    assert provenance["p_correct"] == pytest.approx(0.91)
+    member = provenance["known_species"]["displaced_members"][folded["s2"]]
+    assert member == {**displaced, "p_correct": None}
+    async with async_session_factory() as session:
+        anchor = await session.get(BatchPeak, row["batch_peak_id"])
+        stored = anchor.provenance["known_species"]["displaced_members"]
+        assert stored[folded["s2"]]["p_correct"] == pytest.approx(0.7)

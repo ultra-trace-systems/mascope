@@ -54,7 +54,7 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
 from mascope_backend.api.new.peak_assignments.identification_level import level_lines
 from mascope_backend.api.new.peak_assignments.listing import reference_listing
 from mascope_backend.api.new.peak_assignments.model_readers import (
-    provenance_with_calibration,
+    detail_with_calibration,
 )
 from mascope_backend.api.new.peak_assignments.peak_ids import load_peak_ids
 from mascope_backend.api.new.peak_assignments.profiles import RESOLVED_PROFILE_KEY
@@ -948,12 +948,10 @@ async def get_peak_assignment_detail(
 
     # The calibration the run applied is recorded once on the run; fold it back
     # into the row so the provenance keeps the shape the inspector and the SDK
-    # read. The detail row is a superset of the list row, so the flattened
+    # read, and serve every p_correct nested in the row's archives off its curve. The detail row is a superset of the list row, so the flattened
     # scalars are carried here too and a client can treat it as a drop-in
     # replacement.
-    record["provenance"] = provenance_with_calibration(
-        record.get("provenance"), run_calibration
-    )
+    record.update(detail_with_calibration(record, run_calibration))
     record.update(_provenance_scalars(record["provenance"], run_calibration))
     async with async_session() as session:
         await with_target_listings(session, [record])

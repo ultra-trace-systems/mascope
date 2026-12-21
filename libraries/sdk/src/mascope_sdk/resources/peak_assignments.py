@@ -702,7 +702,10 @@ class PeakAssignmentsResource(BaseResource):
         The complement of :meth:`get`, whose rows are a slim projection: this
         fetches the inspector-detail JSON of a single assignment - the ranked
         alternative compositions considered for the peak and the full scoring
-        provenance.
+        provenance. Every ``p_correct`` in them, the earlier readings a hand
+        edit or a batch claim keeps on the row included, is empty while the
+        curve it was read at is provisional, and so is each corroboration
+        ``boost`` beside it; ``engine_provenance`` is served as imported.
 
         Every committed row's provenance carries ``tier_reasons``: why it holds
         the tier it holds, as a list of ``{rule, detail, caps}``. ``caps`` marks
