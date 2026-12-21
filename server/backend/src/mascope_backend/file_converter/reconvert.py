@@ -61,6 +61,21 @@ does not wait for it, as it would then undo that. The one exception is the
 recorded decision of a file with no peak store, which the other detection
 reads as it begins: that is put back once it has ended, if there is still no
 store.
+
+**It holds the file's processing claim.** A run of the pipeline makes and
+matches the file's samples and writes its stream rows, and would do so on
+peaks this is replacing. So a conversion takes the claim that Re-process and
+the pipeline's own starts take (``process.status.claim_keeping_status``),
+from before anything is changed until it has ended, whichever way: the file
+shows as queued meanwhile, and neither starts on it. A file whose run is
+queued or going is refused. Once it ends, the file gets back the status it
+had, unless another writer has set one since (``process.status.release_claim``):
+a conversion ends no processing, so a ``done`` file stays ``done``, and one
+parked for a chemistry stays parked. A process that dies leaves the file
+queued, as a run that dies does: the next start of the backend marks it
+failed, and a later claim takes it over after ``STALLED_AFTER``. So does a
+conversion cancelled itself, as a second SIGINT cancels it: its detection
+goes on in a thread, and would still be writing when the claim let a run in.
 """
 
 import asyncio
@@ -79,6 +94,12 @@ import mascope_file.name as m_name
 from mascope_backend.acquisition_record import file_sha256
 from mascope_backend.api.controllers.match.lib.match_write_lock import (
     acquire_match_write_locks,
+)
+from mascope_backend.api.controllers.sample.files.process.status import (
+    HeldClaim,
+    claim_keeping_status,
+    is_claimable,
+    release_claim,
 )
 from mascope_backend.api.controllers.sample.files.process.streams import (
     StoreStreams,
@@ -125,6 +146,12 @@ ORBITRAP = m_name.INSTRUMENT_TYPE_BY_EXTENSION[".raw"]
 PEAKS = "peaks"
 BLANK = "blank"
 NO_MS1_SCANS = "no MS1 scans"
+
+#: Why a file whose run is queued or going is not converted again.
+BUSY = "its processing is queued or under way"
+
+#: What the file's status says while it is converted again.
+CLAIM_DETAIL = "Being converted again from its raw file."
 
 #: The row's columns a conversion derives from the raw file.
 ROW_FIELDS = ("polarity", "range", "length", "method_file")
@@ -257,8 +284,10 @@ async def read_again(sample_file_id: str) -> Reading:
 
     :param sample_file_id: The file.
     :return: The stored file beside what it reads as now, and its samples.
-    :raises NotConvertible: When it is no raw Orbitrap file, or its raw file
-        is missing or is not the one that was uploaded.
+    :raises NotConvertible: When it is no raw Orbitrap file, its raw file is
+        missing or is not the one that was uploaded, or its processing is
+        queued or under way (:data:`BUSY`). Asked of the row as read: the
+        claim is :func:`reconvert`'s, and this takes none.
     :raises UnreadableCensus: When its scan streams cannot be read.
     :raises Exception: When the raw file cannot be read, as at conversion.
     """
@@ -266,6 +295,8 @@ async def read_again(sample_file_id: str) -> Reading:
         row = await session.get(SampleFile, sample_file_id)
     if row is None:
         raise NotConvertible("no file has this id")
+    if not is_claimable(row.processing_status, row.processing_updated_utc):
+        raise NotConvertible(BUSY)
     path = await asyncio.to_thread(_raw_file, row)
     raw_file = StoredRawFile(path)
     fields = await asyncio.to_thread(raw_file.read_fields)
@@ -402,7 +433,8 @@ async def reconvert(sample_file_id: str) -> Converted:
 
     :param sample_file_id: The file.
     :return: What was done.
-    :raises NotConvertible: See :func:`read_again`. Nothing changed.
+    :raises NotConvertible: See :func:`read_again`, and when the file's
+        processing claim cannot be taken (:data:`BUSY`). Nothing changed.
     :raises NotPutBack: When it failed, and what it had changed could not
         all be put back.
     :raises NotFollowed: When it failed after writing the peak store.
@@ -444,7 +476,32 @@ async def _to_its_end(sample_file_id: str, work: Coroutine[Any, Any, T]) -> T:
 async def _reconvert(sample_file_id: str) -> Converted:
     reading = await read_again(sample_file_id)
     with _only_conversion(reading.filename):
-        return await _convert(reading)
+        claim = await claim_keeping_status(sample_file_id, CLAIM_DETAIL)
+        if claim is None:
+            raise NotConvertible(BUSY)
+        try:
+            converted = await _convert(reading)
+        except asyncio.CancelledError:
+            # Cancelled itself, by a second SIGINT (a first one waits for it,
+            # ``_to_its_end``): its detection may go on writing in its thread,
+            # so the file stays claimed, as a run that is killed leaves it
+            raise
+        except BaseException:
+            await _release(claim)
+            raise
+        await _release(claim)
+        return converted
+
+
+async def _release(claim: HeldClaim) -> None:
+    """Give a file back the status it had before its conversion claimed it,
+    or say why it was not."""
+    if not await release_claim(claim):
+        runtime.logger.info(
+            f"The processing status of file {claim.sample_file_id} was not put "
+            "back after its conversion: another writer set one meanwhile, or it "
+            "could not be written"
+        )
 
 
 @contextmanager

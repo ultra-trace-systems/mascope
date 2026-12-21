@@ -8,6 +8,7 @@ scripted acquisition, are in
 """
 
 import asyncio
+import threading
 
 import pytest
 from test_utils import captured_logs
@@ -185,15 +186,26 @@ class _Recorder:
     """Every step a run takes, as stand-ins that record what they were
     asked."""
 
-    def __init__(self, fail=(), stale_after=(), uncounted_after=(), fail_at=None):
+    def __init__(
+        self, fail=(), stale_after=(), uncounted_after=(), fail_at=None, busy=()
+    ):
         self.calls = []
+        self._busy = set(busy)
         self._fail = set(fail)
         self._fail_at = fail_at
         self._stale_after = set(stale_after)
         self._uncounted_after = set(uncounted_after)
 
     async def samples_of(self, sample_file_id):
+        self.calls.append(("samples", sample_file_id))
         return [f"{sample_file_id}-item"], [f"{sample_file_id}-batch"]
+
+    async def claim(self, sample_file_id):
+        self.calls.append(("claim", sample_file_id))
+        return None if sample_file_id in self._busy else f"claim of {sample_file_id}"
+
+    async def release(self, claim):
+        self.calls.append(("release", claim))
 
     def _step(self, step):
         if step == self._fail_at:
@@ -241,6 +253,8 @@ class _Recorder:
             refresh_ms2=self.refresh_ms2,
             rebuild=self.rebuild,
             check_one=self.check,
+            claim=self.claim,
+            release=self.release,
         )
 
 
@@ -253,12 +267,15 @@ def test_a_file_is_read_again_and_set_to_rematch_between_detection_and_write():
     outcome = asyncio.run(script.rebuild_all(STALE[:1], recorder.steps()))
 
     assert recorder.calls == [
+        ("claim", "id-first"),
+        ("samples", "id-first"),
         ("detect", "first"),
         ("tic", "id-first", "first"),
         ("ms2", "id-first", "first"),
         ("queue", ("id-first-batch",)),
         ("remove", ("id-first-item",)),
         ("rebuild", "first"),
+        ("release", "claim of id-first"),
     ]
     assert outcome.counts["rebuilt"] == 1
     assert outcome.counts["tic_items"] == 2
@@ -273,9 +290,151 @@ def test_a_dry_run_writes_nothing():
         script.rebuild_all(STALE, script.Steps(samples_of=recorder.samples_of))
     )
 
-    assert recorder.calls == []
+    assert recorder.calls == [("samples", "id-first"), ("samples", "id-second")]
     assert outcome.counts["rebuilt"] == 2
     assert outcome.batches == {"id-first-batch", "id-second-batch"}
+
+
+def test_a_dry_run_takes_no_claim():
+    recorder = _Recorder()
+    steps = script.Steps(
+        samples_of=recorder.samples_of, claim=recorder.claim, release=recorder.release
+    )
+
+    asyncio.run(script.rebuild_all(STALE, steps))
+
+    assert not [call for call in recorder.calls if call[0] in ("claim", "release")]
+
+
+def test_a_file_whose_processing_is_under_way_is_skipped_and_named():
+    """Nothing of it is read or reset, and the run goes on."""
+    recorder = _Recorder(busy={"id-first"})
+
+    with captured_logs("INFO") as records:
+        outcome = asyncio.run(script.rebuild_all(STALE, recorder.steps()))
+
+    first = [call for call in recorder.calls if "first" in str(call)]
+    assert first == [("claim", "id-first")]
+    assert outcome.busy == ["first"]
+    assert outcome.counts["busy"] == 1
+    assert outcome.failed == []
+    assert outcome.counts["rebuilt"] == 1
+    assert outcome.batches == {"id-second-batch"}
+    assert any(
+        "id-first  first: skipped, as its processing is queued or under way" in m
+        for m in (record["message"] for record in records)
+    )
+
+
+@pytest.mark.parametrize("fail", ["detection", "check", "samples"])
+def test_the_claim_is_released_whichever_way_the_rebuild_ends(monkeypatch, fail):
+    recorder = _Recorder(
+        fail={"first"} if fail == "detection" else (),
+        stale_after={"first"} if fail == "check" else (),
+    )
+    if fail == "samples":
+
+        async def broken(sample_file_id):
+            raise RuntimeError("no database")
+
+        monkeypatch.setattr(recorder, "samples_of", broken)
+
+    run = script.rebuild_all(STALE[:1], recorder.steps())
+    if fail == "samples":
+        with pytest.raises(RuntimeError, match="no database"):
+            asyncio.run(run)
+    else:
+        asyncio.run(run)
+
+    assert recorder.calls[-1] == ("release", "claim of id-first")
+
+
+class _Threaded(_Recorder):
+    """A rebuild whose detection runs in a thread, as the script's does, and
+    waits there until the test lets it go on."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.detecting = threading.Event()
+        self.go_on = threading.Event()
+
+    async def rebuild(self, filename, before_write):
+        self.calls.append(("detect", filename))
+
+        def detect():
+            self.detecting.set()
+            assert self.go_on.wait(10), "the test never let the detection go on"
+
+        await asyncio.to_thread(detect)
+        await before_write()
+        self.calls.append(("rebuild", filename))
+
+
+async def _cancelled_during_detection(recorder, times=1):
+    """Run :func:`rebuild_all` on both files, cancel it ``times`` times while
+    the first file's detection is in its thread, then let the detection end.
+
+    A second cancel comes with every task cancelled, as ``asyncio.run`` does
+    on a second Ctrl+C."""
+    run = asyncio.ensure_future(script.rebuild_all(STALE, recorder.steps()))
+    while not recorder.detecting.is_set():
+        await asyncio.sleep(0.01)
+    for _ in range(times):
+        run.cancel()
+        await asyncio.sleep(0.05)
+    if times > 1:
+        for task in asyncio.all_tasks() - {asyncio.current_task()}:
+            task.cancel()
+    recorder.calls.append(("cancelled",))
+    recorder.go_on.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    # Long enough for anything a thread let go of would still run on the loop
+    await asyncio.sleep(0.2)
+
+
+def test_a_cancelled_run_gives_the_claim_back_once_the_file_s_rebuild_ends():
+    """On Ctrl+C or a SIGINT, the detection goes on in its thread and writes
+    the store: given back at the cancel, the claim would let a Re-process in
+    meanwhile. The run starts no other file."""
+    recorder = _Threaded()
+
+    with captured_logs("INFO") as records:
+        asyncio.run(_cancelled_during_detection(recorder))
+
+    assert recorder.calls[recorder.calls.index(("cancelled",)) :] == [
+        ("cancelled",),
+        ("tic", "id-first", "first"),
+        ("ms2", "id-first", "first"),
+        ("queue", ("id-first-batch",)),
+        ("remove", ("id-first-item",)),
+        ("rebuild", "first"),
+        ("release", "claim of id-first"),
+    ]
+    assert not [call for call in recorder.calls if "second" in str(call)]
+    named = [r["message"] for r in records if "file id-first" in r["message"]]
+    assert "waiting for its end" in named[0]
+    assert named[-1].endswith("ran to its end")
+
+
+def test_a_run_cancelled_twice_keeps_the_claim():
+    """A second Ctrl+C cancels the rebuild itself, while its thread may still
+    write: the file stays claimed, as a run that is killed leaves it."""
+    recorder = _Threaded()
+
+    asyncio.run(_cancelled_during_detection(recorder, times=2))
+
+    assert ("claim", "id-first") in recorder.calls
+    assert not [call for call in recorder.calls if call[0] == "release"]
+
+
+def test_a_skipped_file_does_not_count_against_the_cap():
+    recorder = _Recorder(busy={"id-first"})
+
+    outcome = asyncio.run(script.rebuild_all(STALE, recorder.steps(), limit=1))
+
+    assert outcome.counts["rebuilt"] == 1
+    assert ("rebuild", "second") in recorder.calls
 
 
 def test_a_failed_rebuild_is_named_and_the_run_goes_on():
@@ -298,7 +457,12 @@ def test_a_file_whose_detection_fails_keeps_its_batches_and_matches():
     outcome = asyncio.run(script.rebuild_all(STALE, recorder.steps()))
 
     first = [call for call in recorder.calls if "first" in str(call)]
-    assert first == [("detect", "first")]
+    assert first == [
+        ("claim", "id-first"),
+        ("samples", "id-first"),
+        ("detect", "first"),
+        ("release", "claim of id-first"),
+    ]
     assert outcome.batches == {"id-second-batch"}
     assert outcome.samples == {"id-second-item"}
     assert outcome.counts["tic_items"] == 2
@@ -442,7 +606,9 @@ def test_an_uncapped_run_rebuilds_every_stale_file(monkeypatch):
     assert not outcome.left_over
 
 
-def _run(monkeypatch, files, limit, fail=(), current=(), uncounted=(), fill=False):
+def _run(
+    monkeypatch, files, limit, fail=(), current=(), uncounted=(), fill=False, busy=()
+):
     """:func:`script.run` over ``files``, every one stale but those
     ``current`` or ``uncounted``, with stand-ins for the database and the
     filestore; the messages it logs. ``fill`` sets ``FILL_SCAN_COUNTS=1``."""
@@ -453,7 +619,7 @@ def _run(monkeypatch, files, limit, fail=(), current=(), uncounted=(), fill=Fals
         monkeypatch.setenv("FILL_SCAN_COUNTS", "1")
     else:
         monkeypatch.delenv("FILL_SCAN_COUNTS", raising=False)
-    recorder = _Recorder(fail=fail)
+    recorder = _Recorder(fail=fail, busy={f"id-{name}" for name in busy})
 
     async def nothing(*_):
         return None
@@ -469,6 +635,8 @@ def _run(monkeypatch, files, limit, fail=(), current=(), uncounted=(), fill=Fals
     monkeypatch.setattr(script, "_remove_matches", recorder.remove_matches)
     monkeypatch.setattr(script, "_refresh_tic", recorder.refresh_tic)
     monkeypatch.setattr(script, "_refresh_ms2", recorder.refresh_ms2)
+    monkeypatch.setattr(script, "_claim", recorder.claim)
+    monkeypatch.setattr(script, "_release", recorder.release)
     rebuilt = set(current)
 
     async def rebuild(filename, before_write):
@@ -499,6 +667,27 @@ def test_a_capped_run_with_stores_left_says_to_run_again(monkeypatch):
     )
     assert any("run this again until it reports nothing" in m for m in messages)
     assert any(m.endswith("The next run tries them again.") for m in messages)
+
+
+def test_a_run_names_the_files_it_skipped(monkeypatch):
+    messages = _run(monkeypatch, ["f0", "f1", "f2"], limit=5, busy={"f1"})
+
+    assert any(
+        "rebuilt 2, failed 0, still stale 0, skipped as their processing was "
+        "queued or under way 1;" in m
+        for m in messages
+    )
+    assert any(
+        m.startswith("1 file(s) were skipped") and m.endswith(": f1") for m in messages
+    )
+
+
+def test_a_run_with_skipped_files_does_not_say_only_failures_are_left(monkeypatch):
+    """The next run rebuilds the files it skipped."""
+    messages = _run(monkeypatch, ["f0", "f1"], limit=5, fail={"f0"}, busy={"f1"})
+
+    assert any(m.endswith("The next run tries them again.") for m in messages)
+    assert not any("fails on them again" in m for m in messages)
 
 
 def test_a_run_with_nothing_stale_says_so(monkeypatch):

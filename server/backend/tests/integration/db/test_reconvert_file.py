@@ -23,7 +23,8 @@ import re
 import shutil
 import threading
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -43,6 +44,12 @@ import mascope_signal.compute as m_compute
 from mascope_backend.acquisition_record import file_sha256
 from mascope_backend.api.controllers.sample.batches.status.service import (
     update_sample_batch_status,
+)
+from mascope_backend.api.controllers.sample.files.process import (
+    status as process_status,
+)
+from mascope_backend.api.controllers.sample.files.process.status import (
+    claim_for_processing,
 )
 from mascope_backend.api.controllers.sample.files.process.streams import (
     StoreStreams,
@@ -1806,7 +1813,8 @@ async def test_a_file_is_converted_once_at_a_time(
 ):
     """A second conversion is refused until the first is done. It would
     record the first one's changes as what was there, and the first could put
-    back over its own."""
+    back over its own. The first holds the file's claim, which refuses the
+    second before its lock does (the lock is the next test's)."""
     started, go_on = asyncio.Event(), asyncio.Event()
     write = module._write_store
 
@@ -1821,7 +1829,7 @@ async def test_a_file_is_converted_once_at_a_time(
     await started.wait()
     try:
         before = await rows_of(stored)
-        with pytest.raises(module.NotConvertible, match="already"):
+        with pytest.raises(module.NotConvertible, match=module.BUSY):
             await module.reconvert(stored.file)
         assert await rows_of(stored) == before
     finally:
@@ -1858,6 +1866,321 @@ def test_a_conversion_holds_the_file_from_other_processes_too(
             ):
                 pytest.fail("a second conversion was let in")
             assert calls == ["acquire False"]
+
+
+# --- the file's processing claim ----------------------------------------------
+
+#: A time long enough ago that a run in progress since would be stalled.
+_LONG_AGO = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
+#: What the Raw files view shows of a file, as its status columns.
+_STATUS = ("processing_status", "processing_detail", "processing_updated_utc")
+
+
+def _status_of(rows: SimpleNamespace) -> tuple:
+    return tuple(rows.file[name] for name in _STATUS)
+
+
+@pytest.fixture
+def emitted(monkeypatch):
+    """The rows of files sent to their viewers, by the claim and its release."""
+    records = []
+
+    async def emit(**kwargs):
+        records.append(kwargs["record"])
+
+    monkeypatch.setattr(process_status, "emit_record_updated", emit)
+    return records
+
+
+async def _set_status(change_row, stored, status, updated=None) -> None:
+    await change_row(
+        SampleFile,
+        stored.file,
+        processing_status=status,
+        processing_detail=None if status is None else f"The run said {status}.",
+        processing_updated_utc=updated or datetime.now(timezone.utc),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["queued", "bound", "calibrated", "converted"])
+async def test_a_file_whose_run_is_queued_or_going_is_refused(
+    acquisition, stored, rows_of, change_row, status
+):
+    """Its row, samples, matches and stores are untouched, and a dry run
+    names it as refused too."""
+    await _set_status(change_row, stored, status)
+    before = await rows_of(stored)
+    files = _files_of(acquisition.path)
+
+    with pytest.raises(module.NotConvertible, match=module.BUSY):
+        await module.reconvert(stored.file)
+    with captured_logs("INFO") as records:
+        outcome = await script.convert_all([stored.file], module.read_again, None)
+
+    assert await rows_of(stored) == before
+    assert _files_of(acquisition.path) == files
+    assert outcome.refused == [stored.file]
+    assert any(
+        f"{stored.file}: refused: {module.BUSY}" in record["message"]
+        for record in records
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_file_claimed_after_it_was_read_is_refused(
+    acquisition, stored, rows_of, monkeypatch
+):
+    """The read only says what the claim will likely say: the claim decides."""
+    read_again = module.read_again
+
+    async def claimed_meanwhile(sample_file_id):
+        reading = await read_again(sample_file_id)
+        assert await claim_for_processing([sample_file_id], "Queued for processing.")
+        return reading
+
+    monkeypatch.setattr(module, "read_again", claimed_meanwhile)
+
+    async def converted(*args):
+        pytest.fail("a file it could not claim was converted")
+
+    monkeypatch.setattr(module, "_convert", converted)
+
+    with pytest.raises(module.NotConvertible, match=module.BUSY):
+        await module.reconvert(stored.file)
+
+    # The other claim stands
+    after = await rows_of(stored)
+    assert after.file["processing_status"] == "queued"
+    assert after.file["processing_detail"] == "Queued for processing."
+
+
+@pytest.mark.asyncio
+async def test_a_run_stalled_for_a_day_does_not_hold_the_file(
+    acquisition, stored, rows_of, change_row
+):
+    """As it holds no Re-process back; and its status is put back as it was."""
+    await _set_status(change_row, stored, "bound", _LONG_AGO)
+    before = await rows_of(stored)
+
+    await module.reconvert(stored.file)
+
+    assert _status_of(await rows_of(stored)) == _status_of(before)
+
+
+@pytest.mark.asyncio
+async def test_a_conversion_holds_the_file_s_claim_until_it_ends(
+    acquisition, stored, rows_of, monkeypatch, emitted
+):
+    """So that a Re-process, or a run of the pipeline, does not start on it."""
+    seen = []
+    write = module._write_store
+
+    async def meanwhile(*args):
+        seen.append(
+            (
+                _status_of(await rows_of(stored)),
+                await claim_for_processing([stored.file], "Queued for processing."),
+            )
+        )
+        await write(*args)
+
+    monkeypatch.setattr(module, "_write_store", meanwhile)
+
+    await module.reconvert(stored.file)
+
+    (((status, detail, _when), claimed),) = seen
+    assert (status, detail, claimed) == ("queued", module.CLAIM_DETAIL, [])
+    # Its viewers saw it queued, then as it was
+    assert [record["processing_status"] for record in emitted] == ["queued", None]
+    assert emitted[-1]["sample_file_id"] == stored.file
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status", ["done", "needs_chemistry", "calibration_failed", None]
+)
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_file_gets_back_the_status_it_had(
+    acquisition, stored, rows_of, change_row, monkeypatch, emitted, status, fails
+):
+    """A conversion ends no processing: a done file stays done, and one parked
+    for a chemistry stays parked, whether it worked or failed and was put
+    back."""
+    await _set_status(change_row, stored, status, _NOW)
+    before = await rows_of(stored)
+    if fails:
+        monkeypatch.setattr(m_io, "write_peaks", _fails)
+
+    if fails:
+        with pytest.raises(OSError, match="broken on purpose"):
+            await module.reconvert(stored.file)
+    else:
+        await module.reconvert(stored.file)
+
+    assert _status_of(await rows_of(stored)) == _status_of(before)
+    assert tuple(emitted[-1][name] for name in _STATUS) == _status_of(before)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [module.NotPutBack, module.NotFollowed])
+async def test_a_conversion_not_left_as_it_was_gives_the_status_back_too(
+    acquisition, stored, rows_of, change_row, monkeypatch, error
+):
+    await _set_status(change_row, stored, "done", _NOW)
+    before = await rows_of(stored)
+    if error is module.NotPutBack:
+        monkeypatch.setattr(m_io, "write_peaks", _fails)
+        monkeypatch.setattr(module._Change, "_put_back_rows", _fails)
+    else:
+        monkeypatch.setattr(module, "sync_stream_rows", _fails)
+
+    with pytest.raises(error):
+        await module.reconvert(stored.file)
+
+    assert _status_of(await rows_of(stored)) == _status_of(before)
+
+
+@pytest.mark.asyncio
+async def test_a_status_set_meanwhile_is_not_put_back_over(
+    acquisition, stored, rows_of, change_row, monkeypatch
+):
+    """A restart that marked the file failed, say, or a run that took a
+    stalled claim over."""
+    await _set_status(change_row, stored, "done", _NOW)
+    write = module._write_store
+    later = datetime.now(timezone.utc)
+
+    async def failed_meanwhile(*args):
+        await change_row(
+            SampleFile,
+            stored.file,
+            processing_status="failed",
+            processing_detail="Interrupted.",
+            processing_updated_utc=later,
+        )
+        await write(*args)
+
+    monkeypatch.setattr(module, "_write_store", failed_meanwhile)
+
+    with captured_logs("INFO") as records:
+        await module.reconvert(stored.file)
+
+    assert _status_of(await rows_of(stored)) == ("failed", "Interrupted.", later)
+    assert any("was not put back" in record["message"] for record in records)
+
+
+@pytest.mark.asyncio
+async def test_a_claim_taken_over_is_not_released(stored, rows_of):
+    """The release matches the claim by its detail and its time, not only
+    by the queued status a later claim writes as well."""
+    claim = await process_status.claim_keeping_status(stored.file, "One step.")
+    assert claim is not None
+    taken_over = replace(claim, claimed_utc=claim.claimed_utc - timedelta(seconds=1))
+    other_detail = replace(claim, claim_detail="Another step.")
+
+    assert await process_status.release_claim(taken_over) is False
+    assert await process_status.release_claim(other_detail) is False
+    held = _status_of(await rows_of(stored))
+    assert held[:2] == ("queued", "One step.")
+
+    assert await process_status.release_claim(claim) is True
+    assert _status_of(await rows_of(stored)) == (None, None, None)
+    # Once released, it is not the row's to release again
+    assert await process_status.release_claim(claim) is False
+
+
+@pytest.mark.asyncio
+async def test_a_claim_whose_status_was_changed_is_not_released(
+    stored, rows_of, change_row
+):
+    """By its status alone, its detail and time left as the claim wrote them."""
+    claim = await process_status.claim_keeping_status(stored.file, "One step.")
+    await change_row(SampleFile, stored.file, processing_status="failed")
+
+    assert await process_status.release_claim(claim) is False
+    assert (await rows_of(stored)).file["processing_status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_conversion_cancelled_once_gives_the_claim_back_at_its_end(
+    acquisition, stored, rows_of, monkeypatch
+):
+    """A first cancel waits for the conversion, which then puts the status
+    back as one that was not cancelled does."""
+    before = await rows_of(stored)
+    started = asyncio.Event()
+    write = module._write_store
+
+    async def announced(*args):
+        started.set()
+        await write(*args)
+
+    monkeypatch.setattr(module, "_write_store", announced)
+
+    conversion = asyncio.ensure_future(module.reconvert(stored.file))
+    await started.wait()
+    conversion.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await conversion
+
+    assert _status_of(await rows_of(stored)) == _status_of(before)
+
+
+@pytest.mark.asyncio
+async def test_a_conversion_cancelled_itself_keeps_the_claim(
+    acquisition, stored, rows_of, monkeypatch
+):
+    """As a second SIGINT cancels it: its detection may still be writing in
+    its thread, so the file stays queued, as a killed run leaves it."""
+    started = asyncio.Event()
+
+    async def going(reading):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(module, "_convert", going)
+
+    conversion = asyncio.ensure_future(module._reconvert(stored.file))
+    await started.wait()
+    conversion.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await conversion
+
+    after = await rows_of(stored)
+    assert after.file["processing_status"] == "queued"
+    assert after.file["processing_detail"] == module.CLAIM_DETAIL
+
+
+@pytest.mark.asyncio
+async def test_a_release_that_cannot_be_written_fails_no_conversion(
+    acquisition, stored, rows_of, monkeypatch
+):
+    """The conversion did its work; the file stays queued, for the next
+    start of the backend or a claim a day later."""
+
+    def broken_session():
+        raise OSError("no database")
+
+    async def release(claim):
+        with patch.object(process_status, "async_session", broken_session):
+            return await release_claim(claim)
+
+    release_claim = process_status.release_claim
+    monkeypatch.setattr(module, "release_claim", release)
+
+    with captured_logs("INFO") as records:
+        done = await module.reconvert(stored.file)
+
+    assert done.outcome == module.PEAKS
+    assert (await rows_of(stored)).file["processing_status"] == "queued"
+    assert any("it stays queued" in record["message"] for record in records)
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_file_cannot_be_claimed(stored):
+    assert await process_status.claim_keeping_status("nosuchfile", "A step.") is None
 
 
 # --- a dry run, and the files refused ------------------------------------------

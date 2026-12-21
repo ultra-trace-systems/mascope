@@ -13,14 +13,18 @@ detection itself: the batches' status, the samples' matches, their TICs and
 the batches' aligned peaks.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select, text
+from test_utils import captured_logs
 
 import mascope_signal.ms2_store as m_ms2_store
+from mascope_backend.api.controllers.sample.files.process import (
+    status as process_status,
+)
 from mascope_backend.api.controllers.sample.items import sample_items_controller
 from mascope_backend.api.new.ms2 import inventory
 from mascope_backend.db import (
@@ -436,11 +440,17 @@ def filestore(monkeypatch):
     return seen
 
 
-def _real_steps(rebuilt):
+def _real_steps(rebuilt, during=None):
     """The run's steps against the database, around a stand-in detection
-    and a check that finds the rebuilt store current."""
+    and a check that finds the rebuilt store current.
+
+    :param during: Awaited in the detection, before its steps: what happens
+        meanwhile. What it raises fails the detection.
+    """
 
     async def rebuild(filename, before_write):
+        if during is not None:
+            await during()
         # The detection succeeds, then the steps run before the store is
         # written, as the script's rebuild runs them
         await before_write()
@@ -454,6 +464,8 @@ def _real_steps(rebuilt):
         refresh_ms2=script._refresh_ms2,
         rebuild=rebuild,
         check_one=lambda filename: script.Checked(script.CURRENT),
+        claim=script._claim,
+        release=script._release,
     )
 
 
@@ -576,3 +588,142 @@ async def test_a_file_with_an_ms2_store_has_it_written_again(matched, filestore)
 
     assert filestore.ms2 == [matched.filename]
     assert filestore.inventory == [matched.file]
+
+
+# --- the file's processing claim -------------------------------------------------
+
+_STATUS = ("processing_status", "processing_detail", "processing_updated_utc")
+_EARLIER = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def _stale(matched) -> list[dict]:
+    return [
+        {
+            "sample_file_id": matched.file,
+            "filename": matched.filename,
+            "instrument": "test-orbion",
+            "stored": 8,
+            "reads": 7,
+        }
+    ]
+
+
+async def _status(session_factory, file_id) -> tuple:
+    async with session_factory() as session:
+        row = await session.get(SampleFile, file_id)
+        return tuple(getattr(row, name) for name in _STATUS)
+
+
+async def _set_status(session_factory, file_id, status, updated) -> None:
+    async with session_factory() as session:
+        row = await session.get(SampleFile, file_id)
+        row.processing_status = status
+        row.processing_detail = None if status is None else f"The run said {status}."
+        row.processing_updated_utc = updated
+        await session.commit()
+
+
+async def _matches_left(session_factory, matched) -> int:
+    item_ids = [item_id for item_id, *_ in matched.items]
+    async with session_factory() as session:
+        return len(
+            (
+                await session.execute(
+                    select(MatchIsotope.match_isotope_id).where(
+                        MatchIsotope.sample_item_id.in_(item_ids)
+                    )
+                )
+            ).all()
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status", ["done", "needs_chemistry", "calibration_failed", None]
+)
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_rebuild_holds_the_claim_and_gives_the_status_back(
+    matched, filestore, async_session_factory, status, fails
+):
+    """Neither a Re-process nor the pipeline starts on the file meanwhile,
+    and the file gets back the status it had, whether the rebuild worked or
+    failed."""
+    await _set_status(async_session_factory, matched.file, status, _EARLIER)
+    before = await _status(async_session_factory, matched.file)
+    seen = []
+
+    async def during():
+        seen.append(
+            (
+                await _status(async_session_factory, matched.file),
+                await process_status.claim_for_processing(
+                    [matched.file], "Queued for processing."
+                ),
+            )
+        )
+        if fails:
+            raise RuntimeError("detection failed")
+
+    outcome = await script.rebuild_all(_stale(matched), _real_steps([], during))
+
+    (((held, detail, _when), claimed),) = seen
+    assert (held, detail, claimed) == ("queued", script.CLAIM_DETAIL, [])
+    assert await _status(async_session_factory, matched.file) == before
+    assert outcome.counts["failed" if fails else "rebuilt"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["queued", "bound", "calibrated", "converted"])
+async def test_a_file_whose_run_is_queued_or_going_is_skipped(
+    matched, filestore, async_session_factory, status
+):
+    now = datetime.now(timezone.utc)
+    await _set_status(async_session_factory, matched.file, status, now)
+    before = await _status(async_session_factory, matched.file)
+    rebuilt = []
+
+    outcome = await script.rebuild_all(_stale(matched), _real_steps(rebuilt))
+
+    assert rebuilt == []
+    assert outcome.busy == [matched.filename]
+    assert await _status(async_session_factory, matched.file) == before
+    assert await _matches_left(async_session_factory, matched) == len(matched.items)
+    assert filestore.caches == []
+
+
+@pytest.mark.asyncio
+async def test_a_run_stalled_for_a_day_holds_no_rebuild_back(
+    matched, filestore, async_session_factory
+):
+    stalled = datetime.now(timezone.utc) - timedelta(days=2)
+    await _set_status(async_session_factory, matched.file, "bound", stalled)
+    rebuilt = []
+
+    await script.rebuild_all(_stale(matched), _real_steps(rebuilt))
+
+    assert rebuilt == [matched.filename]
+    assert await _status(async_session_factory, matched.file) == (
+        "bound",
+        "The run said bound.",
+        stalled,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_status_set_during_the_rebuild_stays(
+    matched, filestore, async_session_factory
+):
+    later = datetime.now(timezone.utc)
+
+    async def during():
+        await _set_status(async_session_factory, matched.file, "failed", later)
+
+    with captured_logs("INFO") as records:
+        await script.rebuild_all(_stale(matched), _real_steps([], during))
+
+    assert any("was not put back" in record["message"] for record in records)
+    assert await _status(async_session_factory, matched.file) == (
+        "failed",
+        "The run said failed.",
+        later,
+    )
