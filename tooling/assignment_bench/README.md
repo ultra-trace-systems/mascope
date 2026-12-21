@@ -908,6 +908,15 @@ What the comment holds:
 | its card was refused by the scrub | the file that held a denied name and the kind of name (an id, a raw file's name, a host, a name the instance holds), never the name |
 | stopped on an error, or made no card | what stopped it and the tail of the error, or of the comparison's output |
 
+**The PR's head is read when the comment is written.** The run reads the
+PR before it waits for the bench, to refuse a fork before anything waits,
+and reads it again just before it writes the comment. A head pushed while
+the run waited or ran is the one the comment compares with, so a card says
+"the PR's head" only of the head the PR has when it is posted. When that
+second read fails, a written card is not posted (the error says how to
+post it with `bench.py post`), and a refusal or a failure, which nothing
+could post later, is posted against the head read first.
+
 **A failure does not erase a card.** A run that ends with no card (it
 stopped on an error or a signal, its comparison wrote none, nothing could
 be read, or the scrub refused its card) leaves the PR's bench comment as it
