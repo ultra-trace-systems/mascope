@@ -18,7 +18,9 @@ rather than as a SQL imitation of it: a chemistry key becomes the ionization
 modes that share it, an instrument key the spellings ``sample_file`` records
 it under, a method key the method names it stands for. ``datetime_utc`` is
 compared with the column directly. The m/z bounds are ``sample_view``'s: the
-scan ranges of the stream a sample reads, else its file's.
+scan ranges of the stream a sample reads, else its file's. ``ms2`` reads the
+sample's MS2 groups in ``ms2_group`` as the samples listing counts them
+(:func:`~mascope_backend.api.new.ms2.inventory.meets_window`).
 
 **Facets** count the samples per value of each clause. A clause's facet is
 counted under every other clause of the filter but not its own, so choosing
@@ -26,7 +28,8 @@ one instrument still shows how many samples the others hold, and the time
 histogram still shows the months outside the range brushed on it. The month
 is the UTC month of the sample's start, and an m/z range is each end rounded
 to the nearest :data:`MZ_FACET_STEP`, which is how a method's range is picked
-without knowing its exact bounds.
+without knowing its exact bounds. The ``ms2`` facet counts the samples
+with an MS2 group and those without.
 """
 
 from collections import Counter, defaultdict
@@ -39,11 +42,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.sorting import order_by_column
 from mascope_backend.api.new.auth.config import auth_settings
+from mascope_backend.api.new.ms2.inventory import meets_window
 from mascope_backend.api.new.samples.search.filter_schema import SampleFilter
 from mascope_backend.api.new.samples.search.schema import SampleSearchSortColumn
 from mascope_backend.db import (
     Dataset,
     IonizationMode,
+    Ms2Group,
     Sample,
     SampleBatch,
     SampleFile,
@@ -70,6 +75,7 @@ FACETS = (
     "mz_range",
     "instrument_type",
     "method",
+    "ms2",
 )
 
 #: A sample's start month, in UTC whatever the session's time zone.
@@ -83,6 +89,42 @@ def _rounded(bound) -> ColumnElement:
     Postgres leaves to the platform.
     """
     return func.floor(bound / MZ_FACET_STEP + 0.5) * MZ_FACET_STEP
+
+
+def _holds_a_group(*where: ColumnElement) -> ColumnElement:
+    """Whether the sample holds an MS2 group, of those *where* keeps.
+
+    A sample's groups are its file's that :func:`meets_window` gives it, the
+    ones the samples listing counts (``ms2_group_count``).
+    """
+    return (
+        select(Ms2Group.sample_file_id)
+        .where(
+            Ms2Group.sample_file_id == Sample.sample_file_id,
+            meets_window(Sample.polarity, Sample.t0, Sample.t1),
+            *where,
+        )
+        .correlate(Sample)
+        .exists()
+    )
+
+
+def _ms2_condition(ms2) -> ColumnElement:
+    """The ``ms2`` clause's condition, in either of its forms."""
+    if ms2.has is not None:
+        return _holds_a_group() if ms2.has else ~_holds_a_group()
+    precursor = ms2.precursor
+    where = [
+        Ms2Group.parent_peak_mz.between(
+            precursor.mz - precursor.tolerance, precursor.mz + precursor.tolerance
+        )
+    ]
+    if precursor.activation_kind is not None:
+        where.append(Ms2Group.activation_kind == precursor.activation_kind)
+    if precursor.nce is not None:
+        # A group with no NCE compares as NULL, which no range holds.
+        where.append(Ms2Group.nce.between(*precursor.nce))
+    return _holds_a_group(*where)
 
 
 def sees_every_instrument(user: User) -> bool:
@@ -220,6 +262,9 @@ async def _conditions(
             if "" in sample_filter.method
             else named
         )
+
+    if sample_filter.ms2 is not None:
+        conditions["ms2"] = _ms2_condition(sample_filter.ms2)
 
     return conditions
 
@@ -431,6 +476,15 @@ def _ordered(buckets: dict, *, by_value: bool = False) -> list[dict]:
     ]
 
 
+def _with_and_without(buckets: dict) -> list[dict]:
+    """A yes-or-no facet's buckets: true first, then false."""
+    return [
+        {"value": value, **buckets[value]}
+        for value in (True, False)
+        if value in buckets
+    ]
+
+
 def _most_counted(spellings: Counter) -> str:
     """The spelling most of an instrument's samples are recorded under."""
     return min(spellings.items(), key=lambda item: (-item[1], item[0]))[0]
@@ -450,6 +504,7 @@ _GROUPED_ON = {
     "mz_range": (_rounded(Sample.mz_min), _rounded(Sample.mz_max)),
     "instrument_type": (Sample.instrument_type,),
     "method": (Sample.method_file,),
+    "ms2": (_holds_a_group(),),
 }
 
 
@@ -560,6 +615,7 @@ def _facets(grouped: dict[str, list[tuple]], modes: dict[str, _Mode]) -> dict:
         ),
         "instrument_type": _ordered(_counted(one("instrument_type"))),
         "method": _ordered(_counted(one("method"), key=method_key)),
+        "ms2": _with_and_without(_counted(one("ms2"))),
     }
 
 
@@ -573,7 +629,8 @@ async def sample_facets(user: User, sample_filter: SampleFilter) -> dict:
     most of the instrument's samples are recorded under, and the names of
     the ionization modes of the chemistry. A bucket whose value is null
     counts the samples with none (no chemistry, no m/z range), so each
-    facet's counts add up to the samples it was counted over.
+    facet's counts add up to the samples it was counted over. The ``ms2``
+    facet's values are true, the samples with an MS2 group, and false.
 
     :param user: The caller.
     :param sample_filter: The filter.

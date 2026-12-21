@@ -37,11 +37,12 @@ def test_a_filter_of_no_version_or_another_is_refused(document):
 @pytest.mark.parametrize(
     "clause",
     [
-        {"ms2": {"has": True}},
         {"instruments": ["a"]},
         {"or": [{"polarity": ["+"]}]},
         {"datetime_utc": {"from": "2026-01-01T00:00:00Z", "last": "30d"}},
         {"mz_range": {"covers": [1, 2], "within": [0, 3]}},
+        {"ms2": {"has": True, "count": 2}},
+        {"ms2": {"precursor": {"mz": 137.1, "tolerance": 0.01, "charge": 1}}},
     ],
 )
 def test_a_clause_or_key_it_does_not_know_is_refused(clause):
@@ -70,7 +71,8 @@ def test_an_empty_list_is_refused_not_read_as_nothing(clause):
 
 
 @pytest.mark.parametrize(
-    "clause", ["instrument", "chemistry", "polarity", "instrument_type", "method"]
+    "clause",
+    ["instrument", "chemistry", "polarity", "instrument_type", "method", "ms2"],
 )
 def test_a_null_clause_selects_everything(clause):
     assert _read(**{clause: None}).canonical() == {"v": 1}
@@ -235,6 +237,115 @@ def test_an_m_z_range_of_another_shape_is_refused(mz_range):
         _read(mz_range=mz_range)
 
 
+@pytest.mark.parametrize("has", [True, False])
+def test_each_ms2_has_reads_and_dumps_as_itself(has):
+    sample_filter = _read(ms2={"has": has})
+
+    assert sample_filter.ms2.has is has
+    assert sample_filter.ms2.precursor is None
+    assert sample_filter.canonical() == {"v": 1, "ms2": {"has": has}}
+
+
+def test_an_ms2_precursor_reads_with_its_tolerance_alone():
+    sample_filter = _read(ms2={"precursor": {"mz": 137.096, "tolerance": 0.005}})
+
+    precursor = sample_filter.ms2.precursor
+    assert (precursor.mz, precursor.tolerance) == (137.096, 0.005)
+    assert precursor.activation_kind is None
+    assert precursor.nce is None
+    assert sample_filter.ms2.has is None
+    assert sample_filter.canonical() == {
+        "v": 1,
+        "ms2": {"precursor": {"mz": 137.096, "tolerance": 0.005}},
+    }
+
+
+def test_an_ms2_precursor_reads_with_an_activation_and_an_nce_range():
+    sample_filter = _read(
+        ms2={
+            "precursor": {
+                "mz": 137,
+                "tolerance": 0,
+                "activation_kind": "cid@hcd",
+                "nce": [25, 25],
+            }
+        }
+    )
+
+    assert sample_filter.canonical() == {
+        "v": 1,
+        "ms2": {
+            "precursor": {
+                "mz": 137.0,
+                "tolerance": 0.0,
+                "activation_kind": "cid@hcd",
+                "nce": [25.0, 25.0],
+            }
+        },
+    }
+    assert SampleFilter.model_validate(sample_filter.canonical()) == sample_filter
+
+
+def test_an_activation_kind_is_kept_as_written():
+    """Compared as the inventory stores it: nothing is folded."""
+    sample_filter = _read(
+        ms2={"precursor": {"mz": 137, "tolerance": 0.01, "activation_kind": " HCD"}}
+    )
+
+    assert sample_filter.ms2.precursor.activation_kind == " HCD"
+
+
+@pytest.mark.parametrize(
+    "ms2",
+    [
+        {},
+        {"has": None},
+        {"has": True, "precursor": {"mz": 137.1, "tolerance": 0.01}},
+        {"has": False, "precursor": {"mz": 137.1, "tolerance": 0.01}},
+        {"has": "maybe"},
+        {"precursor": None},
+        {"precursor": {"mz": 137.1}},
+        {"precursor": {"mz": 137.1, "tolerance": None}},
+        {"precursor": {"mz": 137.1, "tolerance": -0.001}},
+        {"precursor": {"mz": 137.1, "tolerance": "inf"}},
+        {"precursor": {"mz": 137.1, "tolerance": "nan"}},
+        {"precursor": {"tolerance": 0.01}},
+        {"precursor": {"mz": 0, "tolerance": 0.01}},
+        {"precursor": {"mz": -137.1, "tolerance": 0.01}},
+        {"precursor": {"mz": "inf", "tolerance": 0.01}},
+        {"precursor": {"mz": 137.1, "tolerance": 0.01, "nce": [35, 25]}},
+        {"precursor": {"mz": 137.1, "tolerance": 0.01, "nce": [25]}},
+        {"precursor": {"mz": 137.1, "tolerance": 0.01, "nce": [25, "inf"]}},
+        {"precursor": {"mz": 137.1, "tolerance": 0.01, "activation_kind": 7}},
+        {"precursor": [137.1, 0.01]},
+        {"present": True},
+    ],
+)
+def test_an_ms2_clause_of_another_shape_is_refused(ms2):
+    with pytest.raises(ValidationError):
+        _read(ms2=ms2)
+
+
+@pytest.mark.parametrize(
+    ("ms2", "message"),
+    [
+        ({}, "exactly one of 'has' and 'precursor'"),
+        (
+            {"has": True, "precursor": {"mz": 137.1, "tolerance": 0.01}},
+            "exactly one of 'has' and 'precursor'",
+        ),
+        (
+            {"precursor": {"mz": 137.1, "tolerance": 0.01, "nce": [35, 25]}},
+            "high is below low",
+        ),
+        ({"precursor": {"mz": 137.1}}, "tolerance"),
+    ],
+)
+def test_an_ms2_clause_of_another_shape_says_why(ms2, message):
+    with pytest.raises(ValidationError, match=message):
+        _read(ms2=ms2)
+
+
 @pytest.mark.parametrize(
     ("one", "other"),
     [
@@ -253,6 +364,11 @@ def test_an_m_z_range_of_another_shape_is_refused(mz_range):
         ({"polarity": ["-", "+"]}, {"polarity": ["+", "-"]}),
         ({"instrument_type": ["tof", "orbi"]}, {"instrument_type": ["orbi", "tof"]}),
         ({"method": ["b.meth", "A.meth"]}, {"method": ["a.meth", "B.METH"]}),
+        ({"ms2": None}, {}),
+        (
+            {"ms2": {"precursor": {"mz": "137", "tolerance": 1e-2, "nce": None}}},
+            {"ms2": {"precursor": {"mz": 137.0, "tolerance": 0.01}}},
+        ),
     ],
 )
 def test_two_spellings_of_one_filter_are_one_json(one, other):
@@ -268,6 +384,7 @@ def test_the_canonical_filter_reads_back_as_itself():
         mz_range={"overlaps": [50, 750]},
         instrument_type=["orbi"],
         method=["X.meth"],
+        ms2={"has": False},
     )
 
     canonical = sample_filter.canonical()
@@ -284,5 +401,6 @@ def test_the_canonical_filter_reads_back_as_itself():
         "mz_range": {"overlaps": [50.0, 750.0]},
         "instrument_type": ["orbi"],
         "method": ["x.meth"],
+        "ms2": {"has": False},
     }
     assert SampleFilter.model_validate(canonical) == sample_filter

@@ -20,6 +20,11 @@ Two users of the module's own, so that what they find is exactly what is
 seeded: a global guest who is a guest of ``A`` and owns the other workspace,
 and a global editor who is an editor of ``B``. The suite's admin and owner
 (a superuser) clear every instrument workspace without membership.
+
+The ``ms2`` clause has a record of its own (``ms2_record``): ``C``, a third
+instrument's workspace, whose one Orbitrap file is cut into windows ``m1``
+to ``m5`` with MS2 groups in only some, beside a TOF sample ``t1``, and a
+guest of ``C`` alone. One group is also listed on ``a1``'s file.
 """
 
 from collections import Counter, defaultdict
@@ -42,6 +47,7 @@ from mascope_backend.db import (
     AcquisitionStream,
     Dataset,
     IonizationMode,
+    Ms2Group,
     Sample,
     SampleBatch,
     SampleFile,
@@ -53,6 +59,7 @@ from mascope_backend.db import (
 )
 from mascope_backend.db.id import gen_id
 from mascope_backend.method_keys import chemistry_key, instrument_key, method_key
+from mascope_signal import ms2_store
 
 
 SEARCH = "/api/samples/search"
@@ -62,6 +69,7 @@ _SUFFIX = gen_id(6).lower()
 #: The two instruments, as their workspaces name them.
 INSTRUMENT_A = f"Finder-A-{_SUFFIX}"
 INSTRUMENT_B = f"Finder-B-{_SUFFIX}"
+INSTRUMENT_C = f"Finder-C-{_SUFFIX}"
 #: The mechanisms of the two chemistries: x (modes x1 and x2), y (mode y).
 MECH_X, MECH_Y = f"finder-x-{_SUFFIX}", f"finder-y-{_SUFFIX}"
 CHEM_X, CHEM_Y = chemistry_key([MECH_X]), chemistry_key([MECH_Y])
@@ -779,7 +787,9 @@ async def test_a_sample_with_no_mode_has_no_chemistry(finder_guest, seeded):
     [
         {"filter": {"v": 2}},
         {"filter": {}},
-        {"filter": {"v": 1, "ms2": {"has": True}}},
+        {"filter": {"v": 1, "ms2": {"present": True}}},
+        {"filter": {"v": 1, "ms2": {}}},
+        {"filter": {"v": 1, "ms2": {"precursor": {"mz": 137.1}}}},
         {"filter": {"v": 1, "polarity": []}},
         {"filter": {"v": 1, "mz_range": {"covers": [750, 50]}}},
         # An offset that moves the time past an end of the calendar in UTC.
@@ -1085,3 +1095,381 @@ async def test_facet_counts_equal_a_grouped_query_over_the_same_scope(
                     value = str([low, high]).replace(" ", "")
                 grouped_values[value] += count
             assert answered == dict(grouped_values), name
+
+
+# --- The ms2 clause ----------------------------------------------------------
+
+#: C's samples: name -> (file, polarity, window [s]). m1 to m5 are windows of
+#: one Orbitrap file; t1 is a TOF file's.
+_MS2_SAMPLES = {
+    "m1": ("orbi", "+", (0.0, 10.0)),
+    "m2": ("orbi", "+", (10.0, 20.0)),
+    "m3": ("orbi", "+", (20.0, 30.0)),
+    "m4": ("orbi", "-", (0.0, 30.0)),
+    "m5": ("orbi", "+", (30.0, 40.0)),
+    "t1": ("tof", "+", (0.0, 60.0)),
+}
+
+#: The Orbitrap file's groups: (polarity, parent peak m/z, activation kind,
+#: NCE, span [s]). Each positive one lies inside one window alone; the
+#: negative one spans m1 to m3's windows in the other polarity; the last
+#: lies past every window.
+_MS2_GROUPS = [
+    ("+", 137.0, "hcd", 25.0, (1.0, 3.0)),
+    ("+", 200.0, "hcd", 35.0, (12.0, 14.0)),
+    ("+", 137.5, "cid@hcd", None, (22.0, 24.0)),
+    ("-", 300.0, "hcd", 30.0, (5.0, 25.0)),
+    ("+", 400.0, "hcd", 25.0, (45.0, 50.0)),
+]
+
+C_SAMPLES = set(_MS2_SAMPLES)
+C_WITH_MS2 = {"m1", "m2", "m3", "m4"}
+
+
+def _group(sample_file_id, polarity, mz, kind, nce, span) -> Ms2Group:
+    activation = "" if kind is None else kind if nce is None else f"{kind}{nce:.2f}"
+    return Ms2Group(
+        sample_file_id=sample_file_id,
+        polarity=polarity,
+        precursor_key=ms2_store.group_key(mz, activation),
+        parent_peak_mz=mz,
+        activation=activation,
+        activation_kind=kind,
+        nce=nce,
+        hcd_energy=[],
+        isolation_widths=[{"isolation_width": 1.0, "scan_count": 3}],
+        scan_count=3,
+        t_min=span[0],
+        t_max=span[1],
+        low_mass=40.0,
+        high_mass=500.0,
+    )
+
+
+@pytest_asyncio.fixture(scope="module")
+async def ms2_record(async_session_factory, roles, seeded):
+    """C's record, its guest, and one group on a1's file.
+
+    a1's group is positive, inside a1's window, so a1 holds it, and so would
+    the samples beside the record that share a1's file, were they found.
+    """
+    workspace, dataset, batch = gen_id(), gen_id(), gen_id()
+    files = {kind: gen_id() for kind in ("orbi", "tof")}
+    samples = {name: gen_id() for name in _MS2_SAMPLES}
+    guest = User(
+        email=f"finder-ms2-{_SUFFIX}@test.com",
+        username=f"finder_ms2_{_SUFFIX}",
+        hashed_password="123456",
+        is_active=True,
+        is_verified=False,
+        role_id=roles["guest"].role_id,
+    )
+    start = _utc(2026, 5, 10, 12)
+    async with async_session_factory() as session:
+        session.add(guest)
+        session.add(
+            Workspace(
+                workspace_id=workspace,
+                workspace_name=f"Acquisitions {INSTRUMENT_C}",
+                is_system=True,
+            )
+        )
+        await session.flush()
+        session.add(
+            WorkspaceMember(
+                workspace_member_id=gen_id(),
+                workspace_id=workspace,
+                user_id=guest.id,
+                workspace_role="guest",
+            )
+        )
+        session.add(
+            Dataset(
+                dataset_id=dataset,
+                workspace_id=workspace,
+                dataset_name=f"Finder C {_SUFFIX}",
+                dataset_type="ACQUISITION",
+            )
+        )
+        await session.flush()
+        session.add(
+            SampleBatch(
+                sample_batch_id=batch,
+                dataset_id=dataset,
+                sample_batch_name="Finder C ACQUISITION",
+                sample_batch_type="ACQUISITION",
+            )
+        )
+        for kind, sample_file_id in files.items():
+            session.add(
+                SampleFile(
+                    sample_file_id=sample_file_id,
+                    filename=f"finder-c-{kind}_{sample_file_id}.raw",
+                    instrument=INSTRUMENT_C,
+                    instrument_type=kind,
+                    method_file="delta.meth",
+                    datetime=start.replace(tzinfo=None),
+                    datetime_utc=start,
+                    length=60.0,
+                    range=[50.0, 750.0],
+                    polarity="+-",
+                )
+            )
+        await session.flush()
+        for name, (kind, polarity, (t0, t1)) in _MS2_SAMPLES.items():
+            session.add(
+                SampleItem(
+                    sample_item_id=samples[name],
+                    sample_batch_id=batch,
+                    sample_file_id=files[kind],
+                    sample_item_name=f"Finder {name}",
+                    sample_item_type="ACQUISITION",
+                    sample_item_attributes={},
+                    polarity=polarity,
+                    tic=1000.0,
+                    t0=t0,
+                    t1=t1,
+                )
+            )
+        session.add_all(_group(files["orbi"], *group) for group in _MS2_GROUPS)
+        session.add(
+            _group(seeded["files"]["a1"], "+", 150.0, "hcd", 25.0, (10.0, 12.0))
+        )
+        await session.commit()
+        await session.refresh(guest)
+    seeded["samples"].update(samples)
+    yield {"user": guest, "batch": batch, "samples": samples}
+    for name in samples:
+        del seeded["samples"][name]
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(Workspace).where(Workspace.workspace_id == workspace)
+        )
+        # A file takes its groups with it; a1's group goes on its own.
+        await session.execute(
+            delete(SampleFile).where(SampleFile.sample_file_id.in_(files.values()))
+        )
+        await session.execute(
+            delete(Ms2Group).where(Ms2Group.sample_file_id == seeded["files"]["a1"])
+        )
+        await session.execute(delete(User).where(User.id == guest.id))
+        await session.commit()
+
+
+@pytest_asyncio.fixture
+async def ms2_guest(ms2_record):
+    async with _client(ms2_record["user"]) as client:
+        yield client
+
+
+@pytest.mark.asyncio
+async def test_has_true_and_has_false_split_the_scope_as_the_listing_counts(
+    ms2_guest, ms2_record, seeded
+):
+    """The split is the samples listing's ``ms2_group_count > 0``: m4 holds
+    the negative group alone, m5 none, t1 is a TOF sample."""
+    with_ms2 = await _found(ms2_guest, seeded, ms2={"has": True})
+    without = await _found(ms2_guest, seeded, ms2={"has": False})
+    response = await ms2_guest.get(
+        f"/api/samples?sample_batch_id={ms2_record['batch']}"
+    )
+    assert response.status_code == 200, response.text
+    counts = {
+        sample["sample_item_name"].removeprefix("Finder "): sample["ms2_group_count"]
+        for sample in response.json()["data"]
+    }
+
+    assert with_ms2 == C_WITH_MS2
+    assert without == C_SAMPLES - C_WITH_MS2
+    assert set(counts) == C_SAMPLES
+    assert with_ms2 == {name for name, count in counts.items() if count > 0}
+    assert without == {name for name, count in counts.items() if count == 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("precursor", "expected"),
+    [
+        # Within the tolerance, both ends included: 137.0 and 137.5.
+        ({"mz": 137.25, "tolerance": 0.25}, {"m1", "m3"}),
+        ({"mz": 137.0, "tolerance": 0.5}, {"m1", "m3"}),
+        # Just short of either end.
+        ({"mz": 137.25, "tolerance": 0.2499}, set()),
+        ({"mz": 137.0, "tolerance": 0.4999}, {"m1"}),
+        ({"mz": 137.5, "tolerance": 0}, {"m3"}),
+        # m2's window alone holds it, not m1's or m3's of the same file.
+        ({"mz": 200.0, "tolerance": 0.001}, {"m2"}),
+        # Negative: m4's, not m1 to m3's, whose windows its span meets.
+        ({"mz": 300.0, "tolerance": 0.001}, {"m4"}),
+        # Past every window.
+        ({"mz": 400.0, "tolerance": 1}, set()),
+        # The activation kind, as stored.
+        ({"mz": 137.25, "tolerance": 0.25, "activation_kind": "hcd"}, {"m1"}),
+        ({"mz": 137.25, "tolerance": 0.25, "activation_kind": "cid@hcd"}, {"m3"}),
+        ({"mz": 137.25, "tolerance": 0.25, "activation_kind": "HCD"}, set()),
+        # The NCE range, both ends included; 137.5 has no NCE.
+        ({"mz": 137.25, "tolerance": 0.25, "nce": [20, 30]}, {"m1"}),
+        ({"mz": 137.25, "tolerance": 0.25, "nce": [25, 25]}, {"m1"}),
+        ({"mz": 137.25, "tolerance": 0.25, "nce": [25.001, 40]}, set()),
+        ({"mz": 137.25, "tolerance": 0.25, "nce": [10, 24.999]}, set()),
+        ({"mz": 137.5, "tolerance": 0, "nce": [-1000, 1000]}, set()),
+        # The kind and the range must both hold, in one group.
+        (
+            {
+                "mz": 137.25,
+                "tolerance": 0.25,
+                "activation_kind": "hcd",
+                "nce": [30, 40],
+            },
+            set(),
+        ),
+    ],
+)
+async def test_a_precursor_finds_the_samples_holding_a_group_of_it(
+    ms2_guest, seeded, precursor, expected
+):
+    assert await _found(ms2_guest, seeded, ms2={"precursor": precursor}) == expected
+
+
+@pytest.mark.asyncio
+async def test_the_ms2_clause_holds_beside_the_other_clauses(ms2_guest, seeded):
+    found = await _found(ms2_guest, seeded, polarity=["+"], ms2={"has": True})
+
+    assert found == {"m1", "m2", "m3"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ms2", "expected"),
+    [
+        ({"has": True}, {"a1"}),
+        ({"has": False}, A_SAMPLES - {"a1"}),
+        ({"precursor": {"mz": 150.0, "tolerance": 0.01}}, {"a1"}),
+        ({"precursor": {"mz": 200.0, "tolerance": 0.01}}, set()),
+    ],
+)
+async def test_through_ms2_a_guest_finds_nothing_outside_their_workspaces(
+    finder_guest, ms2_record, seeded, ms2, expected
+):
+    """Not C's samples, and not the samples beside the record on a1's file,
+    which would hold its group too; a TOF sample (a4) has none."""
+    assert await _found(finder_guest, seeded, ms2=ms2) == expected
+
+
+@pytest.mark.asyncio
+async def test_through_ms2_an_sdk_token_finds_what_its_user_finds(
+    sdk_token, ms2_record, seeded
+):
+    async with _token_client(sdk_token) as client:
+        found = await _found(client, seeded, ms2={"has": True})
+        facets = await client.post(
+            FACETS, json={"filter": {"v": 1, "ms2": {"has": True}}}
+        )
+
+    assert found == {"a1"}
+    assert facets.status_code == 200, facets.text
+    assert facets.json()["total"] == 1
+    assert facets.json()["facets"]["ms2"] == [
+        {"value": True, "count": 1},
+        {"value": False, "count": 4},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_superuser_finds_every_instruments_samples_through_ms2(
+    finder_root, ms2_record, seeded
+):
+    found = await _found(
+        finder_root,
+        seeded,
+        instrument=[INSTRUMENT_A, INSTRUMENT_B, INSTRUMENT_C],
+        ms2={"has": True},
+    )
+
+    assert found == C_WITH_MS2 | {"a1"}
+
+
+@pytest.mark.asyncio
+async def test_the_ms2_facet_of_the_whole_scope(ms2_guest, ms2_record):
+    answer = await _facets(ms2_guest, {"v": 1})
+
+    assert answer["total"] == len(C_SAMPLES)
+    assert answer["facets"]["ms2"] == [
+        {"value": True, "count": len(C_WITH_MS2)},
+        {"value": False, "count": len(C_SAMPLES - C_WITH_MS2)},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ms2",
+    [
+        {"has": True},
+        {"has": False},
+        {"precursor": {"mz": 200.0, "tolerance": 0.001}},
+        {"precursor": {"mz": 999.0, "tolerance": 0.001}},
+    ],
+)
+async def test_the_ms2_facet_leaves_out_its_own_clause(
+    ms2_guest, ms2_record, seeded, ms2
+):
+    """In either form; every other facet counts under it."""
+    whole = await _facets(ms2_guest, {"v": 1})
+    answer = await _facets(ms2_guest, {"v": 1, "ms2": ms2})
+    _, searched = await _search(ms2_guest, seeded, {"v": 1, "ms2": ms2})
+
+    assert answer["facets"]["ms2"] == whole["facets"]["ms2"]
+    assert answer["total"] == searched["total"]
+    assert (
+        sum(b["count"] for b in answer["facets"]["instrument_type"])
+        == (searched["total"])
+    )
+
+
+@pytest.mark.asyncio
+async def test_other_facets_count_under_the_ms2_clause(ms2_guest, ms2_record):
+    """Under has: true the TOF sample is gone from the instrument type."""
+    answer = await _facets(ms2_guest, {"v": 1, "ms2": {"has": True}})
+
+    assert answer["total"] == len(C_WITH_MS2)
+    assert answer["facets"]["instrument_type"] == [
+        {"value": "orbi", "count": len(C_WITH_MS2)}
+    ]
+    assert answer["facets"]["polarity"] == [
+        {"value": "+", "count": 3},
+        {"value": "-", "count": 1},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "others",
+    [
+        {},
+        {"polarity": ["+"]},
+        {"polarity": ["-"]},
+        {"instrument_type": ["tof"]},
+        {"polarity": ["+"], "ms2": {"precursor": {"mz": 137.0, "tolerance": 0.5}}},
+    ],
+)
+async def test_each_ms2_bucket_sent_as_has_finds_its_count(
+    ms2_guest, ms2_record, seeded, others
+):
+    """The two buckets add up to the samples the other clauses find, and a
+    bucket's value, sent as ``has`` in place of the clause, finds exactly its
+    count. A bucket no sample holds is left out, as in every facet."""
+    rest = {clause: value for clause, value in others.items() if clause != "ms2"}
+    facets = (await _facets(ms2_guest, {"v": 1, **others}))["facets"]
+    under_the_rest = await _found(ms2_guest, seeded, **rest)
+
+    assert sum(bucket["count"] for bucket in facets["ms2"]) == len(under_the_rest)
+    for bucket in facets["ms2"]:
+        _, answer = await _search(
+            ms2_guest, seeded, {"v": 1, **rest, "ms2": {"has": bucket["value"]}}
+        )
+        assert answer["total"] == bucket["count"] > 0
+    assert [bucket["value"] for bucket in facets["ms2"]] == [
+        value
+        for value in (True, False)
+        if await _found(ms2_guest, seeded, **rest, ms2={"has": value})
+    ]
