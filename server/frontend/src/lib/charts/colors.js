@@ -592,9 +592,10 @@ export const glasbey = Object.freeze({
 // over each ground at its alpha, against `GRID_CONTRAST`.
 //
 // The light set is the colours the charts drew before they moved here, kept
-// as they were but for the grid. Four of them read below 3:1 on the light
-// grounds and are named in that spec: the Sum line (#3874) and the candidate
-// and below-assignability tiers with the focused peak (#4105).
+// as they were but for the grid, the Sum line and the matched peak (#3874).
+// Three of them read below 3:1 on the light grounds and are named in that
+// spec: the candidate and below-assignability tiers with the focused peak
+// (#4105).
 const tiersLight = Object.freeze({
   assigned: '#1f9d63',
   candidate: '#d99a2b',
@@ -611,8 +612,14 @@ export const ink = Object.freeze({
     grid: '#00000026',
     // The TIC's open diamonds in the two batch charts.
     tic: '#222222',
-    // The dotted Sum line of the assignment time series.
-    sum: '#9aa2b1',
+    // The dotted Sum line of the assignment time series: the guide's Grey 600,
+    // 5.86:1 or more on the light grounds. The dark theme's #9aa2b1 is 2.27 to
+    // 2.57:1 here.
+    sum: '#5c5d5a',
+    // The matched peak a match spectrum highlights. The backend sends it white,
+    // 1.0 to 1.13:1 on the light grounds; the batch charts' neutral reads at 14:1
+    // or more.
+    matchedPeak: '#222222',
     // The sample spectrum's peaks before an assignment run colours them.
     peak: '#808080',
     // The sample spectrum's focused peak, and the peak a preview draws.
@@ -629,6 +636,8 @@ export const ink = Object.freeze({
     grid: '#ffffff2e',
     tic: '#888888',
     sum: '#9aa2b1',
+    // White, as the backend sends it.
+    matchedPeak: '#ffffff',
     peak: '#808080',
     focusedPeak: '#fb8f74',
     previewPeak: '#ff0000',
@@ -640,3 +649,21 @@ export const ink = Object.freeze({
 
 /** The chart colours of the theme in use: `dark` is `app.ui.darkmode.active`. */
 export const chartInk = (dark) => (dark ? ink.dark : ink.light)
+
+/**
+ * The colour of the isotope at `index` among those a match chart draws: its
+ * theme's glasbey list at the index modulo the list's length, so one isotope
+ * has one colour in the spectrum and the time series. `dark` is
+ * `app.ui.darkmode.active`.
+ */
+export const isotopeColour = (index, dark) => {
+  const list = dark ? glasbey.dark : glasbey.light
+  return list[index % list.length]
+}
+
+/** A six-digit hex colour at `alpha` (0 to 1), as an eight-digit hex. */
+export const withAlpha = (hex, alpha) =>
+  hex +
+  Math.round(alpha * 255)
+    .toString(16)
+    .padStart(2, '0')

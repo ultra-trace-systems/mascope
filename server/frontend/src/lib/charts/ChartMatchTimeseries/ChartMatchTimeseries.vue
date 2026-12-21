@@ -5,6 +5,7 @@ import { useApp } from '@/stores'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { chartInk } from '../colors.js'
+import { themedTrace } from '../matchTraces.js'
 import { useChartData } from './data.js'
 import { ToolbarIntensityScale } from '@/lib/toolbars'
 
@@ -28,11 +29,14 @@ const traces = computed(() => {
   if (sampleLength.value === null) {
     return []
   }
+  // Each isotope in its theme's colour, the one it has in the spectra: a theme
+  // switch recolours them here, without a reload.
+  const themed = data.traces.map((trace) => themedTrace(trace, app.ui.darkmode.active))
   return scale.value.mode == 'average'
     ? // Shallow copy: only the fill mode changes, the (potentially long,
       // one point per scan) data arrays can be shared with the store
-      data.traces.map((trace) => ({ ...toRaw(trace), fill: 'none' }))
-    : data.traces.toReversed()
+      themed.map((trace) => ({ ...toRaw(trace), fill: 'none' }))
+    : themed.toReversed()
 })
 
 watch(

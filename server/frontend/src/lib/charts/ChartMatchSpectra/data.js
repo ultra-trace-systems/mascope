@@ -1,9 +1,11 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { useApp } from '@/stores'
 
 import { api } from '@/api'
+
+import { traceIsotopeColour } from '../matchTraces.js'
 
 export const useChartData = defineStore('chart.match.spectra', () => {
   const traces = ref([])
@@ -12,11 +14,31 @@ export const useChartData = defineStore('chart.match.spectra', () => {
 
   const app = useApp()
 
+  // Each isotope's profile trace by its id, the trace its colour is read off.
+  const profiles = new Map()
+
+  /**
+   * Give each visualized isotope its profile's colour in the theme in use, the
+   * one the chart draws it in: the rating dialog writes the isotope's m/z in it.
+   * A profile without an isotope index keeps the colour it came with.
+   */
+  function paintIsotopes() {
+    for (const isotope of app.data.match.visualized.isotopes ?? []) {
+      const trace = profiles.get(isotope.target_isotope_id)
+      if (!trace) continue
+      isotope.color = traceIsotopeColour(trace, app.ui.darkmode.active) ?? trace.line.color
+    }
+  }
+
+  // A theme switch recolours the isotopes, without a reload.
+  watch(() => app.ui.darkmode.active, paintIsotopes)
+
   app.ui.chart.register({
     name: 'ChartMatchSpectra',
     clear: () => {
       traces.value = []
       length.value = 0
+      profiles.clear()
     }
   })
 
@@ -34,20 +56,10 @@ export const useChartData = defineStore('chart.match.spectra', () => {
         // The isotope's measured profile: dotted at its samples once zoomed in
         // on them.
         trace.markSamples = true
-        const isotope = app.data.match.visualized.isotopes?.find(
-          (iso) => iso.target_isotope_id === trace.target_isotope_id
-        )
-        if (isotope) {
-          // The trace colour is already a CSS rgb() string, so the isotope
-          // swatch in the rating dialog can take it as-is. It used to be
-          // rescaled here because the backend sent colorcet's 0-1 floats
-          // verbatim; it now scales them to 0-255 itself, since plotly.js 4
-          // parses colours per the CSS spec and reads an unscaled component
-          // as near-zero.
-          isotope.color = trace.line.color
-        }
+        profiles.set(trace.target_isotope_id, trace)
       }
     }
+    paintIsotopes()
     traces.value = [...traces.value, ...data]
   })
   return { traces, length, unit }
