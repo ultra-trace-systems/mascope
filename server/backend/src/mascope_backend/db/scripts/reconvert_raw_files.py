@@ -43,9 +43,17 @@ or both:
   them: ``backfill_scan_stream_census`` writes it one.
 
 A file is refused, and nothing of it changes, when it is not a raw Orbitrap
-file, or when its raw file (``data.raw``) is missing or does not match the
-SHA-256 stored for it. A file with no stored SHA-256 is converted, and the
-report says it was not checked.
+file, when its raw file (``data.raw``) is missing or does not match the
+SHA-256 stored for it, or when its processing is queued or under way. A file
+with no stored SHA-256 is converted, and the report says it was not checked.
+
+**The file's processing claim.** A conversion holds it, as Re-process and the
+pipeline do, so neither starts on the file meanwhile, and the file shows as
+queued. Once the conversion ends, whichever way, the file gets back the
+status it had, unless another writer has set one since. A run that is killed
+leaves the file queued: the next start of the backend marks it failed, and a
+later claim takes it over after a day. A dry run takes no claim, and names a
+file whose processing is queued or under way as refused all the same.
 
 ``RECONVERT_LIMIT`` caps how many files one run converts. A file that is
 refused, fails or stays blank does not count, so such files never hold back

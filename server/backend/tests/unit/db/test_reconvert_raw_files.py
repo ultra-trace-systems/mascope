@@ -16,6 +16,7 @@ from test_utils import captured_logs
 from mascope_backend.db.scripts import reconvert_raw_files as script
 from mascope_backend.file_converter.reconvert import (
     BLANK,
+    BUSY,
     NO_MS1_SCANS,
     PEAKS,
     Converted,
@@ -212,6 +213,35 @@ def test_each_file_is_told_apart_and_none_stops_the_run():
     assert outcome.blank == ["blank"]
     assert outcome.converted == ["fragments", "fine"]
     assert outcome.left == []
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_file_whose_processing_is_under_way_is_named_as_refused(dry_run):
+    """A run refuses it at the claim, a dry run as it reads the row: both
+    name it, and why, and go on."""
+    busy = NotConvertible(BUSY)
+
+    async def one(file_id):
+        if file_id == "busy":
+            raise busy
+        reading = _reading(file_id)
+        return reading if dry_run else Converted(reading, PEAKS, [], [])
+
+    async def not_read(file_id):
+        pytest.fail("a conversion reads the file itself")
+
+    with captured_logs("INFO") as records:
+        outcome = asyncio.run(
+            script.convert_all(
+                ["busy", "fine"], one if dry_run else not_read, None if dry_run else one
+            )
+        )
+    messages = [record["message"] for record in records]
+
+    assert outcome.refused == ["busy"]
+    assert outcome.converted == ["fine"]
+    assert f"[1/2]  busy: refused: {BUSY}" in messages
+    assert "unchanged: busy" in _summary(outcome, dry_run=dry_run)
 
 
 def test_the_limit_counts_only_the_files_converted():

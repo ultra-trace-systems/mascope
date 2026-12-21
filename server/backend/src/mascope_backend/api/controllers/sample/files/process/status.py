@@ -25,7 +25,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, update
+from sqlalchemy import or_, select, update
 
 import mascope_signal.compute as m_compute
 import mascope_signal.instrument_func.streams as m_stream_functions
@@ -419,6 +419,56 @@ def carried_calibration_note(mz_calibration: dict | None) -> str | None:
     return " ".join(sentences) or None
 
 
+def _claim(sample_file_ids: list[str], detail: str, now: datetime):
+    """The one conditional update of a claim (:func:`claim_for_processing`),
+    returning the rows it claimed."""
+    return (
+        update(SampleFile)
+        .where(
+            SampleFile.sample_file_id.in_(sample_file_ids),
+            or_(
+                SampleFile.processing_status.is_(None),
+                SampleFile.processing_status.not_in(
+                    [status.value for status in IN_PROGRESS]
+                ),
+                SampleFile.processing_updated_utc < now - STALLED_AFTER,
+            ),
+        )
+        .values(
+            processing_status=ProcessingStatus.QUEUED.value,
+            processing_detail=_clip(detail),
+            processing_updated_utc=now,
+        )
+        .returning(SampleFile)
+    )
+
+
+def is_claimable(status: str | None, updated_utc: datetime | None) -> bool:
+    """Whether a file whose status is this could be claimed now, as
+    :func:`claim_for_processing` would: asked of a row read, and changing
+    nothing. Only the claim itself says for sure.
+
+    :param status: The file's ``processing_status``.
+    :param updated_utc: Its ``processing_updated_utc``.
+    """
+    if status not in {in_progress.value for in_progress in IN_PROGRESS}:
+        return True
+    return updated_utc is not None and updated_utc < (
+        datetime.now(timezone.utc) - STALLED_AFTER
+    )
+
+
+async def _emit_file(record: dict) -> None:
+    """Send a file's row to its instrument's room, as the Raw files view
+    puts it in place of the one it shows."""
+    await emit_record_updated(
+        record_type="acquisition",
+        record_id=record["sample_file_id"],
+        record=record,
+        room=record["instrument"],
+    )
+
+
 async def claim_for_processing(sample_file_ids: list[str], detail: str) -> list[str]:
     """Mark files ``queued`` for a run, unless one has them already.
 
@@ -439,37 +489,148 @@ async def claim_for_processing(sample_file_ids: list[str], detail: str) -> list[
         return []
     now = datetime.now(timezone.utc)
     async with async_session() as session:
-        rows = (
-            await session.scalars(
-                update(SampleFile)
-                .where(
-                    SampleFile.sample_file_id.in_(sample_file_ids),
-                    or_(
-                        SampleFile.processing_status.is_(None),
-                        SampleFile.processing_status.not_in(
-                            [status.value for status in IN_PROGRESS]
-                        ),
-                        SampleFile.processing_updated_utc < now - STALLED_AFTER,
-                    ),
-                )
-                .values(
-                    processing_status=ProcessingStatus.QUEUED.value,
-                    processing_detail=_clip(detail),
-                    processing_updated_utc=now,
-                )
-                .returning(SampleFile)
-            )
-        ).all()
+        rows = (await session.scalars(_claim(sample_file_ids, detail, now))).all()
         records = [row.to_dict() for row in rows]
         await session.commit()
     for record in records:
-        await emit_record_updated(
-            record_type="acquisition",
-            record_id=record["sample_file_id"],
-            record=record,
-            room=record["instrument"],
-        )
+        await _emit_file(record)
     return [record["sample_file_id"] for record in records]
+
+
+@dataclass(frozen=True)
+class HeldClaim:
+    """A file's claim, taken by a step that is no run of the pipeline, and
+    the status the file had before it (:func:`claim_keeping_status`)."""
+
+    sample_file_id: str
+    #: The file's ``processing_status``, ``processing_detail`` and
+    #: ``processing_updated_utc`` before the claim.
+    status: str | None
+    detail: str | None
+    updated_utc: datetime | None
+    #: The claim's detail, and when it was taken. The row holds this claim
+    #: while it is ``queued`` with both.
+    claim_detail: str | None
+    claimed_utc: datetime
+
+
+async def claim_keeping_status(sample_file_id: str, detail: str) -> HeldClaim | None:
+    """Claim a file as :func:`claim_for_processing` does, for a step that is
+    no run of the pipeline, and keep the status the file had, to be put back
+    once the step ends (:func:`release_claim`).
+
+    A conversion of the file again, or a rebuild of its peak store, changes
+    what a run of the file would read and write: its samples, their matches,
+    its stores and its stream rows. Re-processing and the pipeline's own
+    starts take the claim, so while such a step holds it, neither starts on
+    the file. And the step does not start on a file whose run is queued or
+    going. Such a step ends no processing of the file, so it leaves the file
+    the status it had: a ``done`` file stays ``done``, and one parked as
+    ``needs_chemistry`` stays parked.
+
+    The status is read and the claim taken in one transaction, the row held
+    between the two: a run that ends meanwhile writes its status before the
+    read or after the claim, and so is neither put back over nor lost.
+
+    No notification is kept or settled: the claim is no outcome, as
+    :func:`claim_for_processing`'s is none. Not best effort: a step must not
+    start on a file it could not claim.
+
+    :param sample_file_id: The file.
+    :param detail: What the file is queued for, for a person to read.
+    :return: The claim and the status it put aside, or None when the file
+        could not be claimed, or is gone.
+    """
+    now = datetime.now(timezone.utc)
+    async with async_session() as session:
+        before = (
+            await session.execute(
+                select(
+                    SampleFile.processing_status,
+                    SampleFile.processing_detail,
+                    SampleFile.processing_updated_utc,
+                )
+                .where(SampleFile.sample_file_id == sample_file_id)
+                .with_for_update()
+            )
+        ).one_or_none()
+        if before is None:
+            return None
+        row = (
+            await session.scalars(_claim([sample_file_id], detail, now))
+        ).one_or_none()
+        if row is None:
+            await session.rollback()
+            return None
+        record = row.to_dict()
+        await session.commit()
+    await _emit_file(record)
+    return HeldClaim(
+        sample_file_id=sample_file_id,
+        status=before.processing_status,
+        detail=before.processing_detail,
+        updated_utc=before.processing_updated_utc,
+        claim_detail=record["processing_detail"],
+        claimed_utc=now,
+    )
+
+
+async def release_claim(claim: HeldClaim) -> bool:
+    """Put back the status a file had before :func:`claim_keeping_status`
+    claimed it, as it was, and tell the file's viewers.
+
+    Only while the row still holds that claim: ``queued``, with the claim's
+    detail and time. A status another writer set since stays: a restart
+    that marked the file failed (``reset_interrupted_processing``), or a run
+    that took a claim older than ``STALLED_AFTER`` over. No notification is
+    kept or settled: the status put back is the one the file had, and its
+    notifications were kept or settled when it was written.
+
+    Best effort, as :func:`record_processing_status` is: the step it ends
+    has done its work, whether or not this can be written. A file left
+    ``queued`` is taken over by the next claim after ``STALLED_AFTER``, or
+    marked failed by the next start of the backend.
+
+    :param claim: The claim.
+    :return: Whether the status was put back: False when the row no longer
+        holds the claim, the file is gone, or the write failed.
+    """
+    try:
+        async with async_session() as session:
+            row = (
+                await session.scalars(
+                    update(SampleFile)
+                    .where(
+                        SampleFile.sample_file_id == claim.sample_file_id,
+                        SampleFile.processing_status == ProcessingStatus.QUEUED.value,
+                        SampleFile.processing_detail.is_not_distinct_from(
+                            claim.claim_detail
+                        ),
+                        SampleFile.processing_updated_utc == claim.claimed_utc,
+                    )
+                    .values(
+                        processing_status=claim.status,
+                        processing_detail=claim.detail,
+                        processing_updated_utc=claim.updated_utc,
+                    )
+                    .returning(SampleFile)
+                )
+            ).one_or_none()
+            record = row.to_dict() if row is not None else None
+            await session.commit()
+    except Exception:  # noqa: BLE001 - the step's work matters more than its status
+        runtime.logger.info(
+            f"Could not put back the processing status of sample file "
+            f"{claim.sample_file_id}; it stays queued"
+        )
+        runtime.logger.opt(exception=True).warning(
+            "Could not put back a sample file's processing status after a claim"
+        )
+        return False
+    if record is None:
+        return False
+    await _emit_file(record)
+    return True
 
 
 async def record_processing_status(
@@ -587,11 +748,6 @@ async def _write_processing_status(
     if record is None:
         # The file was deleted while it was being processed.
         return False
-    await emit_record_updated(
-        record_type="acquisition",
-        record_id=sample_file_id,
-        record=record,
-        room=record["instrument"],
-    )
+    await _emit_file(record)
     await emit_notification_changes(changes)
     return True

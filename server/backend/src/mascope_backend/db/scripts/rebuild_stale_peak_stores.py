@@ -50,6 +50,16 @@ file that needs it:
   it again. A file whose instrument configuration cannot be read, or whose
   detection fails, fails before any of this: its batches and matches are
   left as they were, however many runs fail on it.
+- **It holds the file's processing claim** while it rebuilds it, the claim
+  that Re-process and the pipeline's own starts take
+  (``process.status.claim_keeping_status``): neither starts on the file
+  meanwhile, and the file shows as queued. A file whose run is queued or
+  going is skipped and named, and the next run reads it again. Once the
+  rebuild ends, whichever way, the file gets back the status it had, unless
+  another writer has set one since (``process.status.release_claim``). A run
+  that is killed leaves the file queued, as a run of the pipeline that dies
+  does: the next start of the backend marks it failed, and a later claim
+  takes it over after a day. A dry run takes no claim.
 - **Once the run is done**, rematch the batches it set to ``rematch``: their
   status icon, **Refresh matches**, or a dataset's rematch, which takes every
   batch of the dataset in turn.
@@ -101,7 +111,7 @@ import asyncio
 import os
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable, Collection
+from typing import Any, Awaitable, Callable, Collection
 
 import numpy as np
 from sqlalchemy import text
@@ -128,6 +138,9 @@ NO_PEAKS = "no_peaks"
 CURRENT = "current"
 STALE = "stale"
 UNCOUNTED = "uncounted"
+
+#: What a file's status says while its peak store is rebuilt.
+CLAIM_DETAIL = "Its peak store is being rebuilt."
 
 #: What a store that keeps no peak ids is said to be, file by file.
 NO_PEAK_IDS = "keeps no peak ids"
@@ -395,6 +408,11 @@ class Steps:
     )
     #: The check, asked again once the store is written.
     check_one: Callable[[str], Checked] | None = None
+    #: Takes a file's processing claim, by its id: the claim, or None for a
+    #: file whose run is queued or going. Then gives it back, whichever way
+    #: the rebuild ended.
+    claim: Callable[[str], Awaitable[Any]] | None = None
+    release: Callable[[Any], Awaitable[Any]] | None = None
 
 
 @dataclass
@@ -410,6 +428,8 @@ class Outcome:
     samples: set = field(default_factory=set)
     #: Files whose rebuild failed or did not take, by name.
     failed: list = field(default_factory=list)
+    #: Files skipped as their processing was queued or under way, by name.
+    busy: list = field(default_factory=list)
     #: Files found to rebuild, and how many of them were taken.
     found: int = 0
     taken: int = 0
@@ -452,72 +472,99 @@ async def rebuild_all(
         outcome.taken += 1
         position = outcome.taken
         filename = candidate["filename"]
-        samples, batches = await steps.samples_of(candidate["sample_file_id"])
-        if candidate.get("state") == UNCOUNTED:
-            what = "keeps no scan counts"
-        elif candidate.get("why"):
-            what = candidate["why"]
-        else:
-            what = f"{candidate['stored']} scans stored, {candidate['reads']} read"
-        line = (
-            f"  {candidate['sample_file_id']}  {filename}: {what}; "
-            f"{len(samples)} sample(s), {len(batches)} batch(es)"
-        )
-        if not dry_run:
-
-            async def reset(
-                file_id=candidate["sample_file_id"],
-                filename=filename,
-                samples=samples,
-                batches=batches,
-            ) -> None:
-                # Once the peaks are detected, before the store is written:
-                # a file whose detection fails keeps its batches and its
-                # matches. The resets come last, after the steps that read
-                # the file again and can fail on it too.
-                if steps.refresh_tic is not None:
-                    counts["tic_items"] += await steps.refresh_tic(file_id, filename)
-                if steps.refresh_ms2 is not None and await steps.refresh_ms2(
-                    file_id, filename
-                ):
-                    counts["ms2_stores"] += 1
-                if batches and steps.queue_rematch is not None:
-                    await steps.queue_rematch(batches)
-                if samples and steps.remove_matches is not None:
-                    await steps.remove_matches(samples)
-
-            try:
-                await steps.rebuild(filename, reset)
-            except Exception as exc:  # noqa: BLE001 - one file, never the run
-                counts["failed"] += 1
-                outcome.failed.append(filename)
-                runtime.logger.opt(exception=exc).info(
-                    f"  {filename}: could not be rebuilt; the next run tries again"
+        claim = None
+        if not dry_run and steps.claim is not None:
+            claim = await steps.claim(candidate["sample_file_id"])
+            if claim is None:
+                counts["busy"] += 1
+                outcome.busy.append(filename)
+                runtime.logger.info(
+                    f"  {candidate['sample_file_id']}  {filename}: skipped, as "
+                    "its processing is queued or under way; the next run tries "
+                    "again"
                 )
                 continue
-            if steps.check_one is not None:
-                try:
-                    again = await asyncio.to_thread(steps.check_one, filename)
-                except Exception:  # noqa: BLE001
-                    again = None
-                if again is None or again.state in (STALE, UNCOUNTED):
-                    counts["still_stale"] += 1
-                    outcome.failed.append(filename)
-                    runtime.logger.warning(
-                        f"The peak store rebuilt for '{filename}' still "
-                        + (
-                            "keeps no scan counts."
-                            if again is not None and again.state == UNCOUNTED
-                            else "disagrees with the file it was detected on."
-                        )
-                    )
-                    continue
-        runtime.logger.info(f"[{position}/{outcome.found}]{line}")
-        counts["rebuilt"] += 1
-        outcome.instruments[candidate.get("instrument") or "(none)"] += 1
-        outcome.batches.update(batches)
-        outcome.samples.update(samples)
+        try:
+            await _rebuild_one(candidate, position, steps, outcome)
+        finally:
+            if claim is not None and steps.release is not None:
+                await steps.release(claim)
     return outcome
+
+
+async def _rebuild_one(
+    candidate: dict, position: int, steps: Steps, outcome: Outcome
+) -> None:
+    """Rebuild one stale file, or say what that would do (:func:`rebuild_all`),
+    and add it to ``outcome``."""
+    counts = outcome.counts
+    dry_run = steps.rebuild is None
+    filename = candidate["filename"]
+    samples, batches = await steps.samples_of(candidate["sample_file_id"])
+    if candidate.get("state") == UNCOUNTED:
+        what = "keeps no scan counts"
+    elif candidate.get("why"):
+        what = candidate["why"]
+    else:
+        what = f"{candidate['stored']} scans stored, {candidate['reads']} read"
+    line = (
+        f"  {candidate['sample_file_id']}  {filename}: {what}; "
+        f"{len(samples)} sample(s), {len(batches)} batch(es)"
+    )
+    if not dry_run:
+
+        async def reset(
+            file_id=candidate["sample_file_id"],
+            filename=filename,
+            samples=samples,
+            batches=batches,
+        ) -> None:
+            # Once the peaks are detected, before the store is written:
+            # a file whose detection fails keeps its batches and its
+            # matches. The resets come last, after the steps that read
+            # the file again and can fail on it too.
+            if steps.refresh_tic is not None:
+                counts["tic_items"] += await steps.refresh_tic(file_id, filename)
+            if steps.refresh_ms2 is not None and await steps.refresh_ms2(
+                file_id, filename
+            ):
+                counts["ms2_stores"] += 1
+            if batches and steps.queue_rematch is not None:
+                await steps.queue_rematch(batches)
+            if samples and steps.remove_matches is not None:
+                await steps.remove_matches(samples)
+
+        try:
+            await steps.rebuild(filename, reset)
+        except Exception as exc:  # noqa: BLE001 - one file, never the run
+            counts["failed"] += 1
+            outcome.failed.append(filename)
+            runtime.logger.opt(exception=exc).info(
+                f"  {filename}: could not be rebuilt; the next run tries again"
+            )
+            return
+        if steps.check_one is not None:
+            try:
+                again = await asyncio.to_thread(steps.check_one, filename)
+            except Exception:  # noqa: BLE001
+                again = None
+            if again is None or again.state in (STALE, UNCOUNTED):
+                counts["still_stale"] += 1
+                outcome.failed.append(filename)
+                runtime.logger.warning(
+                    f"The peak store rebuilt for '{filename}' still "
+                    + (
+                        "keeps no scan counts."
+                        if again is not None and again.state == UNCOUNTED
+                        else "disagrees with the file it was detected on."
+                    )
+                )
+                return
+    runtime.logger.info(f"[{position}/{outcome.found}]{line}")
+    counts["rebuilt"] += 1
+    outcome.instruments[candidate.get("instrument") or "(none)"] += 1
+    outcome.batches.update(batches)
+    outcome.samples.update(samples)
 
 
 # --- the steps, against the database and the filestore -------------------------
@@ -739,6 +786,31 @@ async def _detect_and_write(
     )
 
 
+async def _claim(sample_file_id: str) -> Any:
+    """Take a file's processing claim for its rebuild, keeping the status it
+    had: the claim, or None for a file whose run is queued or going."""
+    from mascope_backend.api.controllers.sample.files.process.status import (
+        claim_keeping_status,
+    )
+
+    return await claim_keeping_status(sample_file_id, CLAIM_DETAIL)
+
+
+async def _release(claim: Any) -> None:
+    """Give a file back the status it had before its rebuild claimed it,
+    unless another writer has set one since."""
+    from mascope_backend.api.controllers.sample.files.process.status import (
+        release_claim,
+    )
+
+    if not await release_claim(claim):
+        runtime.logger.info(
+            f"  The processing status of file {claim.sample_file_id} was not "
+            "put back after its rebuild: another writer set one meanwhile, or "
+            "it could not be written"
+        )
+
+
 def _limit() -> int | None:
     """How many files one run may rebuild, from ``REBUILD_LIMIT``.
 
@@ -803,6 +875,8 @@ async def run() -> None:
             refresh_ms2=_refresh_ms2,
             rebuild=_rebuild,
             check_one=check,
+            claim=_claim,
+            release=_release,
         )
     outcome, counts = await find_and_rebuild(
         candidates, _is_raw, check, steps, limit, uncounted
@@ -841,7 +915,8 @@ async def run() -> None:
         + (
             ""
             if dry_run
-            else f", failed {done['failed']}, still stale {done['still_stale']}; "
+            else f", failed {done['failed']}, still stale {done['still_stale']}, "
+            f"skipped as their processing was queued or under way {done['busy']}; "
             f"TIC read again for {done['tic_items']} sample(s), MS2 store written "
             f"again for {done['ms2_stores']} file(s)"
         )
@@ -865,12 +940,18 @@ async def run() -> None:
             "again"
             + (
                 "."
-                if outcome.left_over
+                if outcome.left_over or outcome.busy
                 else ", and fails on them again: every other stale store was "
                 "rebuilt. A rebuild that failed names its cause above; a store "
                 "still stale after its rebuild needs looking into, as "
                 "detecting it again does not change it."
             )
+        )
+    if outcome.busy:
+        runtime.logger.warning(
+            f"{len(outcome.busy)} file(s) were skipped, as their processing "
+            "was queued or under way; the next run reads them again: "
+            + ", ".join(outcome.busy)
         )
     if outcome.left_over:
         runtime.logger.info(
