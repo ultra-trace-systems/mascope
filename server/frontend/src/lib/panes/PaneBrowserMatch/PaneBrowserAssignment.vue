@@ -110,6 +110,10 @@ const viewChoice = (key) =>
 
 const runs = computed(() => app.data.peakAssignment.run)
 const assignments = computed(() => app.data.peakAssignment.peak)
+// The spinner takes the ledger's place only while there are no rows of this
+// sample and run to show: a reload of the same ones, as a burst of reload
+// events from a batch pass sends, keeps the rows drawn until the new ones land.
+const ledgerSpinning = computed(() => assignments.value.pending && !assignments.value.reloading)
 const queue = computed(() => app.data.peakAssignment.queue)
 
 // Whether this run carries a tier of its producing engine's own. Only an
@@ -1231,7 +1235,7 @@ const HEADERS = {
         { doc: app.ui.help.docUrl('how-it-works/peak-assignment/') }
       )
     "
-    :pending="assignments.pending"
+    :pending="ledgerSpinning"
     :error="assignments.error"
     errorFallback="Could not load this run."
     :onRetry="() => assignments.load('retry')"
@@ -1511,7 +1515,7 @@ const HEADERS = {
         {{ writtenNote }}
       </Message>
       <Message
-        v-if="staleNotice && !assignments.pending && !assignments.error"
+        v-if="staleNotice && !ledgerSpinning && !assignments.error"
         severity="warn"
         class="stale-notice"
         data-testid="stale-peaks"

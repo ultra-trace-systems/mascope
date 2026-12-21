@@ -1,3 +1,5 @@
+import { computed, shallowRef } from 'vue'
+
 /**
  * Data loading and synchronization logic.
  *
@@ -7,7 +9,7 @@
  * @param {Object} refs - Reactive references { records, pending, error, selection, detailed }
  * @param {Object} config - Configuration { deps, read }
  * @param {Object} logger - Logger instance
- * @returns {Object} { sync, reloadRecord, load }
+ * @returns {Object} { sync, reloadRecord, load, reloading }
  */
 export const useLoader = (name, key, method, refs, config, logger) => {
   const { records, pending, error, selection, detailed } = refs
@@ -15,9 +17,29 @@ export const useLoader = (name, key, method, refs, config, logger) => {
 
   // Syncs overlap freely - the deps watcher, socket reloads and the retry button
   // can all fire while one is in flight - and they settle in completion order,
-  // not start order. Only the newest may write the store, or a slow failure
+  // not start order. Each is numbered as it starts.
+  //
+  // Only the newest may record a failure or end `pending`, or a slow failure
   // lands on top of a newer success and the pane shows an error over good data.
+  // A superseded read that succeeded may still write its rows, when it read the
+  // newest sync's dependencies and no sync started after it has written: while
+  // reload events arrive faster than one read takes, every read is superseded
+  // before it ends, and discarding them all left the store on the rows from
+  // before the burst, and the pane on its spinner, until the events stopped.
   let generation = 0
+  // The number of the newest sync whose rows were written, or whose failure
+  // was recorded.
+  let written = 0
+  // The dependencies the newest sync reads, and those of the rows shown, as
+  // keys (`depsKey`), or NO_KEY for none.
+  const newestKey = shallowRef(NO_KEY)
+  const shownKey = shallowRef(NO_KEY)
+
+  // Whether the running sync reads again the dependencies of the rows shown:
+  // a pane may keep those rows drawn rather than put a spinner in their place.
+  // False on a first load, after a failure (no rows are shown then) and on a
+  // change of dependencies, whose previous rows are another sample's or run's.
+  const reloading = computed(() => pending.value && newestKey.value === shownKey.value)
 
   /**
    * Synchronizes store data by fetching from API and updating reactive state.
@@ -37,6 +59,10 @@ export const useLoader = (name, key, method, refs, config, logger) => {
   const sync = async (trigger) => {
     const seq = ++generation
     const superseded = () => seq !== generation
+    // The key of what this sync reads, once its dependencies resolve. A sync
+    // whose `deps()` throws fails, and as the newest its failure stops any
+    // older read from landing after it.
+    let ownKey = NO_KEY
 
     // previous state setup
     const refocus = selection?.prepRefocus() ?? (() => {})
@@ -55,8 +81,11 @@ export const useLoader = (name, key, method, refs, config, logger) => {
     let failure = null
 
     try {
-      // Resolve dependencies
+      // Resolve dependencies. Synchronous, before the first await: by the time
+      // any older sync ends, `newestKey` holds this one's.
       const args = deps ? deps() : undefined
+      ownKey = depsKey(args)
+      newestKey.value = ownKey
 
       if (deps && args && context === 'initialization') {
         const allDeps = Object.keys(args)
@@ -87,15 +116,20 @@ export const useLoader = (name, key, method, refs, config, logger) => {
       failure = err
     }
 
-    // Write phase. Only the newest sync may touch the store - an older one
-    // landing here would put its rows, its failure, or a cleared `pending` on
-    // top of a newer result.
+    // Write phase. Only the newest sync may record a failure or clear
+    // `pending` - an older one doing so would put its failure, or a cleared
+    // `pending`, on top of a newer result. An older success writes its rows
+    // only when they are as fresh as anything shown and read what the newest
+    // sync reads: never rows of other dependencies under the newest ones.
     if (superseded()) {
-      logger.debug(
-        failure
-          ? `sync superseded by a newer one - discarding its failure (${failure})`
-          : 'sync superseded by a newer one - discarding its rows'
-      )
+      if (failure) {
+        logger.debug(`sync superseded by a newer one - discarding its failure (${failure})`)
+      } else if (seq > written && ownKey === newestKey.value) {
+        logger.debug('sync superseded by a newer one of the same dependencies - writing its rows')
+        writeRows(seq, ownKey, next, oldCount, context, hasUnmetDeps, refocus)
+      } else {
+        logger.debug('sync superseded by a newer one - discarding its rows')
+      }
       return { ok: false, error: null, superseded: true }
     }
 
@@ -107,31 +141,41 @@ export const useLoader = (name, key, method, refs, config, logger) => {
         // delete its persisted state, cascading into every child store. A failed
         // refresh must not cost the user their place.
         error.value = failure
+        // The newest sync's outcome is the last word: no older read lands
+        // under the error after it. The error is drawn in place of the rows,
+        // so none are shown, and a retry is a load, not a reload.
+        written = seq
+        shownKey.value = NO_KEY
         logger.warn(`sync failed (${context})`, { data: { error: failure } })
         return { ok: false, error: failure, superseded: false }
       }
 
-      records.value = next
-
-      // Status logging and state management, guarded apart from the fetch:
-      // refocus() restores the selection and so reaches localStorage, and a
-      // browser that refuses storage would otherwise turn every successful load
-      // into a permanent "could not load this list" that the retry button cannot
-      // clear. Logged with the error object, so the stack survives.
-      try {
-        logSyncStatus(oldCount, records.value.length, context, hasUnmetDeps, logger)
-        refocus()
-      } catch (err) {
-        logger.error(`sync loaded but could not restore state (${context})`, {
-          data: { error: err }
-        })
-      }
-
+      writeRows(seq, ownKey, next, oldCount, context, hasUnmetDeps, refocus)
       return { ok: true, error: null, superseded: false }
     } finally {
       // Reached only by the newest sync; an older one clearing the flag would
       // hide a load that is still running.
       pending.value = false
+    }
+  }
+
+  const writeRows = (seq, ownKey, next, oldCount, context, hasUnmetDeps, refocus) => {
+    written = seq
+    shownKey.value = ownKey
+    records.value = next
+
+    // Status logging and state management, guarded apart from the fetch:
+    // refocus() restores the selection and so reaches localStorage, and a
+    // browser that refuses storage would otherwise turn every successful load
+    // into a permanent "could not load this list" that the retry button cannot
+    // clear. Logged with the error object, so the stack survives.
+    try {
+      logSyncStatus(oldCount, records.value.length, context, hasUnmetDeps, logger)
+      refocus()
+    } catch (err) {
+      logger.error(`sync loaded but could not restore state (${context})`, {
+        data: { error: err }
+      })
     }
   }
 
@@ -184,8 +228,17 @@ export const useLoader = (name, key, method, refs, config, logger) => {
 
   const load = (context) => sync({ context })
 
-  return { sync, reloadRecord, load }
+  return { sync, reloadRecord, load, reloading }
 }
+
+// The key that stands for no dependencies read: before the first sync, or
+// after a failure. An object, so no key of real dependencies (a string) is ever
+// equal to it. The two refs never both hold it while `pending` is on: the first
+// sync sets `newestKey` in the tick it starts.
+const NO_KEY = Object.freeze({})
+
+/** The dependencies a sync read, as a key two syncs of the same ones share. */
+const depsKey = (args) => JSON.stringify(args ?? null)
 
 /**
  * Log sync status based on record counts.

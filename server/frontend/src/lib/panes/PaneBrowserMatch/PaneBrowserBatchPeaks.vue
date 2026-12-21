@@ -118,6 +118,10 @@ const viewChoice = (key) =>
   })
 
 const ledger = computed(() => app.data.batchPeak)
+// The spinner takes the table's place only while there are no rows of this
+// batch and run to show: a reload of the same ones, as a burst of reload
+// events from a batch pass sends, keeps the rows drawn until the new ones land.
+const ledgerSpinning = computed(() => ledger.value.pending && !ledger.value.reloading)
 const verdicts = computed(() => app.data.batchPeakVerification)
 // The batch's runs: which one the ledger is reading, and whether that is the
 // live one. An earlier run is history - shown from its snapshot, read-only.
@@ -1176,7 +1180,7 @@ watch(
 // hide has no m/z to focus, and no row has while the spinner or the error
 // takes the table's place; the card is told.
 const unregister = peakCard.registerLedger((batchPeakId) => {
-  if (ledger.value.pending || ledger.value.error) return false
+  if (ledgerSpinning.value || ledger.value.error) return false
   const index = shownIndexOf(batchPeakId)
   if (index < 0) return false
   const rowId = rows.value[index].batch_peak_id
@@ -1239,7 +1243,7 @@ watch(
         { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
       )
     "
-    :pending="ledger.pending"
+    :pending="ledgerSpinning"
     :error="ledger.error"
     errorFallback="Could not load the batch peaks."
     :onRetry="() => ledger.load('retry')"

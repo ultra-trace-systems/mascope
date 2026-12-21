@@ -81,8 +81,10 @@ const peakRev = ref(0)
 const writtenRef = ref(null)
 // The peak list's load error, or null.
 let peaksError
-// Whether the run's rows are still loading, and their load error, or null.
+// Whether the run's rows are still loading, whether that load reads again the
+// sample and run of the rows shown (`reloading`), and their load error, or null.
 let assignmentsPending
+let assignmentsReloading
 let assignmentsError
 let runList
 let runError
@@ -183,6 +185,7 @@ function makeApp() {
             return assignmentList
           },
           pending: assignmentsPending,
+          reloading: assignmentsReloading,
           error: assignmentsError,
           tierCounts: tierCountsRecord,
           childrenOf: (id) => childrenByOwner.get(id) ?? [],
@@ -525,6 +528,7 @@ beforeEach(() => {
   peaksPending = false
   peaksError = null
   assignmentsPending = false
+  assignmentsReloading = false
   assignmentsError = null
   scrollVirtualRowIntoView.mockClear()
   runList = []
@@ -979,6 +983,48 @@ describe('PaneBrowserAssignment ledger sizing', () => {
     // table by its own height rather than pushing it out of the pane.
     expect(wrapper.find('.ledger').exists()).toBe(true)
     expect(wrapper.findComponent({ name: 'DataTable' }).props('scrollHeight')).toBe('flex')
+  })
+})
+
+// A burst of reload events (a batch pass sends several) reads the same sample
+// and run again and again: the rows on screen stay drawn through it, where the
+// spinner in their place left the ledger blank for as long as the burst lasted.
+describe('PaneBrowserAssignment through a reload', () => {
+  beforeEach(() => {
+    runList = [{ peak_assignment_run_id: 'run-1', status: 'completed' }]
+    seed(FAMILY_A, FAMILY_B)
+  })
+
+  it('keeps its table while the same sample and run are read again', async () => {
+    assignmentsPending = true
+    assignmentsReloading = true
+    const wrapper = await mountPane()
+
+    expect(wrapper.findComponent({ name: 'DataTable' }).exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'ProgressSpinner' }).exists()).toBe(false)
+  })
+
+  // Another sample's rows are never shown under this one's name.
+  it('shows the spinner while another sample or run loads', async () => {
+    assignmentsPending = true
+    assignmentsReloading = false
+    const wrapper = await mountPane()
+
+    expect(wrapper.findComponent({ name: 'DataTable' }).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'ProgressSpinner' }).exists()).toBe(true)
+  })
+
+  // The notice belongs to the rows shown: while they stay drawn, rows that
+  // cannot be opened keep the line that says why.
+  it('keeps the stale-peaks notice while the same sample and run are read again', async () => {
+    peakList = [{ peak_id: 'p-b', mz: 100 }]
+    assignmentsPending = true
+    assignmentsReloading = true
+    const wrapper = await mountPane()
+
+    expect(wrapper.find('[data-testid="stale-peaks"]').text()).toContain(
+      "5 rows of this run name a peak the sample's peak list no longer has"
+    )
   })
 })
 
