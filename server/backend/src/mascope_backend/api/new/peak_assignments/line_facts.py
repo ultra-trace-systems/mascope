@@ -47,6 +47,14 @@ from mascope_tools.composition.line_model import (
 )
 
 
+# The smallest share of the row's own line a line not asked is recorded at by
+# name. The run predicts its pattern far deeper (to 1e-5 of it by default)
+# than a spectrum shows, and most of a row's lines not asked lie under 0.1 %:
+# the record counts those (``not_asked_left_out``) and does not list them, as
+# the card lists none of them either (MAS-1368).
+NOT_ASKED_SHARE_FLOOR = 1e-3
+
+
 @envelope_memo.memoised
 def predicted_envelope(
     ion_formula,
@@ -138,6 +146,64 @@ def _halogen_m2(
     return None, False
 
 
+def _line_entry(
+    label: str, line_mz: float, share: float, expected: float | None
+) -> dict:
+    """One line of a row's pattern as its record names it, asked or not.
+
+    Its label, predicted m/z and share of the row's own line, and its expected
+    signal-to-noise where the row's peak has one.
+    """
+    entry: dict = {
+        "line": str(label),
+        "predicted_mz": round(line_mz, 6),
+        "predicted_share": round(share, 6),
+    }
+    if expected is not None:
+        entry["expected_snr"] = round(expected, 2)
+    return entry
+
+
+def _envelope_record(
+    snr: float | None,
+    gate: LineGate,
+    shares: np.ndarray,
+    under_floor: int,
+    asked: list[dict],
+    not_asked: list[dict],
+) -> dict:
+    """A row's predicted-envelope record, as :func:`expected_lines` writes it.
+
+    Beside the gate and the lines asked (``lines``), every other line of the
+    pattern from :data:`NOT_ASKED_SHARE_FLOOR` of the row's own line up
+    (``not_asked``): its label, predicted m/z and share and, where the row's
+    peak has a signal-to-noise, its expected one, with no ``state``, as no peak
+    is read for it; marked ``under_list_floor`` where the list's floor and not
+    the gate left it. How many lines not asked are under that share and so not
+    listed (``not_asked_left_out``); ``under_list_floor`` counts those the
+    list's floor left all the same. And ``pattern_share_total``, the sum of
+    every line's share of the row's own line, its own 1 and the lines left out
+    included. The pattern is the one predicted to the run's envelope floor
+    (``gate.abundance_floor``): a line under that floor is in no list, no count
+    and not in the total.
+    """
+    listed = [
+        line for line in not_asked if line["predicted_share"] >= NOT_ASKED_SHARE_FLOOR
+    ]
+    return {
+        "snr": None if snr is None else round(snr, 2),
+        "detect_snr": None if snr is None else gate.detect_snr,
+        "asks_share": round(
+            gate.rel_detect_no_snr if snr is None else gate.detect_snr / snr, 6
+        ),
+        "under_list_floor": under_floor,
+        "lines": asked,
+        "not_asked": listed,
+        "not_asked_left_out": len(not_asked) - len(listed),
+        "pattern_share_total": round(float(shares.sum()), 6),
+    }
+
+
 def expected_lines(
     row: dict,
     spectrum: SpectrumLines,
@@ -168,8 +234,10 @@ def expected_lines(
     :return: The record (:data:`PREDICTED_ENVELOPE`): the gate it asked at,
         the lines the list's floor left unasked (``under_list_floor``), and
         each line asked: its predicted m/z, share and signal-to-noise, and its
-        ``state`` (``line_reading.read_line``); None where the ion predicts no
-        line or the spectrum does not hold the row's own peak.
+        ``state`` (``line_reading.read_line``); and the lines not asked, those
+        under 0.1 % of the row's own line as a count, and the pattern's total
+        (:func:`_envelope_record`). None where the ion
+        predicts no line or the spectrum does not hold the row's own peak.
     """
     own_peak = str(row.get("sample_peak_id"))
     if not spectrum.holds(own_peak):
@@ -188,10 +256,12 @@ def expected_lines(
     finite = isinstance(error, (int, float)) and math.isfinite(float(error))
     shift_ppm = float(error) if finite else 0.0
     asked: list[dict] = []
+    not_asked: list[dict] = []
     under_floor = 0
     for index in range(1, len(mzs)):
         share, line_mz = float(shares[index]), float(mzs[index])
         expected = None if snr is None else share * snr
+        entry = _line_entry(labels[index], line_mz, share, expected)
         detectable = line_detectable(
             share,
             snr,
@@ -199,19 +269,14 @@ def expected_lines(
             rel_detect_no_snr=gate.rel_detect_no_snr,
         )
         if index != m2 and not detectable:
+            not_asked.append(entry)
             continue
         if not (index == m2 and tof_m2) and under_list_floor(
             spectrum, gate, line_mz, share * own_intensity, own_peak
         ):
             under_floor += 1
+            not_asked.append({**entry, "under_list_floor": True})
             continue
-        entry: dict = {
-            "line": str(labels[index]),
-            "predicted_mz": round(line_mz, 6),
-            "predicted_share": round(share, 6),
-        }
-        if expected is not None:
-            entry["expected_snr"] = round(expected, 2)
         if index == m2 and (tof_m2 or not detectable):
             entry["tof_m2" if tof_m2 else "bromine_m2"] = True
         entry.update(
@@ -229,15 +294,7 @@ def expected_lines(
             )
         )
         asked.append(entry)
-    return {
-        "snr": None if snr is None else round(snr, 2),
-        "detect_snr": None if snr is None else gate.detect_snr,
-        "asks_share": round(
-            gate.rel_detect_no_snr if snr is None else gate.detect_snr / snr, 6
-        ),
-        "under_list_floor": under_floor,
-        "lines": asked,
-    }
+    return _envelope_record(snr, gate, shares, under_floor, asked, not_asked)
 
 
 def line_facts(
