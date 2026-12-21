@@ -434,6 +434,12 @@ async def test_a_row_at_its_parents_line_is_stripped_and_the_ledgers_agree(
     assert (line_row.tier, line_row.fit_score) == ("assigned", pytest.approx(0.9))
     assert (line_row.isotope_label, line_row.ion_formula) == ("13C", "[13C]C9H15O4-")
     assert line_row.provenance["batch_isotopologue"]["batch_peak_id"] == ids["x"]
+    # The strip's own rewrite cites no version, on the line or its owner: a
+    # run's reading always does (MAS-1331).
+    assert "version" not in line_row.provenance["batch_isotopologue"]
+    assert all(
+        "version" not in entry for entry in parent_row.provenance["batch_isotopologues"]
+    )
     # Its tier is its parent's, and it says so; no rule capped the parent.
     assert line_row.provenance["tier_reasons"] == [
         {"rule": "inherited_from_owner", "detail": ANY, "caps": False}

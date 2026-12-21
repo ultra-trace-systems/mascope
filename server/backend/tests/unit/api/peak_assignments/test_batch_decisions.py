@@ -426,6 +426,20 @@ class TestAStripForASample:
             version=7,
         )
 
+    @pytest.mark.parametrize(
+        "record",
+        [
+            {k: v for k, v in STRIP_RECORD.items() if k != "version"},
+            {**STRIP_RECORD, "version": None},
+        ],
+        ids=["no version", "a null version"],
+    )
+    def test_a_record_no_stage_version_stamped_reads_version_0(self, record):
+        # A run's reading always cites a version, so it never reads as the
+        # strip's own rewrite, which cites none (MAS-1331).
+        one = strip_from(SimpleNamespace(batch_peak_id="bp-x"), "x", record, "p", 199.0)
+        assert one.line.version == 0
+
     def test_a_record_without_the_offset_reads_it_off_the_parent(self):
         old = {k: v for k, v in STRIP_RECORD.items() if k != "mz_offset"}
         one = strip_from(SimpleNamespace(batch_peak_id="bp-x"), "x", old, "p", 199.0)
@@ -767,6 +781,46 @@ class TestTheStripReadOnTheRows:
         assert analyte["alternatives"][0]["assigned_formula"] == "C9H12N2O2"
         [entry] = parent["provenance"]["batch_isotopologues"]
         assert (entry["sample_peak_id"], entry["version"]) == ("x", 7)
+
+    def test_a_run_reading_an_unversioned_record_cites_version_0(self):
+        # The strip as a run reads it off a record no stage version stamped
+        # (MAS-1331): the line and its owner's entry both cite 0.
+        unversioned = {
+            **{k: v for k, v in STRIP_RECORD.items() if k != "version"},
+            "ionization_mechanism_id": STRIP.ionization_mechanism_id,
+        }
+        strip = strip_from(
+            SimpleNamespace(batch_peak_id="bp-x"), "x", unversioned, "p", 199.0
+        )
+        parent = _row("p", "C10H16O4", sample_peak_mz=199.0976)
+        analyte = _row("x", "C9H12N2O2", sample_peak_mz=200.101)
+
+        _, outcomes = read_strips(
+            [parent, analyte],
+            {"x": strip},
+            claimed_peak_ids=set(),
+            peaks=pd.DataFrame(
+                {
+                    "sample_peak_id": ["p", "x"],
+                    "mz": [199.0976, 200.101],
+                    "intensity": [1e6, 1.1e5],
+                }
+            ),
+            sample_item_id="s",
+            run_id="run",
+        )
+
+        assert outcomes == {STRIP_READ: 1}
+        assert analyte["provenance"]["batch_isotopologue"]["version"] == 0
+        [entry] = parent["provenance"]["batch_isotopologues"]
+        assert entry["version"] == 0
+        decisions = BatchDecisions(
+            sample_batch_id="b",
+            kinds=frozenset({KIND_ISOTOPOLOGUE_STRIP}),
+            strips={"x": strip},
+        )
+        read = decisions.record()["stages"]["isotope_lines"]
+        assert read["record_versions"] == [0]
 
     @pytest.mark.parametrize(
         "rule, caps",

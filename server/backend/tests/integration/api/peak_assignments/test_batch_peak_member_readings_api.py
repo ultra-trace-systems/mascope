@@ -12,6 +12,7 @@ against the provenance the stages leave.
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
@@ -20,6 +21,7 @@ from sqlalchemy import select, update
 
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.peak_assignments.batch_curation import manual_pin
+from mascope_backend.api.new.peak_assignments.batch_decisions import strip_from
 from mascope_backend.api.new.peak_assignments.batch_known_species import (
     with_row_before,
 )
@@ -102,6 +104,7 @@ _MEMBERS = {
     "run_water": (1500.0, "run_water_ladder"),
     "run_listed": (1200.0, "run_listed"),
     "run_reads": (1000.0, "run_strip_and_series"),
+    "run_unversioned": (900.0, "run_strip_unversioned"),
 }
 
 
@@ -256,6 +259,24 @@ def _values(state: str, row) -> dict | None:
             {"p1": {"formula": GLUCOSE, "ionization_mechanism_id": None, "version": 1}},
         )
         return {**values, "provenance": stamped["provenance"]}
+    if state == "run_strip_unversioned":
+        # A run read a strip record no stage version stamped (MAS-1331): the
+        # line the run builds off it cites 0, so it reads as the run's.
+        decision = strip_from(
+            SimpleNamespace(batch_peak_id="bp-line"),
+            own["sample_peak_id"],
+            {
+                "batch_peak_id": "bp-parent",
+                "label": "13C",
+                "mz_offset": 1.00336,
+                "ratio": 0.066,
+                "batch_peak_run_id": None,
+            },
+            own["sample_peak_id"],
+            180.0,
+        )
+        owner = {**own, "sample_peak_mz": 180.0}
+        return read_as_batch_isotopologue(own, owner, decision.line)
     return None
 
 
@@ -489,6 +510,12 @@ async def test_a_decision_the_run_read_is_served_with_its_version(
     assert members["run_reads"]["batch_read"] == [
         {"stage": "isotope_lines", "version": 2},
         {"stage": "series", "version": 1},
+    ]
+    # A run's reading of a strip record no stage version stamped is the
+    # run's, not the strip's own rewrite (MAS-1331).
+    assert members["run_unversioned"]["batch_stage"] is None
+    assert members["run_unversioned"]["batch_read"] == [
+        {"stage": "isotope_lines", "version": 0}
     ]
 
 

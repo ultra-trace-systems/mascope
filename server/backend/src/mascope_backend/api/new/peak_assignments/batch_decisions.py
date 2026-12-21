@@ -591,7 +591,11 @@ def strip_from(
                 for key in ("spectra", "median_factor", "above", "verdict")
             },
             batch_peak_run_id=record.get("batch_peak_run_id"),
-            version=record.get("version"),
+            # A record no stage version stamped (one from before the versions,
+            # or a stage run with no batch run) reads 0, as the run's own
+            # record reads a stage without one: the key is what tells a run's
+            # reading from the strip's own rewrite (MAS-1331).
+            version=record.get("version") or 0,
         ),
     )
 

@@ -36,6 +36,10 @@ inferred:
 - **the sample's run read the batch's decision** (``batch_decisions``): the
   same blocks, written by the run itself and citing the stage's ``version``,
   and the series stamp, ``provenance.series`` (``batch_lines.stamp_series``).
+  A run that read a strip record no stage version stamped cites ``0``
+  (``batch_decisions.strip_from``), so its reading still carries the key. A
+  run's row written before it did (MAS-1331) cites none, and reads as the
+  strip's own rewrite until its sample is assigned again.
 
 A batch pin, the batch search and the series stage rewrite members, never
 rows. The member's own mark (``batch_written``, ``batch_peaks.batch_mark``)
@@ -375,7 +379,8 @@ class BatchPeakMemberReadingsResponse(BaseModel):
             "pin or reading it already; ``batch_stage``, the batch stage that rewrote its run "
             "row in place (``known_species``, ``water_ladders``, "
             "``isotope_lines``) or None; ``batch_read``, the batch decisions "
-            "its run read onto the row, each ``{stage, version}``; and "
+            "its run read onto the row, each ``{stage, version}``, a version "
+            "of 0 being a record no stage version stamped; and "
             "``member_stage``, the batch stage whose mark the member itself "
             "carries, or None."
         )
@@ -398,7 +403,9 @@ def _batch_marks(row) -> tuple[Optional[str], list[dict]]:
     :param row: One member as :func:`_members` reads it.
     :return: The stage that rewrote the row in place, or None; and the
         decisions the sample's run read onto the row, each with the stage
-        and the version the row cites, in the stages' order.
+        and the version the row cites, in the stages' order. A strip's
+        reading cites 0 where its record no stage version stamped
+        (``batch_decisions.strip_from``).
     """
     reagent = {
         REASON_BATCH_KNOWN_SPECIES: (
@@ -430,7 +437,8 @@ def _batch_marks(row) -> tuple[Optional[str], list[dict]]:
             None,
         )
     elif row.strip and row.strip_version is None:
-        # The strip's own rewrite cites no version; a run's reading does.
+        # The strip's own rewrite cites no version; a run's reading does,
+        # 0 for a record no stage version stamped.
         rewrote = "strip"
     stage = next((str(stage) for block, stage, _ in marks if block == rewrote), None)
     # The blocks are gathered in the stages' order, so the reads are too.
