@@ -820,6 +820,32 @@ def test_a_comparison_that_wrote_no_card_posts_its_output_s_tail(rig, gh):
     assert "$ compare_runs.py" not in body
 
 
+def test_a_comparison_that_wrote_no_card_posts_when_the_pr_cannot_be_read_again(
+    rig, gh, capsys
+):
+    def failing(**kwargs):
+        with open(kwargs["log"], "a") as fh:
+            fh.write("Traceback (most recent call last):\nValueError: no frame\n")
+        return 1
+
+    rig.compare = failing
+    gh.head = "f" * 40
+    gh.reread_fails = True
+    assert _post(rig, gh) == 2
+    body = gh.comments[0]["body"]
+    assert "**The comparison wrote no card (exit 1).**" in body
+    # The head read first stands in: nothing could post this later.
+    assert f"not the PR's head, which is `{'f' * 9}`" in body
+    assert "the PR could not be read again" in capsys.readouterr().out
+
+
+def test_a_refused_card_posts_when_the_pr_cannot_be_read_again(rig, gh):
+    rig.compare.plant = ("card_Db.json", " Instrument9")
+    gh.reread_fails = True
+    assert _post(rig, gh) == 2
+    assert "### Bench card refused" in gh.comments[0]["body"]
+
+
 # ------------------------------------------- a failure under an existing card
 
 

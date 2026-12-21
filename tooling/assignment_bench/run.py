@@ -3373,8 +3373,19 @@ class BenchRun:
 
     def _post_card(self, post, summary, card, out, problems, no_diff, runlog) -> None:
         """Post what the run made: the card, its refusal, or why there is none."""
-        # The head as it is now, not as it was when the run was queued.
-        post.refresh()
+        verdict = card["verdict"]
+        written = verdict in WRITTEN and (out / "card.json").exists()
+        try:
+            # The head as it is now, not as it was when the run was queued.
+            post.refresh()
+        except bench_post.PostError as failed:
+            # A written card waits for `bench.py post`; nothing else can post
+            # a refusal or a failure later, so it goes on the head read first.
+            if written:
+                raise
+            runlog.say(
+                f"the PR could not be read again, its head is the one read first: {failed}"
+            )
         cr = _compare_module()
         own = (
             set(card.get("own") or ())
@@ -3385,8 +3396,7 @@ class BenchRun:
         if (out / "diff.json").exists():
             own |= _key_words(json.loads((out / "diff.json").read_text("utf-8")))
         tokens = self._tokens(card["deny"], list(summary["sets"]), sorted(own))
-        verdict = card["verdict"]
-        if verdict in WRITTEN and (out / "card.json").exists():
+        if written:
             body = bench_post.card_body(
                 summary, out, post.pr, problems, cr, no_diff=no_diff
             )
