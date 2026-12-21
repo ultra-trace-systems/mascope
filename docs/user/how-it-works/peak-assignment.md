@@ -2291,7 +2291,8 @@ flowchart TD
   and folds again when the card moves to another reading:
     - **Isotope pattern**: a stick plot of each isotope's predicted share, drawn as an
       outline, against its measured share, filled beside it. An isotope the run asked for
-      and did not find, or could not test, is drawn hollow. A peak this reading does not
+      and did not find, or could not test, is drawn hollow, and one it did not ask for is
+      drawn dashed. A peak this reading does not
       hold is filled grey. If it is taller than the plot, it is cut off at the top, so a
       grey fill that reaches the top can be much taller than it looks. The list under the
       plot gives each isotope's m/z, m/z error and predicted share ([the fit
@@ -2319,8 +2320,28 @@ flowchart TD
         predicted under the smallest peak the list keeps near it. A note under the list gives the
         abundance, relative to M0, under which the run asked for no isotope at this peak (*any
         isotope with abundance under 285% of M0*), beside the M0's measured signal-to-noise
-        and the threshold. The run records the isotopes it asked and not the ones it did not
-        ask for, so the card does not name them one by one. Where the file records no
+        and the threshold. An isotope predicted under the smallest peak the list keeps near
+        it is not asked either, and the note counts those apart.
+
+        The run records each isotope it did not ask for, too, and the whole pattern's total:
+        every isotope's predicted share of M0 added up, M0's own 1 included. The list names
+        each isotope not asked under the others, reading **not asked**, at its predicted
+        m/z and share, in m/z order. The run predicts the pattern far deeper than a spectrum
+        can show, so only isotopes of 0.1% of M0 or more are listed, and a line under the
+        list counts the rest. Hover it for its numbers: its predicted share of M0 and its expected
+        signal-to-noise beside the threshold, or that the peak list could not hold it.
+        Click it to draw a stick where it would be in the spectrum. The section's summary
+        names the tallest isotope not asked, and how many more, such as *M0 only: [81Br] +2
+        not asked* or *1 of 2 asked isotopes found; [18O] not asked*. A line under the list,
+        also on the summary's hover, says what share of the whole predicted pattern the
+        peaks found carry, M0 included: *The peaks found carry 51% of the predicted isotope
+        pattern*. For a bromide with only M0 found that is about half, as its 81Br isotope
+        is nearly as tall as M0. An isotope not asked that the scoring found all the same is
+        listed once, as its peak, and counts as found. The pattern is the one predicted down
+        to the run's envelope floor, so an isotope under that floor is in neither list nor
+        in the total. Where every isotope was asked, the note says so. A run made before
+        Mascope recorded them names no isotope not asked and gives no share: the note gives
+        the abundance alone, as above. Where the file records no
         signal-to-noise for the peak, isotopes are asked by their share of M0 alone, however
         tall the peak is, and the note says so. On a TOF a bromine or chlorine reading's own
         M+2 isotope is asked whatever its height. Where that isotope, or a bromine reading's
@@ -3010,11 +3031,15 @@ place, only an artifact's peak sat there, the isotope fell beyond the spectrum, 
 peak is another reading's isotope line. In that last case the line under it names that
 line, such as *C6H18O3Si3's 30Si line*. The
 spectrum draws the same isotopes as empty circles at their predicted heights, beside the
-theoretical sticks of the isotopes whose peaks were found. The isotopes **not asked** are
-not listed, unless a peak was found for one all the same: the note under the table gives
-the abundance, relative to M0, under which the run asked for none but a TOF's own M+2
-and a bromine reading's 81Br line (*Isotope pattern*, above). A run made before Mascope
-looked for missing isotopes lists only those found and has no note.
+theoretical sticks of the isotopes whose peaks were found. Below them come the isotopes
+**not asked**, where the run recorded them: each of 0.1% of M0 or more at its predicted
+m/z and abundance, reading **not asked**, unless a peak was found for one all the same, which is then
+listed as its peak. The note under the table gives the abundance, relative to M0, under
+which the run asked for none but a TOF's own M+2 and a bromine reading's 81Br line, and a
+line under it the share of the predicted pattern the peaks found carry (*Isotope
+pattern*, above). A run made before Mascope recorded the isotopes not asked lists none of
+them, and gives the note alone. A run made before Mascope looked for missing isotopes
+lists only those found and has no note.
 
 --8<-- "_help/assignment-status.md"
 
