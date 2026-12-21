@@ -892,8 +892,15 @@ provisional. Nor do the API, the Python SDK or the exports carry a value read of
 the fields are still there, but `p_correct` is empty on every row whose run read it at
 a provisional curve, with `p_correct_provisional` saying why. That holds for a sample's
 assignments, the peak inspector's detail, a batch's member rows and the *Export ledger
-(CSV)* column. It holds for verdicts too: a verdict keeps the `p_correct` it was given
-when recorded, but its records, the **Verifications** sheet of the batch spreadsheet
+(CSV)* column. Inside the detail it holds for the earlier readings a row keeps as well:
+the winner a hand edit displaced and the row it replaced, the row a batch claim
+rewrote, and the member readings a batch record displaced. The corroboration `boost`
+is the difference of two values read off the same curve, so it is empty wherever the
+`p_correct` beside it is. The stored row keeps every value, so an undo puts it back
+unchanged. An imported row's `engine_provenance` holds the outside engine's own
+numbers, not one read off Mascope's curve, and is served as it came. The withholding
+holds for verdicts too: a verdict keeps the `p_correct` it was given when recorded,
+but its records, the **Verifications** sheet of the batch spreadsheet
 and a deposit package's copy of that sheet serve it only when the curve of the run the
 verdict was recorded on is not provisional, so never when that run is gone or the
 verdict was recorded on a row of the batch ledger. The engine still computes the value and the run records the curve it
