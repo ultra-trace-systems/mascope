@@ -1105,10 +1105,15 @@ class WindowAttribution:
 
     ``roles`` (:func:`peak_roles`, merged), the matrices of
     :func:`intensity_matrices` (``ion_int``, ``frag_int``, ``ion_n``) and the
-    ``tic`` on the rows ``spectra``, the named ions the sample lacks
-    (``absent``), each fragment's candidates, the ``fragments`` table
-    (:data:`~.frame.FRAGMENTS_COLUMNS`) and the ``branching``
-    (:data:`~.frame.BRANCHING_COLUMNS`).
+    ``tic`` on the rows ``spectra`` (the spectra that measured something), the
+    named ions the sample lacks (``absent``), each fragment's candidates, the
+    ``fragments`` table (:data:`~.frame.FRAGMENTS_COLUMNS`) and the
+    ``branching`` (:data:`~.frame.BRANCHING_COLUMNS`).
+
+    ``candidates`` lists every window ion that can make a fragment by
+    composition, the ``absent`` ones included, as the ``fragments`` table
+    does. A survival curve takes :attr:`held_candidates` instead: an absent
+    ion is in no curve, not even as an F_lo of 0 through a fragment it shares.
     """
 
     spectra: tuple[str, ...]
@@ -1127,6 +1132,16 @@ class WindowAttribution:
     def weights(self) -> dict[str, dict[str, float]]:
         """``{fragment key: {candidate: weight}}``."""
         return dict(zip(self.fragments["key"], self.fragments["weights"]))
+
+    @property
+    def held_candidates(self) -> dict[str, tuple[str, ...]]:
+        """``candidates`` without the ``absent`` ions: each fragment's
+        candidates the sample holds, every key kept (``()`` for a fragment
+        only absent ions can make), as survival reads them."""
+        gone = set(self.absent)
+        return {
+            k: tuple(c for c in v if c not in gone) for k, v in self.candidates.items()
+        }
 
 
 def _tic(roles: pd.DataFrame, spectra: Sequence[str]) -> pd.Series:
@@ -1219,8 +1234,10 @@ def attribute_window(
         readings route reads. Rows of a spectrum not in ``spectra`` are left
         out (an energy-averaged spectrum, another activation kind's).
     :param spectra: The spectrum keys of the breakdown, the lowest energy
-        first, one activation kind. A key with no readings is an empty
-        spectrum.
+        first, one activation kind. A key with no readings is a spectrum with
+        no peaks: it measured nothing, is no energy of any curve and is left
+        out, so it never becomes the lowest energy every test reads.
+        ``WindowAttribution.spectra`` holds the keys that stay.
     :param order: The window ions' labels, as the readings name them, the
         target first.
     :param ms1_shares: Each window ion's share of the MS1 isolation window: 0
@@ -1233,6 +1250,10 @@ def attribute_window(
     rd = _readings(readings)
     spectra, order = _check_window(rd, spectra, order)
     rd = rd[rd["spectrum"].isin(spectra)]
+    # every peak keeps a row (an unexplained one at least), so a key with no
+    # readings had no peaks: it measured nothing (peaky's ``_window_parents``)
+    measured = set(rd["spectrum"])
+    spectra = [s for s in spectra if s in measured]
     roles = merge_fragment_peaks(peak_roles(rd, order), tolerance=tolerance)
     ion_int, frag_int, ion_n = intensity_matrices(roles, spectra, order)
     tic = _tic(roles, spectra)
