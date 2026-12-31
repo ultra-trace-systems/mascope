@@ -228,6 +228,7 @@ KIND = registry.register(
         ),
         summary=(
             "species",
+            "species[].mechanism",
             "species[].polarity",
             "species[].periods",
             "species[].highest_median",
