@@ -36,7 +36,9 @@ const BAND_BY_NUMBER = Object.freeze({
 
 // `name` is the level's meaning in a few words, for a filter's option list and
 // the inspector's heading; `description` is the one line its chip says on
-// hover.
+// hover. The scale is peaky's (scale 0.13, MAS-1634): at levels 4 and 5 the
+// letter is a rank, at 2 and 3 a kind of evidence. 1, 2a, 2b, 3a and 3d are
+// reached by a review only; the engine never states 3a.
 const LEVEL_DEFINITIONS = [
   {
     key: '1',
@@ -51,53 +53,71 @@ const LEVEL_DEFINITIONS = [
   {
     key: '2b',
     name: 'diagnostic evidence',
-    description: 'Level 2b: a probable structure, from diagnostic evidence'
+    description: 'Level 2b: a probable structure, from MS2 diagnostic evidence'
+  },
+  {
+    key: '2c',
+    name: 'one structure',
+    description:
+      'Level 2c: an identified structure; a 4a whose formula permits one structure, ' +
+      'shown by enumeration'
   },
   {
     key: '3a',
     name: 'data and list agree',
-    description: 'Level 3a: a tentative structure; the data and a list agree'
+    description: 'Level 3a: data and a list agree; given by a review only'
   },
   {
     key: '3b',
     name: 'one functional group',
-    description: 'Level 3b: a tentative structure; one functional group'
+    description: 'Level 3b: a class from the data on a 4a, an MS2 neutral loss'
   },
   {
     key: '3c',
-    name: 'context list',
-    description: 'Level 3c: a tentative structure, from a context list'
+    name: 'named candidate',
+    description:
+      'Level 3c: a named candidate; the split is pinned, and one compound is known ' +
+      'for the formula in the reference lists'
   },
   {
     key: '3d',
     name: 'homologue series',
-    description: 'Level 3d: a tentative structure, from a homologue series'
+    description: 'Level 3d: a homologue series; given by a review only'
   },
   {
     key: '4a',
-    name: 'neutral formula',
+    name: 'neutral formula, a fact',
     description:
-      'Level 4a: the neutral formula; every rival excluded, and which molecule and ' +
-      'reagent make the ion is pinned'
+      'Level 4a: the neutral formula; which molecule and reagent make the ion is ' +
+      'pinned, and a positive fact supports it'
   },
   {
     key: '4b',
-    name: "ion's formula",
+    name: 'neutral formula by exclusion',
     description:
-      "Level 4b: the ion's formula; every rival excluded, but which molecule and " +
-      'reagent make the ion is open'
+      'Level 4b: the neutral formula by exclusion; the ion is unique and which ' +
+      'molecule and reagent make it is pinned, with no positive fact'
+  },
+  {
+    key: '4c',
+    name: 'ion formula only',
+    description:
+      "Level 4c: the ion's formula only; which molecule and reagent make the ion " +
+      'is open, or the channel reads the ion only'
   },
   {
     key: '5a',
-    name: 'mass, rivals remain',
-    description: 'Level 5a: a measured mass; rivals remain that no test excluded'
+    name: 'mass, competitor left',
+    description:
+      'Level 5a: a measured mass; a competitor ion is left in the calibrated window, ' +
+      'or a ceiling holds it'
   },
   {
     key: '5b',
-    name: 'mass, refuted or untestable',
+    name: 'mass, rejected or untestable',
     description:
-      'Level 5b: a measured mass; the reading is refuted by its isotopes, chemically ' +
-      'implausible, or untestable'
+      'Level 5b: a measured mass; rejected by a check, or nothing could be ' +
+      'enumerated or tested'
   }
 ].map((level) => {
   const number = Number(level.key[0])
@@ -105,15 +125,47 @@ const LEVEL_DEFINITIONS = [
   return Object.freeze({ ...level, label: level.key, number, band, token: `--level-${band}` })
 })
 
+// The scale's two buckets: no level and no rank, but what a committed row's
+// level column states where the scale does not level it. Drawn in a token of
+// their own, so neither reads as a 5.
+const BUCKET_DEFINITIONS = [
+  {
+    key: 'reagent',
+    name: 'reagent',
+    description: "Reagent: the neutral is made of the reagent's own molecules; not levelled"
+  },
+  {
+    key: 'NA',
+    name: 'not assessed',
+    description: 'NA: not assessed on this instrument class'
+  }
+].map((bucket) =>
+  Object.freeze({
+    ...bucket,
+    label: bucket.key,
+    number: null,
+    band: 'bucket',
+    token: '--level-bucket',
+    bucket: true
+  })
+)
+
+/** The two buckets, after every level. */
+export const BUCKETS = BUCKET_DEFINITIONS.map(({ key }) => key)
+
 /** Every level, in the scale's order: 1 first, 5b last. */
 export const LEVELS = LEVEL_DEFINITIONS.map(({ key }) => key)
 
-/** Level -> sort rank; ascending rank reads most identified first. */
-export const LEVEL_RANK = Object.fromEntries(LEVELS.map((level, index) => [level, index]))
+/** Level -> sort rank; ascending rank reads most identified first, a bucket last. */
+export const LEVEL_RANK = Object.fromEntries(
+  [...LEVELS, ...BUCKETS].map((level, index) => [level, index])
+)
 
-/** Level -> label, number, name, description, band and its colour token. */
+/** Level or bucket -> label, number, name, description, band and its colour token. */
 export const LEVEL_META = Object.freeze(
-  Object.fromEntries(LEVEL_DEFINITIONS.map((level) => [level.key, level]))
+  Object.fromEntries(
+    [...LEVEL_DEFINITIONS, ...BUCKET_DEFINITIONS].map((level) => [level.key, level])
+  )
 )
 
 /**
@@ -126,6 +178,23 @@ export const LEVEL_META = Object.freeze(
  * @returns {boolean} true when the scale names it
  */
 export const isLevel = (level) => LEVELS.includes(level)
+
+/**
+ * Whether a value is one of the scale's two buckets, `reagent` and `NA`: what
+ * a committed row's level column states where the scale levels nothing.
+ *
+ * @param {*} level the level as stored on the record
+ * @returns {boolean}
+ */
+export const isBucket = (level) => BUCKETS.includes(level)
+
+/**
+ * Whether a value is what a row's level column may state: a level or a bucket.
+ *
+ * @param {*} level the level as stored on the record
+ * @returns {boolean}
+ */
+export const isStated = (level) => isLevel(level) || isBucket(level)
 
 // --- A claim recorded before the letters ---------------------------------------
 //
@@ -180,21 +249,22 @@ export const isVersionOneLevel = (level) =>
  * @param {*} level the level as a reader is shown it
  * @returns {boolean}
  */
-export const isShownLevel = (level) => isLevel(level) || isVersionOneLevel(level)
+export const isShownLevel = (level) => isStated(level) || isVersionOneLevel(level)
 
 /**
  * Sort rank for a level. A row with none, or one the scale does not name,
  * ranks after every level, so it never heads a column sorted best first.
  *
  * @param {*} level the level as stored on the record
- * @returns {number} its index in `LEVELS`, or `LEVELS.length`
+ * @returns {number} its index in `LEVELS`, a bucket after them, and anything
+ *   else after both
  */
 export const levelRank = (level) =>
-  isLevel(level)
+  isStated(level)
     ? LEVEL_RANK[level]
     : isVersionOneLevel(level)
       ? VERSION_ONE_META[level].rank
-      : LEVELS.length
+      : LEVELS.length + BUCKETS.length
 
 /**
  * Chip presentation for a level, or null for a row that carries none.
@@ -207,7 +277,7 @@ export const levelRank = (level) =>
  * @returns {{key: string, label: string, number: number, name: string, description: string, band: string, token: string}|null}
  */
 export const levelMeta = (level) =>
-  isLevel(level) ? LEVEL_META[level] : isVersionOneLevel(level) ? VERSION_ONE_META[level] : null
+  isStated(level) ? LEVEL_META[level] : isVersionOneLevel(level) ? VERSION_ONE_META[level] : null
 
 /**
  * What a 5a row's lift says where no pass measured its rivals, as the engine
@@ -375,7 +445,7 @@ export function readerLevel({
   batchLevel = null
 } = {}) {
   const claimed = claimLevelOf(verdict)
-  const engineLevel = isLevel(level) ? level : null
+  const engineLevel = isStated(level) ? level : null
   if (claimed) {
     const claim = verdict.context?.claim
     const lines = claim && typeof claim === 'object' ? claim : {}
@@ -398,7 +468,7 @@ export function readerLevel({
       engineLevel
     }
   }
-  if (batchLevel && !batchLevel.borrowed && isLevel(batchLevel.level)) {
+  if (batchLevel && !batchLevel.borrowed && isStated(batchLevel.level)) {
     return {
       level: batchLevel.level,
       source: 'batch',
@@ -471,6 +541,8 @@ export const RIVAL_TESTS = Object.freeze({
   mass: 'out by mass',
   isotopes: 'out by isotopes',
   second_channel: 'out by a second channel',
+  // A competitor an anchored CH2 or CF2 series puts out (peaky's rules, MAS-1634).
+  series: 'out by a series',
   open: 'open'
 })
 
@@ -685,7 +757,7 @@ export function unstatedLines(unstated) {
  * @returns {?{level: string, evidence: ?string, lift: ?string}}
  */
 export function batchLevelOf(row) {
-  if (!isLevel(row?.level)) return null
+  if (!isStated(row?.level)) return null
   return {
     level: row.level,
     evidence: row.level_evidence ?? null,
@@ -762,7 +834,7 @@ export function batchShownLevelTooltip(row, shown) {
     }),
     own
       ? `The batch's own level: ${row.level}`
-      : isLevel(row.member_level)
+      : isStated(row.member_level)
         ? `Stated of the members: ${row.member_level}`
         : 'No level is stated of the members for it'
   ].join('\n')
@@ -780,7 +852,7 @@ export function batchShownLevelTooltip(row, shown) {
 export function borrowedLevelOf(record) {
   const meta = levelMeta(record?.level)
   if (!meta || !record.borrowed) return null
-  const stated = isLevel(record.stated) ? record.stated : null
+  const stated = isStated(record.stated) ? record.stated : null
   return {
     level: record.level,
     name: meta.name,
@@ -804,7 +876,7 @@ export function borrowedLevelOf(record) {
  * label, with its name beside it so a reader picking "3c" knows what it is.
  */
 export const LEVEL_FILTER_OPTIONS = Object.freeze(
-  LEVELS.map((level) =>
+  [...LEVELS, ...BUCKETS].map((level) =>
     Object.freeze({ value: level, label: LEVEL_META[level].label, name: LEVEL_META[level].name })
   )
 )

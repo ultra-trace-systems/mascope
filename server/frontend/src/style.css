@@ -100,12 +100,15 @@
     --level-mass: #4b5563;
     --level-formula: #2557a7;
     --level-structure: #8a2f6b;
+    /* The scale's two buckets, reagent and NA: no level, so no band's hue. */
+    --level-bucket: #6b5b3e;
   }
 
   :root.darkmode {
     --level-mass: #a3acb9;
     --level-formula: #7fa7ec;
     --level-structure: #e08abf;
+    --level-bucket: #c9b48a;
   }
 
   /* The reagent and artifact roles: a peak the source or the instrument made,

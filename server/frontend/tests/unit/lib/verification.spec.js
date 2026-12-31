@@ -20,23 +20,23 @@ const FRUCTOSE = 'RFSUNEUAIZKAJO-ARQDHWQXSA-N'
 const label = (...args) => claimStatement(...args)?.label ?? null
 
 describe('claimStatement', () => {
-  it('reads the level the server fixes, under mapping version 2', () => {
+  it('reads the level the server fixes, under mapping version 3', () => {
     expect(label('reference_standard', null, 'msms')).toBe('1')
-    expect(label('reference_standard')).toBe('2b')
+    expect(label('reference_standard')).toBe('3c')
     expect(label('msms', 'library')).toBe('2a')
     expect(label('msms', 'fragments')).toBe('2b')
     expect(label('msms', 'loss')).toBe('3b')
-    expect(label('orthogonal', 'separation')).toBe('2b')
-    expect(label('orthogonal', 'data_and_list')).toBe('3a')
+    expect(label('orthogonal', 'separation')).toBe('3c')
+    expect(label('orthogonal', 'data_and_list')).toBe('3c')
     expect(label('orthogonal', 'class')).toBe('3b')
     expect(label('orthogonal', 'context_list')).toBe('3c')
     expect(label('orthogonal', 'homologue')).toBe('3d')
     expect(label('pattern', 'split_pinned')).toBe('4a')
-    expect(label('pattern', 'split_open')).toBe('4b')
+    expect(label('pattern', 'split_open')).toBe('4c')
   })
 
   it('reads a pattern that says nothing of the split as open', () => {
-    expect(label('pattern')).toBe('4b')
+    expect(label('pattern')).toBe('4c')
   })
 
   it('gives a standard with no independent line its lift', () => {

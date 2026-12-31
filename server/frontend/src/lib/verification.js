@@ -84,17 +84,17 @@ export const EVIDENCE_DETAILS = {
   orthogonal: [
     {
       value: 'separation',
-      label: 'A separation that leaves one structure',
-      level: 2,
-      letter: 'b',
+      label: 'A separation that agrees with one structure',
+      level: 3,
+      letter: 'c',
       names: 'structure',
-      lift: LIFT_TO_ONE
+      lift: LIFT_TO_TWO
     },
     {
       value: 'data_and_list',
       label: 'The data and a list agree',
       level: 3,
-      letter: 'a',
+      letter: 'c',
       names: 'structure',
       lift: LIFT_TO_TWO
     },
@@ -121,7 +121,7 @@ export const EVIDENCE_DETAILS = {
       value: 'split_open',
       label: 'Which molecule and reagent make the ion is open',
       level: 4,
-      letter: 'b',
+      letter: 'c',
       names: 'formula',
       lift: 'a pinned molecule-reagent split'
     },
@@ -131,7 +131,7 @@ export const EVIDENCE_DETAILS = {
       level: 4,
       letter: 'a',
       names: 'formula',
-      lift: "a context list for the run's chemistry, or one MS/MS loss"
+      lift: 'one compound for the formula in the reference lists, or MS/MS'
     }
   ]
 }
@@ -141,10 +141,12 @@ export const DETAIL_REQUIRED = ['msms', 'orthogonal']
 
 /**
  * What a confirmation states, as the server will fix it: the level, its
- * letter, what it names and its lift. A reference standard states 1 with an
- * independent line and 2b without, its lift "an independent line"; a pattern
- * that says nothing of the split states it open (4b). None on a visual look,
- * or before an MS/MS or orthogonal confirmation says what it showed.
+ * letter, what it names and its lift (version 3 of the claims' mapping, read
+ * against the level map of peaky's scale). A reference standard states 1
+ * with an independent line and 3c without, its lift "an independent line"; a
+ * pattern that says nothing of the split states it open (4c). None on a
+ * visual look, or before an MS/MS or orthogonal confirmation says what it
+ * showed.
  *
  * @param {?string} evidence - the evidence level
  * @param {?string} [detail] - what the evidence showed
@@ -155,7 +157,7 @@ export function claimStatement(evidence, detail = null, line = null) {
   if (evidence === 'reference_standard') {
     return line
       ? { level: 1, letter: null, label: '1', names: 'structure', lift: null }
-      : { level: 2, letter: 'b', label: '2b', names: 'structure', lift: 'an independent line' }
+      : { level: 3, letter: 'c', label: '3c', names: 'structure', lift: 'an independent line' }
   }
   const options = EVIDENCE_DETAILS[evidence]
   if (!options) return null
