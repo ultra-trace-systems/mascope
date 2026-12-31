@@ -1045,7 +1045,12 @@ class TestTheBatch:
             "windows": {"a": {"mu_ppm": 1.0, "sigma_ppm": 1.0}},
         }
         records = peak_records(
-            anchors, member_mz, batch, "run", spaces, channels=NOTATIONS
+            anchors,
+            member_mz,
+            dict.fromkeys(readings, batch),
+            "run",
+            spaces,
+            channels=NOTATIONS,
         )
 
         def signs(fact: dict) -> set[str]:

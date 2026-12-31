@@ -115,22 +115,27 @@ async def test_the_windows_are_recorded_and_nothing_moves(
     data = outcome["data"]
     assert outcome["status"] == "success"
     assert (data["samples"], data["samples_unrecorded"]) == (N_SAMPLES - 1, 1)
-    assert data["run_window"] == {
+    # The suite's samples and peaks name no ionization mode: one window set.
+    [windows] = data["window_sets"]
+    assert windows["ionization_mode_id"] is None
+    assert windows["samples"] == N_SAMPLES - 1
+    assert windows["run_window"] == {
         "mu_ppm": 0.1,
         "sigma_ppm": 0.2,
         "from": "own",
         "samples": 1,
     }
     # No pool rows: the short samples take their own centres and the run sigma.
-    assert data["pool"]["calibrates"] is False
-    assert data["windows"][samples["S02"]] == {
+    assert windows["pool"]["calibrates"] is False
+    assert windows["windows"][samples["S02"]] == {
         "mu_ppm": 0.2,
         "sigma_ppm": 0.2,
         "source": "run",
         "width": "run",
         "centre": "own",
     }
-    assert samples[f"S{N_SAMPLES - 1:02d}"] not in data["windows"]
+    assert samples[f"S{N_SAMPLES - 1:02d}"] not in windows["windows"]
+    assert "run window +0.10 +- 0.20 ppm" in outcome["message"]
 
     bromide = _window(anchors["p"])
     assert bromide["batch_peak_run_id"] == "run-level"
@@ -209,7 +214,8 @@ async def test_a_batch_with_no_window_records_its_peaks_without_a_position(
     outcome = await record_batch_windows(batch_id, batch_peak_run_id="run-level-2")
     anchors = await _anchors(async_session_factory, batch_id)
 
-    assert outcome["data"]["no_window"] is True
+    [windows] = outcome["data"]["window_sets"]
+    assert windows["no_window"] is True
     bromide = _window(anchors["p"])
     assert bromide["batch_peak_run_id"] == "run-level-2"
     assert "z" not in bromide and bromide["members"] == {}
@@ -396,3 +402,68 @@ async def test_each_ionization_mode_is_levelled_over_its_own_samples(
     assert record["space"] == "level"
     by = {item["ion"]: item for item in record["competitors"]}
     assert by["C3H5O2-"]["sources"] == ["alternative"]
+
+
+async def test_each_ionization_mode_states_its_own_windows(
+    async_session_factory, checks_batch
+):
+    # The run sample, the one that calibrated alone, is of one polarity; the
+    # rest, short and pooling nothing, and every batch peak of the other.
+    pos, neg = gen_id(), gen_id()
+    samples = checks_batch["samples"]
+    async with async_session_factory() as session:
+        for mode_id, polarity in ((pos, "+"), (neg, "-")):
+            session.add(
+                IonizationMode(
+                    ionization_mode_id=mode_id,
+                    ionization_mode_name=f"Window polarity {mode_id}",
+                    ionization_mode_polarity=polarity,
+                    ionization_mechanism_ids=[],
+                    version=1,
+                    is_active=True,
+                )
+            )
+        await session.flush()
+        await session.execute(
+            update(BatchPeak)
+            .where(BatchPeak.sample_batch_id == checks_batch["batch_id"])
+            .values(ionization_mode_id=neg)
+        )
+        await session.execute(
+            update(SampleItem)
+            .where(SampleItem.sample_item_id.in_(set(samples.values())))
+            .values(ionization_mode_id=neg)
+        )
+        await session.execute(
+            update(SampleItem)
+            .where(SampleItem.sample_item_id == samples[RUN_SAMPLE])
+            .values(ionization_mode_id=pos)
+        )
+        await session.commit()
+
+    outcome = await _record(async_session_factory, checks_batch)
+    anchors = await _anchors(async_session_factory, checks_batch["batch_id"])
+
+    by_mode = {
+        windows["ionization_mode_id"]: windows
+        for windows in outcome["data"]["window_sets"]
+    }
+    assert set(by_mode) == {pos, neg}
+    assert by_mode[pos]["run_window"]["mu_ppm"] == 0.1
+    assert set(by_mode[pos]["windows"]) == {samples[RUN_SAMPLE]}
+    # The other polarity's short samples are lent nothing of the run
+    # sample's: no one of theirs calibrated alone and their pool is empty.
+    assert by_mode[neg]["samples"] == N_SAMPLES - 2
+    assert (by_mode[neg]["windows"], by_mode[neg]["no_window"]) == ({}, True)
+    assert outcome["data"]["calibrated_alone"] == 1
+    assert "in 2 ionization modes" in outcome["message"]
+    # Each mode's run window, in the order of its first sample.
+    named = outcome["message"].split("in 2 ionization modes, ")[1].split(", on ")[0]
+    assert sorted(named.split(" | ")) == [
+        "no pooled core; no window",
+        "no pooled core; run window +0.10 +- 0.20 ppm",
+    ]
+    # Every batch peak is of the window-less polarity: a pooled m/z, no
+    # position, though the run sample is one of its members.
+    bromide = _window(anchors["p"])
+    assert "z" not in bromide and bromide["members"] == {}
