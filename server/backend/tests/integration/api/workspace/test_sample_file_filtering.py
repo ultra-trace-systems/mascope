@@ -129,3 +129,36 @@ async def test_get_beta_file_as_acq_member(acq_guest_client, beta_sample_file):
     resp = await acq_guest_client.get(f"/api/sample/files/{beta_sample_file}")
     assert resp.status_code == 200
     assert resp.json()["data"]["sample_file_id"] == beta_sample_file
+
+
+# ============= The filename search keeps the access filter =============
+
+
+@pytest.mark.asyncio
+async def test_search_finds_a_member_file_by_part_of_its_name(
+    guest_client, sample_file, alpha_item
+):
+    """The search narrows what the member may see: their own file is found."""
+    resp = await guest_client.get(
+        "/api/sample/files", params={"filename_contains": sample_file[-8:].upper()}
+    )
+    assert resp.status_code == 200
+    assert [f["sample_file_id"] for f in resp.json()["data"]] == [sample_file]
+    assert resp.json()["results"] == 1
+
+
+@pytest.mark.asyncio
+async def test_search_does_not_reach_past_the_access_filter(
+    guest_client, acq_guest_client, beta_sample_file, beta_item
+):
+    """A file of a workspace the guest is not in stays hidden however it is
+    searched for, and is counted for nobody but those who may see it."""
+    params = {"filename_contains": beta_sample_file}
+    resp = await guest_client.get("/api/sample/files", params=params)
+    assert resp.status_code == 200
+    assert resp.json()["data"] == []
+    assert resp.json()["results"] == 0
+
+    resp = await acq_guest_client.get("/api/sample/files", params=params)
+    assert resp.status_code == 200
+    assert [f["sample_file_id"] for f in resp.json()["data"]] == [beta_sample_file]

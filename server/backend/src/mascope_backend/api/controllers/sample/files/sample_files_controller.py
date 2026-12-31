@@ -410,6 +410,7 @@ async def get_sample_files(
     datetime_max: datetime | None = None,
     instrument: str | None = None,
     filename: str | None = None,
+    filename_contains: str | None = None,
     source_filename: str | None = None,
     registered_within: int | None = None,
     uploaded_by_device_id: int | None = None,
@@ -438,7 +439,11 @@ async def get_sample_files(
     :param datetime_min: Minimum date and time for filtering sample files, optional.
     :param datetime_max: Maximum date and time for filtering sample files, optional.
     :param instrument: Instrument name for filtering sample files, optional.
-    :param filename: Filename for filtering sample files, optional.
+    :param filename: Filename for filtering sample files, optional: an exact
+        match, as the duplicate check on create and the calibration route ask.
+    :param filename_contains: Text the filename must contain, in any case,
+        optional: the Raw files search. LIKE's wildcards in it, and the escape
+        character, match themselves.
     :param source_filename: The name a file had on the machine that uploaded
         it, optional.
     :param registered_within: Only files registered in the last this many
@@ -516,6 +521,10 @@ async def get_sample_files(
             stmt = stmt.where(SampleFile.instrument == instrument)
         if filename:
             stmt = stmt.where(SampleFile.filename == filename)
+        if filename_contains:
+            stmt = stmt.where(
+                SampleFile.filename.icontains(filename_contains, autoescape=True)
+            )
         if source_filename:
             stmt = stmt.where(SampleFile.source_filename == source_filename)
         if registered_within:
