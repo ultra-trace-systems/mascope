@@ -686,3 +686,134 @@ export const withAlpha = (hex, alpha) =>
   Math.round(alpha * 255)
     .toString(16)
     .padStart(2, '0')
+
+// The Figure renderer's theme (FigureRenderer.vue, figureSpec.js), per theme:
+// the visual digests' package's (libraries/viz/src/mascope_viz/render/theme.py,
+// LIGHT and DARK), so a Figure spec draws in the app as in the package's
+// dashboard.html, and the app's grounds and grid, so it reads as one system
+// with the charts beside it. Its categorical palette opens with the guide's
+// five series in order (docs/dev/frontend_design_system.md, section 3); the
+// states are `--state-*` of style.css. The package's grid is opaque; the
+// renderer draws the app's `ink` grid instead, as the hand-written charts do.
+// tests/unit/lib/charts/figureRenderer.spec.js checks every colour and mark
+// here against the package's tokens (figures/theme.json).
+const figureMarks = Object.freeze({
+  line: 1.5,
+  rule: 1,
+  marker: 5,
+  sizeMin: 4,
+  sizeMax: 18,
+  bandOpacity: 0.2,
+  spanOpacity: 0.12,
+  gapOpacity: 0.18,
+  gapCellOpacity: 0.18,
+  pointOpacity: 0.7,
+  boxOpacity: 0.25,
+  barWidth: 0.8
+})
+
+export const figureThemes = Object.freeze({
+  light: Object.freeze({
+    name: 'light',
+    paper: chartGrounds.light.content,
+    plot: chartGrounds.light.plot,
+    text: '#474744',
+    muted: '#777774',
+    grid: ink.light.grid,
+    axis: '#c7c7c4',
+    accent: '#a23f00',
+    success: '#1f7a46',
+    warning: '#8a6200',
+    error: '#b0281a',
+    info: '#0b7e8e',
+    categorical: Object.freeze([
+      '#a23f00',
+      '#0b7e8e',
+      '#8266ea',
+      '#758d03',
+      '#c93a82',
+      '#069763',
+      '#2c87d9',
+      '#644e02',
+      '#793389',
+      '#d55e63'
+    ]),
+    sequential: Object.freeze([
+      '#fcf4b6',
+      '#fec185',
+      '#fc8a62',
+      '#eb5760',
+      '#c23b75',
+      '#932b80',
+      '#671b80',
+      '#38106c',
+      '#0e0b2b'
+    ]),
+    diverging: Object.freeze([
+      '#2557a7',
+      '#5379b6',
+      '#7f9ac3',
+      '#adbbcf',
+      '#dcdcd9',
+      '#d1b5a7',
+      '#c48f77',
+      '#b46846',
+      '#a23f00'
+    ]),
+    // A heatmap's gap cell is heavier on light grounds, where a light tint
+    // would read as the diverging ramp's grey centre (theme.py).
+    marks: Object.freeze({ ...figureMarks, gapCellOpacity: 0.5 })
+  }),
+  dark: Object.freeze({
+    name: 'dark',
+    paper: chartGrounds.dark.content,
+    plot: chartGrounds.dark.plot,
+    text: '#ffffff',
+    muted: '#8f9192',
+    grid: ink.dark.grid,
+    axis: '#464748',
+    accent: '#dd743b',
+    success: '#3fa96b',
+    warning: '#e9b33b',
+    error: '#e2503f',
+    info: '#16b0c4',
+    categorical: Object.freeze([
+      '#dd743b',
+      '#16b0c4',
+      '#8266ea',
+      '#a6c33c',
+      '#c93a82',
+      '#43cf91',
+      '#3c95e8',
+      '#8c6f04',
+      '#e89cf9',
+      '#fe9f9f'
+    ]),
+    sequential: Object.freeze([
+      '#21114e',
+      '#4f127b',
+      '#792282',
+      '#a6317d',
+      '#d2426f',
+      '#f3655c',
+      '#fd9869',
+      '#fecc8f',
+      '#fcfdbf'
+    ]),
+    diverging: Object.freeze([
+      '#7fa7ec',
+      '#718ec0',
+      '#627697',
+      '#545e6e',
+      '#464748',
+      '#6b5449',
+      '#905f47',
+      '#b66a43',
+      '#dd743b'
+    ]),
+    marks: figureMarks
+  })
+})
+
+/** The Figure renderer's theme in use: `dark` is `app.ui.darkmode.active`. */
+export const figureTheme = (dark) => (dark ? figureThemes.dark : figureThemes.light)
