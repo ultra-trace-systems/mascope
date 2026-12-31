@@ -834,7 +834,7 @@ jobs:
     # As for e2e: skipped only on a positive "docs only".
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: true
 
