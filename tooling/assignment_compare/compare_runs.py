@@ -2334,6 +2334,7 @@ RULE_RECORD_COLUMNS = [
     "a_absent_lines",
     "a_unseparated",
     "a_series_anchor",
+    "a_level_5b_facts",
     "a_detail_failed",
 ]
 
