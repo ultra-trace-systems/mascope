@@ -765,7 +765,7 @@ async def get_ms2_scans(
     }
 
 
-def _widest(group: dict) -> float | None:
+def widest(group: dict) -> float | None:
     """The width a group's window is drawn at: the widest its scans used, so
     a group isolated at two widths lists every centroid either took."""
     widths = [entry["isolation_width"] for entry in group["isolation_widths"]]
@@ -989,7 +989,7 @@ async def get_ms2_window(
     windows = []
     for group in groups:
         key = (group["parent_peak_mz"], group["activation"])
-        group_width = width if width is not None else _widest(group)
+        group_width = width if width is not None else widest(group)
         windows.append(
             {
                 "group": group_key(*key),
@@ -1036,6 +1036,103 @@ def _the_group(groups: list[dict], parent_peak_mz: float, activation: str):
         ),
         None,
     )
+
+
+def _described(sample, parent_peak_mz: float, activation: str) -> dict:
+    """What the readings say of the group a key names, its key's m/z with
+    four decimals (:func:`mascope_signal.ms2_store.parse_group_key`)."""
+    return {
+        "group": group_key(parent_peak_mz, activation),
+        "polarity": sample.polarity,
+        "parent_peak_mz": parent_peak_mz,
+        "activation": activation,
+    }
+
+
+async def read_group_window(
+    sample,
+    found: dict,
+    named: list[ms2_readings.NamedIon],
+    noise_threshold: float,
+    *,
+    store: Ms2Store | None,
+    raw: dict | None,
+    groups: list[dict],
+    precursors: dict,
+) -> tuple[dict, str, bool]:
+    """The readings of one group's window, as the readings route serves them.
+
+    The one read of a window, for the route and for the engine's MS2 pass
+    (``peak_assignments.ms2_pass``) alike, so the two never disagree: the
+    named ions checked against the group's window
+    (:func:`.readings.window_ions`), its spectra read whole at the S/N floor,
+    and the readings served from the store's cache when it holds them under
+    the digest of everything they are made of, else read by the core and
+    cached there. A file with no store is read raw and cached nowhere.
+
+    :param sample: The sample.
+    :param found: The group, one of ``groups``.
+    :param named: The window ions, in the order named
+        (:func:`.readings.parse_ions`).
+    :param noise_threshold: The S/N floor its spectra are read at.
+    :param store: The file's MS2 store, None for a file read raw.
+    :param raw: For a file read raw, the sample's averaged spectra by (parent
+        peak m/z, activation) on the instrument's axis (:func:`_raw_groups`).
+    :param groups: Every group of the sample, for the nearest key a refused
+        ion is told of.
+    :param precursors: Each group's precursor, by (parent peak m/z,
+        activation), on the file's calibrated axis.
+    :return: The readings, as the response's ``data``; where they were read
+        (``source``); and whether they were served from the cache.
+    :raises .readings.IonRefused: For named ions the window refuses.
+    """
+    described = _described(
+        sample,
+        *parse_group_key(group_key(found["parent_peak_mz"], found["activation"])),
+    )
+    key = (found["parent_peak_mz"], found["activation"])
+    width = widest(found)
+    located = precursors[key]["located_precursor_mz"]
+    window = ms2_readings.window_ions(named, found, width, located, groups)
+    if store is None:
+        spectra = await asyncio.to_thread(
+            m_compute.ms2_centroids_on_file_axis, sample.filename, raw
+        )
+        source = SOURCE_RAW
+    else:
+        spectra, source = await _stored_spectra(
+            sample, store, True, found["parent_peak_mz"]
+        )
+    spectra = ms2_readings.window_spectra(
+        spectra, found["parent_peak_mz"], noise_threshold
+    )
+    digest = ms2_readings.cache_key(
+        described["group"], named, spectra, width, located, noise_threshold
+    )
+    if store is not None:
+        payload = await asyncio.to_thread(store.cached_readings, digest)
+        if payload is not None:
+            return json.loads(payload), source, True
+
+    payload = await asyncio.to_thread(
+        ms2_readings.payload,
+        described,
+        window,
+        spectra,
+        width,
+        located,
+        noise_threshold,
+    )
+    if store is not None:
+        try:
+            await asyncio.to_thread(store.cache_readings, digest, payload)
+        except Exception:  # noqa: BLE001 - an uncached read is still a read
+            runtime.logger.opt(exception=True).warning(
+                f"Could not cache the MS2 readings of {sample.filename} in "
+                "its MS2 store; they are served uncached"
+            )
+    # Served as the cache serves it, so a later hit answers the same data
+    return json.loads(payload), source, False
 
 
 @api_controller()
@@ -1090,20 +1187,7 @@ async def get_ms2_readings(
         named = ms2_readings.parse_ions(ions, sample.polarity)
     except ValueError as e:
         raise ApiException(str(e), f"ValueError in get_ms2_readings: {e}", 422) from e
-    described = {
-        "group": group_key(parent_peak_mz, activation),
-        "polarity": sample.polarity,
-        "parent_peak_mz": parent_peak_mz,
-        "activation": activation,
-    }
-
-    async def spectra_of(store, raw, parent: float) -> tuple[dict, str]:
-        if store is None:
-            on_axis = await asyncio.to_thread(
-                m_compute.ms2_centroids_on_file_axis, sample.filename, raw
-            )
-            return on_axis, SOURCE_RAW
-        return await _stored_spectra(sample, store, True, parent)
+    described = _described(sample, parent_peak_mz, activation)
 
     async def read():
         store = await _open_store(sample.filename)
@@ -1119,41 +1203,17 @@ async def get_ms2_readings(
         found = _the_group(groups, parent_peak_mz, activation)
         if found is None:
             return found, None, None, None, tolerance
-        key = (found["parent_peak_mz"], found["activation"])
-        width = _widest(found)
-        located = precursors[key]["located_precursor_mz"]
-        window = ms2_readings.window_ions(named, found, width, located, groups)
-        spectra, source = await spectra_of(store, raw, found["parent_peak_mz"])
-        spectra = ms2_readings.window_spectra(
-            spectra, found["parent_peak_mz"], noise_threshold
-        )
-        digest = ms2_readings.cache_key(
-            described["group"], named, spectra, width, located, noise_threshold
-        )
-        if store is not None:
-            payload = await asyncio.to_thread(store.cached_readings, digest)
-            if payload is not None:
-                return found, json.loads(payload), source, True, tolerance
-
-        payload = await asyncio.to_thread(
-            ms2_readings.payload,
-            described,
-            window,
-            spectra,
-            width,
-            located,
+        data, source, cached = await read_group_window(
+            sample,
+            found,
+            named,
             noise_threshold,
+            store=store,
+            raw=raw,
+            groups=groups,
+            precursors=precursors,
         )
-        if store is not None:
-            try:
-                await asyncio.to_thread(store.cache_readings, digest, payload)
-            except Exception:  # noqa: BLE001 - an uncached read is still a read
-                runtime.logger.opt(exception=True).warning(
-                    f"Could not cache the MS2 readings of {sample.filename} in "
-                    "its MS2 store; they are served uncached"
-                )
-        # Served as the cache serves it, so a later hit answers the same data
-        return found, json.loads(payload), source, False, tolerance
+        return found, data, source, cached, tolerance
 
     try:
         answer = await asyncio.wait_for(read(), timeout=timeout)

@@ -171,6 +171,20 @@ def _matches_key(mz: float, key_mz: float) -> bool:
     return abs(mz - key_mz) <= max(KEY_MATCH_PPM * mz * 1e-6, KEY_MATCH_MDA * 1e-3)
 
 
+def in_window(mz: float, key_mz: float, width: float | None) -> bool:
+    """Whether an ion's exact m/z lies in a group's window (the module's rule
+    1): within +/-(width / 2 + 5 mDa) of its key, or for a group that stores
+    no width, at the key, as its precursor.
+
+    :param mz: The ion's exact m/z.
+    :param key_mz: The group's parent peak m/z.
+    :param width: The width its window is drawn at, None for none.
+    """
+    if width is None:
+        return _matches_key(mz, key_mz)
+    return abs(mz - key_mz) <= width / 2 + MS2_WINDOW_PAD
+
+
 def _offset(mz: float, key_mz: float) -> str:
     """An ion's offset from a key, in mDa and ppm of the key."""
     return f"{(mz - key_mz) * 1e3:+.2f} mDa ({(mz - key_mz) / key_mz * 1e6:+.1f} ppm)"
@@ -205,15 +219,13 @@ def window_ions(
     key = group_key(group["parent_peak_mz"], group["activation"])
     key_mz = group["parent_peak_mz"]
     for n in named:
+        if in_window(n.mz, key_mz, width):
+            continue
         if width is not None:
-            if abs(n.mz - key_mz) <= width / 2 + MS2_WINDOW_PAD:
-                continue
             where = (
                 f"lies in no isolation window of the group {key} "
                 f"({key_mz:.4f} +/- {width / 2 + MS2_WINDOW_PAD:.4f})"
             )
-        elif _matches_key(n.mz, key_mz):
-            continue
         else:
             where = (
                 f"is not the precursor of the group {key}, whose scans store no "
