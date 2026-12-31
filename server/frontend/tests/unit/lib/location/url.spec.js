@@ -72,7 +72,7 @@ describe('location URL codec', () => {
 
   it('is a location with a destination alone', () => {
     expect(hasLocationQuery('to=raw-files')).toBe(true)
-    expect(locationToQuery({ destination: 'raw-files' }).toString()).toBe('to=raw-files&v=1')
+    expect(locationToQuery({ destination: 'raw-files' }).toString()).toBe('to=raw-files&v=2')
   })
 
   it('drops a destination it does not know', () => {
@@ -92,5 +92,34 @@ describe('location URL codec', () => {
     expect(loc.workspace).toBe('w1')
     expect(loc.samples).toEqual(['s2']) // empty segments filtered
     expect(loc.tab).toBe(null) // invalid tab rejected
+  })
+
+  // The window inside the batch (MAS-1025): its two instants in one key, as
+  // ISO 8601 writes an interval.
+  describe('the window', () => {
+    const window = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
+
+    it('round-trips through the query', () => {
+      const query = locationToQuery({ workspace: 'w1', dataset: 'd1', batch: 'b1', window })
+      expect(query.get('win')).toBe('2026-01-01T10:00:00Z/2026-01-01T10:30:00Z')
+      expect(locationFromQuery(query.toString()).window).toEqual(window)
+      expect(hasLocationQuery('win=2026-01-01T10:00:00Z/2026-01-01T10:30:00Z')).toBe(true)
+    })
+
+    it('is left out with none, and read as none from a link of version 1', () => {
+      expect(locationToQuery({ batch: 'b1' }).has('win')).toBe(false)
+      expect(locationFromQuery('w=w1&d=d1&b=b1&v=1').window).toBeNull()
+    })
+
+    it('is none for a key that is no interval', () => {
+      for (const value of [
+        '2026-01-01T10:00:00Z',
+        'a/b',
+        '2026-01-01T10:00:00Z/2026-01-01T10:30:00Z/2026-01-01T11:00:00Z',
+        ''
+      ]) {
+        expect(locationFromQuery(`b=b1&win=${encodeURIComponent(value)}`).window).toBeNull()
+      }
+    })
   })
 })

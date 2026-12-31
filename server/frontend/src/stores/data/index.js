@@ -4,7 +4,8 @@ import {
   useBatchPeakLedger,
   useBatchPeakRun,
   useBatchPeakSampleStatus,
-  useBatchPeakVerification
+  useBatchPeakVerification,
+  useBatchPeakWindow
 } from './modules/batchPeak'
 import { useInstrument } from './modules/instrument'
 import { useIonizationMechanism, useIonizationMode } from './modules/ionization'
@@ -46,6 +47,7 @@ export const useData = () => ({
   batchPeakVerification: useBatchPeakVerification(),
   batchPeakRun: useBatchPeakRun(),
   batchPeakSampleStatus: useBatchPeakSampleStatus(),
+  batchPeakWindow: useBatchPeakWindow(),
   sample: useSample(),
   peak: usePeak(),
   peakAssignment: {

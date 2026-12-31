@@ -4,6 +4,7 @@ import { useDensity } from './density'
 import { useSplit } from './split'
 import { useSidebar } from './sidebar'
 import { useDestination } from './destination'
+import { useScope } from './scope'
 import { useRecent } from './recent'
 import { useTab } from './tab'
 import { useHelp } from './help'
@@ -19,6 +20,7 @@ export const useUi = () => ({
   split: useSplit(),
   sidebar: useSidebar(),
   destination: useDestination(),
+  scope: useScope(),
   recent: useRecent(),
   tab: useTab(),
   help: useHelp(),

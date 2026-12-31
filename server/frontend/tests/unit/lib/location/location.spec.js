@@ -48,6 +48,8 @@ const makeApp = () => ({
   },
   ui: {
     tab: { active: 'batch', hydrate: vi.fn(), endHydrate: vi.fn() },
+    // The scope's window (stores/ui/scope.js): none, the whole batch.
+    scope: { active: null, apply: vi.fn() },
     // The sidebar's destination store, as stores/ui/destination.js has it.
     destination: {
       active: null,
@@ -95,6 +97,20 @@ describe('useLocation.read', () => {
 
     expect(useLocation().read().destination).toBe('raw-files')
   })
+
+  // The scope store answers with the open batch's window alone, so the
+  // location carries what is on screen.
+  it("reads the scope's window with the batch", () => {
+    app.current = makeApp()
+    Object.assign(app.current.data.batch, { focusedId: 'b1' })
+    const window = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
+    app.current.ui.scope.active = window
+
+    expect(useLocation().read().window).toEqual(window)
+
+    app.current.ui.scope.active = null
+    expect(useLocation().read().window).toBeNull()
+  })
 })
 
 describe('useLocation.apply', () => {
@@ -111,6 +127,20 @@ describe('useLocation.apply', () => {
 
     useLocation().apply({ workspace: 'w1', dataset: 'd1', batch: 'b1' })
     expect(ui.destination.active).toBe(null)
+  })
+
+  // The window is held with the batch the link names, before the chain gets
+  // there; a link with none is the whole batch, and clears one in force.
+  it("hands the link's window to the scope with the link's batch", () => {
+    app.current = makeApp()
+    const { ui } = app.current
+    const window = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
+
+    useLocation().apply({ workspace: 'w1', dataset: 'd1', batch: 'b1', window })
+    expect(ui.scope.apply).toHaveBeenLastCalledWith(window, 'b1')
+
+    useLocation().apply({ workspace: 'w1', dataset: 'd1', batch: 'b1' })
+    expect(ui.scope.apply).toHaveBeenLastCalledWith(null, 'b1')
   })
 
   it('applies a resident level immediately and queues absent ones', () => {

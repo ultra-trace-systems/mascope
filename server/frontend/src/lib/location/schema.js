@@ -1,12 +1,17 @@
 /**
  * Canonical description of "where the app is": the chain of focused/selected
- * record ids, the active tab, and the sidebar's destination. This is the single source of truth for the
+ * record ids, the window inside the open batch, the active tab, and the
+ * sidebar's destination. This is the single source of truth for the
  * navigation shape, shared by every reader and writer (localStorage snapshot,
  * URL codec, store applier). It is deliberately free of Vue/Pinia so it can be
  * unit tested and reused anywhere.
  */
 
-export const LOCATION_VERSION = 1
+import { normalizeWindow } from '@/lib/scope/window'
+
+// 2: the window inside the open batch (MAS-1025). A version 1 location has
+// none, and reads as the whole batch.
+export const LOCATION_VERSION = 2
 
 /**
  * The ordered navigation chain. Each level maps a location field to the store
@@ -49,6 +54,9 @@ export const emptyLocation = () => ({
   // visualization, so only this drives the visualization restore.
   visualizedIon: null,
   isotope: null,
+  // The window inside the open batch, `{t0, t1}` (lib/scope/window.js), or
+  // null for the whole batch. It belongs to the batch of the same location.
+  window: null,
   tab: null,
   destination: null
 })
@@ -76,6 +84,8 @@ export const normalizeLocation = (raw) => {
     ions: asIds(raw.ions),
     visualizedIon: asId(raw.visualizedIon),
     isotope: asId(raw.isotope),
+    // A window is a span of the open batch: with no batch there is none.
+    window: asId(raw.batch) ? normalizeWindow(raw.window) : null,
     tab: VALID_TABS.includes(raw.tab) ? raw.tab : null,
     destination: VALID_DESTINATIONS.includes(raw.destination)
       ? raw.destination

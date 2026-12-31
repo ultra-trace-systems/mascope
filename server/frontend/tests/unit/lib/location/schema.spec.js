@@ -82,4 +82,36 @@ describe('location schema', () => {
     expect(levelIds(loc, level('samples'))).toEqual(['s1', 's2'])
     expect(levelIds(loc, level('peak'))).toEqual([])
   })
+
+  describe('the window', () => {
+    const window = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
+
+    it('is version 2, and none on an empty location', () => {
+      expect(LOCATION_VERSION).toBe(2)
+      expect(emptyLocation().window).toBeNull()
+    })
+
+    it('is kept with a batch, normalized, and dropped without one', () => {
+      expect(normalizeLocation({ batch: 'b1', window }).window).toEqual(window)
+      expect(
+        normalizeLocation({
+          batch: 'b1',
+          window: { t0: '2026-01-01T10:00:00.000Z', t1: window.t1 }
+        }).window
+      ).toEqual(window)
+      expect(normalizeLocation({ window }).window).toBeNull()
+      expect(
+        normalizeLocation({ batch: 'b1', window: { t0: window.t1, t1: window.t0 } }).window
+      ).toBeNull()
+    })
+
+    it('counts as navigation, and in equality', () => {
+      // A window always comes with its batch; the batch alone already counts.
+      expect(isEmptyLocation({ batch: 'b1', window })).toBe(false)
+      expect(locationsEqual({ batch: 'b1', window }, { batch: 'b1' })).toBe(false)
+      expect(locationsEqual({ batch: 'b1', window }, { batch: 'b1', window: { ...window } })).toBe(
+        true
+      )
+    })
+  })
 })

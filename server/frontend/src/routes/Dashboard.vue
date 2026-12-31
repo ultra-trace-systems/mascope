@@ -23,6 +23,7 @@ import {
   PaneTabBatch
 } from '@/lib/panes'
 import { AppSidebar, MainAreaEmpty } from '@/lib/sidebar'
+import { ScopeStrip } from '@/lib/scope'
 import { HelpPopover } from '@/lib/help'
 
 import { useApp } from '@/stores'
@@ -151,6 +152,9 @@ const tabs = computed(() => [
       />
       <PaneRecent v-if="destination === 'recent'" />
       <MainAreaEmpty v-if="!destination && !app.data.batch.focused" />
+      <!-- The scope of the batch view: the whole batch, or a window brushed
+           on its coverage strip (lib/scope). -->
+      <ScopeStrip v-if="batchView" class="scope" />
       <Splitter
         v-show="batchView"
         style="height: 100%"
@@ -291,6 +295,11 @@ article {
 #main > * {
   flex: 1 1 0;
   min-height: 0;
+}
+/* The scope strip takes its own height over the batch, which fills the rest. */
+#main > .scope {
+  flex: none;
+  margin-bottom: var(--space-2);
 }
 #charts {
   border: none;
