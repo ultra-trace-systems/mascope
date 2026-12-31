@@ -1521,7 +1521,7 @@ dependencies = [
     { name = "mascope-thermo" },
     { name = "mascope-tofwerk" },
     { name = "mascope-tools" },
-    { name = "mascope-viz" },
+    { name = "mascope-viz", extra = ["render"] },
     { name = "psycopg2-binary" },
     { name = "pyyaml" },
     { name = "sqlalchemy" },
@@ -1566,7 +1566,7 @@ requires-dist = [
     { name = "mascope-thermo", editable = "libraries/thermo" },
     { name = "mascope-tofwerk", editable = "libraries/tofwerk" },
     { name = "mascope-tools", editable = "libraries/tools" },
-    { name = "mascope-viz", editable = "libraries/viz" },
+    { name = "mascope-viz", extras = ["render"], editable = "libraries/viz" },
     { name = "psycopg2-binary", specifier = ">=2.9.12" },
     { name = "pyyaml", specifier = ">=6,<7" },
     { name = "sqlalchemy", specifier = "~=2.0" },
@@ -2050,26 +2050,31 @@ version = "2026.10.21"
 source = { editable = "libraries/viz" }
 dependencies = [
     { name = "mascope-sdk" },
-    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
-    { name = "plotly" },
     { name = "pyarrow" },
     { name = "python-dotenv" },
     { name = "typer" },
 ]
 
+[package.optional-dependencies]
+render = [
+    { name = "matplotlib" },
+    { name = "plotly" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "mascope-sdk", editable = "libraries/sdk" },
-    { name = "matplotlib", specifier = ">=3.8.0" },
+    { name = "matplotlib", marker = "extra == 'render'", specifier = ">=3.8.0" },
     { name = "numpy", specifier = ">=1.24.0" },
     { name = "pandas", specifier = ">=2.0.0" },
-    { name = "plotly", specifier = ">=5.18.0" },
+    { name = "plotly", marker = "extra == 'render'", specifier = ">=5.18.0" },
     { name = "pyarrow", specifier = ">=14.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "typer", specifier = ">=0.27.1,<0.30" },
 ]
+provides-extras = ["render"]
 
 [[package]]
 name = "matplotlib"

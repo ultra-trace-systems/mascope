@@ -24,17 +24,24 @@ dependencies = [
     "numpy>=1.24.0",
     "pandas>=2.0.0",
     "pyarrow>=14.0.0",
-    # The renderers (docs/dev/visual_digest.md, sections 2.1 and 2.4).
-    # Only mascope_viz.render imports them, when it draws: the data layer
-    # and the charts import neither. matplotlib 3.8 is the first with a
-    # tick label font family in tick_params; plotly's floor is the SDK
-    # examples extra's.
-    "matplotlib>=3.8.0",
-    "plotly>=5.18.0",
     # The mascope-viz command line: Typer, as the operator CLI, and the
     # .env file the SDK reads its credentials from, for MASCOPE_WORKSPACE.
     "python-dotenv>=1.0.0",
     "typer>=0.27.1,<0.30",
+]
+
+[project.optional-dependencies]
+# The renderers (docs/dev/visual_digest.md, sections 2.1, 2.4 and 2.8).
+# Only mascope_viz.render and the digests import them, when they draw: the
+# data layer and the charts import neither, so a server builds Figure specs
+# with the package alone and never installs them (the figure route,
+# docs/dev/time_scopes.md section 4.4). Drawing a figure, a digest or the
+# command line's charts needs mascope_viz[render]. matplotlib 3.8 is the
+# first with a tick label font family in tick_params; plotly's floor is the
+# SDK examples extra's.
+render = [
+    "matplotlib>=3.8.0",
+    "plotly>=5.18.0",
 ]
 
 [project.scripts]

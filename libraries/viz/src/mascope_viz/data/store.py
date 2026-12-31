@@ -558,7 +558,8 @@ def _run_changes(
 class StoreStatus:
     """What a store holds, how old it is, and which runs read it.
 
-    :ivar path: The store's directory.
+    :ivar path: The store's directory; None for a store held in memory
+        (:class:`mascope_viz.data.frames.FrameStore`).
     :ivar exists: Whether anything was ever synced there.
     :ivar key: The resolved scope's key.
     :ivar scope: The resolved scope, as :meth:`Scope.content` gives it.
@@ -599,7 +600,7 @@ class StoreStatus:
         uncomputed (it was interrupted); the next sync computes them.
     """
 
-    path: Path
+    path: Path | None
     exists: bool
     key: str | None = None
     scope: dict[str, Any] = field(default_factory=dict)
@@ -672,7 +673,7 @@ class StoreStatus:
             return out
 
         return {
-            "path": str(self.path),
+            "path": None if self.path is None else str(self.path),
             "exists": self.exists,
             "key": self.key,
             "scope": self.scope,
@@ -784,107 +785,127 @@ class CampaignStore:
         meta = self.meta
         if not meta:
             return StoreStatus(path=self.path, exists=False)
-        now = _now()
-        stamps = meta.get("batches", {})
-        rows = []
-        for batch_id, stamp in stamps.items():
-            run = stamp.get("run") or {}
-            synced = _moment(stamp.get("synced_utc"))
-            counts = stamp.get("rows") or {}
-            if stamp.get("error"):
-                state = "stale" if synced is not None else "failed"
-            elif stamp.get("unchecked"):
-                state = "unchecked"
-            else:
-                state = "synced"
-            rows.append(
-                {
-                    "sample_batch_id": batch_id,
-                    "sample_batch_name": stamp.get("sample_batch_name"),
-                    "polarity": stamp.get("polarity"),
-                    "n_samples": stamp.get("n_samples"),
-                    "first_datetime_utc": _moment(stamp.get("first_datetime_utc")),
-                    "last_datetime_utc": _moment(stamp.get("last_datetime_utc")),
-                    "sample_batch_utc_modified": _moment(
-                        stamp.get("sample_batch_utc_modified")
-                    ),
-                    "synced_utc": synced,
-                    "age": None if synced is None else now - synced,
-                    "state": state,
-                    "error": stamp.get("error") or stamp.get("unchecked"),
-                    "run_id": run.get("run_id"),
-                    "reading": stamp.get("reading"),
-                    "run_in_flight": (stamp.get("newest_run") or {}).get("status")
-                    == "running",
-                    "engine": run.get("engine"),
-                    "engine_version": run.get("engine_version"),
-                    "n_ion_series": counts.get("ion_series", 0),
-                    "n_peak_series": counts.get("peak_series", 0),
-                    "n_shared_keys": stamp.get("shared_keys", 0),
-                }
-            )
-        batches = pd.DataFrame(rows, columns=_STATUS_BATCH_COLUMNS)
-        if not batches.empty:
-            batches = batches.sort_values(
-                ["first_datetime_utc", "sample_batch_id"], kind="stable"
-            ).reset_index(drop=True)
-
-        ledger = batches[batches["reading"].notna()]
-        runs = (
-            ledger.groupby("reading", sort=False)
-            .agg(
-                engine=("engine", "first"),
-                engine_version=("engine_version", "first"),
-                n_batches=("sample_batch_id", "size"),
-                first_datetime_utc=("first_datetime_utc", "min"),
-                last_datetime_utc=("last_datetime_utc", "max"),
-            )
-            .reset_index()
-            .sort_values("first_datetime_utc", kind="stable")
-            .reset_index(drop=True)
-            if not ledger.empty
-            else pd.DataFrame(columns=_STATUS_RUN_COLUMNS)
-        )
-        held = self.batch_ids()
-        counted = {
-            table: sum(
-                (stamps[b].get("rows") or {}).get(table, 0)
-                for b in held
-                if stamps[b].get("synced_utc")
-            )
-            for table in BATCH_TABLES
-        }
-        counted["files"] = meta.get("files", {}).get("rows", 0)
-        counted["rollups"] = sum(
-            pq.ParquetFile(path).metadata.num_rows
-            for path in self._paths("rollups", None)
-        )
-        synced = _moment(meta.get("synced_utc"))
-        return StoreStatus(
+        return status_of(
+            meta,
+            self.batch_ids(),
             path=self.path,
-            exists=True,
-            key=meta.get("key"),
-            scope=meta.get("scope", {}),
-            server=meta.get("server", {}),
-            synced_utc=synced,
-            sync_started_utc=_moment(meta.get("sync_started_utc")),
-            age=None if synced is None else now - synced,
-            batches=batches,
-            runs=runs,
-            run_changes=_run_changes(batches),
-            rows=counted,
-            n_files=meta.get("files", {}).get("rows", 0),
-            n_unfiled=meta.get("files", {}).get("unfiled", 0),
+            n_rollups=sum(
+                pq.ParquetFile(path).metadata.num_rows
+                for path in self._paths("rollups", None)
+            ),
             size_bytes=sum(
                 path.stat().st_size for path in self.path.rglob("*") if path.is_file()
             ),
-            provenance=meta.get("provenance"),
-            pending_rollups=tuple(meta.get("pending_rollups", [])),
         )
 
     def remove(self) -> None:
         """Delete the store: its directory and everything in it."""
         shutil.rmtree(self.path, ignore_errors=True)
+
+
+def status_of(
+    meta: dict[str, Any],
+    held: Sequence[str],
+    *,
+    path: Path | None,
+    n_rollups: int,
+    size_bytes: int,
+) -> StoreStatus:
+    """A store's status from its ``store.json`` content (*meta*), the
+    batches whose tables it holds (*held*), its rollup rows and its size:
+    what :meth:`CampaignStore.status` reads from the disk, and an in-memory
+    store holds (:class:`mascope_viz.data.frames.FrameStore`)."""
+    now = _now()
+    stamps = meta.get("batches", {})
+    rows = []
+    for batch_id, stamp in stamps.items():
+        run = stamp.get("run") or {}
+        synced = _moment(stamp.get("synced_utc"))
+        counts = stamp.get("rows") or {}
+        if stamp.get("error"):
+            state = "stale" if synced is not None else "failed"
+        elif stamp.get("unchecked"):
+            state = "unchecked"
+        else:
+            state = "synced"
+        rows.append(
+            {
+                "sample_batch_id": batch_id,
+                "sample_batch_name": stamp.get("sample_batch_name"),
+                "polarity": stamp.get("polarity"),
+                "n_samples": stamp.get("n_samples"),
+                "first_datetime_utc": _moment(stamp.get("first_datetime_utc")),
+                "last_datetime_utc": _moment(stamp.get("last_datetime_utc")),
+                "sample_batch_utc_modified": _moment(
+                    stamp.get("sample_batch_utc_modified")
+                ),
+                "synced_utc": synced,
+                "age": None if synced is None else now - synced,
+                "state": state,
+                "error": stamp.get("error") or stamp.get("unchecked"),
+                "run_id": run.get("run_id"),
+                "reading": stamp.get("reading"),
+                "run_in_flight": (stamp.get("newest_run") or {}).get("status")
+                == "running",
+                "engine": run.get("engine"),
+                "engine_version": run.get("engine_version"),
+                "n_ion_series": counts.get("ion_series", 0),
+                "n_peak_series": counts.get("peak_series", 0),
+                "n_shared_keys": stamp.get("shared_keys", 0),
+            }
+        )
+    batches = pd.DataFrame(rows, columns=_STATUS_BATCH_COLUMNS)
+    if not batches.empty:
+        batches = batches.sort_values(
+            ["first_datetime_utc", "sample_batch_id"], kind="stable"
+        ).reset_index(drop=True)
+
+    ledger = batches[batches["reading"].notna()]
+    runs = (
+        ledger.groupby("reading", sort=False)
+        .agg(
+            engine=("engine", "first"),
+            engine_version=("engine_version", "first"),
+            n_batches=("sample_batch_id", "size"),
+            first_datetime_utc=("first_datetime_utc", "min"),
+            last_datetime_utc=("last_datetime_utc", "max"),
+        )
+        .reset_index()
+        .sort_values("first_datetime_utc", kind="stable")
+        .reset_index(drop=True)
+        if not ledger.empty
+        else pd.DataFrame(columns=_STATUS_RUN_COLUMNS)
+    )
+    counted = {
+        table: sum(
+            (stamps[b].get("rows") or {}).get(table, 0)
+            for b in held
+            if stamps[b].get("synced_utc")
+        )
+        for table in BATCH_TABLES
+    }
+    counted["files"] = meta.get("files", {}).get("rows", 0)
+    counted["rollups"] = n_rollups
+    synced = _moment(meta.get("synced_utc"))
+    return StoreStatus(
+        path=path,
+        exists=True,
+        key=meta.get("key"),
+        scope=meta.get("scope", {}),
+        server=meta.get("server", {}),
+        synced_utc=synced,
+        sync_started_utc=_moment(meta.get("sync_started_utc")),
+        age=None if synced is None else now - synced,
+        batches=batches,
+        runs=runs,
+        run_changes=_run_changes(batches),
+        rows=counted,
+        n_files=meta.get("files", {}).get("rows", 0),
+        n_unfiled=meta.get("files", {}).get("unfiled", 0),
+        size_bytes=size_bytes,
+        provenance=meta.get("provenance"),
+        pending_rollups=tuple(meta.get("pending_rollups", [])),
+    )
 
 
 _STATUS_BATCH_COLUMNS = [
@@ -1332,35 +1353,56 @@ class SyncReport:
         }
 
 
-def _fetch_batch(
-    client: "MascopeClient",
-    resolved: ResolvedScope,
+def batch_tables(
     batch: Any,
+    samples: pd.DataFrame,
+    ions: pd.DataFrame | None,
+    points: pd.DataFrame | None,
+    anchors: pd.DataFrame | None,
     run: dict[str, Any] | None,
-    newest: dict[str, Any] | None,
     mechanisms: dict[str, str],
     modes: dict[str, str],
+    *,
+    newest: dict[str, Any] | None = None,
+    provenance: dict[str, Any] | None = None,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
-    """One batch's tables, and what its stamp records of them."""
-    batch_id, name = batch.sample_batch_id, batch.sample_batch_name
-    listed = resolved.samples[resolved.samples["sample_batch_id"] == batch_id]
-    samples = _sample_table(listed, modes)
+    """One batch's tables, and what its stamp records of them, from what the
+    server answers for it: the pure half of a sync's fetch, which a server
+    that holds the same frames in process runs too
+    (:func:`mascope_viz.data.frames.frame_store`).
+
+    :param batch: The batch as the batches listing gives it:
+        ``sample_batch_id``, ``sample_batch_name``, ``dataset_id``,
+        ``polarity``, ``n_samples``, ``sample_batch_utc_modified``,
+        ``first_datetime_utc`` and ``last_datetime_utc``, as attributes.
+    :param samples: Its samples as the samples listing gives them; only
+        these samples' series rows are kept.
+    :param ions: Its ion series as ``batches.ion_series`` gives them; None
+        for none.
+    :param points: Its batch-peak series as ``batch_peaks.series`` gives
+        them; None for none.
+    :param anchors: Its batch peaks as ``batch_peaks.list`` gives them
+        (``batch_peak_id``, ``consensus_formula``,
+        ``consensus_ion_formula``, ``ionization_mechanism_id``,
+        ``isotopologue_of``, ``mz``); None for none.
+    :param run: Its current ledger run (``run_id``, ``engine``,
+        ``engine_version``, ``config``, ...); None without a ledger, when
+        no batch-peak series is kept.
+    :param mechanisms: The ionization mechanisms' names by ID.
+    :param modes: The ionization modes' names by ID.
+    :param newest: Its newest ledger run, as the stamp records it.
+    :param provenance: The provenance block the server's answers carried.
+    """
+    samples = _sample_table(samples, modes)
     sample_ids = set(samples["sample_item_id"])
 
-    provenance = None
-    with sdk_errors(f"read the ion series of batch {name!r}"):
-        ions = client.batches.ion_series(batch_id, collection=resolved.collection)
-    provenance = ions.attrs.get("provenance") or provenance
-    ion_series, species = _ion_tables(ions, sample_ids)
+    if ions is None:
+        ion_series, species = _frame([], "ion_series"), []
+    else:
+        ion_series, species = _ion_tables(ions, sample_ids)
 
     peak_series, shared = _frame([], "peak_series"), 0
-    if run is not None:
-        with sdk_errors(f"read the batch-peak series of batch {name!r}"):
-            points = client.batch_peaks.series(batch_id, run_id=run["run_id"])
-            anchors = client.batch_peaks.list(
-                batch_id, min_n_present=2, run_id=run["run_id"]
-            )
-        provenance = points.attrs.get("provenance") or provenance
+    if run is not None and points is not None:
         peak_series, formulas, shared = _peak_tables(
             points, anchors, mechanisms, sample_ids, run["run_id"]
         )
@@ -1374,7 +1416,7 @@ def _fetch_batch(
     }
     times = samples["t_mid_utc"].dropna()
     stamp = {
-        "sample_batch_name": name,
+        "sample_batch_name": batch.sample_batch_name,
         "dataset_id": batch.dataset_id,
         "polarity": batch.polarity,
         "n_samples": int(batch.n_samples),
@@ -1391,6 +1433,47 @@ def _fetch_batch(
         "rows": {table: len(frame) for table, frame in tables.items()},
     }
     return tables, stamp
+
+
+def _fetch_batch(
+    client: "MascopeClient",
+    resolved: ResolvedScope,
+    batch: Any,
+    run: dict[str, Any] | None,
+    newest: dict[str, Any] | None,
+    mechanisms: dict[str, str],
+    modes: dict[str, str],
+) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
+    """One batch's tables, and what its stamp records of them."""
+    batch_id, name = batch.sample_batch_id, batch.sample_batch_name
+    listed = resolved.samples[resolved.samples["sample_batch_id"] == batch_id]
+
+    provenance = None
+    with sdk_errors(f"read the ion series of batch {name!r}"):
+        ions = client.batches.ion_series(batch_id, collection=resolved.collection)
+    provenance = ions.attrs.get("provenance") or provenance
+
+    points = anchors = None
+    if run is not None:
+        with sdk_errors(f"read the batch-peak series of batch {name!r}"):
+            points = client.batch_peaks.series(batch_id, run_id=run["run_id"])
+            anchors = client.batch_peaks.list(
+                batch_id, min_n_present=2, run_id=run["run_id"]
+            )
+        provenance = points.attrs.get("provenance") or provenance
+
+    return batch_tables(
+        batch,
+        listed,
+        ions,
+        points,
+        anchors,
+        run,
+        mechanisms,
+        modes,
+        newest=newest,
+        provenance=provenance,
+    )
 
 
 def _named(frame: pd.DataFrame, prefix: str) -> list[dict[str, Any]]:
