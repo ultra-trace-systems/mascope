@@ -259,7 +259,16 @@ class GetSampleFilesQueryParams(QueryParamsModel):
         ),
     )
     instrument: Optional[str] = Field(None, description="Filter by instrument")
-    filename: Optional[str] = Field(None, description="Filter by filename")
+    filename: Optional[str] = Field(
+        None, description="Filter by filename: only the file of exactly this name."
+    )
+    filename_contains: Optional[str] = Field(
+        None,
+        description=(
+            "Search filenames: only files whose name contains this text, in "
+            "any case. `%` and `_` match themselves."
+        ),
+    )
     source_filename: Optional[str] = Field(
         None,
         description=(
