@@ -326,13 +326,13 @@ describe('ChartMatchSpectra colours', () => {
 
       expect(colours(await mountChart())).toEqual([
         {
-          [`${M0}-profile`]: glasbey[theme][0],
+          [`${M0}-profile`]: glasbey[theme][2],
           [`${M0}-peaks`]: 'grey',
           [`${M0}-matched`]: ink[theme].matchedPeak,
           [`${M0}-target`]: 'red'
         },
         {
-          [`${SECOND}-profile`]: glasbey[theme][1],
+          [`${SECOND}-profile`]: glasbey[theme][3],
           [`${SECOND}-peaks`]: 'grey',
           [`${SECOND}-matched`]: ink[theme].matchedPeak,
           [`${SECOND}-target`]: 'red'
@@ -346,19 +346,19 @@ describe('ChartMatchSpectra colours', () => {
     const fills = (await mountChart())
       .findAllComponents(BaseChartPlotly)
       .map((plot) => plot.props('data')[0].fillcolor)
-    expect(fills).toEqual([`${glasbey.light[0]}4d`, `${glasbey.light[1]}4d`])
+    expect(fills).toEqual([`${glasbey.light[2]}4d`, `${glasbey.light[3]}4d`])
   })
 
   it('recolours the isotopes and the matched peak when the theme changes', async () => {
     chartTraces = [...group(M0, 0)]
     const wrapper = await mountChart()
     const drawn = () => colours(wrapper)[0]
-    expect(drawn()[`${M0}-profile`]).toBe(glasbey.light[0])
+    expect(drawn()[`${M0}-profile`]).toBe(glasbey.light[2])
     expect(drawn()[`${M0}-matched`]).toBe(ink.light.matchedPeak)
 
     darkmode.active = true
     await nextTick()
-    expect(drawn()[`${M0}-profile`]).toBe(glasbey.dark[0])
+    expect(drawn()[`${M0}-profile`]).toBe(glasbey.dark[2])
     expect(drawn()[`${M0}-matched`]).toBe(ink.dark.matchedPeak)
   })
 
@@ -367,7 +367,7 @@ describe('ChartMatchSpectra colours', () => {
     chartTraces = [...group(M0, 0)]
     const wrapper = await mountChart('sum')
     const [trace] = wrapper.findAllComponents(BaseChartPlotly)[0].props('data')
-    expect(trace.line.color).toBe(glasbey.dark[0])
+    expect(trace.line.color).toBe(glasbey.dark[2])
     // And scales it: the sample is 10 s long.
     expect(Array.from(trace.y)).toEqual([30, 40])
   })

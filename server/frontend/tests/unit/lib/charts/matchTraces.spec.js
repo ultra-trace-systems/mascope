@@ -51,12 +51,12 @@ describe.each(['light', 'dark'])('themedTrace on the %s theme', (theme) => {
 
   it("colours each isotope's line from the theme's list, by its index", () => {
     const colours = [0, 1, 2].map((index) => themedTrace(profile(index), dark).line.color)
-    expect(colours).toEqual(glasbey[theme].slice(0, 3))
+    expect(colours).toEqual(glasbey[theme].slice(2, 5))
   })
 
   it('keeps the fill at the opacity the backend sends, 0.3', () => {
     const drawn = themedTrace(profile(1), dark)
-    expect(drawn.fillcolor).toBe(`${glasbey[theme][1]}4d`)
+    expect(drawn.fillcolor).toBe(`${glasbey[theme][3]}4d`)
     expect(parseInt(drawn.fillcolor.slice(7), 16) / 255).toBeCloseTo(0.3, 2)
   })
 
@@ -71,7 +71,7 @@ describe.each(['light', 'dark'])('themedTrace on the %s theme', (theme) => {
 
   it("wraps an index past the list's end", () => {
     const length = glasbey[theme].length
-    expect(themedTrace(profile(length + 1), dark).line.color).toBe(glasbey[theme][1])
+    expect(themedTrace(profile(length + 1), dark).line.color).toBe(glasbey[theme][3])
   })
 
   it("draws the matched peak in the theme's colour", () => {
@@ -117,6 +117,6 @@ describe('traceIsotopeColour', () => {
   })
 
   it('reads index 0 as an index', () => {
-    expect(traceIsotopeColour({ isotope_index: 0 }, true)).toBe(glasbey.dark[0])
+    expect(traceIsotopeColour({ isotope_index: 0 }, true)).toBe(glasbey.dark[2])
   })
 })

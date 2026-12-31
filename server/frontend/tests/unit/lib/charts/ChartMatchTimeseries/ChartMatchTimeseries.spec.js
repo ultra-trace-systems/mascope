@@ -165,8 +165,8 @@ describe('ChartMatchTimeseries colours', () => {
     await nextTick()
 
     expect(drawn(wrapper)).toEqual({
-      M0: [glasbey[theme][0], `${glasbey[theme][0]}4d`],
-      M1: [glasbey[theme][1], `${glasbey[theme][1]}4d`],
+      M0: [glasbey[theme][2], `${glasbey[theme][2]}4d`],
+      M1: [glasbey[theme][3], `${glasbey[theme][3]}4d`],
       sum: ['rgb(136, 136, 136)', 'rgba(136, 136, 136, .3)']
     })
   })
@@ -175,11 +175,11 @@ describe('ChartMatchTimeseries colours', () => {
     chart.traces = [series('M0', 0)]
     const wrapper = mountChart()
     await nextTick()
-    expect(drawn(wrapper).M0[0]).toBe(glasbey.light[0])
+    expect(drawn(wrapper).M0[0]).toBe(glasbey.light[2])
 
     app.ui.darkmode.active = true
     await nextTick()
-    expect(drawn(wrapper).M0[0]).toBe(glasbey.dark[0])
+    expect(drawn(wrapper).M0[0]).toBe(glasbey.dark[2])
   })
 
   it('colours the summed scale too, in reverse order', async () => {
@@ -191,8 +191,8 @@ describe('ChartMatchTimeseries colours', () => {
 
     const traces = wrapper.findComponent(BaseChartPlotly).props('data')
     expect(traces.map((trace) => [trace.name, trace.line.color])).toEqual([
-      ['M1', glasbey.light[1]],
-      ['M0', glasbey.light[0]]
+      ['M1', glasbey.light[3]],
+      ['M0', glasbey.light[2]]
     ])
     // The summed scale keeps the fill, the average one drops it.
     expect(traces[0].fill).toBe('tozeroy')

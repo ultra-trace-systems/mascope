@@ -651,14 +651,24 @@ export const ink = Object.freeze({
 export const chartInk = (dark) => (dark ? ink.dark : ink.light)
 
 /**
+ * How far into its theme's glasbey list a match chart's first isotope starts.
+ * At 0 the first isotope on light is red `#d60000`, under the red target m/z
+ * marker; at 2 it is `#b500ff` on light and `#00acc6` on dark, and the first
+ * five isotopes stay clear of the marker's red on both themes. Not 1: green
+ * `#018700` under a red marker is lost to red-green colour blindness. Not 5,
+ * the backend's own offset: the third isotope on light would be `#c86e66`.
+ */
+export const ISOTOPE_OFFSET = 2
+
+/**
  * The colour of the isotope at `index` among those a match chart draws: its
- * theme's glasbey list at the index modulo the list's length, so one isotope
- * has one colour in the spectrum and the time series. `dark` is
- * `app.ui.darkmode.active`.
+ * theme's glasbey list at the index plus `ISOTOPE_OFFSET`, modulo the list's
+ * length, so one isotope has one colour in the spectrum and the time series.
+ * `dark` is `app.ui.darkmode.active`.
  */
 export const isotopeColour = (index, dark) => {
   const list = dark ? glasbey.dark : glasbey.light
-  return list[index % list.length]
+  return list[(index + ISOTOPE_OFFSET) % list.length]
 }
 
 /** A six-digit hex colour at `alpha` (0 to 1), as an eight-digit hex. */
