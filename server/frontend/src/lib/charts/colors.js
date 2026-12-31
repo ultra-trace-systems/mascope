@@ -17,8 +17,9 @@
 // - body: the page's ground, `surface.50` = offwhite 95 % on light and
 //   `surface.950` = charcoal 5 % on dark (theme.js, palette.json);
 // - plot: a chart's plot area, the chip ground (`surface.100` on light,
-//   `surface.800` on dark) at 30 % over the content ground
-//   (BaseChartPlotly.vue, `.bg`), rounded to the nearest colour.
+//   `surface.800` on dark, `--chart-plot-ground` in style.css) at 30 % over
+//   the content ground (BaseChartPlotly.vue, `.bg`), rounded to the nearest
+//   colour.
 export const chartGrounds = Object.freeze({
   light: Object.freeze({ content: '#ffffff', body: '#f1f1ee', plot: '#f7f7f6' }),
   dark: Object.freeze({ content: '#1b1c1d', body: '#101112', plot: '#212223' })
