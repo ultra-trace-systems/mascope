@@ -211,15 +211,15 @@ tier's with `_level`, and it follows the tier's row on the card:
 | `G6_level`, `G7_level`, `G9_level`, `G11_level` | G6, G7, G9 and G11 at 4 or above where they read at assigned |
 | `G5_level` | the reference's M0 rows at its own 4 or above that the first engine never searched |
 | `G12_level` | the first engine's M0 rows from the formula search at 4 or above that nothing saw twice, with G12's four escapes (below) |
-| `G13_level`, `G14_level` | the first engine's M0 rows at 4 or above with an absent line, and with an unseparated peak |
+| `G15_level` | the first engine's M0 rows at 4 or above that a 5b rule of the level names: a fact its record names (its own lines contradicting it, a refuted CF2 ladder, a neutral outside the enumerable space, the mass gate's z past 6, a plausibility under the floor), or a setter of its formula's shape |
 | `list_held_level`, `list_found_level`, `ref_list_held_level`, `ref_list_found_level` | an authors' list against each engine's formulas at 4 or above (below) |
 
 Beside them the level against the reference's:
 
 - `level_at_4` and `ref_level_at_4`: the share of each engine's levelled
   monoisotopic rows at 4 or above.
-- `ref_level_above_4`, `ref_level_4a`, `ref_level_4b`, `ref_level_5a`,
-  `ref_level_5b`: the reference's levels on Mascope's scale, as the first
+- `ref_level_above_4`, `ref_level_4a`, `ref_level_4b`, `ref_level_4c`,
+  `ref_level_5a`, `ref_level_5b`: the reference's levels, as the first
   engine's `level_4a` to `level_5b` read.
 - `ref_level_not_assessed`: of the reference's M0 rows that state a level or
   a bucket, the share at `NA`, not assessed on the instrument class. Every
@@ -260,18 +260,13 @@ and are asked again. Without
 `reference-levels/` (`tooling/assignment_bench/README.md`, "The bench's
 home").
 
-**Its scale.** The reference states its level on its own scale 0.13, which
-has two codes Mascope's lacks. Until Mascope states that scale (MAS-1634),
-the card maps the reference's codes onto Mascope's, on the card only and
-never in the store (`metrics.REFERENCE_LEVEL_ON_MASCOPE`):
+**Its scale.** The reference states its level on its own scale 0.13, and
+since MAS-1634 so does the first engine: the card reads the reference's codes
+as they are (`metrics.REFERENCE_LEVEL_ON_MASCOPE` is empty). Up to it the
+card read the reference's 4c as Mascope's 4b, its 4b and 4a as 4a, and its 2c
+as 2b, on the card only.
 
-| the reference's | read as Mascope's | what it claims |
-|---|---|---|
-| `4c` | `4b` | the ion's formula only |
-| `4b`, `4a` | `4a` | the neutral formula, by exclusion or with a fact |
-| `2c` | `2b` | one structure the formula permits |
-
-Its other codes read as they are. Its buckets, `reagent` and `NA`, are no
+Its buckets, `reagent` and `NA`, are no
 level: a row there is not at 4 or above, and a reference that states nothing
 else reads `-` on the readings that read its level.
 
@@ -285,13 +280,18 @@ tier's twins stay on the card, labelled *on the tier*, as readings: their
 targets are marked `reading` (below) until the tier leaves the user's view
 (MAS-1637).
 
-**What G5 and G12 to G14 on the level are for** (MAS-1658). The tier's G5,
+**What G5, G12 and G15 on the level are for** (MAS-1658, MAS-1634). The tier's G5,
 G12, G13 and G14 keep their targets: they check that the tier's rules hold,
 and those rules still run.
 
-- `G13_level` and `G14_level` check a rule. The level puts a row with an
-  absent line or an unseparated peak at 5b, so any count above 0 on them is a
-  break. They carry no target: MAS-1634 replaces both rules.
+- `G15_level` checks the level's 5b rules (MAS-1634), in the place of G13
+  and G14 on the level, whose two rules the level on peaky's rules replaced.
+  The rules put a row a 5b rule names at 5b, so any count above 0 is a break;
+  its target is 0. It reads the facts the row's record names
+  (`level_5b_facts`, which the ledger serves off the row's facts, never off
+  its level) and the shape setters of its formula, read on every
+  organonitrate skeleton so that a row a run spares by its skeleton is never
+  counted: the check can miss a lattice, it cannot cry wolf.
 - `G12_level` is a reading only, and 0 is not its goal. A lone peak can reach
   level 4 when every rival is excluded (MAS-1635), so the row says how many
   rows at 4 rest on one observation. Where no search row reads 4 or above it
@@ -453,7 +453,7 @@ gated:
 | `list_found_candidate` | the same, at assigned or candidate |
 | `ref_list_held`, `ref_list_found`, `ref_list_found_candidate` | the same three for the reference, at its own tier (`engine_tier`, as G2 reads it), on the samples that carry its run |
 | `list_held_level`, `list_found_level` | on the level: of the first engine's monoisotopic formulas at 4 or above, the share the list holds, and of the list, the share it states at 4 or above |
-| `ref_list_held_level`, `ref_list_found_level` | the same two for the reference, at its own level on Mascope's scale (as G2 on the level reads it) |
+| `ref_list_held_level`, `ref_list_found_level` | the same two for the reference, at its own level (as G2 on the level reads it) |
 
 Formulas are compared by their element counts, as the join compares the two
 engines' (Hill order, `NO8C10H15` and `C10 H15 N O8` are one formula), and
