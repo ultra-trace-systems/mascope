@@ -96,3 +96,24 @@ def test_the_readme_digest_example_runs(tmp_path, monkeypatch):
     assert path.resolve().parent == tmp_path / "digests" and failed == []
     assert path.name.startswith("campaign-2026-03-01_weekly_")
     assert (path / "summary.json").exists()
+
+
+def test_the_readme_findings_example_runs(tmp_path):
+    """The Findings section's example, on a qa digest of a short campaign."""
+    from fixtures.campaign import generate
+    from fixtures.server import SCOPE
+    from test_views import SHORT, _sync
+
+    from mascope_viz import digest
+
+    code = _chart_example("### Findings: the narrative contract\n")
+    store = _sync(generate(SHORT, seed=2), tmp_path / "store")
+    made = digest.digest("qa", SCOPE, store)
+    built = digest.build(made, store, tmp_path / "out", report=False)
+    text = "The scope holds 4,320 samples; 77.7 of them are made up.\n"
+    namespace = {"bundle": built, "text": text}
+    exec(compile(code, str(README), "exec"), namespace)
+    check = namespace["check"]
+    assert check.ok is False
+    assert [(n.line, n.text) for n in check.missing] == [(5, "77.7")]
+    assert (built.path / "findings.md").exists()

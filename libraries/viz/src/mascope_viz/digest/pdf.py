@@ -13,7 +13,8 @@ The pages, in order:
 
 1. the cover: the digest's title, its recipe and parameters, the scope,
    the store's provenance and the cover's chart (the scope summary);
-2. the findings, when the digest has them, headed as authored;
+2. the findings, when the digest has them, headed "Authored findings" and
+   naming who wrote them (:mod:`.findings`);
 3. each other section of the recipe, in its order: the chart fit to the
    page, its caption under it; a chart that failed or that this version
    does not have, a page that says so;
@@ -56,6 +57,7 @@ from ..charts.spec import Figure
 from ..render import common
 from ..render import mpl as _mpl
 from ..render import theme as _themes
+from . import findings as _findings
 
 
 if TYPE_CHECKING:
@@ -130,13 +132,6 @@ GAPS = (
     "it gives n_samples beside it, the samples that could have held a value."
 )
 
-#: What the findings page says above the narrative.
-AUTHORED = (
-    "Authored. This narrative was written by a person or an agent, not "
-    "computed by mascope-viz. The figures, the captions and summary.json are "
-    "computed; every number here should be one summary.json holds."
-)
-
 
 @dataclass(frozen=True)
 class Page:
@@ -199,6 +194,7 @@ class _Context:
     manifest: Mapping[str, Any]
     figures: Mapping[str, Figure]
     findings: str | None
+    author: str | None
     theme: _themes.Theme
     dpi: int
     title: str
@@ -628,10 +624,11 @@ def _markdown(writer: _Writer, text: str) -> None:
 
 
 def findings(ctx: _Context) -> list[tuple[Page, Any]]:
-    """The authored narrative, under the line that says it is authored."""
+    """The authored narrative, under the line that says it is authored and
+    by whom."""
     writer = _Writer(ctx.theme)
-    writer.text("Findings", HEADING + 3, bold=True, after=0.08)
-    writer.text(AUTHORED, colour=ctx.theme.muted, after=0.2)
+    writer.text(_findings.HEADING, HEADING + 3, bold=True, after=0.08)
+    writer.text(_findings.label(ctx.author), colour=ctx.theme.muted, after=0.2)
     _markdown(writer, ctx.findings or "")
     return [
         (Page("findings", "findings", index + 1, len(writer.pages)), page)
@@ -914,12 +911,13 @@ def build(
     path = Path(path)
     resolved = _themes.LIGHT
     manifest = bundle.manifest
-    findings_path = bundle.path / "findings.md"
+    findings_path = bundle.path / _findings.FILE
     has_findings = bool(manifest.get("findings")) and findings_path.exists()
     ctx = _Context(
         manifest=manifest,
         figures=bundle.figures,
         findings=_findings_text(findings_path) if has_findings else None,
+        author=(manifest.get("findings") or {}).get("author"),
         theme=resolved,
         dpi=dpi,
         title=manifest["cover"]["title"],
@@ -964,8 +962,4 @@ def build(
 def _findings_text(path: Path) -> str:
     """``findings.md``'s narrative, without the heading and the label the
     bundle wrote above it: the report says those itself."""
-    from .build import FINDINGS_LABEL
-
-    text = path.read_text(encoding="utf-8")
-    head = f"# Findings\n\n{FINDINGS_LABEL}\n\n"
-    return text[len(head) :] if text.startswith(head) else text
+    return _findings.narrative(path.read_text(encoding="utf-8"))

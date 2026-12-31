@@ -5,6 +5,9 @@ section 2.6).
 
     <scope-slug>_<recipe>_<YYYY-MM-DDTHHMMSSZ>/
       figures/<id>.png|svg|html   every chart, both forms, and interactive
+      figures/<id>.json           every chart's Figure document, which the
+                                  report is drawn again from when findings
+                                  are attached later (:mod:`.findings`)
       figures/plotly.min.js       the one plotly.js the HTML figures load
       data/<id>.csv               the frame behind every chart
       summary.json                every chart's summary, by section id
@@ -12,7 +15,8 @@ section 2.6).
                                   provenance, versions, timings, and what
                                   became of each section, the report and
                                   the dashboard
-      findings.md                 the authored narrative, when given
+      findings.md                 the authored narrative, when given, under
+                                  a heading that names who wrote it
       report.pdf                  the report (:mod:`.pdf`), A4,
                                   byte-deterministic
       dashboard.html              the dashboard (:mod:`.html`): one page,
@@ -50,13 +54,14 @@ from ..charts import registry
 from ..charts.spec import Figure
 from ..data.store import CampaignStore
 from ..errors import VizError
+from . import findings as _findings
 from . import html, pdf
 from .model import Digest, caption, slug
 
 
 #: The figure files of a section, by extension: PNG and SVG drawn with
-#: matplotlib, HTML with plotly.
-FIGURE_FORMATS = ("png", "svg", "html")
+#: matplotlib, HTML with plotly, and the Figure's JSON document.
+FIGURE_FORMATS = ("png", "svg", "html", "json")
 
 #: The packages whose versions a manifest records.
 VERSIONED = (
@@ -67,15 +72,6 @@ VERSIONED = (
     "pyarrow",
     "matplotlib",
     "plotly",
-)
-
-#: The label at the head of ``findings.md``: the narrative is authored,
-#: the rest of the bundle computed (section 2.7).
-FINDINGS_LABEL = (
-    "> **Authored.** This narrative was written by a person or an agent, "
-    "not computed by mascope-viz. The figures, the captions and "
-    "`summary.json` are computed; every number here should be one "
-    "`summary.json` holds."
 )
 
 #: The manifest's format, raised when a field changes meaning.
@@ -462,11 +458,10 @@ def build(
 
     files = ["summary.json", "manifest.json"]
     if digest.findings is not None:
-        text = digest.findings.strip("\n")
-        (path / "findings.md").write_text(
-            f"# Findings\n\n{FINDINGS_LABEL}\n\n{text}\n", encoding="utf-8"
+        (path / _findings.FILE).write_text(
+            _findings.document(digest.findings, digest.author), encoding="utf-8"
         )
-        files.append("findings.md")
+        files.append(_findings.FILE)
     if (path / "figures" / "plotly.min.js").exists():
         files.append("figures/plotly.min.js")
     _write_json(path / "summary.json", summary)
@@ -485,7 +480,7 @@ def build(
         "sections": sections,
         "files": files,
         "findings": (
-            {"file": "findings.md", "authored": True}
+            {"file": _findings.FILE, "authored": True, "author": digest.author}
             if digest.findings is not None
             else None
         ),

@@ -22,10 +22,10 @@ from fixtures.server import SCOPE
 from test_views import _sync
 
 from mascope_viz import digest, render
-from mascope_viz.charts import registry
+from mascope_viz.charts import Figure, registry
 from mascope_viz.data.scope import Scope
 from mascope_viz.data.store import CampaignStore
-from mascope_viz.digest import recipes
+from mascope_viz.digest import findings, recipes
 from mascope_viz.digest.model import MISSING, Cover, Digest, Section, caption, slug
 from mascope_viz.errors import InvalidChart
 
@@ -98,9 +98,13 @@ def test_every_figure_is_written_in_both_forms_with_its_frame(campaign_bundle):
             f"figures/{id_}.png",
             f"figures/{id_}.svg",
             f"figures/{id_}.html",
+            f"figures/{id_}.json",
             f"data/{id_}.csv",
         ]
         assert (path / f"figures/{id_}.png").read_bytes().startswith(b"\x89PNG")
+        # The Figure's document, which the report is drawn again from
+        document = Figure.from_json((path / f"figures/{id_}.json").read_bytes())
+        assert document == campaign_bundle.figures[id_]
         assert b"<svg" in (path / f"figures/{id_}.svg").read_bytes()[:400]
         page = (path / f"figures/{id_}.html").read_text()
         assert f'id="figure-{id_}"' in page
@@ -377,10 +381,12 @@ def test_a_section_whose_chart_raises_is_recorded_and_the_bundle_completes(
     assert set(_json(bundle.path / "summary.json")) == {"coverage", "scope_summary"}
     assert sorted(p.name for p in (bundle.path / "figures").iterdir()) == [
         "coverage.html",
+        "coverage.json",
         "coverage.png",
         "coverage.svg",
         "plotly.min.js",
         "scope_summary.html",
+        "scope_summary.json",
         "scope_summary.png",
         "scope_summary.svg",
     ]
@@ -482,18 +488,58 @@ def test_times_among_the_parameters_reach_the_manifest_as_iso_text(month, tmp_pa
 
 def test_the_findings_are_a_file_of_their_own_labelled_as_authored(month, tmp_path):
     text = "The series shows a step on the 12th.\n"
-    bundle = digest.build(_small(findings=text), month, tmp_path, now=NOW)
+    made = _small(findings=text, author="A. Author")
+    bundle = digest.build(made, month, tmp_path, now=NOW)
     written = (bundle.path / "findings.md").read_text()
     assert written == (
-        f"# Findings\n\n{build_module.FINDINGS_LABEL}\n\n"
-        "The series shows a step on the 12th.\n"
+        "# Authored findings\n\n> **Authored by A. Author.** "
+        f"{findings.LABEL}\n\nThe series shows a step on the 12th.\n"
     )
-    assert "Authored" in build_module.FINDINGS_LABEL
-    assert bundle.manifest["findings"] == {"file": "findings.md", "authored": True}
+    assert bundle.manifest["findings"] == {
+        "file": "findings.md",
+        "authored": True,
+        "author": "A. Author",
+    }
     assert "findings.md" in bundle.manifest["files"]
     # Never in a caption or the summary
     assert "step" not in json.dumps(bundle.summary)
     assert all("step" not in (s["caption"] or "") for s in bundle.manifest["sections"])
+
+
+def test_findings_without_an_author_say_authored_alone(month, tmp_path):
+    bundle = digest.build(_small(findings="Text."), month, tmp_path, now=NOW)
+    written = (bundle.path / "findings.md").read_text()
+    assert written.startswith("# Authored findings\n\n> **Authored.** This narrative")
+    assert bundle.manifest["findings"]["author"] is None
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"author": "A. Author"}, "give findings"),
+        ({"findings": "x", "author": ""}, "empty"),
+        ({"findings": "x", "author": "two\nlines"}, "line break"),
+        ({"findings": "x", "author": "x" * 201}, "at most 200"),
+        ({"findings": "x", "author": 7}, "not text"),
+    ],
+)
+def test_a_digest_refuses_an_author_it_cannot_name(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        _small(**kwargs)
+
+
+def test_an_authors_name_is_stripped(month):
+    assert _small(findings="x", author="  A. Author ").author == "A. Author"
+
+
+def test_the_recipe_passes_the_author_on(month):
+    made = recipes.digest("qa", SCOPE, month, findings="x", author="A. Author")
+    assert (made.findings, made.author) == ("x", "A. Author")
+
+
+def test_no_recipe_is_called_findings():
+    """``digest findings BUNDLE PATH`` takes the word in a recipe's place."""
+    assert "findings" not in recipes.RECIPES
 
 
 def test_no_findings_no_file(month, tmp_path):

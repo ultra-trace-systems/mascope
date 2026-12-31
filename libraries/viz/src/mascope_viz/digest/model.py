@@ -110,6 +110,8 @@ class Digest:
         name carries; ``digest`` for one put together by hand.
     :ivar params: The recipe's parameters as resolved, which the manifest
         records.
+    :ivar author: Who wrote the findings, a person's name or an agent's,
+        which the findings' heading names; None says nothing of who.
     """
 
     scope: Scope
@@ -118,6 +120,7 @@ class Digest:
     findings: str | None = None
     recipe: str = "digest"
     params: Mapping[str, Any] = field(default_factory=dict)
+    author: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.scope, Scope):
@@ -143,6 +146,12 @@ class Digest:
             )
         if self.findings is not None and not isinstance(self.findings, str):
             raise ValueError("findings is not text")
+        if self.author is not None:
+            from .findings import check_author
+
+            if self.findings is None:
+                raise ValueError("author names who wrote the findings: give findings")
+            object.__setattr__(self, "author", check_author(self.author))
         if not isinstance(self.recipe, str) or not _ID.match(self.recipe):
             raise ValueError(f"recipe={self.recipe!r} is not a name")
         object.__setattr__(self, "params", dict(self.params))
