@@ -528,6 +528,16 @@ def test_the_range_and_instrument_reach_the_request(listing):
     assert request["instrument"] == "instrument-x"
 
 
+def test_the_filename_search_reaches_every_page_request(listing):
+    """The search is the server's: each page asked for carries it, so the
+    total paged through is the matches'."""
+    resource, server = listing
+
+    resource.list(filename_contains="run_00", limit=2)
+
+    assert {r["filename_contains"] for r in server.requests} == {"run_00"}
+
+
 def test_times_are_utc_aware_and_the_zone_is_kept(listing):
     resource, _ = listing
 

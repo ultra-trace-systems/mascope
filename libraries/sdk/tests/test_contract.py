@@ -1521,6 +1521,20 @@ class TestSeriesContract:
         assert files["datetime_utc"].is_monotonic_increasing
         assert files.attrs["provenance"]["deployment_id"]
 
+    def test_the_files_listing_searches_filenames_on_the_server(self, mascope):
+        _skip_unless_param(mascope.sample_files.list, "filename_contains")
+        whole = mascope.sample_files.list()
+        wanted = whole["filename"].iloc[-1]
+        # The middle of the name, in the other case: a part, matched in any.
+        part = wanted[len(wanted) // 4 : -len(wanted) // 4].swapcase()
+
+        found = mascope.sample_files.list(filename_contains=part, limit=1)
+
+        assert wanted in found["filename"].tolist()
+        assert (
+            found["filename"].str.lower().str.contains(part.lower(), regex=False).all()
+        )
+
     def test_the_files_listing_pages_through_the_server_pages(self, mascope):
         _skip_unless_attr(mascope.sample_files, "list")
         whole = mascope.sample_files.list()
