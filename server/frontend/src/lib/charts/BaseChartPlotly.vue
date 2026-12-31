@@ -472,7 +472,7 @@ watch(
 }
 
 :deep(.bg) {
-  fill: var(--p-chip-background) !important;
+  fill: var(--chart-plot-ground) !important;
   opacity: 0.3;
 }
 
