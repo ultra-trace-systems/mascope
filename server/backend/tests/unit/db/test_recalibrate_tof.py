@@ -37,8 +37,11 @@ from mascope_backend.api.controllers.sample.files.process import (
     status as process_status,
 )
 from mascope_backend.api.controllers.sample.files.process.service import (
+    CALIBRATION_ITERATIONS,
     CalibrationOutcome,
+    calibrate_with_retry,
 )
+from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
 from mascope_backend.api.models.calibration.calibration_pydantic_model import (
     CalibrationFitParams,
 )
@@ -2301,12 +2304,49 @@ def _dry_patches(handler):
     return stack
 
 
+#: A file whose name says Orbitrap: the dry run's loop makes ingest's attempts
+#: for whatever file it is handed (``calibration_attempts``).
+ORBI_FILENAME = "RecalOrbi_2026.10.20_12h00m00s_recal"
+
+
 @pytest.mark.asyncio
-async def test_a_dry_fit_widens_as_ingest_does_until_a_fit_has_no_warning():
-    handler, seen = _audit(["warn", "error", "ok"])
+async def test_a_dry_fit_of_a_tof_file_makes_one_attempt_as_ingest_does():
+    """At the mode's own tolerance: a wider one would only let a wrong peak
+    pass as a calibrant. A fit with a warning is no fit, as at ingest."""
+    handler, seen = _audit(["warn", "ok"])
     target = _dry_target()
     with _dry_patches(handler):
         result = await script.dry_fit(_candidate(), target)
+
+    # 15 ppm, the node's own model
+    assert seen == [(15.0, 20, None)]
+    assert result.attempts == 1
+    assert result.fit is None
+    assert result.reason == "few calibrants"
+
+
+@pytest.mark.asyncio
+async def test_a_dry_fit_of_a_tof_file_that_fits_at_once():
+    handler, seen = _audit(["ok"])
+    target = _dry_target()
+    with _dry_patches(handler):
+        result = await script.dry_fit(_candidate(), target)
+
+    assert seen == [(15.0, 20, None)]
+    assert result.attempts == 1
+    assert result.fit == {"mode": 0, "par": [1.0, 1.0]}
+    assert result.quality == {"tolerance": 15.0, "n_points": 4}
+    assert (result.issues, result.reason) == ([], None)
+
+
+@pytest.mark.asyncio
+async def test_a_dry_fit_widens_as_ingest_does_where_ingest_retries():
+    """The loop widens between attempts where ingest's does, an Orbitrap
+    file's, until a fit has no warning."""
+    handler, seen = _audit(["warn", "error", "ok"])
+    target = _dry_target()
+    with _dry_patches(handler):
+        result = await script.dry_fit(_candidate(filename=ORBI_FILENAME), target)
 
     # 15, 30, 60 ppm, the refine window kept wider; the node's own model
     assert seen == [(15.0, 20, None), (30.0, 31, None), (60.0, 61, None)]
@@ -2320,17 +2360,51 @@ async def test_a_dry_fit_widens_as_ingest_does_until_a_fit_has_no_warning():
 
 @pytest.mark.asyncio
 async def test_a_dry_fit_that_never_comes_clean_would_fail():
-    handler, seen = _audit(["error"] * (script.CALIBRATION_ITERATIONS - 1) + ["warn"])
+    handler, seen = _audit(["error"] * (CALIBRATION_ITERATIONS - 1) + ["warn"])
     with _dry_patches(handler):
-        result = await script.dry_fit(_candidate(), _dry_target())
+        result = await script.dry_fit(_candidate(filename=ORBI_FILENAME), _dry_target())
 
-    assert len(seen) == script.CALIBRATION_ITERATIONS
-    assert seen[-1][0] == 15.0 * 2 ** (script.CALIBRATION_ITERATIONS - 1)
+    assert len(seen) == CALIBRATION_ITERATIONS
+    assert seen[-1][0] == 15.0 * 2 ** (CALIBRATION_ITERATIONS - 1)
     assert result.fit is None
     assert (result.reason, result.attempts) == (
         "few calibrants",
-        script.CALIBRATION_ITERATIONS,
+        CALIBRATION_ITERATIONS,
     )
+
+
+@pytest.mark.parametrize(
+    ("filename", "attempts"),
+    [(FILENAME, 1), (ORBI_FILENAME, CALIBRATION_ITERATIONS)],
+    ids=["tof", "orbitrap"],
+)
+@pytest.mark.asyncio
+async def test_the_dry_run_and_ingest_make_the_same_attempts(filename, attempts):
+    """Each attempt at the same tolerance, for a file that never fits."""
+    handler, dry = _audit(["error"] * CALIBRATION_ITERATIONS)
+    with _dry_patches(handler):
+        result = await script.dry_fit(_candidate(filename=filename), _dry_target())
+
+    calls = []
+
+    async def calibrate(**kwargs):
+        calls.append(kwargs["mz_calibration_params"].mz_error_tolerance)
+        raise ApiException("m/z fitting warning: no calibrants", {}, 200)
+
+    svc = "mascope_backend.api.controllers.sample.files.process.service"
+    with (
+        patch(f"{svc}.calibration_mz_calibrate_sample", calibrate),
+        patch(f"{svc}._record_calibration_failure", AsyncMock()),
+        patch(f"{svc}.emit_user_notification", AsyncMock()),
+    ):
+        await calibrate_with_retry(
+            {"sample_item_id": "s1", "sample_item_name": "s1", "filename": filename},
+            sample_file_id="f1",
+        )
+
+    assert result.attempts == len(dry) == len(calls) == attempts
+    # Both double from their own first tolerance, once between two attempts
+    assert [t / dry[0][0] for t, *_ in dry] == [c / calls[0] for c in calls]
 
 
 def _dry(fit=True, issues=(), quality=None):

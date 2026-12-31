@@ -3959,7 +3959,9 @@ async def test_a_file_bound_by_hand_whose_calibration_finds_no_calibrant(status)
         patch(f"{_SVC}.claim_for_processing", AsyncMock(return_value=["sf-001"])),
         patch(f"{_SVC}._reset_calibration", AsyncMock()),
         patch(f"{_SVC}._delete_partial_acquisition_items", AsyncMock()),
+        # An Orbitrap file's parameters and attempts: the name says neither
         patch(f"{_SVC}.calibration_params_factory", lambda _: OrbiCalibrationParams()),
+        patch(f"{_SVC}.calibration_attempts", lambda _: service.CALIBRATION_ITERATIONS),
         patch(f"{_SVC}.calibration_mz_calibrate_sample", fits),
         patch(f"{_SVC}._record_calibration_failure", AsyncMock()),
         patch(f"{_SVC}.emit_user_notification", AsyncMock()),

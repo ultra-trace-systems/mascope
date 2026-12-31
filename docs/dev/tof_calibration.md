@@ -1,7 +1,7 @@
 # TOF mass calibration
 
 - **Status:** building
-- **As of:** 2026-12-16
+- **As of:** 2026-12-31
 - **Tracked in:** [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142) (Linear, MAS-171 to MAS-197)
 - **What:** TOF mass calibration across the analysed range: measure, fix calibrants, model, re-calibrate.
 
@@ -422,9 +422,11 @@ plan owner's word (MAS-584).
   read +5 to +11 on the day, while their [M−H]− ions at 161–197 Th read −8 to −1: the pairs
   disagree.
 
-**How a new file is calibrated.** Each file was also calibrated as the pipeline calibrates a new
-one: from the converter's axis, in up to seven attempts that double the tolerance and widen the
-refine window (15/100 ppm first, 240/241 on the fifth), judged by the quality bar. *Converter's
+**How a new file is calibrated.** Each file was also calibrated as the pipeline then calibrated a
+new one: from the converter's axis, in up to seven attempts that double the tolerance and widen the
+refine window (15/100 ppm first, 240/241 on the fifth), judged by the quality bar. Node version 3
+(MAS-951) finds the calibrants of an axis that far off at the first attempt, and since MAS-1765 the
+pipeline makes no other on a TOF file (section 6, *The dry run*). *Converter's
 axis*: its median offset before any fit. *Attempt*: the attempt that fits, under today's set, as
 counts of files.
 
@@ -1462,9 +1464,18 @@ How it does each, as built:
   and axes, bit for bit.
 - **The target** of a mode is its collection's id and isotopes hash and the node's version, as a
   record since MAS-182 carries them (`quality.collection`, `quality.node_version`).
-- **The dry run** refits with the audit's read-only handler, at the tolerances ingest widens through
-  (`widen_mz_error_tolerance`). On an internal copy of 70 TOF files it gave every file the audit's
-  `collection/node` fit, and so the same axis change in every band.
+- **The dry run** refits with the audit's read-only handler, in the attempts ingest makes
+  (`calibration_attempts`, which both read). On an internal copy of 70 TOF files it gave every file
+  the audit's `collection/node` fit, and so the same axis change in every band.
+- **One attempt on a TOF file** (MAS-1765). Ingest used to retry a file with too few calibrants at
+  twice the tolerance, up to 960 ppm. On a TOF the tolerance is also how closely the calibrants
+  must agree on one axis, and since node version 3 the search covers a drifted axis by itself. So
+  a retry only let calibrants count that agree less well. In a dry run on the internal server
+  (2,171 fits over eight TOFs) five fits needed a wider tolerance, and all five missed the bar on
+  `residual`. In four of them a peak 101 ppm from a labelled calibrant the files did not carry
+  passed as it at 120 ppm. Now a TOF file gets one attempt, at the mode's tolerance, in ingest
+  and in the dry run alike. The node version stays 3: a fit made at the first attempt is the same
+  as before, and a new version would put every re-calibrated file off target.
 - **A rollback is bit for bit** whatever the old record was. An applied fit gives its axes back by
   itself. The converter's record does not: its coefficients count samples from the start of the raw
   file's axis, which the converter cut, so the stored axes are the record's from the index the cut
