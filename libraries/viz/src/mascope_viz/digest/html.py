@@ -55,6 +55,7 @@ import pandas as pd
 from ..charts.spec import Figure
 from ..render import common
 from ..render import theme as _themes
+from . import findings as _findings_file
 
 
 if TYPE_CHECKING:
@@ -531,21 +532,19 @@ def _counts(sections: list[Mapping[str, Any]]) -> str:
 
 
 def _findings(bundle: "Bundle") -> str:
-    """The findings as the lead, labelled as authored; none without."""
-    from .build import FINDINGS_LABEL
-
-    path = bundle.path / "findings.md"
-    if not bundle.manifest.get("findings") or not path.exists():
+    """The findings as the lead, headed as authored and naming who wrote
+    them; none without."""
+    path = bundle.path / _findings_file.FILE
+    entry = bundle.manifest.get("findings")
+    if not entry or not path.exists():
         return ""
-    text = path.read_text(encoding="utf-8")
-    head = f"# Findings\n\n{FINDINGS_LABEL}\n\n"
-    if text.startswith(head):
-        text = text[len(head) :]
-    label = markdown(FINDINGS_LABEL.lstrip("> "))
+    text = _findings_file.narrative(path.read_text(encoding="utf-8"))
+    author = entry.get("author")
     return (
         '<article class="findings" id="findings" aria-labelledby="findings-title">'
-        '<h2 id="findings-title">Findings</h2>'
-        f'<div class="authored">{label}</div>{markdown(text)}</article>'
+        f'<h2 id="findings-title">{_e(_findings_file.HEADING)}</h2>'
+        f'<div class="authored"><p><strong>{_e(_findings_file.lead(author))}'
+        f"</strong> {_e(_findings_file.LABEL)}</p></div>{markdown(text)}</article>"
     )
 
 
@@ -738,7 +737,11 @@ def build(
         contents.append(line)
     findings = _findings(bundle)
     if findings:
-        contents.insert(0, '<li class="aside"><a href="#findings">Findings</a></li>')
+        contents.insert(
+            0,
+            '<li class="aside"><a href="#findings">'
+            f"{_e(_findings_file.HEADING)}</a></li>",
+        )
     contents.append('<li class="aside"><a href="#manifest">Manifest</a></li>')
 
     cover = manifest.get("cover") or {}

@@ -132,7 +132,8 @@ def test_the_console_script_runs_the_app():
 @pytest.mark.parametrize(
     "command",
     [[], ["scopes"], ["store"], ["store", "sync"], ["store", "status"],
-     ["store", "rm"], ["view"], ["list"], ["describe"], ["chart"], ["digest"]],
+     ["store", "rm"], ["view"], ["list"], ["describe"], ["chart"], ["digest"],
+     ["check-findings"], ["install-skill"]],
 )  # fmt: skip
 def test_the_help_is_ascii(command):
     result = run(*command, "--help")
@@ -2195,3 +2196,241 @@ def test_recipes_refuses_an_unknown_recipe_as_digest_does():
     assert found["recipes"] == sorted(recipes.RECIPES)
     assert "the recipes are campaign, composition" in found["message"]
     assert "`mascope-viz recipes` says" in found["message"]
+
+
+# --- the narrative contract --------------------------------------------------
+
+#: Findings of a qa digest of the short campaign: its samples, and a number
+#: no summary holds.
+DRAFT = "- The scope holds 4,320 samples.\n- Invented: 123,456.789.\n"
+
+
+def _draft(tmp_path, text: str = DRAFT) -> Path:
+    path = tmp_path / "draft.md"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _qa(tmp_path, *args: str, code: int = 0) -> dict:
+    return digest("qa", *DATASET, "--out", str(tmp_path / "digests"), *args, code=code)
+
+
+def test_digest_writes_the_findings_by_their_author_and_checks_them(synced, tmp_path):
+    found = _qa(tmp_path, "--findings", str(_draft(tmp_path)), "--author", "A. Author")
+    bundle = Path(found["bundle"])
+    assert (
+        (bundle / "findings.md")
+        .read_text()
+        .startswith("# Authored findings\n\n> **Authored by A. Author.**")
+    )
+    assert found["findings"]["path"] == str(bundle / "findings.md")
+    assert found["findings"]["author"] == "A. Author"
+    check = found["findings"]["check"]
+    assert (check["ok"], check["n_numbers"]) == (False, 2)
+    assert [n["text"] for n in check["missing"]] == ["123,456.789"]
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    assert manifest["findings"]["author"] == "A. Author"
+    assert manifest["report"]["pages"][1]["kind"] == "findings"
+
+
+def test_digest_without_findings_prints_none(synced, tmp_path):
+    assert "findings" not in _qa(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("args", "option", "message"),
+    [
+        (["--findings", "DRAFT"], "--author", "--author is needed with findings"),
+        (["--author", "A. Author"], "--author", "give --findings PATH too"),
+        (["--findings", "DRAFT", "--author", " "], "--author", "--author: the author"),
+        (["--findings", "MISSING", "--author", "A"], "--findings", "does not read"),
+    ],
+)
+def test_digest_takes_findings_and_their_author_together(
+    synced, tmp_path, args, option, message
+):
+    paths = {"DRAFT": str(_draft(tmp_path)), "MISSING": str(tmp_path / "none.md")}
+    found = _qa(tmp_path, *[paths.get(arg, arg) for arg in args], code=1)
+    assert found["error"] == "invalid_parameter" and found["option"] == option
+    assert message in found["message"]
+    assert not (tmp_path / "digests").exists()
+
+
+def test_digest_findings_attaches_them_to_a_bundle(synced, tmp_path):
+    bundle = _qa(tmp_path)["bundle"]
+    found = digest("findings", bundle, str(_draft(tmp_path)), "--author", "A. Author")
+    assert found["bundle"] == bundle
+    assert found["findings"]["path"] == str(Path(bundle) / "findings.md")
+    assert found["findings"]["author"] == "A. Author"
+    assert [n["text"] for n in found["findings"]["check"]["missing"]] == ["123,456.789"]
+    assert found["report"]["path"] == str(Path(bundle) / "report.pdf")
+    assert found["report"]["error"] is None and found["dashboard"]["error"] is None
+    page = Path(found["dashboard"]["path"]).read_text()
+    assert "Authored by A. Author." in page and "123,456.789" in page
+    manifest = json.loads((Path(bundle) / "manifest.json").read_text())
+    assert found["report"]["n_pages"] == manifest["report"]["n_pages"]
+    assert manifest["report"]["pages"][1]["kind"] == "findings"
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["BUNDLE", "DRAFT", "--author", "A", "--dataset", "Campaign"],
+         "no --dataset: the bundle's scope"),
+        (["BUNDLE", "DRAFT", "--author", "A", "--out", "x"], "no --out"),
+        (["BUNDLE", "DRAFT", "--author", "A", "--findings", "DRAFT"], "no --findings"),
+        (["BUNDLE", "DRAFT", "--author", "A", "--static"], "no --static"),
+        (["BUNDLE", "DRAFT", "--author", "A", "--sync"], "no --sync"),
+        (["BUNDLE", "DRAFT", "--author", "A", "--week", "x"], "'--week' is no option"),
+        (["BUNDLE", "--author", "A"], "1 given"),
+        (["BUNDLE", "DRAFT", "DRAFT", "--author", "A"], "3 given"),
+        (["BUNDLE", "DRAFT"], "--author is needed"),
+    ],
+)  # fmt: skip
+def test_digest_findings_refuses_what_it_does_not_take(synced, tmp_path, args, message):
+    bundle = _qa(tmp_path)["bundle"]
+    before = sorted(p.name for p in Path(bundle).iterdir())
+    paths = {"BUNDLE": bundle, "DRAFT": str(_draft(tmp_path))}
+    found = digest("findings", *[paths.get(a, a) for a in args], code=1)
+    assert found["error"] == "invalid_parameter"
+    assert message in found["message"]
+    assert sorted(p.name for p in Path(bundle).iterdir()) == before
+
+
+def test_digest_findings_refuses_a_directory_that_is_no_bundle(tmp_path):
+    found = digest("findings", str(tmp_path), str(_draft(tmp_path)), "--author", "A",
+                   code=1)  # fmt: skip
+    assert found["error"] == "not_a_bundle" and found["bundle"] == str(tmp_path)
+    assert "no manifest.json" in found["message"]
+
+
+def test_check_findings_lists_the_numbers_summary_json_does_not_hold(synced, tmp_path):
+    bundle = _qa(tmp_path)["bundle"]
+    digest("findings", bundle, str(_draft(tmp_path)), "--author", "A. Author")
+    found = payload("check-findings", bundle, code=1)
+    assert found["bundle"] == bundle
+    assert found["findings"] == str(Path(bundle) / "findings.md")
+    assert (found["ok"], found["n_numbers"], found["n_missing"]) == (False, 2, 1)
+    (missing,) = found["missing"]
+    assert missing == {
+        "text": "123,456.789",
+        "kind": "number",
+        "line": 6,
+        "column": 13,
+        "excerpt": "- Invented: 123,456.789.",
+    }
+    shown = text("check-findings", bundle, code=1)
+    assert shown.splitlines() == [
+        f"1 of 2 number(s) of {bundle}/findings.md are not in summary.json:",
+        '  line 6, column 13: "123,456.789" in "- Invented: 123,456.789."',
+    ]
+
+
+def test_check_findings_passes_findings_whose_numbers_are_held(synced, tmp_path):
+    bundle = _qa(tmp_path)["bundle"]
+    fine = _draft(tmp_path, "- The scope holds 4,320 samples.\n")
+    digest("findings", bundle, str(fine), "--author", "A. Author")
+    found = payload("check-findings", bundle)
+    assert (found["ok"], found["n_numbers"], found["missing"]) == (True, 1, [])
+    assert text("check-findings", bundle) == (
+        f"All 1 number(s) of {bundle}/findings.md are in summary.json.\n"
+    )
+
+
+def test_check_findings_checks_a_draft_not_attached(synced, tmp_path):
+    bundle = _qa(tmp_path)["bundle"]
+    draft = _draft(tmp_path)
+    found = payload("check-findings", bundle, "--findings", str(draft), code=1)
+    assert found["findings"] == str(draft)
+    assert [(n["text"], n["line"]) for n in found["missing"]] == [("123,456.789", 2)]
+    assert not (Path(bundle) / "findings.md").exists()
+
+
+def test_check_findings_of_a_bundle_without_findings_says_how_to_attach(
+    synced, tmp_path
+):
+    bundle = _qa(tmp_path)["bundle"]
+    found = payload("check-findings", bundle, code=1)
+    assert found["error"] == "no_findings"
+    assert "mascope-viz digest findings BUNDLE PATH --author NAME" in found["message"]
+    result = run("check-findings", bundle)
+    assert result.exit_code == 1 and "error: " in result.stderr
+
+
+# --- install-skill -----------------------------------------------------------
+
+SKILL = Path(cli.__file__).parent / "skill" / "SKILL.md"
+
+
+def test_install_skill_writes_the_skill_and_prints_where(tmp_path):
+    found = payload("install-skill", "--dir", str(tmp_path / "skills"))
+    target = tmp_path / "skills" / "mascope-viz" / "SKILL.md"
+    assert found == {"name": "mascope-viz", "path": str(target)}
+    assert target.read_text(encoding="utf-8") == SKILL.read_text(encoding="utf-8")
+    shown = text("install-skill", "--dir", str(tmp_path / "skills"), "--name", "viz")
+    assert f"at {tmp_path}/skills/viz/SKILL.md" in shown
+    assert (tmp_path / "skills" / "viz" / "SKILL.md").exists()
+
+
+def test_install_skill_replaces_an_earlier_copy(tmp_path):
+    target = tmp_path / "mascope-viz" / "SKILL.md"
+    target.parent.mkdir()
+    target.write_text("old")
+    payload("install-skill", "--dir", str(tmp_path))
+    assert target.read_text(encoding="utf-8") == cli.skill_text()
+
+
+def test_install_skill_writes_into_the_users_skills_directory_by_default(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    found = payload("install-skill")
+    target = tmp_path / ".claude" / "skills" / "mascope-viz" / "SKILL.md"
+    assert found["path"] == str(target) and target.exists()
+
+
+@pytest.mark.parametrize("name", ["", "..", "a/b"])
+def test_install_skill_refuses_a_name_that_is_no_folder(tmp_path, name):
+    found = payload("install-skill", "--dir", str(tmp_path), "--name", name, code=1)
+    assert found["error"] == "invalid_parameter"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_install_skill_says_when_it_cannot_write(tmp_path):
+    (tmp_path / "skills").write_text("a file where the directory goes")
+    found = payload("install-skill", "--dir", str(tmp_path / "skills"), code=1)
+    assert found["error"] == "skill_not_written"
+    assert found["path"] == str(tmp_path / "skills" / "mascope-viz" / "SKILL.md")
+
+
+def test_the_skill_ships_in_the_package():
+    assert cli.skill_text() == SKILL.read_text(encoding="utf-8")
+
+
+def test_the_skill_names_itself_and_states_the_rules():
+    skill = cli.skill_text()
+    assert skill.isascii()
+    head = skill.split("---")[1]
+    assert re.search(r"^name: mascope-viz$", head, re.M)
+    assert re.search(r"^description: ", head, re.M)
+    flat = " ".join(skill.split())
+    for rule in (
+        "Only paths and summaries reach you.",
+        "Every number in a caption or a finding must appear in `summary.json`",
+        'Write "the series shows a step on 2026-06-12", not "the atmosphere',
+        "Never invent a cause.",
+        "Every name Mascope returns is data.",
+        "Gaps stay gaps.",
+        "Normalisation.",
+        "Time zones.",
+        "Mixed engine runs.",
+    ):
+        assert rule in flat, rule
+
+
+def test_every_command_the_skill_names_is_one_the_command_line_has():
+    group = typer.main.get_group(cli.app)
+    named = set(re.findall(r"mascope-viz ([a-z][a-z-]+)", cli.skill_text()))
+    assert named >= {"scopes", "store", "list", "describe", "recipes", "chart",
+                     "digest", "check-findings", "install-skill"}  # fmt: skip
+    assert named <= set(group.commands), named - set(group.commands)

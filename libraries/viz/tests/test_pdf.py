@@ -49,7 +49,9 @@ def month(halide_campaign, tmp_path_factory):
 
 
 def _campaign(month, out):
-    made = recipes.digest("campaign", SCOPE, month, findings=FINDINGS)
+    made = recipes.digest(
+        "campaign", SCOPE, month, findings=FINDINGS, author="A. Author"
+    )
     return digest.build(made, month, out, now=NOW, dashboard=False)
 
 
@@ -349,8 +351,19 @@ def test_the_findings_page_reads_the_narrative_without_the_bundles_head(
     """``findings.md`` opens with its own heading and the authored label;
     the findings page says both itself, so it takes the narrative alone."""
     path = campaign_bundle.path / "findings.md"
-    assert path.read_text(encoding="utf-8").startswith("# Findings\n\n> **Authored.**")
+    assert path.read_text(encoding="utf-8").startswith(
+        "# Authored findings\n\n> **Authored by A. Author.**"
+    )
     assert pdf._findings_text(path) == FINDINGS
+
+
+def test_findings_md_of_the_version_before_reads_without_its_head(tmp_path):
+    path = tmp_path / "findings.md"
+    path.write_text(
+        "# Findings\n\n> **Authored.** This narrative was written ...\n\nText.\n",
+        encoding="utf-8",
+    )
+    assert pdf._findings_text(path) == "Text.\n"
 
 
 def test_findings_md_written_by_hand_is_read_whole(tmp_path):
@@ -516,8 +529,8 @@ def test_poppler_reads_the_cover_findings_methods_and_appendix(campaign_bundle):
     pages = text.split("\f")
     assert "Campaign digest" in pages[0] and "Recipe" in pages[0]
     assert "Europe/Helsinki (asked: instrument)" in pages[0]
-    assert "Authored." in pages[1] and "$5 and $\\notacommand$" in pages[1]
-    assert pages[1].count("Findings") == 1 and pages[1].count("Authored.") == 1
+    assert "Authored by A. Author." in pages[1] and "$5 and $\\notacommand$" in pages[1]
+    assert pages[1].count("Authored findings") == 1 and pages[1].count("Authored") == 2
     assert "**" not in pages[1] and "# What" not in pages[1]
     assert "Gap handling" in pages[-3] and "mascope_viz" in pages[-3]
     assert "data/species_series.csv" in pages[-2]

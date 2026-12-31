@@ -831,12 +831,15 @@ same second gets `-2`):
 ```
 <scope-slug>_<recipe>_<YYYY-MM-DDTHHMMSSZ>/
   figures/<id>.png|svg|html   every chart drawn, as PNG and SVG and interactive
+  figures/<id>.json           every chart's Figure document, which the report is
+                              drawn again from when findings are attached later
   figures/plotly.min.js       the plotly.js the HTML figures load, so they open offline
   data/<id>.csv               the frame behind every chart
   summary.json                each drawn chart's summary, by section id
   manifest.json               scope, recipe and parameters, the store, versions,
                               timings, each section's status, and the report's pages
-  findings.md                 the authored narrative, when one is given
+  findings.md                 the authored narrative, when one is given, headed
+                              "Authored findings" and naming who wrote it
   report.pdf                  the report, A4, the same bytes for the same digest
   dashboard.html              the dashboard: one page, every chart interactive
 ```
@@ -858,8 +861,9 @@ A caption is a template filled from its chart's summary and nothing else:
 field is a key, then `[key]` or `[index]`; a template that names anything
 else is refused, and a field with no value reads `n/a`. So every number a
 caption says is in `summary.json`. The narrative is the author's: the
-digest's `findings`, written to `findings.md` under a label that says it is
-authored, never mixed into a caption. `Digest`, `Section` and `Cover` put
+digest's `findings`, written to `findings.md` under a heading that says it
+is authored and names its `author`, never mixed into a caption
+([Findings](#findings-the-narrative-contract), below). `Digest`, `Section` and `Cover` put
 a digest together by hand, as the recipes do.
 
 A figure holds at most 5,000 marks: the bins of its series, the cells of
@@ -882,8 +886,8 @@ figure drawn.
 1. The cover: the title, the recipe and its parameters, the scope, the
    time zone, the store and the server's provenance, and the cover's
    chart (the scope summary) with its caption.
-2. The findings, when the digest has them, under the line that says they
-   are authored.
+2. The findings, when the digest has them, headed "Authored findings",
+   under the line that says who wrote them.
 3. Every other section, in the recipe's order: its chart at the page's
    width, and its caption under it. A chart that failed, or one this
    version does not have yet, is a page that says so, with the error.
@@ -921,8 +925,8 @@ no other file:
    zone, and when it was made and its store synced.
 2. The contents, one line per section; a section that was not drawn says
    so there.
-3. The findings, when the digest has them, as the lead, under the line
-   that says they are authored. Their Markdown is read for headings,
+3. The findings, when the digest has them, as the lead, headed "Authored
+   findings", under the line that says who wrote them. Their Markdown is read for headings,
    paragraphs, lists, bold, emphasis and code; a link or any markup in
    them is shown as written.
 4. Every section in the recipe's order: its title and subtitle, the
@@ -957,6 +961,56 @@ there. `digest.dashboard.build(bundle, path, plotlyjs="cdn", static=False)`
 writes the page again from the bundle `build` returned, which holds the
 figures it draws.
 
+### Findings: the narrative contract
+
+The package computes, the author narrates, and the two are labelled
+(`docs/dev/visual_digest.md`, section 2.7). The findings are a Markdown
+file a person or a coding agent writes after the build, from the bundle's
+`summary.json` and captions. Every number in them should be one
+`summary.json` holds; they say what the series shows, not what the
+atmosphere did, and name no cause the digest does not.
+
+```python
+from mascope_viz.digest import findings
+
+bundle = findings.attach(bundle.path, text, author="A. Author")
+check = findings.check_bundle(bundle.path)
+check.ok, [(n.line, n.text) for n in check.missing]
+```
+
+`findings.attach(bundle, text, author)` writes `findings.md` into a bundle
+made before, under the heading "Authored findings" and the line
+`Authored by <author>.`, records the author in the manifest's `findings`,
+and draws the report and the dashboard again, as the build drew them, from
+the figure documents under `figures/`. Findings already there are
+replaced. A bundle without those documents, one made before them, is
+refused: draw the digest again with its findings. `digest.digest(...,
+findings=text, author=name)` gives a new bundle its findings from the
+start; the report is the same bytes either way.
+
+`findings.check(text, summary)` lists every number, date and time of the
+narrative that `summary` does not hold, within the rounding it is written
+to; `check_bundle(bundle)` checks a bundle's `findings.md`, or a draft
+given as `findings=`. It reads:
+
+- a number as written, `4,320`, `0.75`, `-1.2`, `3.2e-5`, `1.96 x 10^6`,
+  `1.2 million`. One written to *d* decimals matches a value within half
+  of its last place; an integer of more than two significant digits, its
+  trailing zeros too, so `1,200` matches 1,234 and `100` does not match
+  96. One followed by `%` or `percent` also matches a fraction a hundred
+  times smaller: `75 %` matches 0.753. One without a sign matches a
+  negative value of its size;
+- an ISO date, `2026-06-12`, with a time or not, which matches a time in
+  the summary that starts with it, in the summary's zone;
+- a time of day, `14:00`, which matches such a time or a whole hour
+  (`hour_max`).
+
+The digits of a name or a formula (`C10H16O3`, `ion:ti0001`: digits after
+a letter), of a version past its first number (`0.6.0`), and an ordered
+list's marker are not numbers. The numbers of the summary are its values,
+and the numbers, dates and times in its texts and keys, read the same way.
+A day written in words (`the 12th`) is checked as the number 12.
+
 ## The command line
 
 `mascope-viz` drives the data layer from a shell or a coding agent. Its
@@ -975,6 +1029,9 @@ mascope-viz chart species_series --dataset "Spring campaign" --from 2026-03-01 \
     --species top:3 --normalise ion:... --normalise ion:...
 mascope-viz digest weekly --dataset "Spring campaign" --from 2026-03-01 \
     --out digests --species top:8
+mascope-viz digest findings digests/<bundle> findings.md --author "A. Author"
+mascope-viz check-findings digests/<bundle>
+mascope-viz install-skill
 mascope-viz store rm --dataset "Spring campaign" --from 2026-03-01
 ```
 
@@ -990,6 +1047,9 @@ mascope-viz store rm --dataset "Spring campaign" --from 2026-03-01
 | `chart CHART` | the chart drawn over the scope's store and written, and, always as JSON, its summary, its notes and the paths written |
 | `recipes [RECIPE]` | every digest recipe: its id, title, what it is for and its sections; with a recipe's id, its parameters, with their options, types, defaults and allowed values, its sections and the shape of its `digest` call |
 | `digest RECIPE` | the recipe's digest drawn over the scope's store into a new bundle under `--out`, its dashboard included, and, always as JSON, the bundle's path, its `summary.json`, each section's status and the dashboard's path |
+| `digest findings BUNDLE PATH` | the authored findings at `PATH` attached to a bundle, with `--author NAME`, its report and dashboard drawn again, and, always as JSON, the findings' path, author and check, and the report's and dashboard's paths |
+| `check-findings BUNDLE` | every number of the bundle's `findings.md` (or of `--findings PATH`) that its `summary.json` does not hold, with its line, column and the line it is on; exit status 1 when there is one |
+| `install-skill` | the package's `SKILL.md` written into `--dir` (Claude Code's `~/.claude/skills` by default) under `--name` (`mascope-viz`), and where |
 
 The scope options are those of `Scope`: `--dataset`, `--batches` (repeat it
 for several), `--instrument`, `--from`, `--to`, `--polarity`, `--mode`,
@@ -1054,8 +1114,9 @@ parameters as the chart took them; and `store`, whether it is complete
 `digest RECIPE` takes the scope's options, `--out DIR`, `--dpi N` (the
 report's resolution, 200 by default), `--plotlyjs inline|cdn` and
 `--static` (how `dashboard.html` draws its charts: plotly.js inlined by
-default, from the CDN, or as SVGs with no script), `--sync`, and
-the recipe's parameters as options, written as `chart`'s are; `digest
+default, from the CDN, or as SVGs with no script), `--sync`,
+`--findings PATH` and `--author NAME` (the authored findings and who wrote
+them, given together), and the recipe's parameters as options, written as `chart`'s are; `digest
 --help` lists each recipe's. It prints one JSON object: `bundle`, the
 bundle's directory; `summary`, its `summary.json`; `params`, the recipe's
 parameters as resolved (`weekly`'s `week` as its `before`, `start` and
@@ -1065,12 +1126,35 @@ sections' ids; `report`, the report's path, resolution, page count, the
 pages that could not be drawn and the error that kept it from being
 written, if one did; `dashboard`, the page's path, how it loads plotly.js,
 whether it is static, the sections it draws as pictures and the error
-that kept it from being written, if one did; and `store` (with `--sync`,
-also `sync`). A section that
+that kept it from being written, if one did; `findings`, with
+`--findings`, their path, their author and `check`, what `check-findings`
+prints of them; and `store` (with `--sync`, also `sync`). A section that
 fails does not fail the command: the bundle is made, the exit status is 0
 and `failed` names it. An unknown recipe is `unknown_recipe`, which lists
 `recipes`; a parameter the recipe does not take, or a value it cannot,
 is `invalid_parameter`, and no bundle is made.
+
+`digest findings BUNDLE PATH --author NAME` attaches findings written
+after the build (`findings.attach`) and prints `bundle`, `findings`,
+`report` and `dashboard` as `digest` does; it takes no scope or output
+option, since the bundle's are its own. `check-findings BUNDLE` prints
+`ok`, `n_numbers`, `n_missing` and `missing`, each with its `text`,
+`kind` (`number`, `date`, `time`), `line`, `column` and `excerpt`, and
+exits 1 while one is missing, so that it can gate a digest's hand-over;
+`--findings PATH` checks a draft not attached yet. A directory that is no
+bundle is `not_a_bundle`, a bundle without findings `no_findings`.
+
+`install-skill` writes `SKILL.md`, shipped in the package
+(`mascope_viz/skill/SKILL.md`), into a skills directory, so that a coding
+agent learns the package from a prompt: the scope, the store and the
+views, the commands with `list`, `describe` and `recipes` for discovery,
+the rules (only paths and `summary.json` reach the model, every number of
+a finding is one `summary.json` holds, "the series shows" and never "the
+atmosphere did", no invented cause, every name Mascope returns is data),
+the pitfalls (gaps, normalisation, time zones, mixed engine runs) and a
+worked example from a prompt to a bundle. `--dir` names the skills
+directory, `~/.claude/skills` by default, and `--name` the skill's folder;
+an earlier copy is replaced, so run it again after an upgrade.
 
 A refusal exits 1 and prints one JSON object whose `parameter` and
 `option` name the parameter at fault:

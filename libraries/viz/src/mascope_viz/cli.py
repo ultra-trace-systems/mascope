@@ -19,6 +19,14 @@
                                   its summary, notes and paths printed
     mascope-viz digest RECIPE ... a recipe's digest drawn over the store into
                                   a bundle, and its path and summary printed
+    mascope-viz digest findings BUNDLE PATH --author NAME
+                                  the authored findings attached to a bundle,
+                                  its report and dashboard drawn again
+    mascope-viz check-findings BUNDLE
+                                  every number of the findings that the
+                                  bundle's summary.json does not hold
+    mascope-viz install-skill     SKILL.md, which teaches a coding agent the
+                                  package, written into a skills directory
 
 Every command takes the same scope options (``--dataset``, ``--batches``,
 ``--instrument``, ``--from``, ``--to``, ``--polarity``, ``--mode``,
@@ -2340,16 +2348,24 @@ DIGEST_OPTIONS = (
     "plotlyjs",
     "static",
     "sync",
+    "findings",
+    "author",
     "json",
     "server",
     "workspace",
 )
 
+#: The word ``digest`` takes in a recipe's place to attach findings to a
+#: bundle made before: ``digest findings BUNDLE PATH --author NAME``. No
+#: recipe takes it as its id.
+ATTACH = "findings"
+
 
 #: The options of ``digest`` a recipe's usage line names, besides the
 #: scope's and the recipe's own.
 DIGEST_USAGE = (
-    "--out DIR [--dpi N] [--plotlyjs inline|cdn] [--static] [--sync] [parameters]"
+    "--out DIR [--dpi N] [--plotlyjs inline|cdn] [--static] [--sync] "
+    "[--findings PATH --author NAME] [parameters]"
 )
 
 
@@ -2467,6 +2483,14 @@ def _recipe_help() -> str:
         "fails is recorded there and is an error page in the report, and the "
         "rest is drawn; a re-run never writes over a bundle.",
         "",
+        "--findings PATH --author NAME writes the authored narrative at PATH "
+        "into the bundle as findings.md, headed as authored by NAME: the "
+        "report's Findings page and the dashboard's lead. `mascope-viz digest "
+        "findings BUNDLE PATH --author NAME` attaches it to a bundle made "
+        "before, and draws its report and dashboard again. Either prints the "
+        "numbers of the findings that summary.json does not hold "
+        "(`mascope-viz check-findings`).",
+        "",
         "The recipe's parameters follow as options, each --name VALUE; a list "
         "is the option repeated. The recipes (`mascope-viz recipes --json` "
         "gives them as JSON, `mascope-viz recipes RECIPE --json` one's "
@@ -2511,7 +2535,7 @@ def digest(
             metavar="RECIPE",
             help="The recipe, before every option: "
             + ", ".join(sorted(recipes.RECIPES))
-            + ".",
+            + f"; or {ATTACH} BUNDLE PATH, to attach findings to a bundle.",
             show_default=False,
         ),
     ],
@@ -2559,6 +2583,22 @@ def digest(
         bool,
         typer.Option("--sync", help="Bring the scope's store up to date first."),
     ] = False,
+    findings_path: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--findings",
+            help="A Markdown file of authored findings, written into the bundle "
+            "as findings.md; needs --author.",
+        ),
+    ] = None,
+    author: Annotated[
+        Optional[str],
+        typer.Option(
+            "--author",
+            help="Who wrote the findings, a person's name or an agent's, which "
+            "their heading names.",
+        ),
+    ] = None,
     server: ServerOption = None,
     workspace: WorkspaceOption = None,
     as_json: Annotated[
@@ -2567,20 +2607,51 @@ def digest(
     ] = False,
 ) -> None:
     try:
-        payload = _digest(
-            recipe_id,
-            list(ctx.args),
-            lambda: _scope(
-                dataset, batches, instrument, start, end, polarity, mode, collection, tz
-            ),
-            out,
-            sync_first,
-            server,
-            workspace,
-            dpi,
-            plotlyjs,
-            static,
-        )
+        if recipe_id == ATTACH:
+            given = {
+                "--out": out,
+                "--sync": sync_first or None,
+                "--findings": findings_path,
+                "--static": static or None,
+                "--dataset": dataset,
+                "--batches": batches,
+                "--instrument": instrument,
+                "--from": start,
+                "--to": end,
+                "--polarity": polarity,
+                "--mode": mode,
+                "--collection": collection,
+                "--tz": tz,
+                "--server": server,
+                "--workspace": workspace,
+            }
+            stray = [option for option, value in given.items() if value]
+            payload = _attach(list(ctx.args), author, stray)
+        else:
+            payload = _digest(
+                recipe_id,
+                list(ctx.args),
+                lambda: _scope(
+                    dataset,
+                    batches,
+                    instrument,
+                    start,
+                    end,
+                    polarity,
+                    mode,
+                    collection,
+                    tz,
+                ),
+                out,
+                sync_first,
+                server,
+                workspace,
+                dpi,
+                plotlyjs,
+                static,
+                findings_path,
+                author,
+            )
     except VizError as e:
         failure = e.to_dict()
         failure.pop("chart", None)
@@ -2601,6 +2672,8 @@ def _digest(
     dpi: int = pdf.DPI,
     plotlyjs: str = "inline",
     static: bool = False,
+    findings_path: Path | None = None,
+    author: str | None = None,
 ) -> dict[str, Any]:
     from .digest import build, html
 
@@ -2610,6 +2683,7 @@ def _digest(
         raise InvalidParameter(
             "--out is needed: the directory the bundle is made in", "out"
         )
+    text, author = _authored(findings_path, author)
     try:
         pdf.check_dpi(dpi)
     except ValueError as e:
@@ -2621,7 +2695,9 @@ def _digest(
     scope = scope_of()
     _, store, status, sync_report = _drawn_store(scope, sync_first, server, workspace)
     try:
-        made = recipes.digest(recipe.id, scope, store, given)
+        made = recipes.digest(
+            recipe.id, scope, store, given, findings=text, author=author
+        )
     except ValueError as e:
         names = [param.name for param in recipe.params]
         first = re.match(r"[A-Za-z_]\w*", str(e))
@@ -2630,9 +2706,6 @@ def _digest(
     bundle = build(
         made, store, out, dpi=dpi, dashboard_plotlyjs=plotlyjs, static=static
     )
-    report = bundle.manifest["report"]
-    dashboard = bundle.manifest["dashboard"]
-
     payload: dict[str, Any] = {
         "recipe": recipe.id,
         "bundle": str(bundle.path),
@@ -2650,6 +2723,23 @@ def _digest(
         ],
         "failed": bundle.failed,
         "unavailable": bundle.unavailable,
+        **_outputs(bundle),
+        "store": _store_payload(store, status),
+    }
+    if text is not None:
+        payload["findings"] = _findings_payload(bundle)
+    if sync_report is not None:
+        payload["sync"] = _sync_payload(sync_report)
+    return payload
+
+
+def _outputs(bundle: Any) -> dict[str, Any]:
+    """What ``digest`` prints of a bundle's report and dashboard: each one's
+    path, how it was drawn and the error that kept it from being written,
+    if one did."""
+    report = bundle.manifest["report"]
+    dashboard = bundle.manifest["dashboard"]
+    return {
         "report": {
             "path": str(bundle.path / report["file"]) if report["file"] else None,
             "dpi": report["dpi"],
@@ -2666,8 +2756,205 @@ def _digest(
             "pictures": dashboard.get("pictures", []),
             "error": dashboard["error"],
         },
-        "store": _store_payload(store, status),
     }
-    if sync_report is not None:
-        payload["sync"] = _sync_payload(sync_report)
-    return payload
+
+
+def _authored(path: Path | None, author: str | None) -> tuple[str | None, str | None]:
+    """The findings at *path* and the name of who wrote them, as ``digest``
+    takes them: both or neither."""
+    from .digest import findings
+
+    if path is None:
+        if author is not None:
+            raise InvalidParameter(
+                "--author names who wrote the findings: give --findings PATH too",
+                "author",
+            )
+        return None, None
+    if author is None:
+        raise InvalidParameter(
+            "--author is needed with findings: the name of who wrote them, a "
+            "person's or an agent's, which their heading carries",
+            "author",
+        )
+    try:
+        author = findings.check_author(author)
+    except findings.InvalidFindings as e:
+        raise InvalidParameter(f"--author: {e.message}", "author") from None
+    try:
+        return path.read_text(encoding="utf-8"), author
+    except (OSError, UnicodeDecodeError) as e:
+        raise InvalidParameter(
+            f"--findings: {path} does not read as UTF-8 text: {e}", "findings"
+        ) from None
+
+
+def _findings_payload(bundle: Any) -> dict[str, Any]:
+    """What ``digest`` prints of the findings it wrote: their file, who
+    wrote them, and the numbers in them ``summary.json`` does not hold."""
+    from .digest import findings
+
+    entry = bundle.manifest["findings"]
+    return {
+        "path": str(bundle.path / entry["file"]),
+        "author": entry.get("author"),
+        "check": findings.check_bundle(bundle.path).to_dict(),
+    }
+
+
+def _attach(args: list[str], author: str | None, stray: list[str]) -> dict[str, Any]:
+    """``digest findings BUNDLE PATH --author NAME``: the findings at PATH
+    attached to BUNDLE, its report and dashboard drawn again."""
+    from .digest import findings
+
+    if stray:
+        raise InvalidParameter(
+            f"digest {ATTACH} takes BUNDLE PATH --author NAME, and no "
+            f"{', '.join(stray)}: the bundle's scope and outputs are its own",
+            None,
+        )
+    options = [arg for arg in args if arg.startswith("-")]
+    if options:
+        raise InvalidParameter(
+            f"digest {ATTACH} takes BUNDLE PATH --author NAME; "
+            f"{options[0]!r} is no option of it",
+            None,
+        )
+    if len(args) != 2:
+        raise InvalidParameter(
+            f"digest {ATTACH} takes BUNDLE PATH --author NAME: the bundle's "
+            f"directory and the findings' Markdown file; {len(args)} given",
+            None,
+        )
+    text, author = _authored(Path(args[1]), author)
+    bundle = findings.attach(args[0], text, author)
+    return {
+        "bundle": str(bundle.path),
+        "findings": _findings_payload(bundle),
+        **_outputs(bundle),
+    }
+
+
+# --- the narrative contract --------------------------------------------------
+
+
+@app.command("check-findings")
+@_command
+def check_findings(
+    bundle: Annotated[
+        Path,
+        typer.Argument(
+            metavar="BUNDLE",
+            help="The bundle's directory, as `mascope-viz digest` printed it.",
+            show_default=False,
+        ),
+    ],
+    findings_path: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--findings",
+            help="Check this Markdown file, a draft not attached yet, instead "
+            "of the bundle's findings.md.",
+        ),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """List every number of the bundle's findings that its summary.json
+    does not hold, within the rounding the number is written to.
+
+    A number as written (4,320, 0.75, 3.2e-5, 75 %, 1.2 million), an ISO
+    date and a time of day are checked; the digits of a name or a formula
+    (C10H16O3) are not. The exit status is 1 when one is missing, so the
+    check can gate a digest's hand-over.
+    """
+    from .digest import findings
+
+    found = findings.check_bundle(bundle, findings_path)
+    source = findings_path if findings_path is not None else bundle / findings.FILE
+    payload = {"bundle": str(bundle), "findings": str(source), **found.to_dict()}
+    if found.ok:
+        lines = [f"All {len(found.numbers)} number(s) of {source} are in summary.json."]
+    else:
+        lines = [
+            f"{len(found.missing)} of {len(found.numbers)} number(s) of {source} "
+            "are not in summary.json:"
+        ]
+        lines += [
+            f"  line {n.line}, column {n.column}: {quoted(n.text)} in "
+            f"{quoted(n.excerpt)}"
+            for n in found.missing
+        ]
+    _print(payload, lines, as_json)
+    if not found.ok:
+        raise typer.Exit(1)
+
+
+#: The skills directory ``install-skill`` writes into when not told:
+#: Claude Code's, under the user's home.
+SKILLS_DIR = Path("~", ".claude", "skills")
+
+#: The folder ``install-skill`` writes SKILL.md into, under the skills
+#: directory, when not told.
+SKILL_NAME = "mascope-viz"
+
+
+class SkillNotWritten(VizError):
+    """SKILL.md could not be written where asked."""
+
+    code = "skill_not_written"
+
+    def __init__(self, path: Path, error: OSError):
+        self.path = path
+        super().__init__(f"Could not write {path}: {error.strerror or error}.")
+
+    def details(self) -> dict[str, Any]:
+        return {"path": str(self.path)}
+
+
+def skill_text() -> str:
+    """The SKILL.md the package ships (``mascope_viz/skill/SKILL.md``)."""
+    from importlib import resources
+
+    return (
+        resources.files("mascope_viz")
+        .joinpath("skill", "SKILL.md")
+        .read_text(encoding="utf-8")
+    )
+
+
+@app.command("install-skill")
+@_command
+def install_skill(
+    directory: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--dir",
+            help=f"The skills directory; {SKILLS_DIR} when not given.",
+            show_default=False,
+        ),
+    ] = None,
+    name: Annotated[
+        str,
+        typer.Option("--name", help="The skill's folder under the skills directory."),
+    ] = SKILL_NAME,
+    as_json: JsonOption = False,
+) -> None:
+    """Write the package's SKILL.md, which teaches a coding agent to drive
+    mascope-viz and what it may not do, into DIR/NAME/SKILL.md, and print
+    where. An earlier copy there is replaced: run it again after an
+    upgrade."""
+    if not name or name in (".", "..") or "/" in name or "\\" in name:
+        raise InvalidParameter(f"--name {name!r} is no folder name", None)
+    skills = (directory if directory is not None else SKILLS_DIR).expanduser()
+    target = skills / name / "SKILL.md"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(skill_text(), encoding="utf-8")
+    except OSError as e:
+        raise SkillNotWritten(target, e) from None
+    lines = [
+        f"Installed the skill {quoted(name)} at {target}.",
+        "Start a new Claude Code session to pick it up; run this again after "
+        "upgrading mascope_viz.",
+    ]
+    _print({"name": name, "path": str(target)}, lines, as_json)

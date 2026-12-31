@@ -536,6 +536,7 @@ def digest(
     params: Mapping[str, Any] | None = None,
     *,
     findings: str | None = None,
+    author: str | None = None,
 ) -> Digest:
     """The digest the recipe *name* makes of *store*.
 
@@ -544,6 +545,7 @@ def digest(
     :param params: The recipe's parameters, by name; one not given takes
         its default.
     :param findings: The authored narrative, if any.
+    :param author: Who wrote the findings, which their heading names.
     :raises UnknownRecipe: No recipe of that name.
     :raises ValueError: A parameter the recipe does not take, or a value it
         cannot resolve.
@@ -597,4 +599,5 @@ def digest(
         findings=findings,
         recipe=name,
         params=values,
+        author=author,
     )

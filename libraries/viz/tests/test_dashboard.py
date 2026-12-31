@@ -59,7 +59,7 @@ def month(halide_campaign, tmp_path_factory):
 @pytest.fixture(scope="module")
 def campaign_bundle(month, tmp_path_factory):
     made = recipes.digest("campaign", SCOPE, month)
-    made = dataclasses.replace(made, findings=FINDINGS)
+    made = dataclasses.replace(made, findings=FINDINGS, author=HOSTILE)
     return digest.build(
         made, month, tmp_path_factory.mktemp("out"), now=NOW, report=False
     )
@@ -246,12 +246,17 @@ def test_the_findings_lead_labelled_as_authored(page):
     assert findings < text.index('id="section-scope_summary"')
     assert "<strong>TIC</strong>" in text and "<em>steady</em>" in text
     assert "<code>summary.json</code>" in text
-    assert "<strong>Authored.</strong> This narrative was written" in text
+    assert '<h2 id="findings-title">Authored findings</h2>' in text
+    # The author's name, a value: never markup
+    assert (
+        "<strong>Authored by &lt;script&gt;alert(&quot;name&quot;)&lt;/script&gt;."
+        "</strong> This narrative was written"
+    ) in text
     # The heading of findings.md and its label are the page's own
     assert "What the month shows</h3>" in text
     # once: findings.md's own heading and label are not repeated
-    assert text.count("Authored.") == 1
-    assert "<h3>Findings</h3>" not in text
+    assert text.count("Authored by") == 1
+    assert "<h3>Authored findings</h3>" not in text
     # Markup in the findings is text
     assert "&lt;script&gt;alert(&quot;findings&quot;)&lt;/script&gt;" in text
 
