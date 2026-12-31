@@ -40,11 +40,13 @@ where it differs. No peak is fitted again, and the peaks keep their ids.
   peaks' shapes, unit mass by unit mass
   (``mascope_signal.baseline.fitted_heights``), but for a fit that stopped
   short of its optimum. On another axis the unit masses cut the spectrum
-  elsewhere, and they are not. An axis matches where no more than
-  :data:`AXIS_MISMATCH_SHARE` of the peaks it can judge (those whose
-  baseline varies) are further from their least-squares height than the
-  noise of their baseline. Where both axes could be the one, the one that
-  matches better is taken. A file no axis matches is refused, with the
+  elsewhere, and they are not. The test reads the share of the peaks it can
+  judge (those whose baseline varies) that are further from their
+  least-squares height than the noise of their baseline. Where both axes
+  could be the one, the one with the lower share is taken, if that is no
+  more than :data:`AXIS_MISMATCH_SHARE_OF_TWO`. Where only one could be,
+  there is nothing to compare it with, and it is held to the stricter
+  :data:`AXIS_MISMATCH_SHARE`. A file no axis matches is refused, with the
   shares: its instrument functions may have changed since it was detected,
   or it was detected on an axis no record keeps (calibrated, detected again,
   then calibrated again). **Detect peaks** flags it afresh, with new peak
@@ -153,12 +155,22 @@ TOF_H5 = "tof_h5"
 TOF_ZARR = "tof_zarr"
 
 #: The share of the peaks an axis may miss and still be the one they were
-#: fitted on (:func:`axis_matches`). On the eight files #3787 measured, the
-#: axis a file was fitted on missed 0.1 to 0.4 per cent of them, by more than
-#: their baseline's noise, and a wrong axis 2.2 to 22.9 per cent: an
-#: unconverged fit misses a few on the right one. The bound sits in that
-#: gap, which rests on those eight files.
+#: fitted on (:func:`axis_matches`), for a file with one candidate axis. On
+#: the eight files #3787 measured, the axis a file was fitted on missed 0.1
+#: to 0.4 per cent of them, by more than their baseline's noise, and a wrong
+#: axis 2.2 to 22.9 per cent: an unconverged fit misses a few on the right
+#: one. The bound sits in that gap, which rests on those eight files.
 AXIS_MISMATCH_SHARE = 0.01
+
+#: The same for a file with two candidate axes, of which the better one is
+#: taken (:func:`choose_axis`). On production files there is no such gap: the
+#: right axis's share is one continuous spread, and 1 per cent cut through
+#: its tail and refused 5,249 files. On the 96 of them sampled, from four
+#: instruments, the better axis gave the flag a fresh detection gives on
+#: every one of 139,212 peaks. So this bound is read from that tail, not from
+#: a gap: it takes about 94 per cent of those files. What it still does is
+#: refuse a file that was fitted on neither axis.
+AXIS_MISMATCH_SHARE_OF_TWO = 0.03
 
 #: Which axis a flag was computed on, as its record says it: the one the
 #: instrument recorded, or the file's cached one.
@@ -190,6 +202,7 @@ def rule() -> dict:
         "core_widths": m_peak.SNR_CORE_WIDTHS,
         "event_min_runs": m_peak.SNR_EVENT_MIN_RUNS,
         "axis_mismatch_share": AXIS_MISMATCH_SHARE,
+        "axis_mismatch_share_of_two": AXIS_MISMATCH_SHARE_OF_TWO,
         "version": 1,
     }
 
@@ -377,26 +390,27 @@ def axis_fit(
     return AxisFit(int(np.count_nonzero(judged)), int(np.count_nonzero(judged & off)))
 
 
-def axis_matches(fit: AxisFit) -> bool:
-    """Whether the peaks were fitted on the axis: no more than
-    :data:`AXIS_MISMATCH_SHARE` of those judged are off, rounded up to a
-    whole peak."""
-    return m_reflag.share_at_most(fit.mismatched, fit.judged, AXIS_MISMATCH_SHARE)
+def axis_matches(fit: AxisFit, bound: float) -> bool:
+    """Whether the peaks can have been fitted on the axis: no more than
+    ``bound`` of those judged are off, rounded up to a whole peak."""
+    return m_reflag.share_at_most(fit.mismatched, fit.judged, bound)
 
 
 def choose_axis(fits: dict[str, AxisFit]) -> str | Refused:
     """The axis the peaks were fitted on, of those they could have been.
 
     One candidate is the axis the file's provenance gives, and the test is a
-    check on it. Of two, the one that matches is taken, the better one where
-    both do; one that judges no peak cannot tell them apart. A tie goes to
-    the recorded axis, the first a file's peaks are detected on.
+    check on it, at :data:`AXIS_MISMATCH_SHARE`. Of two, the better one is
+    taken, if it is within :data:`AXIS_MISMATCH_SHARE_OF_TWO`; one that
+    judges no peak cannot tell them apart. A tie goes to the recorded axis,
+    the first a file's peaks are detected on.
 
     :param fits: Each candidate's :class:`AxisFit`, by :data:`RECORDED` or
         :data:`CACHED`, in that order.
     :return: The axis, or why none is taken.
     """
-    matching = {name: fit for name, fit in fits.items() if axis_matches(fit)}
+    bound = AXIS_MISMATCH_SHARE if len(fits) == 1 else AXIS_MISMATCH_SHARE_OF_TWO
+    matching = {name: fit for name, fit in fits.items() if axis_matches(fit, bound)}
     shares = ", ".join(f"{name}: {fit.describe()}" for name, fit in fits.items())
     if not matching:
         if len(fits) == 1 and CACHED in fits:

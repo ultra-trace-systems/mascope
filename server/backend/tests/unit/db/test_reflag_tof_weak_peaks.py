@@ -33,11 +33,11 @@ def _record(result="current", rule=None):
 
 
 class TestAxis:
-    def test_a_share_of_a_hundredth_matches_rounded_up_to_a_whole_peak(self):
-        assert script.axis_matches(script.AxisFit(judged=40, mismatched=1))
-        assert not script.axis_matches(script.AxisFit(judged=40, mismatched=2))
-        assert script.axis_matches(script.AxisFit(judged=1000, mismatched=10))
-        assert not script.axis_matches(script.AxisFit(judged=1000, mismatched=11))
+    def test_a_share_at_the_bound_matches_rounded_up_to_a_whole_peak(self):
+        assert script.axis_matches(script.AxisFit(judged=40, mismatched=1), 0.01)
+        assert not script.axis_matches(script.AxisFit(judged=40, mismatched=2), 0.01)
+        assert script.axis_matches(script.AxisFit(judged=1000, mismatched=10), 0.01)
+        assert not script.axis_matches(script.AxisFit(judged=1000, mismatched=11), 0.01)
 
     def test_the_axis_that_matches_is_taken(self):
         chosen = script.choose_axis(
@@ -68,6 +68,49 @@ class TestAxis:
         )
 
         assert chosen == script.RECORDED
+
+    @pytest.mark.parametrize(
+        "recorded, cached, expected",
+        [
+            (25, 34, script.RECORDED),
+            (34, 25, script.CACHED),
+            (30, 60, script.RECORDED),
+            (25, 28, script.RECORDED),
+            (28, 25, script.CACHED),
+            (25, 25, script.RECORDED),
+        ],
+    )
+    def test_of_two_axes_the_better_one_is_taken_up_to_three_per_cent(
+        self, recorded, cached, expected
+    ):
+        chosen = script.choose_axis(
+            {
+                script.RECORDED: script.AxisFit(1000, recorded),
+                script.CACHED: script.AxisFit(1000, cached),
+            }
+        )
+
+        assert chosen == expected
+
+    def test_two_axes_both_past_three_per_cent_are_refused(self):
+        chosen = script.choose_axis(
+            {
+                script.RECORDED: script.AxisFit(1000, 31),
+                script.CACHED: script.AxisFit(1000, 40),
+            }
+        )
+
+        assert isinstance(chosen, script.Refused)
+        assert chosen.reason == "fitted on neither axis"
+
+    def test_one_axis_is_held_to_one_per_cent(self):
+        """It has no other axis to be compared with."""
+        assert script.choose_axis({script.CACHED: script.AxisFit(1000, 10)}) == (
+            script.CACHED
+        )
+        chosen = script.choose_axis({script.CACHED: script.AxisFit(1000, 20)})
+        assert isinstance(chosen, script.Refused)
+        assert chosen.reason == "not fitted on its cached axis"
 
     def test_two_axes_and_neither_matches_is_refused_with_the_shares(self):
         chosen = script.choose_axis(
@@ -114,6 +157,14 @@ class TestCurrent:
 
     def test_a_file_recorded_under_another_rule_is_read_again(self):
         assert not script.is_current(_record(rule={**script.rule(), "version": 0}))
+
+    def test_a_file_refused_before_two_axes_had_their_own_bound_is_read_again(self):
+        """Without ``REFLAG_RETRY``: its record holds the rule it was
+        refused under."""
+        before = script.rule()
+        del before["axis_mismatch_share_of_two"]
+
+        assert not script.is_current(_record(script.REFUSED, rule=before))
 
     def test_a_file_never_read_is_not_current(self):
         assert not script.is_current({})
