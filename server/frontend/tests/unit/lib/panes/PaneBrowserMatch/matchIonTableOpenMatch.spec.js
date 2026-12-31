@@ -20,7 +20,11 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
   useSampleScroller: () => ({ scrollToSample: vi.fn() })
 }))
 vi.mock('@/lib/base', () => ({
-  BaseTabbedPanel: { template: '<div class="panel"><slot name="menu" /><slot /></div>' },
+  BaseTabbedPanel: {
+    name: 'BaseTabbedPanel',
+    props: ['label', 'icon', 'count', 'clear', 'backLabel'],
+    template: '<div class="panel"><slot name="menu" /><slot /></div>'
+  },
   BaseMatchTag: true,
   BaseCopyableField: true
 }))
@@ -249,5 +253,37 @@ describe('the row height', () => {
   it("asks the density for the virtual scroller's row height", () => {
     mountTable()
     expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
+  })
+})
+
+// The header names the pane and counts its ions; the batch, the sample and
+// the collection are the top bar's breadcrumb's (MAS-155). The way back to
+// the collections is a labelled action.
+describe('the header', () => {
+  const panel = () => wrapper.getComponent({ name: 'BaseTabbedPanel' })
+
+  it('names the pane and counts its ions, with no chain of its own', () => {
+    mountTable()
+
+    expect(panel().props('label')).toBe('Ions')
+    expect(panel().props('count')).toBe('2')
+    expect(wrapper.text()).not.toContain('Batch 1')
+    expect(wrapper.text()).not.toContain('Sample 1')
+  })
+
+  it('counts nothing while the ions load', async () => {
+    mountTable()
+    mocks.app.data.match.ion.pending = true
+    await wrapper.vm.$nextTick()
+
+    expect(panel().props('count')).toBeNull()
+  })
+
+  it('goes back to the collections from a labelled control', () => {
+    mountTable()
+
+    expect(panel().props('backLabel')).toBe('Collections')
+    panel().props('clear')()
+    expect(mocks.app.data.match.collection.unfocus).toHaveBeenCalledOnce()
   })
 })

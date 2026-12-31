@@ -1,11 +1,12 @@
 <script setup>
 import { computed, inject } from 'vue'
 
-import Chip from 'primevue/chip'
-
 import { useApp } from '@/stores'
-import { prettyTrim } from '@/lib/utils'
 
+// The sample selection as a filter of the open batch's views. It draws no chip
+// of its own: the top bar's breadcrumb names the open sample, or counts the
+// selected ones, and its batch crumb closes them (MAS-155). The selection
+// still counts for "clear all", which closes it with the rest.
 const app = useApp()
 
 const active = computed(() => app.data.sample.selected.length > 0)
@@ -15,34 +16,8 @@ register({
   clear: () => app.data.sample.unfocus(),
   active
 })
-
-const label = computed(() => {
-  const sampleCount = app.data.sample.selected.length
-  if (sampleCount === 1) {
-    const sampleName = app.data.sample.focused?.sample_item_name
-    return {
-      short: `${prettyTrim(sampleName, 30)}`,
-      full: `Sample selected:
-             ${sampleName}`
-    }
-  } else {
-    const samplesLabel = `${sampleCount} Samples`
-    return {
-      short: `${samplesLabel}`,
-      full: `Samples selected:
-             ${samplesLabel}`
-    }
-  }
-})
 </script>
 
 <template>
-  <Chip
-    v-if="active"
-    :icon="app.data.sample.selected.length > 1 ? 'pi pi-tags' : 'pi pi-tag'"
-    :label="label.short"
-    v-tooltip.bottom="label.full"
-    removable
-    @remove="app.data.sample.unfocus()"
-  />
+  <template v-if="false" />
 </template>

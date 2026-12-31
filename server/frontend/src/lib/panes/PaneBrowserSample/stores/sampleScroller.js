@@ -124,6 +124,9 @@ export const useSampleScroller = defineStore('browser.sample.scroller', () => {
   }
 
   return {
+    // The sample table's rows in the order it shows them; read by the top
+    // bar's sample arrows (lib/toolbars/ToolbarAppFilters/SidebarMenu).
+    sortedSamples,
     bind,
     scrollToSample,
     scrollToSamples

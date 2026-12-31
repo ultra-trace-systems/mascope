@@ -4,7 +4,7 @@ import Panel from 'primevue/panel'
 import Button from 'primevue/button'
 import ProgressSpinner from 'primevue/progressspinner'
 
-import { BaseBreadcrumb, BaseLoadError, BaseStatusIcon } from '@/lib/base'
+import { BaseLoadError, BaseStatusIcon } from '@/lib/base'
 
 const props = defineProps({
   label: {
@@ -15,6 +15,15 @@ const props = defineProps({
     type: String,
     required: false
   },
+  // How many the pane lists, after its label: "12 ions". The location itself
+  // is the top bar's breadcrumb's to spell, never a pane header's.
+  count: {
+    type: String,
+    required: false,
+    default: null
+  },
+  // A way back up a level the pane drills through, drawn before the label as
+  // "< backLabel" (the targeted layout's collection > ions).
   clear: {
     type: Function,
     required: false
@@ -53,13 +62,6 @@ const props = defineProps({
   status: {
     type: Object,
     required: false
-  },
-  // Breadcrumb configuration: { items: [...] }
-  // Each item: { icon, label?, action?, tooltip?, contextMenu? }
-  breadcrumb: {
-    type: Object,
-    required: false,
-    default: null
   }
 })
 
@@ -136,14 +138,10 @@ onUnmounted(() => {
     :pt="panelPt"
   >
     <template #header>
-      <!-- Breadcrumb navigation (when provided) -->
-      <BaseBreadcrumb v-if="breadcrumb" :items="breadcrumb.items" />
-
-      <!-- Traditional label (when no breadcrumb) -->
-      <div v-else-if="label" class="label">
+      <div v-if="label" class="label">
         <Button
           v-if="clear"
-          v-tooltip.right="backLabel"
+          :label="backLabel"
           icon="pi ph ph-caret-left"
           @click="clear()"
           text
@@ -152,7 +150,8 @@ onUnmounted(() => {
           class="back-button"
         />
         <span v-if="icon" :class="icon" />
-        {{ label }}
+        <span class="label-text">{{ label }}</span>
+        <span v-if="count" class="count" data-testid="panel-count">{{ count }}</span>
         <BaseStatusIcon
           v-if="status"
           :status="status.status"
@@ -212,12 +211,28 @@ onUnmounted(() => {
   margin-left: -0.2rem;
 }
 
-.back-button {
-  opacity: 0.4;
+.label-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.status-button:hover,
-.back-button:hover {
+.count {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--p-text-muted-color);
+  white-space: nowrap;
+}
+
+/* The way back is an action like any other in the header, at full opacity
+   and labelled: it says where it goes. */
+.back-button {
+  flex-shrink: 0;
+  margin-left: calc(-1 * var(--space-1));
+}
+
+.status-button:hover {
   opacity: 1;
 }
 </style>

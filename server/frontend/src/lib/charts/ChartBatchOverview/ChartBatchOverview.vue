@@ -33,18 +33,20 @@ const scale = ref({
 // assignments chart so the two sides of the switch offer the same control.
 const drawMode = ref('markers')
 
+// The title says only what the top bar's breadcrumb does not: how many samples
+// the chart spans, and under it how many ions it draws. The batch and the
+// target collection are the breadcrumb's; the unit is the y axis's.
 const chartTitle = computed(() => {
-  const batchName = app.data.batch?.focused?.sample_batch_name || null
-  const sampleCount = app.data.sample?.list.length || 0
-
-  if (!batchName) return ''
-
-  return `<i>Batch:</i>\t<b> ${batchName} </b>\t<i>(${sampleCount} samples)</i>`
+  if (!app.data.batch?.focused) return ''
+  const samples = app.data.sample?.list.length || 0
+  return `${samples} sample${samples === 1 ? '' : 's'}`
 })
 
 const chartSubtitle = computed(() => {
+  if (!app.data.batch?.focused) return null
   if (!app.data.match.collection.focused) return 'Select a target collection to visualize matches'
-  return `<i>Targets:</i>\t\t ${app.data.match.collection.focused.target_collection_name}\t\t<i>(${app.data.match.ion.selected.length} selected ions)</i>`
+  const ions = app.data.match.ion.selected.length
+  return `<i>${ions} selected ion${ions === 1 ? '' : 's'}</i>`
 })
 
 const unit = computed(() =>

@@ -94,3 +94,73 @@ describe.each([
     expect(grids(wrapper)).toEqual([ink.light.grid, ink.light.grid])
   })
 })
+
+// The Batch chart's title says only what the top bar's breadcrumb does not
+// (MAS-155): how many samples it spans, and under it how many selected ions it
+// draws. The batch and the collection are the breadcrumb's; the unit is on the
+// y axis. The title keeps its two lines in every state with a batch open: a
+// title that went down to one line as a collection opened sent the figure
+// into a redraw that froze the page.
+describe('ChartBatchOverview title', () => {
+  afterEach(() => {
+    app.data.batch.focused = { sample_batch_name: 'Batch' }
+    app.data.sample.list = []
+    app.data.match.collection.focused = null
+    app.data.match.ion.selected = []
+  })
+
+  const titled = async () => {
+    const wrapper = mount(ChartBatchOverview, {
+      global: { stubs: { Select: true, FloatLabel: true } }
+    })
+    await nextTick()
+    const plot = wrapper.findComponent(BaseChartPlotly)
+    return { title: plot.props('title'), subtitle: plot.props('subtitle'), plot }
+  }
+
+  it('counts the samples, and asks for a collection, without naming the batch', async () => {
+    app.data.sample.list = [{ length: 1 }, { length: 1 }]
+
+    const { title, subtitle } = await titled()
+
+    expect(title).toBe('2 samples')
+    expect(subtitle).toBe('Select a target collection to visualize matches')
+    expect(title).not.toContain('Batch')
+  })
+
+  it('counts the selected ions, without naming the collection', async () => {
+    app.data.sample.list = [{ length: 1 }]
+    app.data.match.collection.focused = { target_collection_name: 'Calibrants' }
+    app.data.match.ion.selected = [{}, {}, {}]
+
+    const { title, subtitle } = await titled()
+
+    expect(title).toBe('1 sample')
+    expect(subtitle).toBe('<i>3 selected ions</i>')
+    expect(title + subtitle).not.toContain('Calibrants')
+  })
+
+  it('names one selected ion in the singular', async () => {
+    app.data.match.collection.focused = { target_collection_name: 'Calibrants' }
+    app.data.match.ion.selected = [{}]
+
+    const { title, subtitle } = await titled()
+    expect(title).toBe('0 samples')
+    expect(subtitle).toBe('<i>1 selected ion</i>')
+  })
+
+  it('has no title or hint with no batch open', async () => {
+    app.data.batch.focused = null
+
+    const { title, subtitle } = await titled()
+
+    expect(title).toBe('')
+    expect(subtitle).toBeNull()
+  })
+
+  it('keeps the unit on the y axis', async () => {
+    const { plot } = await titled()
+
+    expect(plot.props('layout').yaxis.title.text).toBe('Intensity [cps]')
+  })
+})
