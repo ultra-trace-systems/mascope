@@ -64,6 +64,7 @@ const mountMenu = async ({
   workspace = null,
   dataset = null,
   batch = null,
+  samples = [],
   destination = null
 } = {}) => {
   mocks.app = reactive({
@@ -75,7 +76,7 @@ const mountMenu = async ({
         unfocus: vi.fn()
       },
       dataset: { focused: dataset, focusedId: dataset?.dataset_id ?? null, unfocus: vi.fn() },
-      sample: { unfocus: vi.fn() },
+      sample: { selected: samples, unfocus: vi.fn() },
       workspace: { focused: workspace }
     },
     auth: { user: { username: 'user' }, logout: vi.fn() },
@@ -273,7 +274,10 @@ describe('the breadcrumb', () => {
 
   // In the batch view the batch's crumb goes up from the open sample.
   it("goes up from the sample on the batch's crumb in the batch view", async () => {
-    await mountMenu(chain)
+    await mountMenu({
+      ...chain,
+      samples: [{ sample_item_id: 's1', sample_item_name: 'Sample 1' }]
+    })
 
     await crumb('Batch 1').trigger('click')
 

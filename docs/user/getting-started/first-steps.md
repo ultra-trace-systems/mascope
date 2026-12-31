@@ -56,10 +56,14 @@ screen:
   **Datasets**, and under each dataset its batches. At the foot
   **Notifications**, **Help**, **Settings**, and your account: your name and
   role, which opens **Settings**, **About** and **Log out**.
-- **Top bar** — a breadcrumb showing where you are (workspace › dataset ›
-  batch; while **Raw files** or **Recent** is open, its name, then your batch
-  dimmed), and on the right, chips for the active filters of the open batch,
-  such as the selected samples or target ions.
+- **Top bar** — a breadcrumb showing where you are, from the workspace down
+  to the deepest thing you have open: workspace › dataset › batch › sample,
+  then the target collection and the ion whose match is open, or in the
+  **Assignments** view the ledger row you picked. While **Raw files** or
+  **Recent** is open it shows that page's name, then your batch dimmed. On the
+  right are chips for the active filters of the open batch that the
+  breadcrumb does not name, such as the target ions selected for the Batch
+  chart; **clear all** clears them and the samples you opened.
 - **Main area** — the open batch: on the left the *Samples* pane, and under it
   the *match browser* with the batch's target collections and their matched
   ions; on the right the working views, as tabs: **Batch**, **Sample** and
@@ -81,6 +85,19 @@ To go back from **Raw files** or **Recent** to the batch you had open, click
 the destination again, press `Esc`, or click your batch in the breadcrumb,
 where it shows dimmed after the destination's name. The filter chips of the
 batch step aside while a destination is open, and come back with the batch.
+
+### The breadcrumb
+
+The breadcrumb is the one place that spells out where you are; the panes
+under it name only what they list. Click any crumb to go back up to it: what
+was open below it closes. Right-click a crumb for the same menu its row has,
+such as **Edit batch targets** on the batch or a collection's edit and delete
+entries on the collection. The arrows on either side of the batch step to the
+previous or next batch in the order the sidebar lists them. The arrows on
+either side of the sample step through the batch's samples in the order the
+*Samples* pane shows them, sorted and filtered as you left it, and the
+spectrum follows. An arrow is greyed out at either end of its list; its
+tooltip says why.
 
 ### The sidebar and its outline
 
