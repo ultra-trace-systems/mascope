@@ -3,17 +3,19 @@
 The rules are ``calibrated_window``'s. This reads what each of the batch's
 samples recorded of its window (its latest completed in-app run's measurement
 model record, else the model a run-less pass kept for it), states the batch's
-windows (``calibrated_window.batch_windows``) and records:
+windows per ionization mode, each over that mode's samples alone
+(``calibrated_window.batch_windows_by_mode``: an analysis batch holds both
+polarities, and its batch peaks are kept apart per mode), and records:
 
-- **on the pass**, as the step's outcome: the pooled core, its ions and the
-  samples that back each one, its span and whether it calibrates; each
-  sample's window, own, lent or the run's, where its width and centre come
-  from; the run window; whether the batch has none; and the series facts'
-  counts;
+- **on the pass**, as the step's outcome: per mode, with the mode's id, the
+  pooled core, its ions and the samples that back each one, its span and
+  whether it calibrates; each sample's window, own, lent or the run's, where
+  its width and centre come from; the run window; whether the mode has none;
+  and the series facts' counts;
 - **on each batch peak that reads a formula**, under
   ``provenance.calibrated_window`` (``calibrated_window.peak_window``): its
-  pooled m/z's position in the run window, and each member's in its sample's
-  window, for the reading it was read for; and under ``competitors`` in it,
+  pooled m/z's position in its own mode's run window, and each member's in
+  its sample's window, for the reading it was read for; and under ``competitors`` in it,
   every ion of its ionization mode's level space in those windows
   (``level_competitors.batch_peak_competitors``), the mode's families read
   off its samples' level-space records (``level_competitors.
@@ -51,7 +53,8 @@ from mascope_backend.api.new.peak_assignments.batch_stage_records import (
 )
 from mascope_backend.api.new.peak_assignments.calibrated_window import (
     CALIBRATED_WINDOW,
-    batch_windows,
+    K_SIGMA,
+    batch_windows_by_mode,
     peak_window,
 )
 from mascope_backend.api.new.peak_assignments.level_competitors import (
@@ -84,6 +87,11 @@ from mascope_backend.db import (
     Sample,
     async_session,
 )
+
+
+#: The key the pass's record holds its window sets under, one per ionization
+#: mode (:func:`record_batch_windows`).
+BATCH_WINDOWS = "window_sets"
 
 
 async def sample_records_of(
@@ -176,21 +184,23 @@ def reads_a_formula(anchor) -> bool:
 def peak_records(
     anchors,
     member_mz: dict[str, dict[str, float]],
-    batch: dict,
+    windows: dict[Optional[str], dict],
     run_id,
     spaces: Optional[dict[Optional[str], dict]] = None,
     members: Optional[dict[str, list[list]]] = None,
     channels: Optional[dict[str, str]] = None,
 ) -> dict[str, dict]:
     """Each batch peak's window record (``calibrated_window.peak_window``),
-    naming the reading it was read for and the run that read it, with its
-    competitors in its ionization mode's space where the mode has one
+    naming the reading it was read for and the run that read it, read in its
+    own ionization mode's windows, with its competitors in its ionization mode's space where the mode has one
     (``level_competitors.batch_peak_competitors``), and its series facts
     (``series_facts.batch_series_records``).
 
     :param anchors: The batch's peaks.
     :param member_mz: Each peak's members' m/z, by peak and sample id.
-    :param batch: The batch's windows.
+    :param windows: The batch's windows per ionization mode
+        (``calibrated_window.batch_windows_by_mode``); a peak of a mode with
+        none is read in none.
     :param run_id: The pass's batch run.
     :param spaces: The families of each of the batch's ionization modes
         (``level_competitors.batch_level_spaces``); a peak of a mode with
@@ -209,7 +219,7 @@ def peak_records(
         found = peak_window(
             anchor.consensus_ion_formula,
             member_mz.get(anchor.batch_peak_id, {}),
-            batch,
+            windows.get(anchor.ionization_mode_id) or {},
         )
         if found is None:
             continue
@@ -236,20 +246,27 @@ def peak_records(
                 }
                 for batch_peak_id in batch_peak_ids
             ],
-            batch,
+            windows.get(mode) or {},
             (spaces or {}).get(mode),
             members,
         )
         for batch_peak_id, fact in competitors.items():
             records[batch_peak_id][BATCH_COMPETITORS] = fact
-    series = batch_series_records(
-        [anchor for anchor in anchors if reads_a_formula(anchor)],
-        records,
-        channels or {},
-        (batch.get("run_window") or {}).get("sigma_ppm"),
-    )
-    for batch_peak_id, fact in series.items():
-        records[batch_peak_id][SERIES_CHAINS] = fact
+    # Each mode's chains at its own run sigma: the series facts keep the
+    # modes apart too.
+    reading: dict[Optional[str], list] = defaultdict(list)
+    for anchor in anchors:
+        if reads_a_formula(anchor):
+            reading[anchor.ionization_mode_id].append(anchor)
+    for mode, held in reading.items():
+        series = batch_series_records(
+            held,
+            records,
+            channels or {},
+            ((windows.get(mode) or {}).get("run_window") or {}).get("sigma_ppm"),
+        )
+        for batch_peak_id, fact in series.items():
+            records[batch_peak_id][SERIES_CHAINS] = fact
     return records
 
 
@@ -369,6 +386,29 @@ async def _sample_modes(session, sample_batch_id: str) -> dict[str, Optional[str
     }
 
 
+def _window_message(window_sets: list[dict]) -> str:
+    """The step message's words on the windows: each mode's pooled core and
+    run window."""
+    if not window_sets:
+        return "no pooled core; no window"
+    parts = [
+        (
+            f"the pooled core calibrates on {len(found['pool']['ions'])} ions"
+            if found["pool"]["calibrates"]
+            else "no pooled core"
+        )
+        + (
+            f"; run window {run['mu_ppm']:+.2f} +- {run['sigma_ppm']:.2f} ppm"
+            if (run := found["run_window"])
+            else "; no window"
+        )
+        for found in window_sets
+    ]
+    if len(parts) == 1:
+        return parts[0]
+    return f"in {len(parts)} ionization modes, " + " | ".join(parts)
+
+
 def _level_message(level_spaces: list[dict], with_competitors: int) -> str:
     """The step message's words on the level space: each mode's open
     families."""
@@ -423,12 +463,12 @@ async def record_batch_windows(
     samples, spaces, member_mz, members, channels = await _batch_inputs(
         mode_of, anchors, occurrences
     )
-    batch = batch_windows(samples)
+    windows = batch_windows_by_mode(samples, mode_of)
     records = await asyncio.to_thread(
         peak_records,
         anchors,
         member_mz,
-        batch,
+        windows,
         batch_peak_run_id,
         spaces,
         members,
@@ -436,8 +476,15 @@ async def record_batch_windows(
     )
     left_out = await _write_records(sample_batch_id, records)
     level_spaces = list(spaces.values())
+    window_sets = list(windows.values())
+    calibrated_alone = sum(found["calibrated_alone"] for found in window_sets)
     data = {
-        **batch,
+        "k_sigma": K_SIGMA,
+        "samples": len(samples),
+        "calibrated_alone": calibrated_alone,
+        # One per ionization mode, each with its mode's id, as the level
+        # spaces; a mode none of whose samples recorded a window is left out.
+        BATCH_WINDOWS: window_sets,
         "samples_unrecorded": len(mode_of) - len(samples),
         "peaks_recorded": len(records) - left_out,
         "peaks_moved": left_out,
@@ -451,24 +498,12 @@ async def record_batch_windows(
             record.get(SERIES_CHAINS) for record in records.values()
         ),
     }
-    run = batch["run_window"]
-    pool = batch["pool"]
     return {
         "status": "success",
         "message": (
             f"Recorded the calibrated windows of {len(samples)} of "
-            f"{len(mode_of)} samples: {batch['calibrated_alone']} calibrated "
-            "alone, "
-            + (
-                f"the pooled core calibrates on {len(pool['ions'])} ions"
-                if pool["calibrates"]
-                else "no pooled core"
-            )
-            + (
-                f"; run window {run['mu_ppm']:+.2f} +- {run['sigma_ppm']:.2f} ppm"
-                if run
-                else "; no window"
-            )
+            f"{len(mode_of)} samples: {calibrated_alone} calibrated alone, "
+            + _window_message(window_sets)
             + f", on {data['peaks_recorded']} batch peaks"
             + _level_message(level_spaces, data["peaks_with_competitors"])
             + ". No level moved."
@@ -478,6 +513,7 @@ async def record_batch_windows(
 
 
 __all__ = [
+    "BATCH_WINDOWS",
     "channels_of",
     "peak_records",
     "member_competitors",
