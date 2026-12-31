@@ -13,8 +13,9 @@ a refit from the stored peaks followed by an apply, with no re-detection.
 **Three actions** (``TOF_RECAL_ACTION``):
 
 - ``dry-run`` (the default) refits every file read-only, with the audit's
-  handler (``tof_calibration_audit``) and the tolerances ingest would widen
-  through, and reports what a run would do to each: apply an ``ok`` or a
+  handler (``tof_calibration_audit``) and the attempts ingest would make
+  (``calibration_attempts``: one, at the mode's own tolerance, on a TOF
+  file), and reports what a run would do to each: apply an ``ok`` or a
   ``poor`` fit, keep an ``ok`` record a ``poor`` fit would replace, or fail,
   judging each file's whole stored record as a run does; how many stored
   ``ok`` records today's quality bar flags, and for what;
@@ -23,7 +24,7 @@ a refit from the stored peaks followed by an apply, with no re-detection.
   stamps it, ``acquisition_axis.resolve``; the runner needs no option for
   it). It writes nothing, the ledger included.
 - ``run`` calibrates each file as ingest does (``calibrate_with_retry``: the
-  same fit, the same widening tolerance, the same verdict under the server's
+  same fit, the same attempts, the same verdict under the server's
   ``calibration_quality_gate``, the same failure marker), with one
   exception: a fit below the quality bar never replaces a record that
   cleared it (``status: ok``). The old record is judged by today's bar
@@ -210,10 +211,10 @@ from mascope_backend.api.controllers.sample.batches.status.service import (
     update_sample_batch_status,
 )
 from mascope_backend.api.controllers.sample.files.process.service import (
-    CALIBRATION_ITERATIONS,
     _calibration_failure_detail,
     _is_verified_record,
     calibrate_with_retry,
+    calibration_attempts,
     widen_mz_error_tolerance,
 )
 from mascope_backend.api.controllers.sample.files.process.status import (
@@ -1352,16 +1353,19 @@ async def dry_fit(candidate: Candidate, target: ModeTarget) -> DryFit:
 
     The audit's handler, which reads the stored peaks and ranks a candidate
     whose timeseries the store does not hold by its stored sum, attempt by
-    attempt at the tolerances ingest widens through
-    (``widen_mz_error_tolerance``), until one gives a fit with no warning.
+    attempt as ingest makes them (``calibration_attempts``, the tolerance
+    widened between two by ``widen_mz_error_tolerance``), until one gives a
+    fit with no warning. A TOF file has one attempt, at the mode's own
+    tolerance.
     """
     stored = await asyncio.to_thread(audit.read_stored_peaks, candidate.filename)
     _, resolution = await read_instrument_functions(
         candidate.filename, polarity=target.mode.ionization_mode_polarity
     )
     params = target.params.model_copy(deep=True)
+    attempts = calibration_attempts(candidate.filename)
     reason = None
-    for attempt in range(1, CALIBRATION_ITERATIONS + 1):
+    for attempt in range(1, attempts + 1):
         handler = audit.AuditCalibrationHandler(
             stored, params, target.isotopes, resolution, model=None
         )
@@ -1381,9 +1385,9 @@ async def dry_fit(candidate: Candidate, target: ModeTarget) -> DryFit:
                 attempts=attempt,
             )
         reason = handler.error or handler.warning
-        if attempt < CALIBRATION_ITERATIONS:
+        if attempt < attempts:
             widen_mz_error_tolerance(params)
-    return DryFit(None, None, [], reason, CALIBRATION_ITERATIONS)
+    return DryFit(None, None, [], reason, attempts)
 
 
 # --- Pacing ---

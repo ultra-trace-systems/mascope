@@ -12,6 +12,7 @@ from sqlalchemy import and_, delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
+import mascope_file.name as m_name
 from mascope_backend.acquisition_record import declared_ionization
 from mascope_backend.api.controllers.calibration.calibration_controller import (
     BeforeApply,
@@ -152,8 +153,11 @@ from mascope_runtime.logging import SENTRY_FINGERPRINT
 from mascope_signal.ms2_store import refresh_ms2_store
 
 
-# Number of calibration fitting attempts before giving up
-# Chosen so that final m/z error tolerance for TOF would be around 1000 ppm
+#: How many attempts the automatic calibration makes on an Orbitrap file
+#: before it gives up, the m/z error tolerance doubling from one to the next
+#: (:func:`widen_mz_error_tolerance`): 5 to 320 ppm. Chosen when TOF files
+#: were retried too, for a last TOF tolerance near 1000 ppm. A TOF file gets
+#: one attempt (:func:`calibration_attempts`).
 CALIBRATION_ITERATIONS = 7
 
 #: ApiException status codes a wider m/z error tolerance can actually clear.
@@ -3649,9 +3653,10 @@ def widen_mz_error_tolerance(params) -> None:
 
     The tolerance doubles, and the refine window, which has to stay wider
     than the tolerance, follows it once it reaches it. The attempts of
-    :func:`calibrate_with_retry` go 15, 30, 60, ... 960 ppm this way, and so
-    does the TOF re-calibration runner's dry run (``recalibrate_tof``),
-    which has to offer a file the calibrants ingest would.
+    :func:`calibrate_with_retry` on an Orbitrap file go 5, 10, 20, ... 320
+    ppm this way. A TOF file has one attempt (:func:`calibration_attempts`),
+    so its tolerance is never widened, in ingest or in the TOF
+    re-calibration runner's dry run (``recalibrate_tof``).
 
     :param params: The attempt's parameters (``MzCalibrationParams`` or
         ``CalibrationFitParams``), changed in place.
@@ -3659,6 +3664,34 @@ def widen_mz_error_tolerance(params) -> None:
     params.mz_error_tolerance *= 2
     if params.refine_window <= params.mz_error_tolerance:
         params.refine_window = params.mz_error_tolerance + 1
+
+
+def calibration_attempts(filename: str) -> int:
+    """How many attempts the automatic calibration makes on a file.
+
+    An Orbitrap file gets :data:`CALIBRATION_ITERATIONS`, its m/z error
+    tolerance doubling from one to the next (:func:`widen_mz_error_tolerance`).
+    A TOF file gets one, at its own tolerance. On a TOF the tolerance is
+    also how closely the calibrants must agree on one axis: the calibrant
+    search counts the ions within it of each axis, and the residual rule
+    drops a line further off. Since node version 3 the search covers the
+    drift of the file's own axis itself, within 250 and then 500 ppm
+    whatever the tolerance (``tof_calibrant_search``). So a wider tolerance
+    no longer reaches a drifted axis; it only lets calibrants count that
+    agree less well. At 120 ppm, a peak 100 ppm from a labelled calibrant
+    line the files did not carry passed as that line: the third ion of a fit
+    that missed the quality bar on its residual. In an internal server's dry
+    run, no TOF fit that needed a wider tolerance cleared the bar (MAS-1765).
+
+    :func:`calibrate_with_retry` and the TOF re-calibration's dry run
+    (``recalibrate_tof.dry_fit``) both read it, so the two cannot differ.
+
+    :param filename: The sample file's name.
+    :return: The number of attempts, at least one.
+    """
+    if m_name.get_instrument_type(filename) == "tof":
+        return 1
+    return CALIBRATION_ITERATIONS
 
 
 async def calibrate_with_retry(
@@ -3670,10 +3703,13 @@ async def calibrate_with_retry(
 ) -> CalibrationOutcome:
     """Calibrate sample with retry logic
 
-    If no matching calibration peaks are found, the m/z error tolerance is doubled
-    and the calibration is retried, up to CALIBRATION_ITERATIONS times. Only the
-    failures a wider tolerance can clear are retried (see
-    RETRYABLE_CALIBRATION_STATUS); any other failure stops the loop at once.
+    On an Orbitrap file, if no matching calibration peaks are found, the m/z
+    error tolerance is doubled and the calibration is retried, up to
+    CALIBRATION_ITERATIONS times. Only the failures a wider tolerance can
+    clear are retried (see RETRYABLE_CALIBRATION_STATUS); any other failure
+    stops the loop at once. A TOF file is fitted at its own tolerance only
+    (:func:`calibration_attempts`): one that finds too few calibrants gives
+    up at once, and keeps the axis it has.
 
     When every attempt fails, the outcome is persisted on the sample file via
     :func:`_record_calibration_failure`, reported to the user once via
@@ -3701,7 +3737,8 @@ async def calibrate_with_retry(
     :rtype: CalibrationOutcome
     """
     mz_calibration_params = calibration_params_factory(sample["filename"])
-    for i in range(1, CALIBRATION_ITERATIONS + 1):
+    attempts = calibration_attempts(sample["filename"])
+    for i in range(1, attempts + 1):
         try:
             # No ``manual``: this is the automatic pipeline, which has no
             # opinion on whether the file's previous calibration was right, so
@@ -3775,7 +3812,7 @@ async def calibrate_with_retry(
                     reason=f"The m/z calibration failed: {_calibration_error_reason(e)}.",
                     fault=True,
                 )
-            if i == CALIBRATION_ITERATIONS:
+            if i == attempts:
                 # INFO: an expected data condition (a spectrum too poor to
                 # yield calibration peaks), and this fires per sample of every
                 # upload. The nested attempts report nothing themselves, so the
