@@ -244,6 +244,15 @@ range on a thirty-series batch chart (MAS-159).
 charts really draw against the panel ground the page paints, in both themes,
 the grid against its range, and compares each chart with a picture of it.
 
+The Figure renderer (`lib/charts/FigureRenderer.vue`, MAS-1026), which draws
+the visual digests' Figure specs, takes its colours from `figureThemes` in
+`colors.js`: the package's own theme (`mascope_viz/render/theme.py`), whose
+categorical palette opens with the guide's five series and whose states are
+the `--state-*` tokens, on the app's grounds and with the app's grid from
+`ink`. `figureRenderer.spec.js` checks each colour against the package's
+tokens, so a spec reads the same in the app as in the package's
+`dashboard.html`.
+
 **Token hygiene.** PrimeVue 3 names (`--text-color`, `--surface-border`) are
 defined nowhere and always fall through to their fallback; component tokens
 such as `--p-message-warn-color` exist only once a component of that kind has
