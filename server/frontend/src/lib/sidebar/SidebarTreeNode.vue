@@ -5,13 +5,25 @@
 // its actions. The node of the focused chain's deepest level is marked with
 // the accent bar and weight 700, a focused level above it with the weight.
 //
-// Not an ARIA tree: the outline is navigation, a list of buttons nested as
-// the levels are, which the keyboard walks with Tab. The caret is a button of
-// its own, so opening a node and going to it are two things.
+// A treeitem of the WAI-ARIA tree pattern, which the outline drives
+// (SidebarOutline): the node itself takes the focus, one node of the tree at a
+// time is a tab stop (`tabbable`), and the keys are the outline's. The caret
+// and the name are for the pointer: a click on the caret opens the node, one
+// on the name goes to it, and either focuses the node.
 import { ref } from 'vue'
 
 defineProps({
-  // Levels below the outline's top, for the indent.
+  // The node's key in the outline, which the outline's keys find it by.
+  nodeKey: {
+    type: String,
+    required: true
+  },
+  // Whether the node is the tree's one tab stop.
+  tabbable: {
+    type: Boolean,
+    default: false
+  },
+  // Levels below the outline's top, for the indent and `aria-level`.
   depth: {
     type: Number,
     default: 0
@@ -63,33 +75,66 @@ const emit = defineEmits(['select', 'toggle', 'menu'])
 // tooltip, up or about to show, would sit over the menu's first entries. The
 // tooltip goes on the pointer leaving the name, and on nothing a right-click
 // sends.
+//
+// The menu key and Shift+F10 send the contextmenu event to the focused node
+// itself, at a point the browser picks, which on a node with children open
+// can be far under its row: the menu opens under the row instead. A right
+// click on the node's own row opens its menu; one anywhere else in it (a
+// child's note) is left to go on up, as it did before the tree.
+const item = ref()
+const row = ref()
 const name = ref()
 const menu = (event) => {
+  const own = event.target === item.value
+  if (!own && !row.value?.contains(event.target)) return
+  event.preventDefault()
+  event.stopPropagation()
   name.value?.dispatchEvent(new MouseEvent('mouseleave'))
-  emit('menu', event)
+  if (!own) {
+    emit('menu', event)
+    return
+  }
+  const box = row.value.getBoundingClientRect()
+  emit(
+    'menu',
+    new MouseEvent('contextmenu', {
+      clientX: box.left + 24,
+      clientY: box.bottom,
+      cancelable: true
+    })
+  )
 }
 </script>
 
 <template>
-  <li class="tree-node" :class="state ? `is-${state}` : null">
-    <div class="node-row" :style="{ '--depth': depth }" @contextmenu.prevent.stop="menu">
-      <button
-        v-if="expandable"
-        type="button"
-        class="caret"
-        :aria-label="`${expanded ? 'Collapse' : 'Expand'} ${label}`"
-        :aria-expanded="expanded"
-        @click="$emit('toggle')"
+  <li
+    ref="item"
+    role="treeitem"
+    class="tree-node"
+    :class="state ? `is-${state}` : null"
+    :data-key="nodeKey"
+    :tabindex="tabbable ? 0 : -1"
+    :aria-label="fullLabel ?? label"
+    :aria-level="depth + 1"
+    :aria-expanded="expandable ? expanded : undefined"
+    :aria-current="state === 'current' ? 'page' : state === 'chain' ? 'true' : undefined"
+    @contextmenu="menu"
+  >
+    <div ref="row" class="node-row" :style="{ '--depth': depth }">
+      <span
+        :class="['caret', { toggles: expandable }]"
+        aria-hidden="true"
+        @click="expandable && $emit('toggle')"
       >
-        <span :class="['pi', 'ph', expanded ? 'ph-caret-down' : 'ph-caret-right']" />
-      </button>
-      <span v-else class="caret" aria-hidden="true" />
+        <span
+          v-if="expandable"
+          :class="['pi', 'ph', expanded ? 'ph-caret-down' : 'ph-caret-right']"
+        />
+      </span>
       <div class="node-main" :class="{ 'end-yields': endYields }">
-        <button
+        <span
           ref="name"
-          type="button"
           class="name"
-          :aria-current="state === 'current' ? 'page' : undefined"
           v-tooltip.right="{
             value: tip ? `${fullLabel ?? label}\n${tip}` : (fullLabel ?? label),
             showDelay: 800
@@ -98,13 +143,13 @@ const menu = (event) => {
         >
           <span :class="['pi', 'ph', icon, 'node-icon']" aria-hidden="true" />
           <span class="node-label">{{ label }}</span>
-        </button>
+        </span>
         <span v-if="$slots.end && endYields" class="node-end"><slot name="end" /></span>
       </div>
       <span v-if="$slots.actions" class="node-actions"><slot name="actions" /></span>
       <span v-if="$slots.end && !endYields" class="node-end"><slot name="end" /></span>
     </div>
-    <ul v-if="expandable && expanded && $slots.default" class="node-children">
+    <ul v-if="expandable && expanded && $slots.default" role="group" class="node-children">
       <slot />
     </ul>
   </li>
@@ -113,6 +158,7 @@ const menu = (event) => {
 <style scoped>
 .tree-node {
   list-style: none;
+  outline: none;
 }
 
 .node-children {
@@ -146,13 +192,8 @@ const menu = (event) => {
   font-weight: 700;
 }
 
-.caret,
+.caret.toggles,
 .name {
-  border: none;
-  background: none;
-  color: inherit;
-  font: inherit;
-  padding: 0;
   cursor: pointer;
 }
 
@@ -164,9 +205,6 @@ const menu = (event) => {
   width: 16px;
   height: 16px;
   color: var(--p-text-muted-color);
-}
-span.caret {
-  cursor: default;
 }
 
 /* The name and, where it yields, what the row ends in. That end wraps to a
@@ -209,11 +247,10 @@ span.caret {
   white-space: nowrap;
 }
 
-.caret:focus-visible,
-.name:focus-visible {
+/* The focus ring on the focused node's own row, not round its children. */
+.tree-node:focus-visible > .node-row {
   outline: 2px solid var(--p-primary-color);
   outline-offset: -2px;
-  border-radius: 3px;
 }
 
 .node-end,
@@ -230,6 +267,7 @@ span.caret {
 }
 .node-row:hover .node-actions,
 .node-row:focus-within .node-actions,
+.tree-node:focus > .node-row .node-actions,
 .is-current > .node-row .node-actions,
 .is-chain > .node-row .node-actions {
   visibility: visible;
