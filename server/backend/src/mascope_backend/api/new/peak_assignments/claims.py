@@ -15,19 +15,31 @@ after Schymanski et al. 2014):
 evidence_level       what the person states   level what it names
 ==================== ======================== ===== =========================
 reference_standard   an independent line      1     a structure
-reference_standard   no independent line      2b    a structure
+reference_standard   no independent line      3c    a structure
 msms                 ``library``              2a    a structure
 msms                 ``fragments``            2b    a structure
 msms                 ``loss``                 3b    a class, in claimed_name
-orthogonal           ``separation``           2b    a structure
-orthogonal           ``data_and_list``        3a    a structure
+orthogonal           ``separation``           3c    a structure
+orthogonal           ``data_and_list``        3c    a structure
 orthogonal           ``class``                3b    a class, in claimed_name
 orthogonal           ``context_list``         3c    a structure
 orthogonal           ``homologue``            3d    a structure
 pattern              ``split_pinned``         4a    optional
-pattern              ``split_open`` or none   4b    optional
+pattern              ``split_open`` or none   4c    optional
 visual               -                        none: the engine's
 ==================== ======================== ===== =========================
+
+Version 3 (MAS-1634) reads each statement against the level map of peaky's
+scale (decision 40; peaky's ``docs/EVIDENCE_LEVELS.md`` §1.0.1 and §7.5): a
+code no automatic rule gives (1, 2a, 2b, 3a, 3d) is stated only where the
+evidence covers one of its evidence sets, and each statement records the set
+it cites (``evidence_set``). Level 1 needs an authentic standard with an
+orthogonal property beside it (the independent line); 2a a reference
+spectrum; 2b MS2 diagnostics; 3a a list's name with an exchange count or an
+MS2 class loss; 3d a homologue series. A standard alone, a separation alone
+and the data and a list agreeing cover no such set: each names a compound,
+so each states 3c, a code the rules give, which a review may state on any
+evidence. A pattern with its split open states the ion formula only, 4c.
 
 A reference standard is an authentic standard run on this instrument with the
 same reagent chemistry (same mass, ionization and fragments); the independent
@@ -62,8 +74,9 @@ from typing import Any, Optional
 #: mapping bumps it, and a verdict recorded under the old one keeps its level.
 #: Version 1 (MAS-359) took a reference standard alone to 1, any MS/MS to 2,
 #: orthogonal evidence to 3 and a pattern to 4, with no letter; version 2 is
-#: the shared scale's (step 5.8f).
-LEVEL_MAPPING_VERSION = 2
+#: the shared scale's (step 5.8f); version 3 reads the level map's evidence
+#: sets of peaky's scale (MAS-1634).
+LEVEL_MAPPING_VERSION = 3
 
 #: The one level a person alone states, in review: a confirmed structure. No
 #: engine path and no import writes it (``identification_level.ENGINE_LEVELS``).
@@ -118,6 +131,7 @@ class Statement:
     :param lift: What would raise it; None at 1.
     :param names: ``structure``, ``class`` or ``formula``: what the claim
         names, which decides whether it takes an InChIKey.
+    :param evidence_set: The level map's evidence set it cites.
     """
 
     level: int
@@ -125,6 +139,10 @@ class Statement:
     evidence: str
     lift: Optional[str]
     names: str
+    #: The level map's evidence set the statement cites, by peaky's evidence
+    #: kinds (``authentic_standard``, ``ms2_diagnostic``, ...); empty for a
+    #: code the rules give, which needs none.
+    evidence_set: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
@@ -143,7 +161,12 @@ class Statement:
 EVIDENCE_DETAILS: dict[str, dict[str, Statement]] = {
     "msms": {
         "library": Statement(
-            2, "a", "a library spectrum match", _LIFT_TO_ONE, "structure"
+            2,
+            "a",
+            "a library spectrum match",
+            _LIFT_TO_ONE,
+            "structure",
+            ("reference_spectrum_public",),
         ),
         "fragments": Statement(
             2,
@@ -151,34 +174,53 @@ EVIDENCE_DETAILS: dict[str, dict[str, Statement]] = {
             "two or more fragments that fit one structure, rivals excluded",
             _LIFT_TO_ONE,
             "structure",
+            ("ms2_diagnostic",),
         ),
         "loss": Statement(3, "b", "one MS/MS loss: a class", _LIFT_TO_TWO, "class"),
     },
     "orthogonal": {
         "separation": Statement(
-            2, "b", "a separation that leaves one structure", _LIFT_TO_ONE, "structure"
+            3,
+            "c",
+            "a separation that agrees with one structure: no MS2 diagnostics "
+            "and no standard, so no set of a level above 3 is covered",
+            _LIFT_TO_TWO,
+            "structure",
         ),
         "data_and_list": Statement(
-            3, "a", "the data and a list agree", _LIFT_TO_TWO, "structure"
+            3,
+            "c",
+            "the data and a list agree: 3a needs an exchange count or an MS2 "
+            "class loss beside the list's name",
+            _LIFT_TO_TWO,
+            "structure",
         ),
         "class": Statement(
             3, "b", "orthogonal evidence for a class", _LIFT_TO_TWO, "class"
         ),
         "context_list": Statement(3, "c", "a context list", _LIFT_TO_TWO, "structure"),
-        "homologue": Statement(3, "d", "a homologue series", _LIFT_TO_TWO, "structure"),
+        "homologue": Statement(
+            3,
+            "d",
+            "a homologue series anchored on an identified member",
+            _LIFT_TO_TWO,
+            "structure",
+            ("homologue_series",),
+        ),
     },
     "pattern": {
         "split_pinned": Statement(
             4,
             "a",
             "the isotope and adduct pattern; the molecule-reagent split pinned",
-            "a context list for the run's chemistry, or one MS/MS loss",
+            "one compound for the formula in the reference lists, or MS/MS",
             "formula",
         ),
         "split_open": Statement(
             4,
-            "b",
-            "the isotope and adduct pattern; the molecule-reagent split open",
+            "c",
+            "the isotope and adduct pattern; the molecule-reagent split open: the "
+            "ion formula only",
             "a pinned molecule-reagent split",
             "formula",
         ),
@@ -197,15 +239,19 @@ PATTERN_DEFAULT = "split_open"
 
 
 def _standard(independent_line: Optional[str]) -> Statement:
-    """A reference standard's statement: 1 with an independent line, else 2b."""
+    """A reference standard's statement: 1 with an independent line (an
+    orthogonal property beside the standard, the level map's set), else 3c,
+    a named compound on a standard alone."""
     if independent_line is None:
         return Statement(
-            2,
-            "b",
+            3,
+            "c",
             "an authentic standard on this instrument with the same reagent "
-            "chemistry; no independent line",
+            "chemistry; no independent line, so level 1's evidence set is not "
+            "covered",
             LIFT_INDEPENDENT_LINE,
             "structure",
+            ("authentic_standard",),
         )
     return Statement(
         1,
@@ -214,6 +260,7 @@ def _standard(independent_line: Optional[str]) -> Statement:
         f"chemistry, and {_LINE_WORDS.get(independent_line, independent_line)}",
         None,
         "structure",
+        ("authentic_standard", "orthogonal_property"),
     )
 
 
@@ -449,6 +496,7 @@ def mapping_context(
             "independent_line": independent_line,
             "evidence": stated.evidence,
             "lift": stated.lift,
+            "evidence_set": list(stated.evidence_set),
         }
     if refutes is not None:
         out[REFUTES_KEY] = refutes

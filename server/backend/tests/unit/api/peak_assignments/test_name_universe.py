@@ -169,6 +169,7 @@ async def test_the_level_stage_records_the_universe_first(monkeypatch, rules):
         shortlist=None,
         searched_mechanisms=[],
         instrument_type="orbi",
+        instrument_class=None,
         resolved_profile=SimpleNamespace(context=None, profile=None),
         lines=None,
         tiering={},

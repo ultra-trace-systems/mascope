@@ -23,7 +23,7 @@ from mascope_backend.api.new.peak_assignments.envelope_claims import isotopologu
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
     inherited_level,
-    is_level,
+    is_stated,
 )
 from mascope_backend.api.new.peak_assignments.row_terms import ROLE_ISO_CHILD, ROLE_M0
 from mascope_backend.api.new.peak_assignments.tiering import inherited_reason
@@ -225,7 +225,7 @@ def read_as_batch_isotopologue(row: dict, owner: dict, line: BatchLine) -> dict:
     owner_level = owner_provenance.get(IDENTIFICATION_LEVEL)
     level = (
         inherited_level(owner_level, str(owner.get("peak_assignment_id") or ""))
-        if isinstance(owner_level, dict) and is_level(owner_level.get("level"))
+        if isinstance(owner_level, dict) and is_stated(owner_level.get("level"))
         else None
     )
     return {

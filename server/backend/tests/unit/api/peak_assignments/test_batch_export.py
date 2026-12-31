@@ -164,6 +164,17 @@ def test_the_level_source_column_follows_the_level_lift():
     assert COLUMNS[at + 2] == "batch_level"
 
 
+def test_the_batch_levels_contract_columns_follow_its_lift():
+    # Why a 4c reads the ion only, and the kinds and families of a 4a's
+    # facts, as the scale's contract names them (MAS-1634).
+    at = COLUMNS.index("batch_level_lift")
+    assert list(COLUMNS[at + 1 : at + 4]) == [
+        "batch_ion_only_why",
+        "batch_fact_kind",
+        "batch_fact_family",
+    ]
+
+
 def test_a_member_with_no_run_row_carries_the_level_the_batch_stated():
     row = member_export_row(_batch_stated(), _anchor(), "Sample 1")
     level, evidence, lift, source = _levels(row)

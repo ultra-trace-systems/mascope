@@ -1789,161 +1789,115 @@ compared between two runs together with the rules that produced it.
 
 --8<-- "_help/assignment-level.md"
 
-The tier and the level answer different questions. The tier says how well the evidence
-supports the formula the run committed. The level says what a reader may state of the
-peak: whether every other formula that fits its mass was put out by a test, and whether
-the molecule behind the ion is known. They can disagree. A row can hold *assigned* while
-a rival whose 13C line is too dim to test leaves it at 5a, and a row the tiering holds at
-*candidate* can read 4a. Neither is derived from the other: both read what the run
-measured of the peak, kept on the row apart from the tier's reasons, so no tier rule moves
-a level.
+The tier and the level answer different questions. The tier is the engine's own choice
+of what to do with a reading. The level says what a reader may state of the peak, and it
+is the one statement of confidence. They can disagree: a row can hold *assigned* at 5a,
+or *candidate* at 4a. Neither is derived from the other. Both read what the run measured
+of the peak, kept on the row as facts with no verdict, so no tier rule moves a level.
 
-The scale is the one Mascope and its reference engine share. The numbers keep the meaning
-[Schymanski et al. (2014)][sch14] gave them, and the letter names the kind of evidence,
-not a rank inside the number: 3c is not weaker than 3a, it rests on something else.
+**The scale and its rules are peaky's.** The scale is the one of [Schymanski et al.
+(2014)][sch14], adapted to chemical ionization, where there is no chromatography and the
+reagent is part of the ion. Its codes and the rules that give each are those of the
+reference engine's evidence-level contract, [peaky's `EVIDENCE_LEVELS.md`][pky13] at
+release `v0.11.0b1` (scale 0.13). Mascope implements them in its own code from the facts
+its runs record. The rules sit in one module with a version. A change to a rule bumps the
+version, and the stored levels are derived again from the stored facts, never by a new
+run (*Re-levelling stored runs* in the [maintenance guide](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#re-levelling-stored-runs)).
 
 | Level | Meaning | Mascope states it from |
 |---|---|---|
-| 5b | A measured mass, the reading refuted or untestable | an absent isotope line, a formula no molecule has, an unseparated peak |
-| 5a | A measured mass, rivals listed | a rival on the shortlist no test excluded |
-| 4b | The ion's formula, the molecule-adduct split open | every rival excluded; another reading of the ion unsettled |
-| 4a | The neutral formula, the split pinned | every rival excluded; the split settled |
-| 3b | A tentative candidate: one functional group | a 4a row whose adduct says a class of molecule, from the reagent profile's class table |
-| 3a, 3c, 3d | A tentative candidate: data and list agree, a context list, a homologue series | coming: context lists, co-variation |
-| 2b | A probable structure: diagnostic evidence | a 4a row whose formula a cited list marks as having one plausible structure; MS/MS fragments are coming |
-| 2a | A probable structure: a library spectrum | coming: MS/MS |
-| 1 | A confirmed structure | a person, in review, only: a reference standard and an independent line ([Naming the structure](#naming-the-structure)) |
+| 5b | Rejected by a check, or nothing could be enumerated | a batch veto (the 13C carbon count, a required line absent, a line too high, another ion's isotope line, the 15N label's twin), the reading's own lines (tests a, b, c), a setter of implausible chemistry, a formula outside the space |
+| 5a | A competitor ion left in the calibrated window | an ion of the run's level space within mu ± 3 sigma that no isotope test or series excludes; or a 5a ceiling |
+| 4c | The ion's formula only | the split open, an ion-only channel, an acid cluster, a row no stage elected |
+| 4b | The neutral formula by exclusion | the split pinned, no positive fact |
+| 4a | The neutral formula with a positive fact | the split pinned and an own in-band isotope line of the molecule's elements, the 15N label, rule C's 13C count, or two co-varying routes |
+| 3c | A named candidate | the split pinned, one compound for the formula in the reference lists, named by a list that may name it |
+| 2c | One structure by enumeration | a 4a whose formula permits a single structure |
+| 3b | A class from MS2 data | not stated yet: no run records MS2 facts |
+| 1, 2a, 2b, 3a, 3d | A standard, a library spectrum, MS2 diagnostics, data and a list, a homologue series | a person's review only ([Naming the structure](#naming-the-structure)); the engine never states 3a |
+| reagent, NA | Buckets, not levels | a neutral made of the reagent's own molecules; not assessed on the instrument class |
 
-**How a level is read.** Each committed row is asked, in order:
+**How a level is read.** Each committed reading is one pooled pair: a sample's row is one
+file alone, a batch peak its samples pooled. Each takes the first outcome that applies,
+in this order:
 
 ```mermaid
 flowchart TD
-  A[Committed row] --> B{"Refuted or untestable?"}
-  B -- yes --> L5b[5b]
-  B -- no --> C{Shortlist measured?}
-  C -- no --> L5a1["5a: rivals not measured"]
-  C -- yes --> D{"Every rival out on a test?"}
-  D -- no --> L5a2["5a: rivals listed"]
-  D -- yes --> E{Split settled?}
-  E -- no --> L4b[4b]
-  E -- yes --> F{"A cited list marks one structure?"}
-  F -- yes --> L2b[2b]
-  F -- no --> G{"The adduct says a group?"}
-  G -- yes --> L3b[3b]
-  G -- no --> L4a[4a]
+  A[Committed reading] --> B{"Assessed, with a window?"}
+  B -- no --> NA["NA, or no level"]
+  B -- yes --> C{"Reagent molecules only?"}
+  C -- yes --> R[reagent]
+  C -- no --> D{"Rejected or untestable?"}
+  D -- yes --> L5b[5b]
+  D -- no --> E{"Competitor left, or a ceiling?"}
+  E -- yes --> L5a[5a]
+  E -- no --> F{"Split pinned?"}
+  F -- no --> L4c[4c]
+  F -- yes --> G{"Positive fact?"}
+  G -- "yes, one structure" --> L2c[2c]
+  G -- "one named compound" --> L3c[3c]
+  G -- yes --> L4a[4a]
+  G -- no --> L4b[4b]
 ```
 
-- **Refuted or untestable.** A line of the formula's own isotope pattern that the spectrum
-  should show is absent (the *expected isotope absent* reason above). A line that cannot be
-  read, beside a taller peak within one peak width, is not absent and refutes nothing:
-  the row reads 5a at most, with *not tested on its isotopes* and the line in its
-  evidence, and *its isotope lines read apart* in its lift. Such a row may also be
-  held at *candidate* (*no isotope line read*), but its level does not move for it.
-  Or the formula fails the
-  structural rule no molecule breaks, its plausibility under the floor of the
-  [Seven Golden Rules][kf07] layer; or the instrument did not separate the peak from a
-  neighbour, so neither its mass nor its height was measured.
-- **The shortlist.** The other formulas that fit the peak's mass through the run's
-  channels. A peak the target library or a reference list matched carries the list's
-  candidates the run competed for it, each with its fit, and every formula the search
-  scored beside it whose line on the peak passed the match limits. Those include the
-  formulas whose fit ties the list's and that only their chemical plausibility put
-  behind it: plausibility excludes nothing, so they are *open*. Ten rivals are listed.
-  The rest were measured too: those whose fit ties the list's count as open, *not
-  listed, measured and within the tie margin*, and the others are out by mass. The search scores at most 64 ions a peak, nearest in mass first,
-  and one reading of each: an ion two neutrals or channels can make takes one place, as
-  the untargeted search counts it. Where its window held more ions, the ones it did not
-  score are counted as rivals not tested,
-  and the row reads 5a with *candidates of the formula search past its limit, not
-  scored*. What would lift it reads *the formula search's candidates past its limit
-  scored: no setting raises the limit*: the limit is fixed. A run that does not search, or a peak the search could not read,
-  competed it against the lists' formulas alone, so it reads 5a with *rivals not
-  measured*. A peak the formula search elected carries its shortlist measured only where
-  the run measured its winners' shortlists, which is a run option that is off by
-  default; until then such a peak reads 5a with *rivals not measured* too, since the
-  level does not assume an exclusion it did not see. What would lift it reads *its
-  rivals measured: this run did not measure them*: no setting of the app turns that
-  option on, so the line names no step to take there. A row from a run made before
-  this wording asked to *measure the shortlist*; the app shows it in the new words.
-  Nor does it assume one of a rival the run stored no entry for: a run keeps at most
-  *Max alternatives kept* per peak, and the rivals past it count as untested where
-  nothing measured them. On a peak the formula search elected, the rivals past it are of two
-  kinds. The search's own shortlist names carry no fit, so they count as untested. The
-  other readings whose isotope lines sit on the peak were measured there, among the
-  peak's rivals, so the level tests them as it tests any rival, and counts one as
-  untested only where the run measured it on no line of the peak. What would lift a
-  row with either kind reads *the rivals past the stored shortlist measured: this run
-  did not measure them*. Raising *Max alternatives kept* tests neither: it stores them
-  as alternatives, still untested, and only the option above measures the
-  shortlist's names among them. A row from a run made before this wording asked to
-  *measure the rivals past the stored shortlist* or to *score the formula search's
-  candidates past its limit*; the app shows both in the new words.
-- **A rival is out** on a named test: by **mass** (its fit at the run's width, mass and
-  isotope pattern together, below the committed formula's by more than the tie margin of
-  the arbitration, or no adduct of the run puts it on the peak at all); by **isotopes** (a
-  line of the formula's own pattern is committed and tracks it, and names an element the
-  rival does not have, such as a 34S line against a sulfur-free rival, or a line the
-  rival's own pattern predicts is absent where the detection threshold says it would
-  show); or by a **second channel** (another ionization channel commits the formula's
-  molecule on a separated peak, and no channel commits the rival's). A rival kept down
-  only by its chemical plausibility, or by a prior of the chemistry context, is not out:
-  it stays listed as *open*, with what held it back.
-- **The split.** An ion can read as more than one molecule with more than one adduct:
-  a nitrate cluster as the deprotonated nitrate ester, an ammonium adduct as the
-  protonated amide. Where the run found another reading of the ion and nothing settled
-  which, the level is 4b. It is 4a where a second channel, the stronger partner or
-  the other reading being a radical settled it, where the reagent is
-  labelled so its atoms are told from the molecule's, where a second channel commits the
-  molecule on a separated peak (not on a TOF, as for a rival), or where the ion has one
-  plausible decomposition: its formula cannot hold the
-  unit another channel of the run adds (no nitrogen under nitrate, whose cluster brings
-  one; no bromine under bromide; fewer than two nitrogens under uronium, whose urea brings
-  two). Otherwise the split is open and the level is 4b. A row that earns two letters of
-  one number shows one, 5b before 5a, and names the other in its evidence.
-- **Past the formula.** Only a row at 4a is read for a structure: a structure is said of
-  a molecule, and below 4a the molecule is not pinned. Two pieces of chemistry data can
-  then say more, each entry citing the work it rests on, which the row's evidence line
-  names.
-    - **3b, one functional group.** Some adducts form only on a molecule with a given
-      group: a nitrate reagent deprotonates a molecule with an acidic hydrogen, a uronium
-      reagent protonates one with a basic site. Each reagent profile carries a class
-      table, one entry per adduct, and a row read through an adduct the table names
-      states the class: *an acid of this formula*. It names no compound.
-    - **2b, one plausible structure.** A few formulas have one plausible structure in the
-      chemistry Mascope reads, as trifluoroacetic acid and sulfuric acid have. A reference
-      list can mark such a formula, citing the work that says so
-      ([Reference compound lists](../guides/reference-lists.md#the-lists-that-ship-with-mascope)).
-      A row whose formula a list marks states the structure at 2b, the list and the work
-      named. A structure database's entry, or a list's compound without the mark, raises
-      nothing: it is a candidate of the formula, not a statement of its structure.
-    - A row that earns both shows 2b and names the class in its evidence. The shipped
-      reagent profiles and lists carry no entries yet: they are being written, each with
-      its citation, so until they are in no row reads 3b or 2b.
-- **A context list** (3c, and 3a where a second channel agrees) comes with sample
-  environments. A list that the samples' environment selects for the study will lift a
-  row to 3c. A background list that every run reads, such as the contaminants, will
-  lift nothing. Runs do not read a context list yet, so choosing a chemistry context
-  in the run settings moves no level. What would lift a row at 4a reads *MS/MS; a
-  context list for the run's chemistry, which runs do not read yet*, and a row at 3b
-  asks for one *naming a compound of this formula*. A row from an older run put the
-  context list first; the app shows it in the new words.
+- **Assessed, with a window.** The scale is built for Orbitrap-class data: a file whose
+  width model resolves 50,000 or more at m/z 200. A TOF batch with a fitted mass axis is
+  assessed by its batch; a TOF sample alone, and a file with no width model, read **NA**.
+  A sample needs its own calibrated window, 20 isotope-backed rows at least; one short of
+  them states no level, and its batch lends it a window.
+- **The reagent bucket.** A neutral made only of the reagent's own molecules (HNO3, HBr
+  and water on a nitrate or bromide channel; urea, NH3 and water on a uronium one), read
+  on a reagent channel. Water alone counts only on a cluster channel.
+- **Rejected (5b).** A batch veto (*Reading batch checks*); the reading contradicted by
+  its own isotope lines, a line absent or out of band, another reading's line it cannot
+  explain, or a carbon count too far from its formula's; or a setter of implausible
+  chemistry: a plausibility under the [Seven Golden Rules][kf07] floor, an oxygen
+  lattice, a carbon-free formula, an oxygen-free neutral on an oxygen-bound anion, a mass
+  more than six sigma off the run's calibration, a CF2 ladder its own lines refute. A list
+  that names the formula spares it the lattice and the carbon-free setter. A radical is
+  not rejected for being one, and the evidence band alone rejects nothing.
+- **The competitors (5a).** Every ion of the run's level space whose mass error lies
+  inside mu ± 3 sigma of the file's calibration is a competitor, whatever its fit, with
+  the engine's own tied alternatives and another reading's isotope line that explains half
+  the peak. One is put out by its own isotope lines (a line absent, a line of another
+  reading it cannot make, a carbon count off its formula, a labelled twin it lacks) or,
+  on a batch, by an anchored CH2 or CF2 series whose shift it does not follow. A
+  competitor only a family with no evidence proposes is listed, not counted. Any
+  competitor left reads 5a.
+- **The ceilings (5a).** A pooled reading under 0.45 evidence in every sample, a fluorine
+  count of 4 or more no 34S, 37Cl or 81Br line confirms (or a CF2 ladder that lifts the
+  refusal and is not full), and on a TOF a reading outside its axis window or silicon off
+  any siloxane chain, read 5a at most whatever their other facts give.
+- **The split (4c).** The ion's decompositions over the run's channels, each plausible or
+  not. The split is pinned where the 15N label pins it, or where one plausible
+  decomposition is left: the committed one. A reading outside only the context's windows
+  is out, and the split says *pinned only by the context window*; the X + reagent isobar
+  of a reagent cluster stays live. On a uronium run the amine gate decides a reading on
+  `[M+NH4]+`: an NH4 reading it keeps leaves the split open, tracking its parent being a
+  tag, not a fact. An open split, an ion-only channel, an acid cluster and a row no
+  stage elected read 4c, and the level's **why** says which (`ion_only_why` on the
+  ledger route and in the SDK; a 4a's facts are `fact_kind` and `fact_family`).
+- **The rungs above.** A pinned split reads 4a with a positive fact, 4b without one. The
+  label alone is no fact (the hand-over's final run sets `label_alone_4b`): such a row
+  reads 4b. A 4a whose formula permits one structure reads 2c. A pinned split whose
+  formula has exactly one compound in the reference lists, named by a list that may name
+  it, reads 3c; on a TOF only with a positive fact. The lists' name universe needs every
+  source its roles require; while one is missing (the MCM species list awaits its
+  terms), no formula is evaluated, and the row says *not evaluated* in its 3c line.
+- **The urea cluster partner.** On a uronium Orbitrap batch, a urea cluster whose split
+  is open only against its covalent X + urea reading is pinned as the cluster where its
+  `[M+H]+` partner reads 4b or better, the two co-vary beyond the batch's common trend at
+  r 0.9 over 30 samples or more, the cluster passes its own tests, and the covalent
+  reading has no evidence of its own.
 
-**On a TOF** most rows read 5b. On three published TOF nitrate datasets Mascope is
-benchmarked on, 68 to 85 % of the committed rows read 5b, 13 to 27 % read 5a, and
-under 7 % read 4. What puts most of them at 5b is an absent isotope line, nearly
-always the 13C line: 50 to 81 % of the committed rows. An unseparated peak comes next,
-at 13 to 47 %, and a row can carry both. No row there reads 5b as implausible. Most of
-these rows also earn 5a, and their evidence line says so. Whether the absent-line rule
-reads a TOF's lines too strictly is open
-([#3301](https://github.com/ultra-trace-systems/mascope/issues/3301)). A second channel
-excludes no rival on a TOF and pins no split, until two channels can be shown to move
-together across a batch. **On an Orbitrap** a rival left by the resolution is decided
-by its isotope lines where they are testable; where they are under the file's detection
-threshold the row stays 5a, and its lift says *more signal*.
+**A run made before these rules** keeps its level of the earlier scale beside the new one,
+never relabelled: the letters are not the same letters for the same evidence. Its levels
+are derived again from its facts by the maintenance script, and a run that recorded too
+few of them states no level until its sample is assigned again.
 
 **Where it shows.** The peak inspector shows the level as a chip beside the tier, and its
-**Identification level** section, folded until you open it, shows **why** the row holds it, what **would lift it** and the **rivals**, each
-with its test or *open*. The sample ledger has a **Level** column, with a filter in its
+**Identification level** section, folded until you open it, shows **why** the row holds it, what **would lift it** and the **rivals**, the
+competitors in its window, each put out by isotopes or a series or *open*. The sample ledger has a **Level** column, with a filter in its
 header, and on a run imported from another engine that stated levels it shows the
 engine's level as an outlined chip in that column while **Show › Engine tier and level**
 is on. The *Batch peaks* ledger's **Level** column shows the batch's own level, below,
@@ -1961,39 +1915,19 @@ name on hover (*Narrow ledgers*, below). The level's filter and sort are then un
 also offers them at any width. An
 isotope line carries none of its own: its main peak's row shows it. A reagent or artifact peak, an unassigned peak, a run imported from
 another engine and a run made before the level show none. A peak you assign by hand
-reads 5a with its rivals not measured, or 5b where its lines refute it.
+reads 5a, its competitors not enumerated by any run, or 5b where a setter rejects it.
 
-**The batch's level.** A batch knows some facts no single run does: the isotope lines
-*Isotope lines* stamped across the samples, and the halogen lock and label twin *Read
-batch checks* read ([Reading batch checks](#reading-batch-checks)). The last stage of
-**Assign batch**, *Identification level*, reads them. It runs after those stages and
-after *Probable blends*, so a pass that stamps or checks again states the level again.
-It reads each member whose run committed the batch peak's formula under the batch's
-facts:
-
-- **A halogen lock** puts out each open rival whose ion carries none of the lock's
-  chlorine or bromine. A row whose rivals all go reads 4, its letter the split its run
-  read: 5a to 4a or 4b.
-- **A stamped 34S, 29Si or 30Si line** puts out each open rival carrying no sulfur, or no
-  silicon, to make it.
-- **The label twin read present** pins a labelled ion's split: 4b to 4a.
-- **A stamped 37Cl or 81Br line refutes a reading that holds no such halogen.** A batch
-  peak the batch stamped as another peak's 37Cl or 81Br line, whose own reading's ion
-  holds no chlorine or bromine to make it, reads 5b. The evidence line names the line
-  and the peak whose line it is.
-
-Each test is an isotope test the run itself asks of a rival, so a rival that reads the
-peak as another ion's isotope line, a rival the row does not list, or a row whose rivals
-were not measured stays as its run left it. A row the batch puts out some of its open
-rivals of, and not all, stays 5a: its **why** names the rivals left open, and its **would
-lift it** asks only of them. The batch never lowers a member's level but
-by the refutation, and its lifts end at 4 and 4a: a member its run stated at 3b or 2b
-keeps it. The batch's level is the one most of its members then hold, a tie reading as
-the weaker level, with the evidence line and lift of the brightest of them and how many
-members it moved. A batch with none of these facts states its members' level. On a
+**The batch's level.** The last stage of **Assign batch**, *Identification level*, levels
+each batch peak that reads a formula as one pooled pair of its samples, every file-count
+minimum 3, by the same rules. It reads the facts only a batch has: the vetoes *Read batch
+checks* records ([Reading batch checks](#reading-batch-checks)), the route fact of
+*Reading co-variation*, the series line test and rule C's 13C count on an Orbitrap, the
+TOF test set, the CH2 and CF2 chains whose anchors put competitors out (iterated with the
+anchors to a fixed point), and the amine gate's tracking. It runs after those stages and
+after *Probable blends*, so a pass that checks again states the level again. On a
 sample's peak, the inspector's **Identification level** section shows the batch's level
-beside the row's own, marked *the batch's*, where the batch's facts move that row; the
-row's own level, the sample ledger's **Level** column and its filter stay the run's.
+beside the row's own, marked *the batch's*, where the two differ; the row's own level,
+the sample ledger's **Level** column and its filter stay the run's.
 
 **A sample with no run of its own** is served from the batch ledger: each of its rows is
 the batch's reading of that sample's peak. The batch states a level of that reading too,
@@ -2038,7 +1972,8 @@ no run of its own. The chip's hover says whose
 it is.
 
 The batch data export carries the batch peak's level on every member row as `batch_level`,
-`batch_level_evidence` and `batch_level_lift`, and the ledger route as `level`,
+`batch_level_evidence` and `batch_level_lift`, with `batch_ion_only_why`, `batch_fact_kind`
+and `batch_fact_family` beside them, and the ledger route as `level`,
 `level_evidence` and `level_lift` beside `member_level`. Each member row also carries
 the sample's own level as `level`, `level_evidence` and `level_lift`: its run's or, with
 no run, the one the batch stated of it. `level_source` says whose it is, `run` or
@@ -4977,6 +4912,9 @@ engine found, and leave the rest of the table alone.
 
 ## References
 
+- <a id="pky13"></a>peaky. *Evidence levels: how much a committed formula is worth*
+  (the evidence-level contract, scale 0.13). Release v0.11.0b1, docs/EVIDENCE_LEVELS.md.
+  [link](https://github.com/ultra-trace-systems/peaky/blob/v0.11.0b1/docs/EVIDENCE_LEVELS.md)
 - <a id="ken63"></a>Kendrick, E. *A mass scale based on CH2 = 14.0000 for high
   resolution mass spectrometry of organic compounds.* Anal. Chem. 1963, 35(13):2146–2154.
   [link](https://doi.org/10.1021/ac60206a048)
@@ -5298,6 +5236,7 @@ engine found, and leave the rest of the table alone.
 [hug01]: #hug01
 [sch17]: #sch17
 [sch14]: #sch14
+[pky13]: #pky13
 [lg94]: #lg94
 [set09]: #set09
 [xu15]: #xu15

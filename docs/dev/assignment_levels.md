@@ -154,6 +154,43 @@ So the build treats the rules as something that gets replaced:
 - No target on the card and no other step rests on 3a.
 - Each peaky release is reviewed before it is taken up, 3a first (MAS-66).
 
+**Built (MAS-1634).** The level is derived by peaky's rules from the facts the
+runs record. The vocabulary is `level_scale` (the 13 codes, the buckets
+`reagent` and `NA`, the claims, the fact kinds and families); the rules are
+`level_rules`, rules version 9, over `PairFacts`, the contract's terms for one
+pooled pair; `level_inputs` reads a sample's row and its run's records into
+them, and `batch_level` a batch peak's pooled records. Stored runs are
+re-levelled from their facts by `relevel` (the maintenance script
+`relevel_runs`); a run that lacks a fact the rules read states no level and is
+marked `needs_rerun`, its level of the old scale kept as
+`identification_level_before`, never relabelled. The engine is 0.6.0. The
+reduced decisions the step took itself, each a reading of the contract on
+Mascope's facts:
+
+- **The pair** is a batch peak's reading, one per ionization mode, not every
+  merged row of one (neutral, adduct): the facts are recorded per batch peak.
+  Its window is its own mode's (MAS-1736): a pair whose mode has no run window
+  states no level, whatever the other mode has.
+- **A sample alone** reads no series exclusion and no route fact: its run
+  records no chains and no traces.
+- **An isotope-line competitor** is never excluded on one file, as in the
+  contract, and on a batch neither: the height test over its files is not
+  recorded. The competitors past the 25 a record lists stand, untested.
+- **Carbon on a batch** comes from the series line test; where the series was
+  not read (no S/N), no 13C gate can run, and C is no fact.
+- **The urea cluster-partner rule's (e)** computes the r of the cluster and
+  each committed row of Y on another adduct from the members' heights, with
+  the route record's own common trend and r.
+- **A row no stage elected** (a person's, a batch's listed species) reads the
+  ion formula at best, 4c, where its run's facts reach it, and 5a where no run
+  enumerated its competitors.
+- **The claims' mapping** (version 3) reads the level map's evidence sets: a
+  standard alone, a separation alone and the data and a list agreeing name a
+  compound, 3c; a pattern with its split open is 4c.
+- **The card's G15 on the level** counts the rows at 4 or above a 5b rule
+  names, at 0, in G13's and G14's place on the level; the reference's codes
+  read as they are.
+
 ## Negative records
 
 A bright peak without a formula should say that it was searched and that nothing

@@ -1,53 +1,60 @@
-The **identification level** says what you may state of a peak's formula, in
-the scale the field uses (Schymanski et al. 2014): a number from 5 (a
-measured mass) to 1 (a confirmed structure), with a letter for the kind of
-evidence behind it. Mascope states the formula levels from what each run
-measured:
+The **identification level** says what you may state of a peak's formula. It
+uses the scale of the field (Schymanski et al. 2014) as peaky, the
+reference engine, defines it: a number from 5 (a measured mass) to 1 (a
+confirmed structure). At 4 and 5 the letter is a rank; at 2 and 3 it names
+the kind of evidence. Mascope derives each letter by peaky's rules from what
+the run measured:
 
-- **5b** &mdash; a mass, and the reading is refuted: a line of its isotope
-  pattern the spectrum should show is absent, no molecule has the formula, or
-  the instrument did not separate the peak from a neighbour, so it could not be
-  tested.
-- **5a** &mdash; a mass with rivals: another formula on the peak's shortlist
-  that no test excluded, listed. A peak whose shortlist was not measured reads
-  5a too, with *rivals not measured*.
-- **4b** &mdash; the ion's formula: every rival excluded, but the ion also
-  reads as another molecule with another adduct, and nothing settled which.
-- **4a** &mdash; the neutral formula: every rival excluded, and the split into
-  molecule and adduct pinned.
+- **5b** &mdash; rejected or untestable: the reading's own isotope lines
+  contradict it, a batch check refutes it, its chemistry is implausible (a
+  formula no molecule has, an oxygen lattice, an oxygen-free cluster on an
+  oxygen-bound anion, a carbon-free formula no list names, a mass far off the
+  run's calibration, a fluorine ladder its own lines refute), or nothing could
+  be enumerated.
+- **5a** &mdash; a competitor ion is left: another ion of the run's formula
+  space lies inside the calibrated window, mu &plusmn; 3 sigma of the run's
+  own mass errors, and no isotope test or series put it out. A ceiling holds a
+  row at 5a too: evidence under 0.45 in every sample, a fluorine count no line
+  can confirm, and on a TOF a reading off its calibrated window or silicon with
+  no siloxane chain.
+- **4c** &mdash; the ion's formula only: the ion is established, but which
+  molecule and which reagent make it is open, or the channel reads the ion
+  only. Its **why** says which; the SDK's ledger carries it as
+  `ion_only_why`.
+- **4b** &mdash; the neutral formula by exclusion: the split into molecule and
+  reagent is pinned, with no positive fact.
+- **4a** &mdash; the split is pinned and a positive fact supports the formula:
+  an isotope line of an element the molecule carries, found in band, the 15N
+  label, the batch's 13C carbon count, or two routes of the molecule that
+  co-vary. Its **why** names the facts; the SDK's ledger carries their kinds
+  as `fact_kind` and `fact_family`: *ion* facts confirm the ion, *split* facts
+  which molecule made it.
+- **3c** &mdash; a named candidate: the split is pinned and exactly one
+  compound is known for the formula across the reference lists, named by a
+  list that may name it. While a list the rule needs is missing from the
+  install, no formula is evaluated and no row reads 3c.
+- **2c** &mdash; a 4a whose formula permits one structure, shown by
+  enumeration (sulfuric acid, nitric acid).
 
-On a peak at 4a, the run's chemistry data can say more:
+Two words sit beside the levels and are no level: **reagent**, a neutral
+made of the reagent's own molecules, and **NA**, not assessed on this
+instrument class. A TOF sample alone reads NA; its batch assesses it.
 
-- **3b** &mdash; one functional group: the adduct the peak was read through
-  says a class of molecule, such as an acid deprotonated by a nitrate
-  reagent. The row names the class, *an acid of this formula*, and no
-  compound.
-- **2b** &mdash; one plausible structure: a cited reference list marks the
-  formula as having only one, as trifluoroacetic acid's. The row names the
-  structure, the list and the work it cites.
+The chip takes a colour per number, apart from the tier's: slate for 5 (a
+mass), blue for 4 (a formula), plum from 3 up, always with its text.
+Beside it, **why** says what earned the level and **would lift it** what is
+missing. **Rivals** lists the competitors in the window, each *open* or put
+out by isotopes or a series. An isotope line shows its main peak's level.
+The level never changes the tier.
 
-The chip takes a colour of its own per number, apart from the tier's: slate
-for 5 (a mass), blue for 4 (a formula), plum from 3 up (a claim about
-structure), always with its text. Beside it, **why** says what earned the level and **would lift it**
-what test is missing. **Rivals** lists each other formula with the test that
-put it out &mdash; by mass, by isotopes or by a second channel &mdash; or
-*open*. An isotope line shows its main peak's level. The level never changes
-the tier.
-
-The batch states a level of its own too, from checks that read every sample
-at once. A bromine or chlorine line found at the exact spacing across the
-batch, or a sulfur or silicon line the batch found, puts out the rivals that
-cannot make it: a row with no rival left open then reads 4a or 4b. The 14N
-twin of a labelled ion, found across the batch, pins its split: 4b to 4a. A
-peak the batch reads as another peak's 37Cl or 81Br line reads 5b, where its
-own formula holds no such atom. The batch ledger's **Level** column shows the
-batch's level. On a sample's row, it shows under the row's own, marked **the
-batch's**, where it differs. The batch never lowers a 3b or 2b a run stated.
-A sample with no run of its own shows the level the batch stated of its peak,
-or else its batch peak's level. Either is marked with the batch's **#**, as a
-batch-level verdict is.
+The batch levels each batch peak too, as one reading pooled over its
+samples, with the facts only a batch has: its isotope checks, its series, the
+13C count of its spectra and the routes that co-vary across them. The batch
+ledger's **Level** column shows it. On a sample's row it shows under the
+row's own, marked **the batch's**, where the two differ.
 
 Where a verdict you or a colleague recorded states a level, the chip and the
 **Level** column show that level instead, and the hover says *claim*; with
 none, it says *engine*. A batch-level verdict's level wears the **#** too. A
 claim recorded before the letters shows its number alone.
+

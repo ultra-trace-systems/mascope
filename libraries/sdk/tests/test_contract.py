@@ -384,12 +384,14 @@ class TestPeakAssignmentContract:
 
         committed = df[df["assigned_formula"].notna()]
         # Every committed row of a run made since the level carries one, with
-        # its two lines; the scale is the shared one.
+        # its two lines; the scale is the shared one, peaky's since MAS-1634,
+        # with its two buckets.
         assert committed["level"].notna().all()
         assert committed["level_evidence"].notna().all()
         assert committed["level_lift"].notna().all()
         assert set(committed["level"]) <= {
-            "1", "2a", "2b", "3a", "3b", "3c", "3d", "4a", "4b", "5a", "5b"
+            "1", "2a", "2b", "2c", "3a", "3b", "3c", "3d", "4a", "4b", "4c",
+            "5a", "5b", "reagent", "NA",
         }  # fmt: skip
         level = committed["level"].iloc[0]
         filtered = mascope.peak_assignments.get(sample_id, level=level)
@@ -2353,8 +2355,9 @@ class TestPeakAssignmentWriteContract:
         """A confirmation that names a structure: the server fixes its level.
 
         A reference standard with no independent line beside it, which every
-        published SDK can send: level 2b since the claims' mapping version 2,
-        its lift the line that would take it to 1.
+        published SDK can send: level 3c since the claims' mapping version 3
+        (a named compound, read against the level map's evidence sets; 2b in
+        version 2), its lift the line that would take it to 1.
         """
         peak_assignments = scratch.client.peak_assignments
         _skip_unless_param(peak_assignments.verify, "claimed_inchikey")
@@ -2376,7 +2379,7 @@ class TestPeakAssignmentWriteContract:
             # scratch copy.
             peak_assignments.verify(sample_id, row["peak_assignment_id"], "unsure")
 
-        assert (claim["level"], claim["level_letter"]) == (2, "b")
+        assert (claim["level"], claim["level_letter"]) == (3, "c")
         assert claim["context"]["claim"]["lift"] == "an independent line"
         verdicts = peak_assignments.list_verifications(sample_id)
         listed = verdicts.set_index("assignment_verification_id").loc[
@@ -2384,7 +2387,7 @@ class TestPeakAssignmentWriteContract:
         ]
         assert listed["claimed_inchikey"] == "WQZGKKKJIJFFOK-GASJEMHNSA-N"
         assert listed["claimed_name"] == "contract test"
-        assert (listed["level"], listed["level_letter"]) == (2, "b")
+        assert (listed["level"], listed["level_letter"]) == (3, "c")
 
     def test_verify_records_a_level_one_claim(self, scratch, launched_run):
         """A standard with an independent line beside it is level 1, which a

@@ -212,24 +212,44 @@ class PeakAssignmentRecord(BaseModel):
     #: neutral on a separated peak (provenance.cross_channel.separated_through);
     #: None where the run did not read the peak's width.
     peak_unseparated: bool | None = None
+    #: The level's 5b rules the row's recorded facts name
+    #: (``ledger_reads.LEVEL_5B_FACTS``): ``contradicted_own_lines``,
+    #: ``refuted_cf2_ladder``, ``outside_enumerable_space``, ``off_calibration``,
+    #: ``plausibility_floor``. Read off the facts, never off the level: the
+    #: card's check counts such rows at 4 or above. None on a row with no facts
+    #: record.
+    level_5b_facts: list[str] | None = None
     #: The batch peak this row's peak is a member of: carried by a row derived
     #: from the batch ledger (``fold_view``), looked up on read for a run's own
     #: row; None when the peak is not in the ledger. What the sample ledger
     #: plots in the batch chart.
     batch_peak_id: str | None = None
-    #: The row's identification level in the shared scale (``4a``, ``5a``,
-    #: ...): what a reader may state of the row, from the facts the run
-    #: recorded (``identification_level``). Every committed row of a run made
-    #: since the level carries one, an isotopologue its monoisotopic row's;
-    #: None on a row that commits no formula, an imported row, a row derived
-    #: from the batch ledger and a row from before the level. Moves no tier.
+    #: The row's identification level on peaky's scale (``4a``, ``4c``,
+    #: ``5a``, ...) or one of its buckets (``reagent``, ``NA``): what a reader
+    #: may state of the row, derived by peaky's rules from the facts the run
+    #: recorded (``identification_level``, ``level_rules``). An isotopologue
+    #: carries its monoisotopic row's; None on a row that commits no formula,
+    #: an imported row, a row derived from the batch ledger, a row of a sample
+    #: with no calibrated window, and a row from before the level. Moves no
+    #: tier.
     level: str | None = None
     #: One line naming what earned the level
     #: (provenance.identification_level.evidence).
     level_evidence: str | None = None
-    #: What would raise the level, written from the tests the row is missing
+    #: What would raise the level, written from the facts the row lacks
     #: (provenance.identification_level.lift).
     level_lift: str | None = None
+    #: On a 4c, why the row reads the ion formula only: ``<kind>: <detail>``,
+    #: the kind ``ion-only channel``, ``acid cluster``, ``record-made row``,
+    #: ``batch-level re-read`` or ``split open``; None elsewhere.
+    ion_only_why: str | None = None
+    #: On a 4a, 3c or 2c, the kinds of the positive facts behind its 4a rung,
+    #: each family before its kinds (``ion: 13C, 34S | split: 15N label``);
+    #: None elsewhere.
+    fact_kind: str | None = None
+    #: On a 4a, 3c or 2c, the families of its facts: ``ion``, ``split`` or
+    #: ``ion|split``; None elsewhere. Words only: no level reads it.
+    fact_family: str | None = None
     manual_action: str | None = None  #: provenance.manual.action (ledger_reads)
     #: Why a row without a formula has none (provenance.unexplained.reason):
     #: ``search_off``, ``below_height_limit``, ``past_peak_limit``,

@@ -97,9 +97,10 @@ EXPORT_NOTIFICATION_TYPE = "export_batch_ledger"
 
 #: The column order of a row, which is the CSV's header. ``batch_level``,
 #: ``batch_level_evidence`` and ``batch_level_lift`` are the anchor's own
-#: level, as the batch's level stage read it off its members' runs and the
-#: batch's isotope checks (``batch_level``), repeated on each member as the
-#: consensus is; None where none stands.
+#: level, its reading levelled as one pooled pair by peaky's rules
+#: (``batch_level``), and ``batch_ion_only_why``, ``batch_fact_kind`` and
+#: ``batch_fact_family`` the contract's columns of it, repeated on each member
+#: as the consensus is; None where none stands.
 COLUMNS = (
     "sample_batch_id",
     "batch_peak_id",
@@ -142,6 +143,9 @@ COLUMNS = (
     "batch_level",
     "batch_level_evidence",
     "batch_level_lift",
+    "batch_ion_only_why",
+    "batch_fact_kind",
+    "batch_fact_family",
     "owner_batch_peak_id",
     "stamped_isotopologue_of",
     "stamp_source",

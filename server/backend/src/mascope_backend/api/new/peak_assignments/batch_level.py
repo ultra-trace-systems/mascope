@@ -1,111 +1,81 @@
-"""The batch's identification level: step 5.8c of the assignment quality plan.
+"""The batch's identification level: each batch peak's reading, one pooled pair.
 
-A sample's run states each committed row's level from what the run records
-(``identification_level``). Some facts only the batch states, recorded after
-the runs stated their levels: the isotope lines step 4.2c stamped across the
-track (``batch_isotopologues``) and step 4.2g's halogen lock and label twin
-(``batch_checks``). This stage reads them, the first thing that does, and
-states a level of the batch peak's own reading from them and from what its
-members' runs stated (``docs/dev/assignment_confidence.md``, "P4 design: the
-identification level", point 4; the plan's step 5.8c):
+A sample's run levels each committed row one file alone
+(``identification_level``). A batch levels each batch peak that reads a
+formula as one pooled pair of its source (peaky's contract §10.2, decision
+40): its members' samples pooled, every file-count minimum 3 (1 where its
+ionization mode's batch peaks span one sample), with the facts only a batch
+records: the batch's vetoes (rules C, REQ, HIGH, SAT, WD and the label
+twin's, ``batch_vetoes``), the route fact (``route_facts``), the series line
+test and rule C's 13C reading on an Orbitrap (``series_line_facts``,
+``batch_vetoes``), the TOF test set (``tof_facts``), the amine gate's
+tracking (``amine_facts``), and the series exclusion over the batch's CH2
+and CF2 chains (``series_facts``). The rules are ``level_rules``', the same
+ones a sample's row reads; this module reads the batch's records into them.
 
-- **A halogen lock** (4.2g, ``halogen_lock`` locked) puts out each open rival
-  whose ion carries none of the lock's halogen: 5a to 4.
-- **A stamped 34S, 29Si or 30Si line** (4.2c, a ``diagnostic_isotopologues``
-  entry stamped) puts out each open rival carrying none of its element.
-- **The label twin read present** (4.2g, ``label_twin`` present) pins a
-  labelled ion's split: 4b to 4a, and the split of a row the two tests above
-  lift.
-- **A stamped 37Cl or 81Br line refutes a reading that holds no such halogen**:
-  a batch peak that 4.2c stamped as another batch peak's 37Cl or 81Br line,
-  whose own reading's ion holds no chlorine or bromine to make that line,
-  while the parent's reading does, reads 5b, the line and the parent's
-  reading named. A parent's own lines are predicted from its own ion, so it is
-  the line's reading the stamp refutes.
+**The order** (a stage of the pass, the last, ``batch_stages``): the
+calibrated windows with each batch peak's competitors and chains and the TOF
+test set are recorded first (``batch_window``, ``tof_facts``); then, here,
+each batch peak's facts pooled over its members (the lowconf and fluorine
+pair facts, the split over the batch's grid, the line tests over its samples,
+the series line test, the amine facts), then the levels, iterated with the
+series exclusion's anchors to a fixed point (``level_rules.decide_source``),
+then the urea cluster-partner rule over the converged levels
+(``level_rules.with_partner``).
 
-Each test is a rival test of the run's own vocabulary (``isotopes``), the
-record it was read from named, and asks what the run asks of a rival: a rival
-that reads the peak as another ion's isotope line is asked by mass and channel
-alone, so none of these puts it out. A rival the row does not list, or a row
-whose shortlist was not measured, stays as it was: the batch excludes nothing
-it cannot name.
+**What the pair reads of its members.** A setter of implausible chemistry
+asked of any member (the mass gate's z past 6 of any of them, a ladder any
+refutes); the plausibility, the structures and the name universe of the
+formula, which every member shares; a list naming it on any member. The
+pooled facts are the facts modules' own (``pair_facts``).
 
-**The batch's level.** Each member whose run committed the consensus formula
-is read under the batch's facts (:func:`overlay`); the batch's level is the
-one most of them then hold, a tie reading as the level further down the scale
-(``identification_level.members_level``), the rule the ledger read its
-members' level by before. Its evidence, lift, facts and rivals are those of
-the brightest member at that level. So a batch with no such fact states its
-members' level, and the members' split stays beside it.
-
-**3b and 2b.** The batch's lifts end at 4 and 4a; it never lowers a member's
-level but by the refutation. A member whose run stated 3b or 2b keeps it, and
-a consensus most of whose members read 3b reads 3b. A row the batch lifts to
-4a reads no 3b or 2b: those are its run's readings of the run's chemistry
-data at a 4a its run stated.
-
-**On a sample's row** (:func:`row_batch_level`), the row's own record read
-under the batch's facts, where they move its level, beside its own and marked
-``borrowed``, as a batch-level verdict that reaches a sample is (step 5.13).
-
-**A stage of the pass** (``batch_stages``), the last: after the isotope lines
-and the batch checks, whose records it reads, and after the probable blends,
-whose consensus recompute it reads the readings of. Every fact is read as the
-ledger serves it (``standing_batch_checks_record``, which serves a lock only
-while its stamping record stands; ``standing_diagnostic_isotopologues_record``;
-a stamp only while its parent's record names it), so a stage before it that
-runs again marks it stale, and the next pass states it again: the pass's
-staleness rule is the one it is read under. The record names the reading it
-was read for and stands while the consensus names it (``batch_peaks.
-standing_batch_level_record``).
-
-Nothing moves: no tier, role, member or per-sample run.
+The record names the reading it was read for and stands while the consensus
+names it (``standing_batch_level_record``). Nothing moves: no tier, role,
+member or per-sample run.
 """
 
 from __future__ import annotations
 
 import asyncio
+import math
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from sqlalchemy import select
 
 from mascope_backend.api.lib.api_features import api_controller_background_task
-from mascope_backend.api.new.peak_assignments.amine_facts import record_batch_amine
+from mascope_backend.api.new.peak_assignments import level_scale as scale
+from mascope_backend.api.new.peak_assignments.amine_facts import (
+    BATCH_AMINE,
+    record_batch_amine,
+)
 from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     BATCH_LEVEL_KEY,
-    ROLE_M0,
     batch_checks_record_reads,
     is_monoisotopic,
     is_stale,
-    standing_batch_checks_record,
-    standing_diagnostic_isotopologues_record,
 )
 from mascope_backend.api.new.peak_assignments.batch_runs import touch_ledger
-from mascope_backend.api.new.peak_assignments.batch_vetoes import (
-    stamped_as,
+from mascope_backend.api.new.peak_assignments.batch_stage_records import (
+    standing_route_fact_record,
+    tof_test_set_record_of,
 )
-from mascope_backend.api.new.peak_assignments.cross_channel import carries_label
+from mascope_backend.api.new.peak_assignments.batch_vetoes import standing_vetoes
+from mascope_backend.api.new.peak_assignments.calibrated_window import (
+    standing_calibrated_window_record,
+)
 from mascope_backend.api.new.peak_assignments.fluorine_facts import (
     PAIR_FACTS,
     pair_facts,
 )
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
-    LEVEL_4A,
-    LEVEL_4B,
-    LEVEL_5A,
-    LEVEL_5B,
     LEVELS,
-    LIFT_4A,
-    LIFT_RIVALS_UNMEASURED,
-    LIFT_RIVALS_UNMEASURED_BEFORE,
-    SPLIT,
     engine_stated,
-    is_level,
+    level_record,
     members_level,
 )
 from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
@@ -115,15 +85,27 @@ from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
 from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
     Member as LineMember,
 )
+from mascope_backend.api.new.peak_assignments.level_inputs import (
+    ACID_CLUSTERS,
+    amine_calls,
+    universe_of,
+)
+from mascope_backend.api.new.peak_assignments.level_rules import (
+    FINAL_RUN,
+    RULES_VERSION,
+    UREA_CLUSTER,
+    Competitor,
+    Level,
+    Options,
+    PairFacts,
+    PartnerFacts,
+    Reading,
+    Veto,
+    decide_source,
+    with_partner,
+)
 from mascope_backend.api.new.peak_assignments.peak_facts import PEAK_FACTS
 from mascope_backend.api.new.peak_assignments.peak_facts import SPLIT as SPLIT_FACT
-from mascope_backend.api.new.peak_assignments.rival_set import RIVALS_UNLISTED_TIED
-from mascope_backend.api.new.peak_assignments.rival_tests import (
-    OPEN,
-    TEST_ISOTOPES,
-    TEST_MASS,
-    TEST_SECOND_CHANNEL,
-)
 from mascope_backend.api.new.peak_assignments.series_line_facts import (
     SERIES_LINES,
     batch_series_lines,
@@ -139,50 +121,17 @@ from mascope_backend.db import (
     PeakAssignment,
     async_session,
 )
-from mascope_tools.composition.batch_checks import (
-    HALOGEN_LINES,
-    LOCK_LOCKED,
-    TWIN_PRESENT,
-    element_count,
+from mascope_tools.composition.decompositions import (
+    WINDOW_ISOBAR,
+    is_ion_only,
+    same_channel,
 )
-
-
-#: The stamped lines whose element a rival must hold to make them, by label.
-LINE_ELEMENTS = {"34S": "S", "29Si": "Si", "30Si": "Si"}
-
-#: The words each element read here is named by.
-_WORDS = {"Cl": "chlorine", "Br": "bromine", "S": "sulfur", "Si": "silicon"}
-
-#: The records each fact is read from, as a level's ``facts`` name them.
-RECORD_LOCK = "batch_checks.halogen_lock"
-RECORD_TWIN = "batch_checks.label_twin"
-RECORD_LINES = "diagnostic_isotopologues"
-RECORD_STAMP = "stamped_isotopologue_of"
-
-#: What moved a batch peak's level, as its record names them (``moved_by``).
-BY_LOCK = "halogen_lock"
-BY_LINE = "stamped_line"
-BY_TWIN = "label_twin"
-BY_STAMP = "stamped_halogen_line"
-
-
-def _count_word(count: int) -> str:
-    return {1: "one", 2: "two", 3: "three"}.get(count, str(count))
+from mascope_tools.composition.route_fact import common_trend_residuals, route_r
+from mascope_tools.composition.utils import parse_composition
 
 
 def _plural(count: int, word: str) -> str:
-    return f"{_count_word(count)} {word}{'' if count == 1 else 's'}"
-
-
-def holds(formula: Optional[str], element: str) -> Optional[bool]:
-    """Whether an ion (or a neutral) holds a natural atom of an element; None
-    where its formula cannot be read. A labelled atom is not its element's."""
-    if not formula:
-        return None
-    try:
-        return element_count(str(formula), element) > 0
-    except Exception:  # noqa: BLE001 - a formula nothing reads holds nothing known
-        return None
+    return f"{count} {word}{'' if count == 1 else 's'}"
 
 
 # --- the record -------------------------------------------------------------------
@@ -190,12 +139,12 @@ def holds(formula: Optional[str], element: str) -> Optional[bool]:
 
 def batch_level_record_of(anchor: Any, *, stale: bool = False) -> Optional[dict]:
     """The batch level record an anchor carries under
-    ``provenance.identification_level``, or None. A record names a level;
-    anything else under that key is not one. A stale one is left out unless
-    asked for (``batch_peaks.kept_record``)."""
+    ``provenance.identification_level``, or None. A record names a level, or
+    says why it states none (``level`` None with its ``evidence``); a stale
+    one is left out unless asked for (``batch_peaks.kept_record``)."""
     provenance = getattr(anchor, "provenance", None)
     record = provenance.get(BATCH_LEVEL_KEY) if isinstance(provenance, dict) else None
-    if isinstance(record, dict) and record.get("level"):
+    if isinstance(record, dict) and (record.get("level") or "evidence" in record):
         return record if stale or not is_stale(record) else None
     return None
 
@@ -217,605 +166,11 @@ def standing_batch_level_record(anchor: Any) -> Optional[dict]:
     return record
 
 
-# --- the batch's facts ------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class BatchFacts:
-    """The batch's isotope checks a batch peak's reading is read under.
-
-    :ivar lock: The halogen lock, where it locked: ``element``, ``label``,
-        the line's ``batch_peak_id``, ``holds`` of ``judged`` samples, the
-        ``stamping_run_id`` it read and the checks' ``batch_peak_run_id``.
-    :ivar lines: The stamped 34S, 29Si and 30Si lines of the reading:
-        ``label``, ``element``, ``batch_peak_id``, ``holds``, ``judged`` and
-        the stamping's ``batch_peak_run_id``.
-    :ivar twin: The label twin, where it was read present: ``present`` of
-        ``judged`` samples, the twin's ``batch_peak_id`` and the checks' run.
-    :ivar stamp: Where the batch peak was stamped as another's 37Cl or 81Br
-        line: ``label``, ``element``, the parent's ``parent_batch_peak_id``,
-        ``parent_formula`` and ``parent_ion_formula``, ``n_stamped`` and the
-        stamping's run.
-    """
-
-    lock: Optional[dict] = None
-    lines: tuple[dict, ...] = ()
-    twin: Optional[dict] = None
-    stamp: Optional[dict] = None
-
-    def __bool__(self) -> bool:
-        return bool(self.lock or self.lines or self.twin or self.stamp)
-
-    def to_json(self) -> dict:
-        """The facts as the batch level record carries them."""
-        return {
-            key: value
-            for key, value in (
-                ("halogen_lock", self.lock),
-                ("stamped_lines", list(self.lines)),
-                ("label_twin", self.twin),
-                ("stamped_as", self.stamp),
-            )
-            if value
-        }
-
-    @classmethod
-    def from_json(cls, record: Any) -> "BatchFacts":
-        """The facts a batch level record carries (:meth:`to_json`)."""
-        if not isinstance(record, dict):
-            return cls()
-        lines = record.get("stamped_lines")
-        return cls(
-            lock=_dict_or_none(record.get("halogen_lock")),
-            lines=tuple(line for line in lines or [] if isinstance(line, dict))
-            if isinstance(lines, list)
-            else (),
-            twin=_dict_or_none(record.get("label_twin")),
-            stamp=_dict_or_none(record.get("stamped_as")),
-        )
-
-
-def _dict_or_none(value: Any) -> Optional[dict]:
-    return value if isinstance(value, dict) and value else None
-
-
-def read_facts(anchor: Any, anchors_by_id: dict[str, Any]) -> BatchFacts:
-    """The batch's isotope checks of an anchor's reading, each read as the
-    ledger serves it, so only while the record it came from stands.
-
-    :param anchor: The batch peak.
-    :param anchors_by_id: The batch's anchors, where a stamp's parent is.
-    """
-    checks = standing_batch_checks_record(anchor) or {}
-    run_id = checks.get("batch_peak_run_id")
-    lock = checks.get("halogen_lock")
-    lock_fact = None
-    if (
-        isinstance(lock, dict)
-        and lock.get("verdict") == LOCK_LOCKED
-        and lock.get("element") in HALOGEN_LINES
-    ):
-        lock_fact = {
-            "element": lock["element"],
-            "label": lock.get("label") or HALOGEN_LINES[lock["element"]],
-            "batch_peak_id": lock.get("batch_peak_id"),
-            "holds": lock.get("holds"),
-            "judged": lock.get("judged"),
-            "stamping_run_id": lock.get("stamping_run_id"),
-            "batch_peak_run_id": run_id,
-        }
-    twin = checks.get("label_twin")
-    twin_fact = None
-    if isinstance(twin, dict) and twin.get("verdict") == TWIN_PRESENT:
-        twin_fact = {
-            "present": twin.get("present"),
-            "judged": twin.get("judged"),
-            "batch_peak_id": twin.get("batch_peak_id"),
-            "batch_peak_run_id": run_id,
-        }
-    stamping = standing_diagnostic_isotopologues_record(anchor) or {}
-    lines = tuple(
-        {
-            "label": entry["label"],
-            "element": LINE_ELEMENTS[entry["label"]],
-            "batch_peak_id": entry.get("batch_peak_id"),
-            "holds": entry.get("holds"),
-            "judged": entry.get("judged"),
-            "batch_peak_run_id": stamping.get("batch_peak_run_id"),
-        }
-        for entry in stamping.get("predicted") or []
-        if isinstance(entry, dict)
-        and entry.get("stamped")
-        and entry.get("label") in LINE_ELEMENTS
-    )
-    return BatchFacts(
-        lock=lock_fact,
-        lines=lines,
-        twin=twin_fact,
-        stamp=stamped_as(anchor, anchors_by_id),
-    )
-
-
-# --- one row under the batch's facts ----------------------------------------------
-
-
-def _fact(fact: str, record: str, detail: Optional[str] = None) -> dict:
-    return {"fact": fact, "record": record, **({"detail": detail} if detail else {})}
-
-
-def _track(fact: dict, held: str = "holds") -> str:
-    """How many samples a fact held in, in words."""
-    return f"{fact.get(held)} of {fact.get('judged')} samples"
-
-
-def batch_test(rival: dict, facts: BatchFacts) -> Optional[dict]:
-    """The batch's test that puts an open rival out, or None.
-
-    :param rival: The rival's entry in a row's level record.
-    :param facts: The batch's facts.
-    :return: The rival's ``test``, ``record``, ``detail`` and ``by``.
-    """
-    if rival.get("monoisotopic") is False:
-        return None
-    ion = rival.get("ion_formula") or rival.get("formula")
-    lock = facts.lock
-    if lock is not None and holds(ion, lock["element"]) is False:
-        return {
-            "test": TEST_ISOTOPES,
-            "record": RECORD_LOCK,
-            "by": BY_LOCK,
-            "detail": (
-                f"the batch's halogen lock: the reading's {lock['label']} line is "
-                f"stamped in {_track(lock)} at the exact spacing, and {ion} "
-                f"carries no {_WORDS[lock['element']]} to make it"
-            ),
-        }
-    for line in facts.lines:
-        if holds(ion, line["element"]) is False:
-            return {
-                "test": TEST_ISOTOPES,
-                "record": RECORD_LINES,
-                "by": BY_LINE,
-                "detail": (
-                    f"the batch stamped the reading's {line['label']} line in "
-                    f"{_track(line)}, and {ion} carries no "
-                    f"{_WORDS[line['element']]} to make it"
-                ),
-            }
-    return None
-
-
-def twin_pin(ion_formula: Optional[str], facts: BatchFacts) -> Optional[str]:
-    """The evidence a present label twin pins a labelled ion's split by, or
-    None where it pins nothing: no twin read present, or an ion that carries
-    no label."""
-    twin = facts.twin
-    if twin is None or not carries_label(ion_formula):
-        return None
-    return (
-        "the split is pinned by the label twin: the batch reads the 14N twin "
-        f"present in {_track(twin, 'present')} at the label's impurity share, "
-        "so the label tells the reagent's atoms from the molecule's"
-    )
-
-
-def _excluded(rivals: Sequence[dict]) -> str:
-    """How many rivals each kind of test put out, in one clause."""
-    out = [rival for rival in rivals if rival.get("test") != OPEN]
-    by_batch = sum(1 for rival in out if rival.get("by"))
-    kinds = Counter(rival.get("test") for rival in out if not rival.get("by"))
-    words = {
-        TEST_MASS: "by mass",
-        TEST_ISOTOPES: "by isotopes",
-        TEST_SECOND_CHANNEL: "by a second channel",
-    }
-    parts = [
-        f"{_count_word(kinds[test])} {words[test]}" for test in words if kinds[test]
-    ]
-    if by_batch:
-        parts.append(f"{_count_word(by_batch)} by the batch's isotope checks")
-    return f"{_plural(len(out), 'rival')} out: {', '.join(parts)}"
-
-
-#: A 5a lift's part naming the open rivals no pass measured, in the words of
-#: the run that stored it: the current run's and an older run's.
-_UNMEASURED_LIFTS = (LIFT_RIVALS_UNMEASURED, LIFT_RIVALS_UNMEASURED_BEFORE)
-
-#: What a 5a row whose run recorded no split would need to read at 4.
-_LIFT_NO_SPLIT = "assign the sample again, so its run records the split"
-
-
-def _narrowed_lift(record: dict, still: Sequence[dict]) -> Optional[str]:
-    """A 5a row's lift once the batch put some of its open rivals out: the
-    run's own lift (``identification_level._open_lift``) asking only of the
-    rivals left open.
-
-    The part naming the measured open rivals names those still open, and goes
-    where none is; the part naming the unmeasured rivals goes where every
-    unmeasured rival is out. The parts on the rivals the row does not list stay: the batch tests
-    none of those.
-
-    :param record: The row's record at 5a, its rivals as its run judged them.
-    :param still: The rivals left open under the batch's tests.
-    """
-    opened = [
-        rival
-        for rival in record.get("rivals") or []
-        if isinstance(rival, dict) and rival.get("test") == OPEN
-    ]
-    # Named as ``_open_lift`` names them: the first three measured ones.
-    named, left = (
-        ", ".join([str(rival.get("formula")) for rival in rivals if "fit" in rival][:3])
-        for rivals in (opened, still)
-    )
-    parts: list[str] = []
-    for part in str(record.get("lift") or "").split("; "):
-        if not part:
-            continue
-        if part in _UNMEASURED_LIFTS:
-            if any("fit" not in rival for rival in still):
-                parts.append(part)
-        elif named and (
-            part.startswith(f"exclude {named}:") or part.endswith(f"exclude {named}")
-        ):
-            if left:
-                parts.append(part.replace(f"exclude {named}", f"exclude {left}", 1))
-        else:
-            parts.append(part)
-    return "; ".join(parts) or None
-
-
-def _refuted(
-    record: dict, ion_formula: Optional[str], facts: BatchFacts
-) -> Optional[dict]:
-    """A row's record at 5b where the batch stamped its peak as another's
-    37Cl or 81Br line its own ion cannot make; None otherwise."""
-    stamp = facts.stamp
-    if stamp is None or holds(ion_formula, stamp["element"]) is not False:
-        return None
-    parent = stamp.get("parent_ion_formula") or stamp.get("parent_formula")
-    line = (
-        f"the batch stamped this peak as the {stamp['label']} line of {parent} in "
-        f"{stamp.get('n_stamped')} samples, a line {ion_formula} cannot make, "
-        f"holding no {_WORDS[stamp['element']]}"
-    )
-    own = record.get("level")
-    evidence = f"refuted by the batch's isotopes: {line}"
-    if record.get("evidence"):
-        evidence += (
-            f"; {record['evidence']}"
-            if own == LEVEL_5B
-            else f"; its run stated {own}: {record['evidence']}"
-        )
-    rival = {
-        "formula": stamp.get("parent_formula"),
-        "ion_formula": stamp.get("parent_ion_formula"),
-        "record": RECORD_STAMP,
-        "test": OPEN,
-        "monoisotopic": False,
-        "line": stamp["label"],
-        "detail": (
-            f"the batch reads the peak as the {stamp['label']} line of {parent}, "
-            "which that reading makes"
-        ),
-    }
-    return {
-        **{key: value for key, value in record.items() if key != SPLIT},
-        "level": LEVEL_5B,
-        "evidence": evidence,
-        "lift": (
-            f"another reading of the peak: the {stamp['label']} line of {parent}, "
-            "as the batch stamped it"
-        ),
-        "facts": [
-            *(record.get("facts") or []),
-            _fact(
-                "stamped_halogen_line",
-                RECORD_STAMP,
-                f"{stamp['label']} of {stamp.get('parent_batch_peak_id')}",
-            ),
-        ],
-        "rivals": [rival, *(record.get("rivals") or [])],
-        "stated": own,
-        "moved_by": [BY_STAMP],
-    }
-
-
-def _lifted(
-    record: dict, ion_formula: Optional[str], facts: BatchFacts
-) -> Optional[dict]:
-    """A row at 5a read under the batch's tests: 4a or 4b where they put every
-    rival it lists out, its split as its run read it (:data:`SPLIT`) unless
-    the label twin pins it; 5a with its rivals re-read where some are left;
-    None where the batch puts none out."""
-    rivals = record.get("rivals")
-    if not isinstance(rivals, list):
-        return None
-    judged: list[dict] = []
-    moved_by: set[str] = set()
-    for rival in rivals:
-        if not isinstance(rival, dict):
-            continue
-        test = batch_test(rival, facts) if rival.get("test") == OPEN else None
-        if test is not None:
-            moved_by.add(test["by"])
-            rival = {**{k: v for k, v in rival.items() if k != "held_by"}, **test}
-        judged.append(rival)
-    if not moved_by:
-        return None
-    still = [rival for rival in judged if rival.get("test") == OPEN]
-    unlisted = int(record.get("rivals_unlisted") or 0)
-    tied = int(record.get(RIVALS_UNLISTED_TIED) or 0)
-    added = [
-        _fact(rival["test"], rival["record"], rival.get("formula"))
-        for rival in judged
-        if rival.get("by")
-    ]
-    base = {key: value for key, value in record.items() if key != SPLIT}
-    split = record.get(SPLIT)
-    if (
-        still
-        or unlisted
-        or not isinstance(split, dict)
-        or not is_level(split.get("level"))
-    ):
-        clauses = []
-        if still:
-            names = ", ".join(str(rival.get("formula")) for rival in still[:3])
-            more = len(still) - 3
-            clauses.append(
-                f"{_plural(len(still), 'rival')} left open: {names}"
-                + (f" and {more} more" if more > 0 else "")
-            )
-        if tied:
-            clauses.append(
-                f"{_plural(tied, 'rival')} not listed, within the tie margin of "
-                "the reading's fit"
-            )
-        if unlisted - tied:
-            clauses.append(
-                f"{_plural(unlisted - tied, 'rival')} not listed, not tested"
-            )
-        if not clauses:
-            clauses.append("its run did not record the split it would read at 4")
-        clauses.append(_excluded(judged))
-        return {
-            **base,
-            "level": LEVEL_5A,
-            "evidence": "; ".join(clauses),
-            "lift": _narrowed_lift(record, still)
-            if still or unlisted
-            else _LIFT_NO_SPLIT,
-            "rivals": judged,
-            "facts": [*(record.get("facts") or []), *added],
-            "stated": record.get("level"),
-            "moved_by": sorted(moved_by),
-        }
-    level, evidence, lift = split["level"], split.get("evidence"), split.get("lift")
-    pinned = twin_pin(ion_formula, facts) if level == LEVEL_4B else None
-    if pinned is not None:
-        level, evidence, lift = LEVEL_4A, pinned, LIFT_4A
-        moved_by.add(BY_TWIN)
-    return {
-        **base,
-        "level": level,
-        "evidence": f"{_excluded(judged)}; {evidence}",
-        "lift": lift,
-        "rivals": judged,
-        "facts": [
-            *(record.get("facts") or []),
-            *added,
-            *([split["fact"]] if isinstance(split.get("fact"), dict) else []),
-            *([_fact(BY_TWIN, RECORD_TWIN)] if pinned is not None else []),
-        ],
-        "stated": record.get("level"),
-        "moved_by": sorted(moved_by),
-    }
-
-
-def overlay(
-    record: Any, ion_formula: Optional[str], facts: BatchFacts
-) -> Optional[dict]:
-    """A row's level record read under the batch's facts; None where they
-    move nothing.
-
-    The refutation first (a 5b goes before every other letter, point 4), then
-    a 5a's rivals put out by the lock and the stamped lines, then a 4b's split
-    pinned by the label twin. A row at 4a or above keeps its level: the
-    batch's lifts end at 4 and 4a. A 5b stays 5b.
-
-    :param record: The row's record (``identification_level``).
-    :param ion_formula: The row's ion.
-    :param facts: The batch's facts (:func:`read_facts`).
-    :return: The record under the batch's facts, with ``stated``, the level
-        its run stated, and ``moved_by``, what moved it.
-    """
-    if not isinstance(record, dict) or not is_level(record.get("level")) or not facts:
-        return None
-    refuted = _refuted(record, ion_formula, facts)
-    if refuted is not None:
-        return engine_stated(refuted)
-    level = record["level"]
-    if level == LEVEL_5A:
-        lifted = _lifted(record, ion_formula, facts)
-        return engine_stated(lifted) if lifted is not None else None
-    if level == LEVEL_4B:
-        pinned = twin_pin(ion_formula, facts)
-        if pinned is None:
-            return None
-        return engine_stated(
-            {
-                **record,
-                "level": LEVEL_4A,
-                "evidence": f"{pinned}; its run stated 4b: {record.get('evidence')}",
-                "lift": LIFT_4A,
-                "facts": [*(record.get("facts") or []), _fact(BY_TWIN, RECORD_TWIN)],
-                "stated": LEVEL_4B,
-                "moved_by": [BY_TWIN],
-            }
-        )
-    return None
-
-
-# --- the batch peak's level -------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class MemberLevel:
-    """What a member's run stated of the consensus formula.
-
-    :ivar level: The run row's ``level`` column.
-    :ivar record: Its ``provenance.identification_level``, where it carries
-        one.
-    :ivar ion_formula: The run row's ion.
-    :ivar intensity: The member's height, which picks the member whose lines
-        the batch's level shows.
-    :ivar split: Its run row's split facts (``peak_facts.SPLIT``), where it
-        carries them.
-    :ivar facts: The row's facts record (``peak_facts``), where it carries one.
-    :ivar evidence: The row's evidence, fit x plausibility.
-    """
-
-    sample_item_id: str
-    level: Optional[str]
-    record: Optional[dict]
-    ion_formula: Optional[str]
-    intensity: Optional[float] = None
-    split: Optional[dict] = None
-    facts: Optional[dict] = None
-    evidence: Optional[float] = None
-
-
-def batch_level(
-    anchor: Any,
-    members: Sequence[MemberLevel],
-    facts: BatchFacts,
-    batch_peak_run_id: Optional[str] = None,
-    channels: Sequence[str] = (),
-) -> Optional[dict]:
-    """The level a batch peak's reading states across the batch (module
-    docstring); None where no member's run stated one.
-
-    :param anchor: The batch peak.
-    :param members: Its members whose run committed the consensus formula.
-    :param facts: The batch's facts (:func:`read_facts`).
-    :param batch_peak_run_id: The run doing it, for the record.
-    :param channels: The batch's grid (``split_facts.batch_grid``).
-    :return: The record ``provenance.identification_level`` holds: the
-        level, the lines, facts and rivals of the member shown (``read_from``),
-        the members' own levels (``members``) and, where the batch moved any,
-        how many (``members_moved``), their levels under the batch's facts
-        (``members_under_batch``) and what moved those at its level
-        (``moved_by``). Beside them, a fact the level does not read yet: the
-        decompositions of the consensus ion over the batch's grid
-        (``split_facts.BATCH_SPLIT``), where a member records its own.
-    """
-    stated: list[tuple[MemberLevel, dict]] = []
-    for member in members:
-        if not is_level(member.level):
-            continue
-        record = member.record
-        if not isinstance(record, dict) or record.get("level") != member.level:
-            record = {"level": member.level}
-        stated.append((member, overlay(record, member.ion_formula, facts) or record))
-    if not stated:
-        return None
-    own = Counter(member.level for member, _ in stated)
-    under = Counter(record["level"] for _, record in stated)
-    level = members_level(under)
-    # The lines shown are a member's the batch moved to that level where one
-    # is, so the evidence names the fact that earned it; else any member's.
-    at_level = [pair for pair in stated if pair[1]["level"] == level]
-    moved_here = [pair for pair in at_level if pair[1]["level"] != pair[0].level]
-    member, shown = max(
-        moved_here or at_level,
-        key=lambda pair: (pair[0].intensity or 0.0, pair[0].sample_item_id),
-    )
-    moved = sum(1 for member_, record in stated if record["level"] != member_.level)
-    moved_by = sorted({by for _, record in moved_here for by in record["moved_by"]})
-    clause = (
-        f"{under[level]} of {len(stated)} members read {level} under the batch's "
-        "isotope checks"
-        if moved
-        else f"{under[level]} of {len(stated)} members' runs state {level}"
-    )
-    evidence = shown.get("evidence")
-    record = {
-        "formula": anchor.consensus_formula,
-        "ion_formula": anchor.consensus_ion_formula,
-        "ionization_mechanism_id": anchor.ionization_mechanism_id,
-        "level": level,
-        "evidence": f"{evidence}; {clause}" if evidence else clause,
-        "lift": shown.get("lift"),
-        "facts": shown.get("facts") or [],
-        "rivals": shown.get("rivals") or [],
-        "members": {key: own[key] for key in LEVELS if own[key]},
-        "members_moved": moved,
-        "read_from": member.sample_item_id,
-        "batch_facts": facts.to_json(),
-        "batch_peak_run_id": batch_peak_run_id,
-    }
-    if shown.get("rivals_unlisted"):
-        record["rivals_unlisted"] = shown["rivals_unlisted"]
-    if shown.get(RIVALS_UNLISTED_TIED):
-        record[RIVALS_UNLISTED_TIED] = shown[RIVALS_UNLISTED_TIED]
-    if moved_by:
-        record["moved_by"] = moved_by
-    if moved:
-        record["members_under_batch"] = {
-            key: under[key] for key in LEVELS if under[key]
-        }
-    split = batch_split(
-        anchor.consensus_ion_formula,
-        anchor.consensus_formula,
-        [member.split for member in members],
-        channels,
-    )
-    if split is not None:
-        record[BATCH_SPLIT] = split
-    return engine_stated(record)
-
-
-def row_batch_level(row: dict, anchor: Any) -> Optional[dict]:
-    """The batch's level on a sample's row, where its facts move the row's own.
-
-    The row's own record read under the facts its batch peak's level read
-    (:func:`overlay`), on a monoisotopic row committing the batch peak's
-    consensus formula: beside the row's own level, marked ``borrowed`` and
-    naming the batch peak and the batch's own level. None where the batch
-    moves nothing, the row reads another formula, or no level of the batch
-    stands.
-
-    :param row: The sample's row, with ``role``, ``assigned_formula``,
-        ``ion_formula``, ``level`` and ``provenance``.
-    :param anchor: The anchor its peak sits in, or None.
-    """
-    if anchor is None or row.get("role") != ROLE_M0:
-        return None
-    record = standing_batch_level_record(anchor)
-    if record is None or record.get("formula") != row.get("assigned_formula"):
-        return None
-    own = (row.get("provenance") or {}).get(IDENTIFICATION_LEVEL)
-    if not isinstance(own, dict) or own.get("level") != row.get("level"):
-        return None
-    under = overlay(
-        own, row.get("ion_formula"), BatchFacts.from_json(record.get("batch_facts"))
-    )
-    if under is None or under["level"] == own["level"]:
-        return None
-    return {
-        **under,
-        "borrowed": True,
-        "batch_peak_id": anchor.batch_peak_id,
-        "batch_level": record["level"],
-    }
-
-
 def level_columns(record: Optional[dict]) -> dict:
     """What the batch ledger serves of a batch peak's own level: ``level``,
     ``level_evidence`` and ``level_lift``, as a run's row carries them, and
-    the record as ``identification_level``; each None where no level of
-    the batch stands for the consensus reading
+    the record as ``identification_level``; each None where no level of the
+    batch stands for the consensus reading
     (:func:`standing_batch_level_record`). The ledger's ``member_level`` and
     ``member_levels`` stay beside them: the members' split.
 
@@ -823,7 +178,7 @@ def level_columns(record: Optional[dict]) -> dict:
     fact lists every member's sample, which on every row would weigh down a
     ledger kept metadata-only so that a 1000+ row one stays cheap. Its reader,
     the level, takes it from the stored record."""
-    if not isinstance(record, dict) or not is_level(record.get("level")):
+    if not isinstance(record, dict) or not scale.is_stated(record.get("level")):
         return {
             "level": None,
             "level_evidence": None,
@@ -841,17 +196,77 @@ def level_columns(record: Optional[dict]) -> dict:
 
 
 def batch_level_fields(anchor: Any) -> dict:
-    """The batch export's three columns of an anchor's own level:
-    ``batch_level``, ``batch_level_evidence`` and ``batch_level_lift``."""
+    """The batch export's columns of an anchor's own level: ``batch_level``,
+    ``batch_level_evidence`` and ``batch_level_lift``, and the contract's
+    columns ``batch_ion_only_why``, ``batch_fact_kind`` and
+    ``batch_fact_family``."""
     record = standing_batch_level_record(anchor) or {}
     return {
         "batch_level": record.get("level"),
         "batch_level_evidence": record.get("evidence"),
         "batch_level_lift": record.get("lift"),
+        "batch_ion_only_why": record.get("ion_only_why") or None,
+        "batch_fact_kind": record.get("fact_kind") or None,
+        "batch_fact_family": record.get("fact_family") or None,
     }
 
 
-# --- the stage ---------------------------------------------------------------------
+def row_batch_level(row: dict, anchor: Any) -> Optional[dict]:
+    """The batch's level on a sample's row, beside the row's own: the level
+    its batch peak's pooled pair reads, where the row commits that reading
+    and the two differ. Marked ``borrowed`` and naming the batch peak, as a
+    batch-level verdict that reaches a sample is; the row's own level is the
+    one of its one file alone (§10.1, §10.2). None where the row reads
+    another formula, no level of the batch stands, or the two agree."""
+    if anchor is None or row.get("role") != "M0":
+        return None
+    record = standing_batch_level_record(anchor)
+    if record is None or record.get("formula") != row.get("assigned_formula"):
+        return None
+    if not scale.is_stated(record.get("level")) or record["level"] == row.get("level"):
+        return None
+    return {
+        "level": record["level"],
+        "evidence": record.get("evidence"),
+        "lift": record.get("lift"),
+        "borrowed": True,
+        "batch_peak_id": anchor.batch_peak_id,
+        "batch_level": record["level"],
+    }
+
+
+# --- the members ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MemberLevel:
+    """What a member's run recorded of the consensus formula.
+
+    :ivar level: The run row's ``level`` column.
+    :ivar record: Its ``provenance.identification_level``, where it carries
+        one.
+    :ivar ion_formula: The run row's ion.
+    :ivar intensity: The member's height.
+    :ivar split: Its run row's split facts (``peak_facts.SPLIT``), where it
+        carries them.
+    :ivar facts: The row's facts record (``peak_facts``), where it carries one.
+    :ivar evidence: The row's evidence, fit x plausibility.
+    :ivar plausibility: The row's stored plausibility.
+    :ivar mass_z: The row's mass z at its run's model.
+    :ivar named: Whether a reference list names the row's neutral.
+    """
+
+    sample_item_id: str
+    level: Optional[str]
+    record: Optional[dict]
+    ion_formula: Optional[str]
+    intensity: Optional[float] = None
+    split: Optional[dict] = None
+    facts: Optional[dict] = None
+    evidence: Optional[float] = None
+    plausibility: Optional[float] = None
+    mass_z: Optional[float] = None
+    named: bool = False
 
 
 def reads_a_formula(anchor: Any) -> bool:
@@ -864,17 +279,18 @@ def reads_a_formula(anchor: Any) -> bool:
     )
 
 
-#: Anchors per member read: one row per (anchor, sample), each with its level
-#: record, so the read is bounded however large the batch.
+#: Anchors per member read: one row per (anchor, sample), each with its
+#: records, so the read is bounded however large the batch.
 _CHUNK = 500
 
 
 async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLevel]]:
     """Each anchor's members whose run committed its consensus formula, with
-    the level record their row carries: one statement per chunk of anchors,
-    the record read out of the provenance alone."""
+    what their row recorded: one statement per chunk of anchors, the records
+    read out of the provenance alone."""
     found: dict[str, list[MemberLevel]] = defaultdict(list)
     ids = sorted(anchor.batch_peak_id for anchor in anchors)
+    provenance = PeakAssignment.provenance
     for start in range(0, len(ids), _CHUNK):
         rows = (
             await session.execute(
@@ -884,10 +300,13 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
                     BatchPeakOccurrence.intensity,
                     PeakAssignment.level,
                     PeakAssignment.ion_formula,
-                    PeakAssignment.provenance[IDENTIFICATION_LEVEL].label("record"),
-                    PeakAssignment.provenance[PEAK_FACTS][SPLIT_FACT].label("split"),
-                    PeakAssignment.provenance[PEAK_FACTS].label("facts"),
-                    PeakAssignment.provenance["evidence"].as_float().label("evidence"),
+                    provenance[IDENTIFICATION_LEVEL].label("record"),
+                    provenance[PEAK_FACTS][SPLIT_FACT].label("split"),
+                    provenance[PEAK_FACTS].label("facts"),
+                    provenance["evidence"].as_float().label("evidence"),
+                    provenance["plausibility"].as_float().label("plausibility"),
+                    provenance["mass_z"].as_float().label("mass_z"),
+                    provenance["reference_identities"].label("identities"),
                 )
                 .join(
                     BatchPeak,
@@ -900,7 +319,6 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
                 )
                 .where(
                     BatchPeak.batch_peak_id.in_(ids[start : start + _CHUNK]),
-                    PeakAssignment.level.is_not(None),
                     PeakAssignment.assigned_formula == BatchPeak.consensus_formula,
                 )
             )
@@ -916,75 +334,18 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
                     split=row.split if isinstance(row.split, dict) else None,
                     facts=row.facts if isinstance(row.facts, dict) else None,
                     evidence=row.evidence,
+                    plausibility=row.plausibility,
+                    mass_z=row.mass_z,
+                    named=isinstance(row.identities, list) and bool(row.identities),
                 )
             )
     return found
 
 
-def read_levels(
-    anchors: Sequence[Any],
-    members: dict[str, list[MemberLevel]],
-    *,
-    batch_peak_run_id: Optional[str] = None,
-) -> tuple[dict[str, dict], dict]:
-    """Every batch peak's level, and the run's counts.
-
-    :param anchors: The batch's anchors.
-    :param members: Anchor id -> its members (:func:`_members`).
-    :param batch_peak_run_id: The run doing it, for the records.
-    :return: Anchor id -> its record, and the counts.
-    """
-    by_id = {anchor.batch_peak_id: anchor for anchor in anchors}
-    channels = batch_grid(member.split for held in members.values() for member in held)
-    records: dict[str, dict] = {}
-    counts: Counter = Counter()
-    levels: Counter = Counter()
-    for anchor in anchors:
-        if not reads_a_formula(anchor):
-            continue
-        facts = read_facts(anchor, by_id)
-        record = batch_level(
-            anchor,
-            members.get(anchor.batch_peak_id, []),
-            facts,
-            batch_peak_run_id=batch_peak_run_id,
-            channels=channels,
-        )
-        if record is None:
-            continue
-        record[PAIR_FACTS] = pooled_facts(members.get(anchor.batch_peak_id, []))
-        records[anchor.batch_peak_id] = record
-        levels[record["level"]] += 1
-        counts["members_moved"] += record["members_moved"]
-        before = members_level(record["members"])
-        if record["level"] == before:
-            continue
-        counts["refuted" if record["level"] == LEVEL_5B else "lifted"] += 1
-        for by in record.get("moved_by") or []:
-            counts[f"by_{by}"] += 1
-    summary = {
-        "anchors_read": len(records),
-        "levels": {key: levels[key] for key in LEVELS if levels[key]},
-        **{
-            key: counts[key]
-            for key in (
-                "lifted",
-                "refuted",
-                "members_moved",
-                f"by_{BY_LOCK}",
-                f"by_{BY_LINE}",
-                f"by_{BY_TWIN}",
-                f"by_{BY_STAMP}",
-            )
-        },
-    }
-    return records, summary
-
-
 def pooled_facts(members: Sequence[MemberLevel]) -> Optional[dict]:
     """The facts of a batch peak's reading pooled over its members
     (``fluorine_facts.pair_facts``), the member of a sample with the most
-    evidence standing for it: recorded beside the level, read by none yet."""
+    evidence standing for it."""
     best: dict[str, MemberLevel] = {}
     for member in members:
         held = best.get(member.sample_item_id)
@@ -998,12 +359,56 @@ def pooled_facts(members: Sequence[MemberLevel]) -> Optional[dict]:
     )
 
 
+def fact_records(
+    anchors: Sequence[Any],
+    members: Mapping[str, Sequence[MemberLevel]],
+    *,
+    batch_peak_run_id: Optional[str] = None,
+) -> dict[str, dict]:
+    """Each batch peak's record, before its level: the reading it is read
+    for, its pair facts pooled over its members and its split over the
+    batch's grid. The line tests, the series line test and the amine facts
+    join it next (:func:`run_batch_levels`)."""
+    channels = batch_grid(member.split for held in members.values() for member in held)
+    records: dict[str, dict] = {}
+    for anchor in anchors:
+        if not reads_a_formula(anchor):
+            continue
+        held = list(members.get(anchor.batch_peak_id, []))
+        if not held:
+            continue
+        record = {
+            "formula": anchor.consensus_formula,
+            "ion_formula": anchor.consensus_ion_formula,
+            "ionization_mechanism_id": anchor.ionization_mechanism_id,
+            "batch_peak_run_id": batch_peak_run_id,
+            PAIR_FACTS: pooled_facts(held) or {},
+        }
+        split = batch_split(
+            anchor.consensus_ion_formula,
+            anchor.consensus_formula,
+            [member.split for member in held],
+            channels,
+        )
+        if split is not None:
+            record[BATCH_SPLIT] = split
+        records[anchor.batch_peak_id] = record
+    return records
+
+
+def _member_levels(members: Iterable[MemberLevel]) -> list[tuple[str, int]]:
+    """The members' own run levels, counted, in the scale's order."""
+    counts = Counter(m.level for m in members if scale.is_stated(m.level))
+    order = (*LEVELS, *scale.BUCKETS)
+    return [(level, counts[level]) for level in order if counts[level]]
+
+
 async def record_line_tests(
     anchors: Sequence[Any],
-    members: dict[str, list[MemberLevel]],
+    members: Mapping[str, Sequence[MemberLevel]],
     records: dict[str, dict],
 ) -> dict:
-    """Each levelled batch peak's line tests over its members' samples
+    """Each batch peak's line tests over its members' samples
     (``isotope_line_facts.batch_line_tests``), recorded in its pair facts;
     off the loop, as the tests predict every competitor's lines.
 
@@ -1025,10 +430,7 @@ async def record_line_tests(
         },
     )
     for anchor_id, fact in found.items():
-        pooled = records[anchor_id].get(PAIR_FACTS)
-        if not isinstance(pooled, dict):
-            pooled = records[anchor_id][PAIR_FACTS] = {}
-        pooled[ISOTOPE_LINES] = fact
+        records[anchor_id].setdefault(PAIR_FACTS, {})[ISOTOPE_LINES] = fact
     return summary
 
 
@@ -1038,22 +440,714 @@ async def record_series_lines(
     records: dict[str, dict],
     line_tests: Optional[dict],
 ) -> dict:
-    """Each levelled batch peak's isotope lines read along the batch's
-    series (``series_line_facts.batch_series_lines``), recorded in its pair
-    facts; the fixed band reads the efficiency of the line tests' record.
+    """Each batch peak's isotope lines read along the batch's series
+    (``series_line_facts.batch_series_lines``), recorded in its pair facts.
 
     :return: The run's record of them: each mode's bands.
     """
     found, summary = await batch_series_lines(sample_batch_id, anchors, line_tests)
     for anchor_id, fact in found.items():
         record = records.get(anchor_id)
-        if record is None:
-            continue
-        pooled = record.get(PAIR_FACTS)
-        if not isinstance(pooled, dict):
-            pooled = record[PAIR_FACTS] = {}
-        pooled[SERIES_LINES] = fact
+        if record is not None:
+            record.setdefault(PAIR_FACTS, {})[SERIES_LINES] = fact
     return summary
+
+
+# --- the batch's context ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BatchContext:
+    """What every pair of a batch reads beside its own records.
+
+    :ivar instrument: The batch's instrument class record (``tof_facts``):
+        ``class``, ``assessed`` and why not.
+    :ivar no_window_modes: The ionization modes with no run window: no sample
+        of the mode calibrated alone and its pooled core fell short. The
+        windows are stated per mode (``batch_window``, MAS-1736), so a batch
+        peak reads its own mode's.
+    :ivar labelled: Whether the batch reads the labelled nitrate.
+    :ivar uronium: Whether its reagent is uronium.
+    """
+
+    instrument: Optional[dict] = None
+    no_window_modes: frozenset = frozenset()
+    labelled: bool = False
+    uronium: bool = False
+
+
+def _not_assessed(record: Optional[dict]) -> str:
+    """Why a batch is not assessed (§1.2), or empty: an Orbitrap-class batch,
+    or a TOF-class batch with a fitted axis, is."""
+    if not isinstance(record, dict):
+        return "the batch recorded no instrument class"
+    if record.get("assessed"):
+        return ""
+    reason = record.get("reason")
+    r200 = record.get("r200")
+    words = {
+        "class_unrecorded": "no sample's run recorded its instrument class",
+        "no_width_model": "no width model: the instrument class is unknown",
+        "no_tof_axis": "a TOF batch with no fitted mass axis",
+    }
+    text = words.get(str(reason), str(reason or "not assessed"))
+    if isinstance(r200, (int, float)) and r200:
+        text += f" (width model R(200) = {r200:,.0f})"
+    return text
+
+
+def _counts(formula: Optional[str]) -> dict[str, int]:
+    if not formula:
+        return {}
+    try:
+        return {
+            str(k): int(v)
+            for k, v in dict(parse_composition(str(formula))).items()
+            if int(v)
+        }
+    except Exception:  # noqa: BLE001 - a formula nothing reads has no counts
+        return {}
+
+
+def _vetoes(served: Optional[dict]) -> tuple[Veto, ...]:
+    """The batch's vetoes of a reading (§3.2), as the level reads them."""
+    if not isinstance(served, dict):
+        return ()
+    found = []
+    for entry in served.get("iso_veto") or []:
+        if isinstance(entry, dict) and entry.get("check"):
+            note = entry.get("label") or entry.get("record") or ""
+            found.append(Veto(str(entry["check"]), str(note)))
+    for entry in served.get("label_veto") or []:
+        if isinstance(entry, dict):
+            found.append(Veto("K", str(entry.get("state") or "")))
+    return tuple(found)
+
+
+def _contradicted(tests: dict) -> tuple[tuple[str, str], ...]:
+    """The pooled reading's own-line tests that refute it (§5.3)."""
+    if not tests.get("contradicted"):
+        return ()
+    found = []
+    for line in tests.get("a") or []:
+        if isinstance(line, dict):
+            found.append(
+                (
+                    "a",
+                    f"its {line.get('line')} line {line.get('what')} in "
+                    f"{line.get('bad')} of {line.get('tested')} testable files",
+                )
+            )
+    for line in tests.get("b") or []:
+        if isinstance(line, dict):
+            found.append(
+                (
+                    "b",
+                    f"an in-band {line.get('line')} line of {line.get('of')} it "
+                    "predicts nothing comparable at",
+                )
+            )
+    c = tests.get("c")
+    if isinstance(c, dict) and c.get("verdict") == "contradicts":
+        found.append(
+            (
+                "c",
+                f"the observed carbon count {c.get('observed')} against its "
+                f"{c.get('carbons')}",
+            )
+        )
+    return tuple(found)
+
+
+def _competitors(
+    window: dict, tests: dict
+) -> tuple[tuple[Competitor, ...], dict[str, str]]:
+    """The batch peak's competitors (its window record's), each with the
+    test that put it out, and their names by ion (for the series test)."""
+    record = window.get("competitors") or {}
+    excluded = {}
+    for entry in tests.get("excluded") or []:
+        if isinstance(entry, dict) and entry.get("ion"):
+            test = next((t for t in ("a", "b", "c", "k") if entry.get(t)), None)
+            if test is not None:
+                excluded[str(entry["ion"])] = test
+    found: list[Competitor] = []
+    names: dict[str, str] = {}
+    listed = [e for e in record.get("competitors") or [] if isinstance(e, dict)]
+    for entry in listed:
+        ion = str(entry.get("ion") or "")
+        line = " line of " in ion or "isotope_line" in (entry.get("sources") or [])
+        name = _name(entry)
+        names[ion] = name
+        found.append(
+            Competitor(
+                name=name,
+                ion=None if line else ion,
+                excluded_by=None if line else excluded.get(ion),
+                series_testable=not line,
+            )
+        )
+    total = int(record.get("competitors_total") or len(listed))
+    if total > len(listed):
+        found.append(
+            Competitor(
+                name=f"{total - len(listed)} more in the window, past the "
+                f"{len(listed)} the record lists",
+                series_testable=False,
+            )
+        )
+    for entry in record.get("not_counted") or []:
+        if isinstance(entry, dict):
+            found.append(Competitor(name=_name(entry), counted=False))
+    return tuple(found), names
+
+
+def _name(entry: dict) -> str:
+    readings = [
+        r
+        for r in entry.get("readings") or []
+        if isinstance(r, dict) and r.get("formula")
+    ]
+    if readings and " line of " not in str(entry.get("ion") or ""):
+        first = readings[0]
+        return " ".join(
+            str(part) for part in (first["formula"], first.get("mechanism")) if part
+        )
+    return str(entry.get("ion") or "?")
+
+
+def _readings(split: dict) -> tuple[Optional[tuple[Reading, ...]], tuple[Reading, ...]]:
+    if not split or split.get("unread"):
+        return None, ()
+
+    def reading(entry: dict) -> Reading:
+        return Reading(
+            neutral=str(entry.get("formula") or ""),
+            adduct=str(entry.get("mechanism") or ""),
+            committed=bool(entry.get("committed")),
+            plausible=bool(entry.get("plausible")) and bool(entry.get("formula")),
+            outside=tuple(entry.get("outside") or ()),
+            isobar=entry.get("reagent")
+            if entry.get("window") == WINDOW_ISOBAR
+            else None,
+            fails=entry.get("fails"),
+        )
+
+    readings = tuple(
+        reading(e) for e in split.get("readings") or [] if isinstance(e, dict)
+    )
+    locked = tuple(
+        reading(e)
+        for e in split.get("locked") or []
+        if isinstance(e, dict) and e.get("plausible")
+    )
+    return readings, locked
+
+
+def _lines(
+    pair_facts_record: dict, neutral: str, *, tof: bool
+) -> tuple[frozenset[str], dict[str, str], Optional[bool]]:
+    """The neutral's elements an own in-band line gives the pooled pair
+    (§5.3, §8): on an Orbitrap the series line test's, which replaces the
+    vote (C from the 13C line alone, with the carbon range it admits); where
+    the series was not read, the vote's over the files, C not among them (no
+    13C gate can run without the S/N it reads); on a TOF only a 37Cl or
+    81Br line is fact-grade (§1.3)."""
+    series = pair_facts_record.get(SERIES_LINES) or {}
+    tests = pair_facts_record.get(ISOTOPE_LINES) or {}
+    exact: Optional[bool] = None
+    if not tof and series.get("read"):
+        matched = (series.get("matched") or {}).get("neutral") or []
+        elements = {str(e) for e in matched}
+        c13 = series.get("c13") or {}
+        if "C" in elements and isinstance(c13.get("resolved"), bool):
+            exact = c13["resolved"]
+        source = "the series line test"
+    else:
+        matched = (tests.get("matched") or {}).get("neutral") or []
+        elements = {str(e) for e in matched if e != "C"}
+        if tof:
+            elements &= {"Cl", "Br"}
+        source = "the line tests over its files"
+    texts = {
+        element: f"own in-band isotope line ({element} of the neutral, {source})"
+        for element in elements
+    }
+    return frozenset(elements & set(_counts(neutral))), texts, exact
+
+
+def _rule_c(served: Optional[dict], neutral: str) -> tuple[str, Optional[bool]]:
+    """Rule C's batch 13C fact (§8), where it holds: its text, and whether
+    its range admits the formula's carbon count alone."""
+    count = (served or {}).get("carbon_count") if isinstance(served, dict) else None
+    if not isinstance(count, dict) or not count.get("fact"):
+        return "", None
+    carbons = _counts(neutral).get("C")
+    exact = None
+    if carbons is not None and count.get("carbon_range"):
+        exact = str(count["carbon_range"]) == str(carbons)
+    return (
+        "own in-band isotope line 13C (batch rule C, "
+        f"{count.get('n_used') or count.get('n_spectra')} spectra at predicted "
+        "S/N 10 or more) (C of the neutral)",
+        exact,
+    )
+
+
+def _route(record: Optional[dict]) -> str:
+    """The route fact (§8), where it holds: two routes co-varying above the
+    run's bar."""
+    if not isinstance(record, dict) or not record.get("fact"):
+        return ""
+    best = max(
+        (
+            r
+            for r in record.get("routes") or []
+            if isinstance(r, dict) and r.get("clears")
+        ),
+        key=lambda r: r.get("r") or 0.0,
+        default=None,
+    )
+    if best is None:
+        return "two routes co-vary above the run's bar"
+    return (
+        f"two routes co-vary above the run's bar: {best.get('adduct')} and "
+        f"{best.get('partner_adduct')} at r {best.get('r'):.2f} over "
+        f"{best.get('n_spectra')} spectra (bar {best.get('bar')})"
+    )
+
+
+def _two_routes(record: Optional[dict]) -> bool:
+    """Whether two of the reagent's own routes see the reading, with no
+    alias excluding them: an anchor's route tag (§5.4)."""
+    if not isinstance(record, dict) or not record.get("two_routes"):
+        return False
+    return not any(
+        isinstance(e, dict) and e.get("kind") == "formate_alias"
+        for e in record.get("exclusions") or []
+    )
+
+
+def batch_pair(
+    anchor: Any,
+    members: Sequence[MemberLevel],
+    record: dict,
+    ctx: BatchContext,
+) -> tuple[PairFacts, dict[str, str]]:
+    """A batch peak's reading as the rules read it: one pooled pair.
+
+    :param anchor: The batch peak.
+    :param members: Its members whose run committed the consensus formula.
+    :param record: Its record so far (:func:`fact_records`, with the line
+        tests, the series line test and the amine facts).
+    :param ctx: The batch's context.
+    :return: The pair, and its competitors' names by ion.
+    """
+    split = record.get(BATCH_SPLIT) or {}
+    pooled = record.get(PAIR_FACTS) or {}
+    tests = pooled.get(ISOTOPE_LINES) or {}
+    window = standing_calibrated_window_record(anchor) or {}
+    served = standing_vetoes(anchor)
+    tof = (ctx.instrument or {}).get("class") == "tof"
+    tof_set = tof_test_set_record_of(anchor) or {}
+    if tof_set and not batch_checks_record_reads(
+        tof_set,
+        anchor.consensus_ion_formula,
+        anchor.consensus_formula,
+        anchor.ionization_mechanism_id,
+    ):
+        tof_set = {}
+    neutral = str(anchor.consensus_formula or "")
+    adduct = str(split.get("channel") or "")
+    competitors, names = _competitors(window, tests)
+    readings, locked = _readings(split)
+    label = split.get("label") or {}
+    lowconf = pooled.get("lowconf") or {}
+    fluorine = pooled.get("fluorine") or {}
+    lifted = set(fluorine.get("ladder_lifts_in") or [])
+    unconfirmed = set(fluorine.get("unconfirmed_in") or []) - lifted
+    lines, texts, exact = _lines(pooled, neutral, tof=tof)
+    rule_c, rule_c_exact = _rule_c(served, neutral)
+    label_line = (served or {}).get("label_line") if isinstance(served, dict) else None
+    z = [abs(m.mass_z) for m in members if isinstance(m.mass_z, (int, float))]
+    brightest = max(members, key=lambda m: (m.intensity or 0.0, m.sample_item_id))
+    member_facts = brightest.facts or {}
+    structures = (member_facts.get("formula_structures") or {}).get("count")
+    silicon = tof_set.get("silicon") or {}
+    pair = PairFacts(
+        neutral=neutral,
+        adduct=adduct,
+        ion=anchor.consensus_ion_formula,
+        polarity="positive" if adduct.endswith("+") else "negative",
+        uronium=ctx.uronium,
+        labelled=ctx.labelled,
+        instrument=str((ctx.instrument or {}).get("class") or "orbitrap"),
+        not_assessed=_not_assessed(ctx.instrument),
+        no_window=_no_window(ctx, window, anchor.ionization_mode_id),
+        vetoes=_vetoes(served),
+        contradicted=_contradicted(tests),
+        plausibility=next(
+            (m.plausibility for m in members if m.plausibility is not None), None
+        ),
+        mass_z=max(z) if z else None,
+        refuted_ladder="refuted" if fluorine.get("ladder_refuted_in") else "",
+        exempt=any(m.named for m in members),
+        nox_skeleton=bool((split.get("space") or {}).get("nox_skeleton")),
+        lowconf=bool(lowconf.get("every_sample_under")),
+        fluorine_unconfirmed=bool(unconfirmed),
+        f_ladder_lift=bool(fluorine.get("f_ladder_lift")),
+        tof_off_window=bool(tof_set.get("tof_off_window")),
+        tof_silicon=bool(silicon.get("tof_silicon")),
+        untestable=_untestable(split, window),
+        competitors=competitors,
+        ion_only=_ion_only(adduct, split, tof_set),
+        readings=readings,
+        locked=locked,
+        label_ion=bool(label.get("ion")),
+        label_channel=bool(label.get("adduct")),
+        label_neutral=bool(label.get("neutral")),
+        label_refused=isinstance(label_line, dict) and bool(label_line.get("alien")),
+        amine=_amine(record),
+        lines=lines,
+        line_texts=texts,
+        c13_exact=exact,
+        rule_c=rule_c,
+        rule_c_exact=rule_c_exact,
+        route=_route(standing_route_fact_record(anchor)),
+        structures=structures if isinstance(structures, int) else None,
+        universe=universe_of(member_facts.get("name_universe")),
+        n_files=len({m.sample_item_id for m in members}),
+    )
+    return pair, names
+
+
+def _no_window(ctx: BatchContext, window: dict, mode: Optional[str]) -> str:
+    """Why a batch peak has no calibrated window to enumerate its
+    competitors in (no level), or empty: its own ionization mode's."""
+    if mode in ctx.no_window_modes:
+        return (
+            "no sample of the batch peak's ionization mode calibrated alone and "
+            "the mode's pooled core fell short: no run window to enumerate "
+            "competitors in"
+        )
+    if "competitors" not in window:
+        return (
+            "the pass recorded no competitors for the reading in its ionization "
+            "mode's window: run the batch's stages again"
+        )
+    return ""
+
+
+def _untestable(split: dict, window: dict) -> str:
+    """Why nothing could be enumerated or tested of a batch peak's reading
+    (§4), or empty."""
+    if split.get("unread"):
+        return "nothing_enumerable"
+    widened = (window.get("competitors") or {}).get("widened") or {}
+    if isinstance(widened, dict) and widened.get("admitted") is False:
+        return "outside_enumerable_space"
+    return ""
+
+
+def _ion_only(adduct: str, split: dict, tof_set: dict) -> str:
+    if tof_set.get("acid_cluster") or any(
+        same_channel(adduct, cluster) for cluster in ACID_CLUSTERS
+    ):
+        return scale.ION_ONLY_ACID_CLUSTER
+    if split.get("ion_only") or (adduct and is_ion_only(adduct)):
+        return scale.ION_ONLY_CHANNEL
+    return ""
+
+
+def _amine(record: dict) -> Optional[tuple]:
+    """The amine gate's calls on a uronium batch peak's ``[M+NH4]+``
+    readings, each Y's tracking read for the gate's verdict."""
+    amine = record.get(BATCH_AMINE)
+    if not isinstance(amine, dict):
+        return None
+    tracking = {
+        str(entry["formula"]): entry.get("tracking") or {}
+        for entry in amine.get("readings") or []
+        if isinstance(entry, dict) and entry.get("formula")
+    }
+    committed = frozenset(
+        (str(found.get("formula")), str(found.get("mechanism")))
+        for entry in amine.get("readings") or []
+        if isinstance(entry, dict)
+        for parent in entry.get("parents") or []
+        if isinstance(parent, dict)
+        for found in parent.get("present_as") or []
+        if isinstance(found, dict)
+    )
+    return amine_calls(amine, committed, tracking=tracking)
+
+
+# --- the series exclusion ---------------------------------------------------------
+
+#: The units of a chain, in the order a tie between two ranks them.
+_UNITS = ("CH2", "CF2")
+
+#: The anchors an anchored chain needs (``series_chain.MIN_ANCHORS``).
+MIN_ANCHORS = 2
+
+
+def _chain_members(chain: dict, members: frozenset[str]) -> list[dict]:
+    """A chain's members a pass can read: walked out from the pair at k 1
+    and -1, each side stopping at its first member the pass rejected (a 5b,
+    a reagent, nothing to enumerate), which a chain does not run over."""
+    by_k = {m.get("k"): m for m in chain.get("members") or [] if isinstance(m, dict)}
+    kept = []
+    for sign in (1, -1):
+        k = sign
+        while k in by_k and by_k[k].get("pair_id") in members:
+            kept.append(by_k[k])
+            k += sign
+    return sorted(kept, key=lambda m: m["k"])
+
+
+def series_out(
+    chains: dict,
+    names: Mapping[str, str],
+    anchors: frozenset[str],
+    members: frozenset[str],
+    held_ions: frozenset[str],
+) -> frozenset[str]:
+    """The competitors a pair's series exclusion puts out (§5.4), read again
+    from its recorded chains under the anchors the pass reads.
+
+    The anchors are the chain members seen through two routes at their
+    spacing that the pass levels as anchors (a member at 5a anchors
+    nothing); the best chain is ranked by those anchors, then members seen
+    through two routes, then members, then CH2 first; a competitor is out
+    where that chain holds two anchors or more and the competitor's shift
+    is a committed, unrejected ion at none of their k.
+
+    :param chains: The pair's ``series_chains`` record.
+    :param names: Its competitors' names by ion.
+    :param anchors: The pairs the pass levels as anchors, by id.
+    :param members: The pairs the pass does not reject, by id.
+    :param held_ions: The ions of those pairs.
+    """
+    best = None
+    for chain in chains.get("chains") or []:
+        if not isinstance(chain, dict):
+            continue
+        kept = _chain_members(chain, members)
+        if not kept:
+            continue
+        ks = [
+            m["k"] for m in kept if m.get("anchor_by") and m.get("pair_id") in anchors
+        ]
+        unit = chain.get("unit")
+        rank = (
+            len(ks),
+            sum(1 for m in kept if m.get("two_routes")),
+            len(kept),
+            -_UNITS.index(unit) if unit in _UNITS else -9,
+        )
+        if best is None or rank > best[0]:
+            best = (rank, unit, frozenset(ks))
+    if best is None or len(best[2]) < MIN_ANCHORS:
+        return frozenset()
+    _, unit, ks = best
+    out = set()
+    for test in chains.get("competitors") or []:
+        if not isinstance(test, dict) or not test.get("tested"):
+            continue
+        hits = {
+            hit.get("k")
+            for hit in (test.get("committed_at") or {}).get(unit) or []
+            if isinstance(hit, dict) and str(hit.get("ion")) in held_ions
+        }
+        if not hits & ks:
+            name = names.get(str(test.get("ion")))
+            if name:
+                out.add(name)
+    return frozenset(out)
+
+
+# --- the urea cluster-partner rule ------------------------------------------------
+
+
+def _y_of(neutral: str) -> Optional[str]:
+    """Y = X + urea, the covalent reading of a urea cluster of X."""
+    counts = _counts(neutral)
+    if not counts:
+        return None
+    for element, n in {"C": 1, "H": 4, "N": 2, "O": 1}.items():
+        counts[element] = counts.get(element, 0) + n
+    return "".join(
+        f"{e}{counts[e] if counts[e] != 1 else ''}"
+        for e in ("C", "H", *sorted(set(counts) - {"C", "H"}))
+        if counts.get(e)
+    )
+
+
+def partner_facts(
+    index: int,
+    pairs: Sequence[PairFacts],
+    levels: Sequence[Level],
+    traces: Mapping[tuple[str, str], Mapping[str, float]],
+    route: Optional[dict],
+    options: Options = FINAL_RUN,
+) -> Optional[PartnerFacts]:
+    """What the urea cluster-partner rule reads of a cluster pair: (a) its
+    ``[M+H]+`` partner's level, (b) the route record's r of the pair, (e) Y
+    committed as ``[M+H]+``, and Y committed on another adduct co-varying
+    with the cluster at (b)'s bar, the r computed from the traces the route
+    record reads with its own r; None for a pair the rule does not read."""
+    pair = pairs[index]
+    if not pair.uronium or pair.tof or not same_channel(pair.adduct, UREA_CLUSTER):
+        return None
+    partner_level = None
+    for other, level in zip(pairs, levels):
+        if other.neutral == pair.neutral and same_channel(other.adduct, "[M+H]+"):
+            partner_level = level.level
+    r, spectra = None, 0
+    for entry in (route or {}).get("routes") or []:
+        if isinstance(entry, dict) and same_channel(
+            str(entry.get("partner_adduct") or ""), "[M+H]+"
+        ):
+            r, spectra = entry.get("r"), int(entry.get("n_spectra") or 0)
+    y = _y_of(pair.neutral)
+    y_mh = any(
+        other.neutral == y and same_channel(other.adduct, "[M+H]+") for other in pairs
+    )
+    y_covarying = False
+    if y is not None:
+        residuals = common_trend_residuals(traces)
+        for other in pairs:
+            if other.neutral != y or same_channel(other.adduct, "[M+H]+"):
+                continue
+            found = route_r(
+                residuals,
+                (pair.neutral, pair.adduct),
+                (other.neutral, other.adduct),
+                min_spectra=options.cluster_partner_min_points,
+            )
+            if found.r is not None and found.r >= options.cluster_partner_min_r:
+                y_covarying = True
+    return PartnerFacts(
+        partner_level=partner_level,
+        r=r if isinstance(r, (int, float)) and math.isfinite(r) else None,
+        spectra=spectra,
+        y_committed=y_mh,
+        y_covarying=y_covarying,
+    )
+
+
+def _traces(
+    anchors: Sequence[Any],
+    pairs: Mapping[str, PairFacts],
+    members: Mapping[str, Sequence[MemberLevel]],
+) -> dict[tuple[str, str], dict[str, float]]:
+    """Each committed pair's trace: (neutral, adduct) -> sample -> height,
+    the tallest of the batch peaks that read it (``route_facts.
+    partition_traces``)."""
+    traces: dict[tuple[str, str], dict[str, float]] = {}
+    for anchor in anchors:
+        pair = pairs.get(anchor.batch_peak_id)
+        if pair is None:
+            continue
+        trace = traces.setdefault((pair.neutral, pair.adduct), {})
+        for member in members.get(anchor.batch_peak_id, ()):
+            height = member.intensity
+            if height is not None and (
+                member.sample_item_id not in trace
+                or height > trace[member.sample_item_id]
+            ):
+                trace[member.sample_item_id] = height
+    return traces
+
+
+# --- the levels -------------------------------------------------------------------
+
+
+def read_levels(
+    anchors: Sequence[Any],
+    members: Mapping[str, Sequence[MemberLevel]],
+    records: dict[str, dict],
+    ctx: BatchContext,
+    *,
+    options: Options = FINAL_RUN,
+) -> dict:
+    """Every batch peak's level, merged into its record; the run's counts.
+
+    :param anchors: The batch's anchors.
+    :param members: Anchor id -> its members (:func:`_members`).
+    :param records: Anchor id -> its record (:func:`fact_records`, with the
+        line tests, the series line test and the amine facts), mutated.
+    :param ctx: The batch's context.
+    """
+    by_id = {anchor.batch_peak_id: anchor for anchor in anchors}
+    ids = [anchor_id for anchor_id in records if anchor_id in by_id]
+    built = [batch_pair(by_id[i], members.get(i, ()), records[i], ctx) for i in ids]
+    pairs = [pair for pair, _ in built]
+    names = [found for _, found in built]
+    routes = [standing_route_fact_record(by_id[i]) for i in ids]
+    windows = [standing_calibrated_window_record(by_id[i]) or {} for i in ids]
+    first, _ = decide_source(pairs, options=options)
+    rejected = {scale.LEVEL_5B, scale.REAGENT, scale.NOT_ASSESSED, None}
+    member_ids = frozenset(
+        i for i, level in zip(ids, first) if level.level not in rejected
+    )
+    held_ions = frozenset(str(by_id[i].consensus_ion_formula) for i in member_ids)
+
+    def series(anchor_indexes: frozenset[int]) -> dict[int, frozenset[str]]:
+        anchor_ids = frozenset(ids[k] for k in anchor_indexes)
+        return {
+            k: series_out(
+                windows[k].get("series_chains") or {},
+                names[k],
+                anchor_ids,
+                member_ids,
+                held_ions,
+            )
+            for k in range(len(ids))
+        }
+
+    plausible = [
+        any(r.committed and r.plausible for r in (pair.readings or ()))
+        for pair in pairs
+    ]
+    levels, passes = decide_source(
+        pairs,
+        options=options,
+        two_routes=[_two_routes(r) and ok for r, ok in zip(routes, plausible)],
+        series=series,
+    )
+    series_by = {int(k): frozenset(v) for k, v in passes["series_out"].items()}
+    traces = _traces(anchors, dict(zip(ids, pairs)), members)
+    final = []
+    for k, (pair, level) in enumerate(zip(pairs, levels)):
+        partner = partner_facts(k, pairs, levels, traces, routes[k], options)
+        final.append(
+            with_partner(
+                pair, level, partner, options, series_out=series_by.get(k, frozenset())
+            )
+        )
+    counts: Counter = Counter()
+    for anchor_id, pair, level in zip(ids, pairs, final):
+        record = records[anchor_id]
+        peak = by_id[anchor_id]
+        record["formula"] = peak.consensus_formula
+        record["ion_formula"] = peak.consensus_ion_formula
+        record["ionization_mechanism_id"] = peak.ionization_mechanism_id
+        record.update(level_record(level, pair))
+        record["members"] = dict(_member_levels(members.get(anchor_id, ())))
+        record["members_level"] = members_level(record["members"])
+        counts[level.level] += 1
+    order = (*LEVELS, *scale.BUCKETS)
+    return {
+        "anchors_read": len(ids),
+        "levels": {key: counts[key] for key in order if counts[key]},
+        "unlevelled": counts[None],
+        "series_passes": passes["passes"],
+        "series_anchors": len(passes["anchors"]),
+        "settled_by_cluster_partner": sum(
+            1 for a, b in zip(levels, final) if a.level != b.level
+        ),
+    }
 
 
 def still_read(anchors: Iterable[Any], records: dict[str, dict]) -> dict[str, dict]:
@@ -1103,19 +1197,48 @@ async def _write_records(sample_batch_id: str, records: dict[str, dict]) -> int:
                     continue
                 provenance.pop(BATCH_LEVEL_KEY)
             else:
-                provenance[BATCH_LEVEL_KEY] = record
+                provenance[BATCH_LEVEL_KEY] = engine_stated(record)
             anchor.provenance = provenance
         await touch_ledger(session, sample_batch_id)
         await session.commit()
     return len(records) - len(kept)
 
 
-async def run_batch_levels(
-    sample_batch_id: str, batch_peak_run_id: Optional[str] = None
-) -> dict:
-    """State every batch peak's level and record it on the anchors.
+def batch_context(
+    instrument: Optional[dict],
+    no_window_modes: Iterable[Optional[str]],
+    records: Mapping[str, dict],
+) -> BatchContext:
+    """A batch's context, from its pass's records: the instrument class
+    record, the ionization modes with no run window, and the reagent its
+    batch peaks' split spaces name."""
+    profiles = {
+        str((record.get(BATCH_SPLIT) or {}).get("space", {}).get("profile") or "")
+        for record in records.values()
+    }
+    return BatchContext(
+        instrument=instrument,
+        no_window_modes=frozenset(no_window_modes),
+        labelled="NO3_15N" in profiles,
+        uronium="UR" in profiles,
+    )
 
-    :return: The run's summary (:func:`read_levels`).
+
+async def run_batch_levels(
+    sample_batch_id: str,
+    batch_peak_run_id: Optional[str] = None,
+    *,
+    instrument: Optional[dict] = None,
+    no_window_modes: Iterable[Optional[str]] = (),
+    options: Options = FINAL_RUN,
+) -> dict:
+    """Record every batch peak's pooled facts and state its level.
+
+    :param instrument: The batch's instrument class record, as the level
+        stage's TOF test set recorded it (``tof_facts``).
+    :param no_window_modes: The ionization modes with no run window, as the
+        level stage's window sets recorded them (``batch_window``).
+    :return: The run's summary.
     """
     async with async_session() as session:
         anchors = (
@@ -1132,49 +1255,38 @@ async def run_batch_levels(
         members = await _members(
             session, [anchor for anchor in anchors if reads_a_formula(anchor)]
         )
-    records, summary = read_levels(
-        anchors, members, batch_peak_run_id=batch_peak_run_id
-    )
-    # A fact beside the level the level does not read yet: each batch peak's
-    # isotope lines over its samples, and peaky's tests a, b, c and k.
+    records = fact_records(anchors, members, batch_peak_run_id=batch_peak_run_id)
+    summary: dict[str, Any] = {}
     summary[ISOTOPE_LINES] = await record_line_tests(anchors, members, records)
-    # Beside them, on an Orbitrap, each one's lines read along the batch's
-    # series, judged by the run's own band per line and S/N, and the carbon
-    # counts its 13C line admits.
     summary[SERIES_LINES] = await record_series_lines(
         sample_batch_id, anchors, records, summary[ISOTOPE_LINES]
     )
-    # A fact beside the split the level does not read yet: what the amine
-    # gate and the NH4 admissibility rule read of a uronium batch peak's
-    # [M+NH4]+ readings, its trace in two-hour bins among them.
     async with async_session() as session:
         summary["amine_facts"] = await record_batch_amine(
             session, sample_batch_id, anchors, records
         )
+    ctx = batch_context(instrument, no_window_modes, records)
+    summary.update(read_levels(anchors, members, records, ctx, options=options))
+    summary["level_rules"] = {
+        "level_rules_version": RULES_VERSION,
+        "scale": f"peaky {scale.SCALE_RELEASE}",
+        "options": options.record(),
+    }
     summary["anchors_moved"] = await _write_records(sample_batch_id, records)
     return summary
 
 
 def levels_outcome(counts: dict, sample_batch_id: str) -> dict:
     """The controller result the background-task decorator reports from."""
-    by = ", ".join(
-        f"{counts[f'by_{key}']} by {word}"
-        for key, word in (
-            (BY_LOCK, "a halogen lock"),
-            (BY_LINE, "a stamped line"),
-            (BY_TWIN, "the label twin"),
-        )
-        if counts.get(f"by_{key}")
+    read = counts.get("anchors_read", 0)
+    levels = ", ".join(
+        f"{count} at {level}" for level, count in (counts.get("levels") or {}).items()
     )
     return {
         "status": "success",
         "message": (
-            f"Read the identification level of {counts['anchors_read']} batch "
-            f"peak{'s' if counts['anchors_read'] != 1 else ''}: {counts['lifted']} "
-            "lifted by the batch's isotope checks"
-            + (f" ({by})" if by else "")
-            + f", {counts['refuted']} refuted by a stamped halogen line. "
-            "No tier moved."
+            f"Read the identification level of {_plural(read, 'batch peak')} on "
+            f"peaky's rules{': ' + levels if levels else ''}. No tier moved."
         ),
         "data": counts,
         "_notification_data": {"sample_batch_id": sample_batch_id},
@@ -1193,35 +1305,39 @@ async def read_batch_levels(
     process_id: str | None = None,
     parent_id: str | None = None,
     batch_peak_run_id: str | None = None,
+    instrument: dict | None = None,
+    no_window_modes: list[str | None] | None = None,
 ) -> dict:
     """State the batch's identification levels, inside the pass's batch run
     (``batch_peak_run_id``), which every record names. Writes no member and
     no per-sample run; emits ``peak_assignment_reload`` so the ledgers
     refresh."""
     counts = await run_batch_levels(
-        sample_batch_id, batch_peak_run_id=batch_peak_run_id
+        sample_batch_id,
+        batch_peak_run_id=batch_peak_run_id,
+        instrument=instrument,
+        no_window_modes=no_window_modes or (),
     )
     return levels_outcome(counts, sample_batch_id)
 
 
 __all__ = [
-    "BatchFacts",
+    "BatchContext",
     "MemberLevel",
-    "batch_level",
+    "batch_context",
     "batch_level_fields",
     "batch_level_record_of",
-    "batch_test",
+    "batch_pair",
+    "fact_records",
     "level_columns",
     "levels_outcome",
-    "overlay",
+    "partner_facts",
     "pooled_facts",
     "read_batch_levels",
-    "read_facts",
     "read_levels",
     "row_batch_level",
     "run_batch_levels",
-    "stamped_as",
+    "series_out",
     "standing_batch_level_record",
     "still_read",
-    "twin_pin",
 ]

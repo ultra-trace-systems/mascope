@@ -45,6 +45,7 @@ Everything below assumes an Ubuntu host provisioned with
 | Give the copies made before origin keys one, where their window was not edited (count first) | `DRY_RUN=1 mascope prod db script run backfill_origin_keys`, then without `DRY_RUN` |
 | Widen the samples made before v1.8.0 whose window ends before their file's MS2 scans, so their MS2 data shows (dry run first) | `DRY_RUN=1 mascope prod db script run fix_acquisition_window`, then without `DRY_RUN` |
 | Compute the axis fingerprint of the Orbitrap files that have none (dry run first; again until nothing is left) | `DRY_RUN=1 mascope prod db script run backfill_axis_fingerprint`, then without `DRY_RUN` |
+| Derive every run's identification levels again from its stored facts, after an upgrade that changes the level's rules (once, after the upgrade; dry run first) | `DRY_RUN=1 mascope prod db script run relevel_runs`, then without `DRY_RUN` ([Re-levelling stored runs](#re-levelling-stored-runs)) |
 | **Disk monitor status / run now** | `systemctl list-timers mascope-disk-check.timer` / `sudo systemctl start mascope-disk-check.service` |
 | Disk monitor history | `journalctl -u mascope-disk-check.service` (fill rate and projection on each line) |
 | Assignment-run retention status / run now | `systemctl list-timers mascope-assignment-prune.timer` / `sudo systemctl start mascope-assignment-prune.service` |
@@ -3887,6 +3888,36 @@ Everything is set through the environment:
 | `TOF_RECAL_BANDS` | Mass band edges in Th; default `40,100,150,200,300,500` |
 | `TOF_RECAL_LEDGER` | Another directory for the ledger |
 | `TOF_RECAL_JSON=1` | Also print the whole report, every file of a dry run included, as one JSON document on the last line |
+
+### Re-levelling stored runs
+
+The identification level is derived by the reference engine's rules, peaky's
+evidence-level contract (scale 0.13), from the facts each run records: the
+competitors in its calibrated window, its isotope lines and their tests, its
+split's decompositions, and the rest
+([Identification level](user/how-it-works/peak-assignment.md#identification-level)).
+The rules sit in one module with a version, recorded on every run. An upgrade
+that changes a rule bumps the version, and leaves every stored run levelled
+by the old rules until it is re-levelled. Once, after such an upgrade:
+
+```sh
+DRY_RUN=1 mascope prod db script run relevel_runs   # what would move
+mascope prod db script run relevel_runs
+```
+
+Each in-app run whose recorded rules version is not this release's is
+levelled again from its rows' stored facts, one run per transaction; no
+sample is assigned again. The log ends with how many runs it read, how many
+it marked for a re-run, and how many rows moved from each level to each. A
+second run finds nothing to do. `RELEVEL_LIMIT=<n>` re-levels the first n
+runs only.
+
+Nothing is relabelled. The release that brought peaky's rules (engine 0.6.0)
+changed what the letters mean, so a run levelled before it keeps its old
+level beside the new one (`provenance.identification_level_before`). A run
+made before its facts were recorded states no level after the script, and its
+summary says `needs_rerun`: assign its sample again to level it. A batch's
+own levels are stated again by its next pass of **Assign batch**.
 
 ### Instruments without a model
 

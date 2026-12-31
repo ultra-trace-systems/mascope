@@ -489,9 +489,9 @@ async def test_isotopologues_of_the_replaced_formula_are_demoted(
 async def test_a_curated_row_states_the_level_a_hand_assignment_can(
     editor_client, curated_run, async_session_factory
 ):
-    """Step 5.8: no shortlist of the run was competed against a formula a
-    person chose, so the curated row reads 5a with its rivals not measured,
-    and an isotopologue it strips states no level any more."""
+    """No run enumerated the competitors of a formula a person chose, so the
+    curated row reads 5a (MAS-1634), and an isotopologue it strips states no
+    level any more."""
     async with async_session_factory() as session:
         child = await session.get(PeakAssignment, curated_run["child_id"])
         child.level = "4a"
@@ -504,10 +504,11 @@ async def test_a_curated_row_states_the_level_a_hand_assignment_can(
 
     m0 = await _row(async_session_factory, curated_run["m0_id"])
     assert m0.level == "5a"
-    assert m0.provenance["identification_level"]["evidence"] == "rivals not measured"
-    assert (
-        m0.provenance["identification_level"]["lift"]
-        == "its rivals measured: this run did not measure them"
+    assert m0.provenance["identification_level"]["evidence"].startswith(
+        "5a: competitors not enumerated"
+    )
+    assert m0.provenance["identification_level"]["lift"].startswith(
+        "its competitors enumerated"
     )
     child = await _row(async_session_factory, curated_run["child_id"])
     assert child.level is None
@@ -3431,7 +3432,8 @@ async def test_a_hand_line_with_no_m0_of_its_compound_stands_on_its_own(
 
     row = await _row(async_session_factory, curated_run["blank_id"])
     assert row.owner_peak_assignment_id is None
-    assert row.level == "5a"
+    # A line with no monoisotopic row states no level (MAS-1634).
+    assert row.level is None
     assert "No M0 of C12H22O11 in this run" in response.json()["message"]
 
 
@@ -3535,7 +3537,7 @@ async def test_overriding_the_m0_detaches_a_hand_line_and_the_undo_links_it_agai
     assert line.role == "iso_child"
     assert line.assigned_formula == "C6H12O6"
     assert line.owner_peak_assignment_id is None
-    assert line.level == "5a"
+    assert line.level is None
     assert line.provenance["manual"]["action"] == "set_assignment"
     assert line.provenance["manual"]["detached_from"] == curated_run["m0_id"]
     child = await _row(async_session_factory, curated_run["child_id"])
@@ -5457,10 +5459,12 @@ async def test_a_runs_m0_assigned_as_its_own_isotope_releases_its_family(
         None,
     )
     line = await _row(async_session_factory, hand)
+    # A line with no M0 in the run states no level of its own (peaky's
+    # isotope children carry none, MAS-1634).
     assert (line.role, line.assigned_formula, line.level) == (
         "iso_child",
         "C6H12O6",
-        "5a",
+        None,
     )
     assert line.provenance["manual"]["detached_from"] == m0_id
     assert line.provenance["identification_level"]["inherited_from"] is None

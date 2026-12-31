@@ -108,8 +108,20 @@ def _anchor(**fields):
 
 
 def test_every_level_of_the_scale_has_a_code_of_its_own():
-    assert set(LEVEL_CODES) == set(LEVELS)
-    assert len(set(LEVEL_CODES.values())) == len(LEVELS)
+    # The scale's codes and its two buckets, each its own code for good.
+    assert set(LEVEL_CODES) == set(LEVELS) | {"reagent", "NA"}
+    assert len(set(LEVEL_CODES.values())) == len(LEVEL_CODES)
+
+
+def test_a_code_once_written_keeps_its_level():
+    # Peaky's codes and buckets came after: none renumbered an old one.
+    assert [LEVEL_CODES[level] for level in ("4a", "4b", "5a", "5b")] == [8, 9, 10, 11]
+    assert [LEVEL_CODES[level] for level in ("2c", "4c", "reagent", "NA")] == [
+        12,
+        13,
+        14,
+        15,
+    ]
 
 
 class TestWhoseLevel:

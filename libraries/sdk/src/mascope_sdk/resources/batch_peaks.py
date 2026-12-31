@@ -385,11 +385,15 @@ class BatchPeaksResource(BaseResource):
                  ``run`` or ``batch``; null where no level is carried, and
                  absent from a server that predates it), ``batch_level``, ``batch_level_evidence``
                  and ``batch_level_lift`` (the anchor's own identification
-                 level, which the pass's *Identification level* stage read
-                 off its members' runs and the batch's isotope checks, with
-                 its two lines, repeated on each member as the consensus is;
+                 level, which the pass's *Identification level* stage reads
+                 by peaky's rules off the batch's pooled records, with its
+                 two lines, repeated on each member as the consensus is;
                  null where none stands for the consensus, and absent from a
-                 server that predates them), ``owner_batch_peak_id``, and
+                 server that predates them), ``batch_ion_only_why``,
+                 ``batch_fact_kind`` and ``batch_fact_family`` (on a 4c why
+                 it reads the ion only, on a 4a or above its facts' kinds and
+                 families; null where none, and absent from a server that
+                 predates them), ``owner_batch_peak_id``, and
                  ``stamped_isotopologue_of`` and ``stamp_source``: where a
                  *Stamp isotopologues* run stamped the member as a diagnostic
                  isotopologue (15N, 18O, 34S, 29Si, 30Si, 37Cl or 81Br) of

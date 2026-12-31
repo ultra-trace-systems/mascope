@@ -396,9 +396,18 @@ async def test_the_level_stage_reads_the_batch_inside_the_pass(monkeypatch):
 
     windows = []
 
+    # One window set per ionization mode (MAS-1736): the negative mode has
+    # none, the positive one has its run window.
+    window_sets = {
+        "window_sets": [
+            {"ionization_mode_id": "mode-neg", "no_window": True},
+            {"ionization_mode_id": "mode-pos", "no_window": False},
+        ]
+    }
+
     async def record_batch_windows(sample_batch_id, batch_peak_run_id=None):
         windows.append((sample_batch_id, batch_peak_run_id))
-        return {"status": "success", "data": {"no_window": True}}
+        return {"status": "success", "data": window_sets}
 
     tof = []
 
@@ -424,7 +433,7 @@ async def test_the_level_stage_reads_the_batch_inside_the_pass(monkeypatch):
     # test set first, facts the level will read (MAS-1697, MAS-1709), in the
     # pass's run.
     assert outcomes == [
-        {"status": "success", "data": {"no_window": True}},
+        {"status": "success", "data": window_sets},
         {"status": "success", "data": {"instrument": {"class": "tof"}}},
         {"status": "success", "data": {"anchors_read": 3}},
     ]
@@ -436,6 +445,12 @@ async def test_the_level_stage_reads_the_batch_inside_the_pass(monkeypatch):
         "batch_peak_run_id": "run-1",
     }
     assert (kwargs["parent_id"], kwargs["independent_transaction"]) == ("proc-1", False)
+    # The level reads the instrument class and the modes with no run window
+    # the two records just written say (MAS-1634).
+    assert (kwargs["instrument"], kwargs["no_window_modes"]) == (
+        {"class": "tof"},
+        ["mode-neg"],
+    )
     assert (spec.label, spec.rewrites, spec.record_keys) == (
         "Identification level",
         False,

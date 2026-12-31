@@ -899,38 +899,30 @@ class TestTheJudgedLedger:
 
     @pytest.mark.asyncio
     async def test_every_committed_row_is_given_its_identification_level(self):
-        # Step 5.8: the level is read off the finished ledger, with what the
-        # run read of it - its spectrum, the gate its lines were asked at, its
-        # channels, instrument, context and artifacts - and recorded with the
-        # tiering record; the column goes in beside the tier.
+        # The level is read off the finished ledger by peaky's rules
+        # (MAS-1634), from the facts the level stage records first and the
+        # run's records: its instrument class and calibrated window, its
+        # channels and its reagent profile; it is recorded beside the tiering
+        # record, and the column goes in beside the tier.
         from mascope_backend.api.new.peak_assignments import pipeline
         from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
         from mascope_backend.api.new.peak_assignments.identification_level import (
             LEVEL_RULES_VERSION,
         )
-        from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 
-        levels, judge = pipeline.apply_levels, judging_loop.Judging
-        handed, judged = {}, {}
+        levels = pipeline.apply_levels
+        handed = {}
 
         def recording(rows, **kwargs):
             handed.update(kwargs)
             return levels(rows, **kwargs)
 
-        def judging(rows, **kwargs):
-            judged.update(kwargs)
-            return judge(rows, **kwargs)
-
         peaks = _peaks_df([("p1", 181.0707, 10000.0), ("p2", 182.0741, 660.0)])
         recorder = _Recorder()
         _start(_patches(recorder, peaks, _stage_a_rows()))
         patch(f"{_PIPE}.apply_levels", side_effect=recording).start()
-        patch(
-            "mascope_backend.api.new.peak_assignments.judging_loop.Judging",
-            side_effect=judging,
-        ).start()
-        # A file whose resolving power the run read, so the one the level pass
-        # is handed can be told from none.
+        # A file whose resolving power the run read, so its instrument class
+        # can be told from none.
         _stand_in(
             "_resolution_of",
             new_callable=AsyncMock,
@@ -939,24 +931,18 @@ class TestTheJudgedLedger:
 
         await _run(PeakAssignmentConfig(run_untargeted=False, context="chamber"))
 
-        # The spectrum and the resolving power the tiering pass read.
-        assert isinstance(handed["lines"], SpectrumLines)
-        assert handed["lines"] is judged["lines"]
-        assert handed["resolution"] is judged["resolution"]
-        assert handed["resolution"] is not None
-        assert handed["tiering"]["absent_line"]["spectrum"] is True
-        assert handed["context"].name == "chamber"
+        model = handed["measurement_model"]
+        assert model["instrument_class"]["class"] == "orbitrap"
+        assert model["instrument_class"]["assessed"] is True
+        assert "calibrated_alone" in model["calibrated_window"]
         assert handed["notation_by_id"]
-        assert handed["instrument_type"] == "orbi"
         config = recorder.recorded_configs()[-1]
-        # The reagent profile the run resolved to, whose class table a row at
-        # 4a is read through (step 5.8b).
-        assert handed["profile"] is not None
-        assert handed["profile"].name == config["resolved_profile"]["profile"]
+        assert handed["profile_name"] == config["resolved_profile"]["profile"]
         by_peak = {row["sample_peak_id"]: row for row in recorder.rows}
         m0, child = by_peak["p1"], by_peak["p2"]
-        assert m0["level"] in ("4a", "4b", "5a", "5b")
-        assert m0["provenance"]["identification_level"]["level"] == m0["level"]
+        record = m0["provenance"]["identification_level"]
+        assert record["level"] == m0["level"]
+        assert record["rules_version"] == LEVEL_RULES_VERSION
         assert child["level"] == m0["level"]
         # The split's decompositions are the committed row's fact, read over
         # the run's grid in the space it resolved (MAS-1702).
@@ -977,7 +963,12 @@ class TestTheJudgedLedger:
         assert config["identification_level"]["level_rules_version"] == (
             LEVEL_RULES_VERSION
         )
-        assert config["identification_level"]["levels"] == {m0["level"]: 1}
+        summary = config["identification_level"]
+        if m0["level"] is None:
+            # A sample with no calibrated window states no level (§10.1).
+            assert (summary["levels"], summary["unlevelled"]) == ({}, 1)
+        else:
+            assert summary["levels"] == {m0["level"]: 1}
 
     @pytest.mark.asyncio
     async def test_every_committed_formula_records_the_name_universe(self):
@@ -1137,10 +1128,23 @@ class TestTheJudgedLedger:
             "mascope_backend.api.new.peak_assignments.judging_loop.Judging",
             side_effect=recording,
         ).start()
+        from mascope_backend.api.new.peak_assignments import pipeline
+
+        levels = pipeline.apply_levels
+        levelled = {}
+
+        def level_recording(rows, **kwargs):
+            levelled.update(kwargs)
+            return levels(rows, **kwargs)
+
+        patch(f"{_PIPE}.apply_levels", side_effect=level_recording).start()
 
         await _run(PeakAssignmentConfig(profile="NO3"))
 
         assert handed["nox_skeleton"] is True
+        # The level reads the skeleton too, off the run's level space: a
+        # 5b setter is asked as the run's space asks it (MAS-1634).
+        assert levelled["nox_skeleton"] is True
         assert mocks["compositions"].call_args.args[2].context_nox_skeleton is True
         config = recorder.recorded_configs()[-1]
         assert config["resolved_profile"]["nox_skeleton"] is True
@@ -1689,19 +1693,14 @@ class TestAListHitMeetsTheGrid:
         )
         assert row["provenance"]["grid_rivals"]["fit_tied"] == 1
         # The confidence shares the evidence with it; no density, tie, tier
-        # or tier reason moves; the level lists it.
+        # or tier reason moves.
         assert row["provenance"]["confidence"] < before["provenance"]["confidence"]
         for key in ("candidate_density", "tier_reasons", "is_tie"):
             assert row["provenance"].get(key) == before["provenance"].get(key), key
         assert row["tier"] == before["tier"]
-        level = row["provenance"]["identification_level"]
-        assert level["level"] == "5a"
-        [entry] = [e for e in level["rivals"] if e["formula"] == "C2H4N8O2"]
-        assert (entry["test"], entry["held_by"]) == ("open", ["plausibility"])
-        assert before["provenance"]["identification_level"]["level"] != "5a"
 
     @pytest.mark.asyncio
-    async def test_the_searchs_unscored_candidates_hold_the_level(self):
+    async def test_the_searchs_unscored_candidates_are_recorded(self):
         from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 
         recorder = _Recorder()
@@ -1710,9 +1709,6 @@ class TestAListHitMeetsTheGrid:
 
         row = next(row for row in recorder.rows if row["sample_peak_id"] == "p1")
         assert row["provenance"]["grid_rivals"]["unscored"] == 7
-        level = row["provenance"]["identification_level"]
-        assert (level["level"], level["rivals_unscored"]) == ("5a", 7)
-        assert "7 candidates of the formula search past its limit" in level["evidence"]
 
     @pytest.mark.asyncio
     async def test_a_rival_a_reading_was_held_against_is_recorded(self):
@@ -2216,7 +2212,7 @@ class TestTheRunRow:
         # The number, not the imported constant: two runs are comparable only
         # under the same engine, so the version moves on purpose and this test
         # moves with it.
-        assert (run.engine, run.engine_version) == (IN_APP_ENGINE, "0.5.0")
+        assert (run.engine, run.engine_version) == (IN_APP_ENGINE, "0.6.0")
 
 
 class TestRunFinalization:

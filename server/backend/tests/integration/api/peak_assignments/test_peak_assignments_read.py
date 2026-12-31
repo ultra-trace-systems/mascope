@@ -586,9 +586,14 @@ async def test_the_rows_identification_level_is_served_and_filtered(
         assert [row["sample_peak_id"] for row in filtered.json()["data"]] == [
             "peak-level"
         ]
+        # A bucket filters as a level does (MAS-1634): no row here reads NA.
+        bucket = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}", params={"level": "NA"}
+        )
+        assert (bucket.status_code, bucket.json()["data"]) == (200, [])
         # A level outside the scale is a 422 naming the accepted ones.
         refused = await guest_client.get(
-            f"/api/peak-assignments/sample/{sample_id}", params={"level": "4c"}
+            f"/api/peak-assignments/sample/{sample_id}", params={"level": "4d"}
         )
         assert refused.status_code == 422
 

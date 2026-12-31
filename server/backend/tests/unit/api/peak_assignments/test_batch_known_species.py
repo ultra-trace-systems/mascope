@@ -1571,9 +1571,9 @@ class TestTheRowRewrite:
         assert displaced["assigned_formula"] == "C9H24N2O4Si3"
 
     def test_a_listed_rewrite_states_the_level_of_a_formula_no_stage_elected(self):
-        """The old reading's level goes with it: no shortlist of the run was
-        competed against the listed formula, so it reads 5a, rivals not
-        measured, as a hand row does."""
+        """The old reading's level goes with it: a record-made row whose
+        competitors no run enumerated reads 5a, as a hand row does: the level
+        assumes no exclusion it did not see (MAS-1634)."""
         row = dict(
             sample_peak_mz=D4_MZ,
             role="M0",
@@ -1591,8 +1591,8 @@ class TestTheRowRewrite:
         assert values["level"] == "5a"
         block = values["provenance"][IDENTIFICATION_LEVEL]
         assert block["level"] == "5a"
-        assert block["evidence"] == "rivals not measured"
-        assert block["lift"] == "its rivals measured: this run did not measure them"
+        assert block["evidence"].startswith("5a: competitors not enumerated")
+        assert block["lift"].startswith("its competitors enumerated")
 
 
 class TestTheListedLift:

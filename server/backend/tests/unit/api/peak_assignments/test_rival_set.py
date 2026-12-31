@@ -2,8 +2,9 @@
 
 Every reader of a peak's rivals reads the one set: the arbitration's
 confidence and tie, the density the tiering pass caps on and its
-``no_close_rival``, the 4.15 share and the identification level's exclusions
-(MAS-1072). The frames are stated here rather than measured; what is read
+``no_close_rival``, and the 4.15 share (MAS-1072). The identification level
+reads no rival set since MAS-1634: it reads the competitors in the calibrated
+window (``level_competitors``). The frames are stated here rather than measured; what is read
 off them, and at which model, is the production code's.
 """
 
@@ -30,11 +31,6 @@ from mascope_backend.api.new.peak_assignments.engine import (
     RIVALS_PAST_CAP,
     invert_matches_to_peak_assignments,
 )
-from mascope_backend.api.new.peak_assignments.identification_level import (
-    LevelContext,
-    level_of,
-    shortlist,
-)
 from mascope_backend.api.new.peak_assignments.rival_set import (
     CONTENDERS_NOT_HELD,
     FRAME_KNOWN,
@@ -46,6 +42,7 @@ from mascope_backend.api.new.peak_assignments.rival_set import (
     measure_rival_sets,
     named_rival_seeds,
 )
+from mascope_backend.api.new.peak_assignments.rival_tests import shortlist
 from mascope_backend.api.new.peak_assignments.row_terms import REFERENCE_IDENTITIES_COL
 from mascope_backend.api.new.peak_assignments.tiering import (
     REASON_NO_CLOSE_RIVAL,
@@ -383,7 +380,7 @@ class TestOnePeakOneSet:
         assert RIVAL_SET not in row["provenance"]
         assert summary["unmeasured"] == 1
 
-    def test_the_set_names_ten_rivals_and_counts_the_rest_for_the_level(self):
+    def test_the_set_names_ten_rivals_and_counts_the_rest(self):
         # Twelve other ions on the winner's peak, each fitting less well than
         # the one before it, all of them parted from the winner by mass.
         others = [
@@ -414,14 +411,6 @@ class TestOnePeakOneSet:
         # from the reading too: none is open, and none reads as not tested.
         rivals, unlisted = shortlist(row)
         assert len(rivals) == 10 and unlisted == 0
-        level = level_of(
-            row,
-            [],
-            LevelContext(neutral_channels={}, notation_by_id={"im-h": "[M+H]+"}),
-        )
-        assert level["level"].startswith("4")
-        assert "rivals_unlisted" not in level
-        assert "12 rivals out: 12 by mass" in level["evidence"]
 
     def test_a_rival_past_the_ten_whose_fit_ties_stays_open(self):
         # Eleven rivals the evidence ranks over a twin its plausibility alone
@@ -451,17 +440,6 @@ class TestOnePeakOneSet:
         assert record["rivals_unlisted"] == 2
         assert record["rivals_unlisted_tied"] == 1
         assert shortlist(row)[1] == 1
-        level = _level(row)
-        assert level["level"] == "5a"
-        assert level["rivals_unlisted"] == level["rivals_unlisted_tied"] == 1
-        assert (
-            "one rival not listed, measured and within the tie margin of the "
-            "reading's fit"
-        ) in level["evidence"]
-        assert "not tested" not in level["evidence"]
-        # The ten named and the one past them its fit parts.
-        assert "11 rivals out: 11 by mass" in level["evidence"]
-        assert level["lift"].startswith("exclude the tied rivals not listed")
 
 
 def _stage_a_frame(fits: dict[str, float]) -> pd.DataFrame:
@@ -884,16 +862,6 @@ class TestARivalPlausibilityHoldsBack:
         assert provenance["confidence"] < before["confidence"]
         assert provenance["candidate_density"] == before["candidate_density"]
 
-    def test_the_level_lists_one_open(self):
-        row, frames = _list_row_with_twin()
-        measure_rival_sets([row], frames, V1)
-
-        record = level_of(row, [], LevelContext({}, {"im-h": "[M+H]+"}))
-
-        [entry] = [e for e in record["rivals"] if e["formula"] == TWIN]
-        assert entry["test"] == "open"
-        assert entry["held_by"] == ["plausibility"]
-
 
 class TestARivalTheSearchSeparated:
     """A candidate the search ranked apart from the reading at its first model
@@ -1091,20 +1059,14 @@ class TestASearchReadingsLines:
         assert (rival["formula"], rival["mz_error_ppm"]) == ("C7H8O2", -0.4)
 
 
-def _level(row: dict) -> dict:
-    return level_of(
-        row, [], LevelContext(neutral_channels={}, notation_by_id={"im-h": "[M+H]+"})
-    )
-
-
 class TestTheContendersTheCapCut:
     """An untargeted winner's losing contenders the cap on its stored
     alternatives cut (``cut_contenders.CONTENDERS_PAST_CAP``) are rivals of its set
-    where a frame measured them on the peak: the level tests them there, or
-    counts them once past the set's ten. One no frame measured the set cannot
+    where a frame measured them on the peak, held there, or counted once
+    past the set's ten. One no frame measured the set cannot
     vouch for, and it records how many (MAS-1185)."""
 
-    def test_cut_contenders_the_set_measured_are_tested_and_read_4(self):
+    def test_cut_contenders_the_set_measured_are_held(self):
         search = SeededFrame(
             pd.DataFrame(
                 [
@@ -1132,12 +1094,11 @@ class TestTheContendersTheCapCut:
         record = row["provenance"][RIVAL_SET]
         assert CONTENDERS_NOT_HELD not in record
         assert shortlist(row)[1] == 0
-        assert _level(row)["level"].startswith("4")
         assert row["provenance"][RIVALS_PAST_CAP] == 2
 
     def test_a_cut_contender_whose_line_the_gate_dropped_is_not_held(self):
         # The finder put C6H8O3's line on p1, the seeded re-score paired it
-        # to no peak: the set does not hold it, and the level counts it.
+        # to no peak: the set does not hold it, and counts it.
         ungated = _line("c", "C6H8O3", "p1", 0.88)
         ungated["sample_peak_intensity"] = 0.0
         search = SeededFrame(
@@ -1151,10 +1112,7 @@ class TestTheContendersTheCapCut:
         measure_rival_sets([row], frames, V1)
 
         assert row["provenance"][RIVAL_SET][CONTENDERS_NOT_HELD] == 1
-        level = _level(row)
-        assert level["level"] == "5a"
-        assert level["rivals_unlisted"] == 1
-        assert "one rival past the stored shortlist, not tested" in level["evidence"]
+        assert shortlist(row)[1] == 1
 
     def test_cut_contenders_past_the_sets_ten_are_counted_once(self):
         # Twelve measured rivals; the cap cut the two the set counts past its
@@ -1189,4 +1147,3 @@ class TestTheContendersTheCapCut:
         # pass measured is open.
         rivals, unlisted = shortlist(row)
         assert len(rivals) == 10 and unlisted == 1
-        assert _level(row)["rivals_unlisted"] == 1

@@ -44,11 +44,11 @@ def _label(stated):
     return stated.label if stated else None
 
 
-# --- The level: version 2 ----------------------------------------------------------
+# --- The level: version 3, the level map's evidence sets ---------------------------
 
 
-def test_the_mapping_is_at_version_two():
-    assert LEVEL_MAPPING_VERSION == 2
+def test_the_mapping_is_at_version_three():
+    assert LEVEL_MAPPING_VERSION == 3
 
 
 @pytest.mark.parametrize("line", ["msms", "separation", "instrument"])
@@ -58,11 +58,19 @@ def test_a_reference_standard_with_an_independent_line_states_one(line):
     assert (stated.level, stated.letter, stated.lift) == (1, None, None)
 
 
-def test_a_reference_standard_with_no_independent_line_states_2b():
-    """Decided 2026-11-17: 2b, its lift the line that would take it to 1."""
+def test_a_reference_standard_with_no_independent_line_states_3c():
+    """A standard alone covers no evidence set of level 1 or 2 on peaky's
+    level map (MAS-1634): it names a compound, 3c, its lift the line that
+    would take it to 1."""
     stated = claim_level("confirmed", "reference_standard", GLUCOSE)
-    assert stated.label == "2b"
+    assert stated.label == "3c"
     assert stated.lift == LIFT_INDEPENDENT_LINE == "an independent line"
+    assert stated.evidence_set == ("authentic_standard",)
+
+
+def test_level_one_cites_a_standard_and_an_orthogonal_property():
+    stated = claim_level("confirmed", "reference_standard", GLUCOSE, None, "msms")
+    assert stated.evidence_set == ("authentic_standard", "orthogonal_property")
 
 
 @pytest.mark.parametrize(
@@ -71,13 +79,13 @@ def test_a_reference_standard_with_no_independent_line_states_2b():
         ("msms", "library", "2a", "structure"),
         ("msms", "fragments", "2b", "structure"),
         ("msms", "loss", "3b", "class"),
-        ("orthogonal", "separation", "2b", "structure"),
-        ("orthogonal", "data_and_list", "3a", "structure"),
+        ("orthogonal", "separation", "3c", "structure"),
+        ("orthogonal", "data_and_list", "3c", "structure"),
         ("orthogonal", "class", "3b", "class"),
         ("orthogonal", "context_list", "3c", "structure"),
         ("orthogonal", "homologue", "3d", "structure"),
         ("pattern", "split_pinned", "4a", "formula"),
-        ("pattern", "split_open", "4b", "formula"),
+        ("pattern", "split_open", "4c", "formula"),
     ],
 )
 def test_what_the_evidence_showed_decides_the_letter(
@@ -91,8 +99,26 @@ def test_what_the_evidence_showed_decides_the_letter(
 def test_a_pattern_confirmation_that_says_nothing_of_the_split_states_it_open():
     """The level assumes no split nobody said was pinned, and a client that
     predates the detail still records the formula it confirmed."""
-    assert claim_level("confirmed", "pattern", None).label == "4b"
-    assert claim_level("confirmed", "pattern", GLUCOSE).label == "4b"
+    assert claim_level("confirmed", "pattern", None).label == "4c"
+    assert claim_level("confirmed", "pattern", GLUCOSE).label == "4c"
+
+
+@pytest.mark.parametrize(
+    ("evidence_level", "detail", "kinds"),
+    [
+        ("msms", "library", ("reference_spectrum_public",)),
+        ("msms", "fragments", ("ms2_diagnostic",)),
+        ("orthogonal", "homologue", ("homologue_series",)),
+        ("orthogonal", "context_list", ()),
+        ("pattern", "split_pinned", ()),
+    ],
+)
+def test_a_review_only_code_cites_the_level_maps_evidence_set(
+    evidence_level, detail, kinds
+):
+    # 2a, 2b and 3d only on the evidence set peaky's level map names; a code
+    # the rules give (3c, 4a, ...) cites none.
+    assert statement("confirmed", evidence_level, detail).evidence_set == kinds
 
 
 def test_a_class_claim_states_3b_with_no_structure():
@@ -143,12 +169,13 @@ def test_the_statement_joins_what_the_context_records():
         {"mz": 181.07}, stated=stated, evidence_detail=None, independent_line=None
     )
     assert context["mz"] == 181.07
-    assert context[LEVEL_MAPPING_KEY] == 2
+    assert context[LEVEL_MAPPING_KEY] == 3
     assert context[CLAIM_KEY] == {
         "evidence_detail": None,
         "independent_line": None,
         "evidence": stated.evidence,
         "lift": "an independent line",
+        "evidence_set": ["authentic_standard"],
     }
     assert REFUTES_KEY not in context
 
@@ -297,7 +324,7 @@ def test_a_window_has_both_ends_in_order():
         statement("confirmed", "pattern", "split_pinned"),
         None,
     ],
-    ids=["2b", "2a", "4a", "none"],
+    ids=["3c", "2a", "4a", "none"],
 )
 def test_only_a_level_one_claim_names_a_window(stated):
     assert window_problem(stated, None, None) is None

@@ -112,7 +112,7 @@ from mascope_backend.api.new.peak_assignments.hand_undo import (
 )
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
-    is_level,
+    is_stated,
 )
 from mascope_backend.api.new.peak_assignments.model_readers import (
     detail_with_calibration,
@@ -973,7 +973,7 @@ async def _put_back_row(session, row: PeakAssignment, state: dict) -> HandLink:
         "target_ion_id": ion_id,
     }
     verdicts = {"engine_tier": engine_tier, "engine_level": engine_level}
-    level = level if is_level(level) else None
+    level = level if is_stated(level) else None
     put_back(row, {**state, **checked, **references, **verdicts, "level": level})
     owner_id, row.owner_peak_assignment_id = row.owner_peak_assignment_id, None
     if row.role != ROLE_ISO_CHILD or row.source == SOURCE_MANUAL:
