@@ -41,8 +41,8 @@ reads it yet (MAS-1634 will), and it moves no row, tier or level.
   families from that mode's samples' records (a sample with none still one of
   its files), with every curated formula their runs read, and per batch peak
   every ion of its own mode's space through that mode's profile channels and
-  the peak's own, at its pooled m/z in the run window and at each member's in
-  that member's window, the union, with the alternatives, curated ions and
+  the peak's own, at its pooled m/z in its mode's run window and at each
+  member's in that member's window, the union, with the alternatives, curated ions and
   isotope lines its members' rows recorded.
 """
 
@@ -1172,7 +1172,8 @@ def batch_peak_competitors(
         ``batch_peak_id``, ``ion_formula``, ``formula``, ``channel`` (its
         reading's, None where unknown), ``pooled_mz`` and ``member_mz`` (each
         member's m/z by sample).
-    :param batch: The batch's windows (``calibrated_window.batch_windows``).
+    :param batch: The mode's windows (``calibrated_window.
+        batch_windows_by_mode``): its run window and its samples'.
     :param record: The mode's families (:func:`batch_level_spaces`).
     :param members: Per batch peak, its members' rows' ``joins``
         (:data:`peak_facts.COMPETITORS`): their alternatives, curated ions and

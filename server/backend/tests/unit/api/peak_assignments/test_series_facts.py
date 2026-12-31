@@ -113,7 +113,13 @@ def series(anchors, extra_mz=None, comps=None, sigma=1.0) -> dict:
         records = peak_records(
             anchors,
             {**member_mz(*anchors), **(extra_mz or {})},
-            {**BATCH, "run_window": {"mu_ppm": 0.0, "sigma_ppm": sigma}},
+            {
+                a.ionization_mode_id: {
+                    **BATCH,
+                    "run_window": {"mu_ppm": 0.0, "sigma_ppm": sigma},
+                }
+                for a in anchors
+            },
             "run",
             spaces={a.ionization_mode_id: {} for a in anchors} if comps else None,
             channels=NOTATIONS,
