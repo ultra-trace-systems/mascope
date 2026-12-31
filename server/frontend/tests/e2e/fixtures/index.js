@@ -150,10 +150,22 @@ export async function openWorkspace(page, name) {
   await page.getByRole('option', { name }).click()
 }
 
+/**
+ * A node of the outline by its name: a treeitem, which holds the nodes under
+ * it too (a dataset its open batches).
+ */
+export const outlineNode = (nav, name) => nav.getByRole('treeitem', { name, exact: true })
+
+/**
+ * The name in a node's own row, to click or right-click: a click in the
+ * middle of the node itself could land on a node under it.
+ */
+export const outlineName = (nav, name) => outlineNode(nav, name).locator(':scope > .node-row .name')
+
 /** Open a dataset in the open workspace's outline. */
 export async function openDataset(page, name) {
   const nav = await outline(page)
-  await nav.getByRole('button', { name, exact: true }).click()
+  await outlineName(nav, name).click()
   return nav
 }
 
@@ -161,7 +173,7 @@ export async function openDataset(page, name) {
 export async function openBatch(page, { workspace, dataset, batch }) {
   await openWorkspace(page, workspace)
   const nav = await openDataset(page, dataset)
-  await nav.getByRole('button', { name: batch, exact: true }).click()
+  await outlineName(nav, batch).click()
 }
 
 /**
