@@ -192,8 +192,9 @@ ticked. Its matches are not computed yet: go on to
 
 To analyse a batch against a collection that already exists:
 
-1. Right-click the batch in the sidebar's outline (or the *Target collections*
-   breadcrumb) and choose **Edit batch targets**.
+1. Right-click the batch in the sidebar's outline (or in the top bar's
+   breadcrumb, or an empty part of the *Target collections* pane) and choose
+   **Edit batch targets**.
 2. The dialog opens on the collections. Tick the ones to attach — or untick
    to detach. Detaching never deletes the collection. Use the type filter
    (*Targets / Screening / Diagnostics / Calibrants / All*) and search to find them.
@@ -272,7 +273,9 @@ up to date.
   score, formula, compound, and ionization mechanism. With a sample selected,
   open an ion's match in the **Match** tab with its expander (*Open match*),
   with Enter on its row, or with *Open match* in its right-click menu. Clicking
-  a row only selects it, for the Batch tab's chart.
+  a row only selects it, for the Batch tab's chart. **‹ Collections** at the
+  top left of the ion table goes back to the list of collections; the top
+  bar's breadcrumb names the collection and the ion whose match is open.
 - **Match tab** — one ion in detail: the matched isotopes with their *m/z* and
   relative abundances, the spectrum around each isotope, and the timeseries of
   the ion's matched peaks over the scans of the selected sample (time in
@@ -287,8 +290,9 @@ up to date.
   each sample in the batch. Until you select a collection, its subtitle asks
   for one; then it adds the matched intensities per sample of the collection's
   selected ions. An ion's square is filled where it is a probable match in at
-  least one sample, and open otherwise. Click an ion's data point to jump to
-  that sample's match.
+  least one sample, and open otherwise. Its title counts the samples and the
+  selected ions; the batch and the collection are named in the breadcrumb.
+  Click an ion's data point to jump to that sample's match.
 
 !!! note "Matching and peak assignment coexist"
 

@@ -28,9 +28,12 @@ const chipsShown = computed(() => filtering.value && !app.ui.destination.active)
         `
         <h1>Topbar</h1>
         <p>
-          On the left, the breadcrumb of where you are: workspace, dataset and
-          batch. While Raw files or Recent is open, its name comes first, and
-          the batch behind it is dimmed: click it to go back.
+          On the left, the breadcrumb of where you are: workspace, dataset,
+          batch and sample, then the target collection and the open ion, or the
+          ledger row you picked. Click a crumb to go back up to it, right click
+          it for its menu. The arrows beside the batch and the sample step to
+          the previous or next one. While Raw files or Recent is open, its name
+          comes first, and the batch behind it is dimmed: click it to go back.
           Notifications, help, settings and your account are at the foot of the
           navigation sidebar.
         </p>
@@ -67,5 +70,24 @@ const chipsShown = computed(() => filtering.value && !app.ui.destination.active)
 
 .filters :deep(.p-toolbar) {
   padding: 0.3rem;
+}
+
+/* One line, whatever the window's width: the chips keep their size, and the
+   breadcrumb takes what they leave, its names cut with an ellipsis (the whole
+   of each in its crumb's tooltip). Wrapped, the chips fell over the panes. */
+.filters {
+  flex-wrap: nowrap;
+}
+.filters :deep(.p-toolbar-start) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.filters :deep(.p-toolbar-start) > .row {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.filters :deep(.p-toolbar-center),
+.filters :deep(.p-toolbar-end) {
+  flex: 0 0 auto;
 }
 </style>

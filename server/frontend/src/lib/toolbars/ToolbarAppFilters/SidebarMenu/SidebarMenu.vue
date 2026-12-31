@@ -16,12 +16,16 @@ import {
   DatasetContextMenu,
   DialogPasteIntoNew,
   useBatchContextMenu,
-  useDatasetContextMenu
+  useDatasetContextMenu,
+  useSampleContextMenu
 } from '@/lib/panes'
 
 import { destinationOf } from '@/lib/sidebar/destinations'
 
-import { useBatchStepping } from './batchStepping.js'
+import { useCollectionContextMenu } from '@/lib/panes/PaneBrowserMatch/stores/collectionContextMenu.js'
+import { useIonContextMenu } from '@/lib/panes/PaneBrowserMatch/stores/ionContextMenu.js'
+
+import { useLocationChain } from './locationChain.js'
 import { useSidebarMenu } from './state.js'
 import UserSettingsPane from './UserSettingsPane.vue'
 import NotificationPane from './NotificationPane.vue'
@@ -48,15 +52,57 @@ const batchContextMenu = useBatchContextMenu()
 const destination = computed(() => destinationOf(app.ui.destination.active))
 const leave = () => app.ui.destination.home()
 
-// Navigation between batches
-const batch = computed(() => app.data.batch.focused)
-const { previous, next, step } = useBatchStepping()
+// The chain itself, workspace to the deepest thing open: the one spelling of
+// the location (lib/location/crumbs.js). The panes below draw no breadcrumb
+// of their own.
+const { crumbs, unfocusBelow, step } = useLocationChain()
 
-// What each arrow says: the batch it steps to, or why it is off
+// A click on a crumb makes its level the deepest one open. Behind a
+// destination the batch's crumb goes back to the batch as it was left, and
+// the levels above it leave the destination for their own.
+function onCrumbClick(crumb) {
+  if (destination.value) {
+    leave()
+    if (crumb.level === 'batch') return
+  }
+  unfocusBelow(crumb)
+}
+
+// A right-click opens the level's own context menu, as its row's does.
+function onCrumbMenu(crumb, event) {
+  event.preventDefault()
+  const data = Array.isArray(crumb.record) ? crumb.record[0] : crumb.record
+  switch (crumb.level) {
+    case 'workspace':
+      workspaceContextMenu.value.toggle(event)
+      break
+    case 'dataset':
+      datasetContextMenu.onClick({ data, originalEvent: event })
+      break
+    case 'batch':
+      batchContextMenu.onClick(event)
+      break
+    case 'samples':
+      useSampleContextMenu().onClick({ data, originalEvent: event })
+      break
+    case 'collection':
+      useCollectionContextMenu().onClick({ data, originalEvent: event })
+      break
+    case 'ions':
+      useIonContextMenu().onClick({ data, originalEvent: event })
+      break
+  }
+}
+
+const crumbIcon = (crumb) =>
+  crumb.level === 'workspace' ? `pi ph ${workspaceIcon(crumb.record)}` : crumb.icon
+
+// What each arrow says: the batch or sample it steps to, or why it is off
 // (docs/dev/frontend_design_system.md, section 7). The tooltip sits on a
-// wrapper around the button, since a disabled button gets no hover. An arrow
-// is off at an end of the dataset's batches, in the order the sidebar's
-// outline lists them.
+// wrapper around the button, since a disabled button gets no hover. A batch
+// arrow is off at an end of the dataset's batches, in the order the sidebar's
+// outline lists them; a sample arrow at an end of the batch's samples, as the
+// sample table sorts and filters them.
 //
 // The text is never empty. PrimeVue's tooltip draws on a zero-delay timer,
 // and an update to an empty value unbinds its events and returns without
@@ -64,25 +110,45 @@ const { previous, next, step } = useBatchStepping()
 // with X the batch just opened, and nothing bound to take it away. An update
 // to a string replaces the text the pending show draws, and removes a drawn
 // one.
-const arrows = computed(() => ({
-  previous: {
-    side: 'previous',
-    icon: 'pi pi-arrow-left',
-    label: 'Previous batch',
-    target: previous.value,
-    reason: "This is the first batch in the sidebar's order"
+const ARROW_TEXT = {
+  batch: {
+    noun: 'batch',
+    name: (batch) => batch.sample_batch_name,
+    first: "This is the first batch in the sidebar's order",
+    last: "This is the last batch in the sidebar's order"
   },
-  next: {
-    side: 'next',
-    icon: 'pi pi-arrow-right',
-    label: 'Next batch',
-    target: next.value,
-    reason: "This is the last batch in the sidebar's order"
+  samples: {
+    noun: 'sample',
+    name: (sample) => sample.sample_item_name,
+    first: 'This is the first sample in the sample list',
+    last: 'This is the last sample in the sample list'
   }
-}))
-const arrowTip = (arrow) =>
-  arrow.target ? `${arrow.label}: ${arrow.target.sample_batch_name}` : arrow.reason
-const reasonIds = { previous: useId(), next: useId() }
+}
+const arrowsOf = (crumb) => {
+  const text = ARROW_TEXT[crumb.level]
+  if (!text || destination.value || !('previous' in crumb)) return null
+  return {
+    previous: {
+      side: 'previous',
+      icon: 'pi pi-arrow-left',
+      label: `Previous ${text.noun}`,
+      target: crumb.previous,
+      tip: crumb.previous ? `Previous ${text.noun}: ${text.name(crumb.previous)}` : text.first
+    },
+    next: {
+      side: 'next',
+      icon: 'pi pi-arrow-right',
+      label: `Next ${text.noun}`,
+      target: crumb.next,
+      tip: crumb.next ? `Next ${text.noun}: ${text.name(crumb.next)}` : text.last
+    }
+  }
+}
+const chain = computed(() => crumbs.value.map((crumb) => ({ crumb, arrows: arrowsOf(crumb) })))
+const reasonIds = {
+  batch: { previous: useId(), next: useId() },
+  samples: { previous: useId(), next: useId() }
+}
 
 // PrimeVue's Drawer closes on any document click outside its DOM tree.
 // Dialogs and overlays with appendTo="body" are teleported out of the Drawer,
@@ -123,111 +189,62 @@ watchEffect(() => {
       <span v-if="app.data.workspace.focused" class="behind-separator" aria-hidden="true">·</span>
     </template>
     <span class="chain" :class="{ behind: destination }">
-      <Button
-        v-if="app.data.workspace.focused"
-        :icon="`pi ph ${workspaceIcon(app.data.workspace.focused)}`"
-        :label="app.data.workspace.focused?.workspace_name"
-        v-tooltip.bottom="
-          `${app.data.workspace.focused?.workspace_description ?? 'No description'}
-                         (right click for options)`
-        "
-        severity="secondary"
-        text
-        @click="
-          () => {
-            leave()
-            app.data.dataset.unfocus()
-          }
-        "
-        @contextmenu="
-          (event) => {
-            event.preventDefault()
-            workspaceContextMenu.toggle(event)
-          }
-        "
-      />
-      <template v-if="app.data.dataset.focused">
-        <span class="pi ph ph-caret-right" style="opacity: 0.5" />
+      <template v-for="({ crumb, arrows }, index) in chain" :key="crumb.level">
+        <span v-if="index > 0" class="pi ph ph-caret-right separator" aria-hidden="true" />
+        <span
+          v-if="arrows"
+          class="arrow-wrap"
+          v-tooltip.bottom="arrows.previous.tip"
+          :data-level="crumb.level"
+        >
+          <Button
+            text
+            :icon="arrows.previous.icon"
+            :aria-label="arrows.previous.label"
+            :aria-describedby="arrows.previous.target ? undefined : reasonIds[crumb.level].previous"
+            @click="step(crumb.level, arrows.previous.target)"
+            :disabled="!arrows.previous.target"
+          />
+          <span
+            v-if="!arrows.previous.target"
+            :id="reasonIds[crumb.level].previous"
+            class="visually-hidden"
+            >{{ arrows.previous.tip }}</span
+          >
+        </span>
         <Button
-          icon="pi ph ph-folder-open"
-          :label="app.data.dataset.focused?.dataset_name"
-          v-tooltip.bottom="
-            `${app.data.dataset.focused?.dataset_description ?? 'No description'}
-                         (right click for options)`
-          "
+          :icon="crumbIcon(crumb)"
+          :label="crumb.label"
+          v-tooltip.bottom="crumb.tooltip"
+          :class="['crumb', { current: crumb.current && !destination }]"
+          :data-level="crumb.level"
+          :aria-current="crumb.current && !destination ? 'location' : undefined"
           severity="secondary"
           text
-          @click="
-            () => {
-              leave()
-              app.data.batch.unfocus()
-            }
-          "
-          @contextmenu="
-            (event) => {
-              event.preventDefault()
-              datasetContextMenu.onClick({
-                data: app.data.dataset.focused,
-                originalEvent: event
-              })
-            }
-          "
+          @click="onCrumbClick(crumb)"
+          @contextmenu="(event) => onCrumbMenu(crumb, event)"
         />
-      </template>
-      <template v-if="app.data.batch.focused">
-        <span class="pi ph ph-caret-right" style="opacity: 0.5" />
-        <template v-for="arrow in destination ? [] : [arrows.previous]" :key="arrow.side">
-          <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
-            <Button
-              text
-              :icon="arrow.icon"
-              :aria-label="arrow.label"
-              :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
-              @click="step(arrow.target)"
-              :disabled="!arrow.target"
-            />
-            <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
-              arrow.reason
-            }}</span>
-          </span>
-        </template>
-        <Button
-          icon="pi pi-hashtag"
-          :label="batch.sample_batch_name"
-          v-tooltip.bottom="
-            `${batch?.sample_batch_description ?? 'No description'}
-                          (right click for options)`
-          "
-          severity="secondary"
-          text
-          @click="
-            () => {
-              if (destination) leave()
-              else app.data.sample.unfocus()
-            }
-          "
-          @contextmenu="
-            (event) => {
-              event.preventDefault()
-              batchContextMenu.onClick(event)
-            }
-          "
-        />
-        <template v-for="arrow in destination ? [] : [arrows.next]" :key="arrow.side">
-          <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
-            <Button
-              text
-              :icon="arrow.icon"
-              :aria-label="arrow.label"
-              :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
-              @click="step(arrow.target)"
-              :disabled="!arrow.target"
-            />
-            <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
-              arrow.reason
-            }}</span>
-          </span>
-        </template>
+        <span
+          v-if="arrows"
+          class="arrow-wrap"
+          v-tooltip.bottom="arrows.next.tip"
+          :data-level="crumb.level"
+        >
+          <Button
+            text
+            :icon="arrows.next.icon"
+            :aria-label="arrows.next.label"
+            :aria-describedby="arrows.next.target ? undefined : reasonIds[crumb.level].next"
+            @click="step(crumb.level, arrows.next.target)"
+            :disabled="!arrows.next.target"
+          />
+          <span
+            v-if="!arrows.next.target"
+            :id="reasonIds[crumb.level].next"
+            class="visually-hidden"
+            >{{ arrows.next.tip }}</span
+          >
+        </span>
       </template>
     </span>
   </menu>
@@ -383,15 +400,61 @@ section:not(:first-child) {
 
 .breadcrum {
   display: flex;
-  flex-flow: row;
+  flex-flow: row nowrap;
   gap: 0.3rem;
   align-items: center;
+  min-width: 0;
   padding: 0;
+  white-space: nowrap;
 
   .p-button {
+    flex-shrink: 0;
     padding: 0.1rem 0.5rem;
     border-radius: 1rem;
   }
+}
+
+/* The chain stays on one line: a long name gives way first, cut with an
+   ellipsis, the whole of it in the crumb's tooltip and its accessible name. */
+.crumb {
+  min-width: 0;
+  flex-shrink: 1 !important;
+}
+.crumb :deep(.p-button-label) {
+  max-width: 20rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What gives way first: the workspace, then the dataset and the batch, then
+   the sample and the collection. The deepest level, where the person is, keeps
+   its name whole up to the cap. */
+.crumb[data-level='workspace'] {
+  flex-shrink: 8 !important;
+}
+.crumb[data-level='dataset'],
+.crumb[data-level='batch'] {
+  flex-shrink: 4 !important;
+}
+.crumb.current {
+  flex-shrink: 0 !important;
+}
+
+/* The arrows are icons beside a name: no wider than they need. */
+.arrow-wrap .p-button {
+  width: 1.8rem;
+  padding-inline: 0;
+}
+
+/* The deepest level open is where the person is: at weight 700. */
+.crumb.current :deep(.p-button-label) {
+  font-weight: 700;
+}
+
+.separator {
+  flex-shrink: 0;
+  opacity: 0.5;
 }
 </style>
 

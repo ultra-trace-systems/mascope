@@ -20,7 +20,7 @@ vi.mock('@/lib/base', () => ({
   },
   BaseTabbedPanel: {
     name: 'BaseTabbedPanel',
-    props: ['breadcrumb', 'label', 'icon'],
+    props: ['label', 'icon', 'count'],
     template: '<div class="panel"><slot name="menu" /><slot /></div>'
   },
   BaseMatchTag: true,
@@ -109,27 +109,35 @@ describe('the collection pane with no batch open', () => {
     expect(wrapper.get('.empty-state .hint').text()).toMatch(/sample browser/)
   })
 
-  // A header that names the pane, where a breadcrumb would have no chain to
-  // show; the panel falls back to its label only without a breadcrumb.
-  it('is headed by its name instead of an empty breadcrumb', () => {
+  // The pane is headed by its name. The batch or sample the collections are
+  // matched in is the top bar's breadcrumb's to say (MAS-155), so the header
+  // carries no chain, and no count until a batch is open.
+  it('is headed by its name, with no count', () => {
     const panel = mountTable().getComponent({ name: 'BaseTabbedPanel' })
 
-    expect(panel.props('breadcrumb')).toBeNull()
     expect(panel.props('label')).toBe('Target collections')
     expect(panel.props('icon')).toBe('pi ph ph-crosshair')
+    expect(panel.props('count')).toBeNull()
   })
 
-  it('shows the table once a batch is open', async () => {
+  it('shows the table once a batch is open, and counts its collections', async () => {
     const wrapper = mountTable()
 
     mocks.app.data.batch.focused = BATCH
+    mocks.app.data.match.collection.list = [COLLECTION]
     await wrapper.vm.$nextTick()
 
     expect(wrapper.find('.datatable').exists()).toBe(true)
     expect(wrapper.find('.empty-state .title').text()).not.toMatch(/Select a batch/)
-    expect(
-      wrapper.getComponent({ name: 'BaseTabbedPanel' }).props('breadcrumb').items.length
-    ).toBeGreaterThan(0)
+    const panel = wrapper.getComponent({ name: 'BaseTabbedPanel' })
+    expect(panel.props('label')).toBe('Target collections')
+    expect(panel.props('count')).toBe('1')
+    expect(wrapper.text()).not.toContain(BATCH.sample_batch_name)
+
+    // No count while the list is loading: it would be the last batch's.
+    mocks.app.data.match.collection.pending = true
+    await wrapper.vm.$nextTick()
+    expect(panel.props('count')).toBeNull()
   })
 })
 

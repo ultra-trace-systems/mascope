@@ -280,9 +280,9 @@ test.describe('the assignment ledger', () => {
     // The sample's ledger keeps its own choices.
     await expect(search).toHaveValue('')
 
-    // And back to the batch, as a reader goes: removing the sample's filter
-    // chip.
-    await page.locator('.p-chip:has(.pi-tag) .p-chip-remove-icon').click()
+    // And back to the batch, as a reader goes: the batch's crumb in the top
+    // bar's breadcrumb, which names the sample after it.
+    await page.locator('menu.breadcrum button.crumb[data-level="batch"]').click()
     await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
     await expect(search).toHaveValue('C')
     await expect(chip(chipName)).toHaveAttribute('aria-pressed', 'true')
