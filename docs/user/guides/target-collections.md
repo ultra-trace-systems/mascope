@@ -60,10 +60,10 @@ Three ways to fill the **Compounds** tab, mix and match freely:
   the compound already exists in Mascope, the button reads **Add compound**
   and reuses it.
 
-You can also add a compound straight from what a run found. In the
-**Assignments** view, a row of a sample's ledger or of the batch's **Batch
-peaks** ledger has an **Add to collection** button among the actions at its
-end; it shows when you point at the row. It opens a small form with the row's
+You can also add a compound straight from what a run found. A row of the
+assignment ledger, a sample's **Assignments** or the batch's **Batch peaks**,
+has an **Add to collection** button among the actions at its end; it shows
+when you point at the row. It opens a small form with the row's
 neutral formula. Where a reference list names the formula, the form also
 carries the list's first name for it and that name's InChIKey, so the compound
 keeps its structure. Pick one of the batch's collections under **Collection**

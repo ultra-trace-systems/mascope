@@ -351,7 +351,7 @@ resolves to for the sample. The formula range and m/z precision fields show the 
 the window the run would search at. *Assign sample* opens on the settings of the
 sample's batch, and *Edit assignment settings* edits those, for every pass of the batch
 (*Assigning a batch*, below). *Find other formulas for this peak* - the composition
-search in the Sample tab - keeps its own m/z precision and formula range, remembered
+search under the spectrum - keeps its own m/z precision and formula range, remembered
 between visits. Where they are empty it searches the grid and the window of the
 profile and context the batch's settings name, as a run of the sample would.
 
@@ -2077,26 +2077,73 @@ the API carry the first three fields; the sample ledger's rows also carry their 
 configuration, because a level, like a tier, is only comparable between two runs
 together with the rules that stated it.
 
+## The main area
+
+With peak assignment on, an open batch fills the main area with three columns and no
+tabs. The chemistry comes first: the ledger is the first column you read.
+
+```mermaid
+flowchart LR
+  S["Sample strip"] --- L["Ledger: This sample or Whole batch"]
+  L --- D["Detail: card, spectrum, time series"]
+```
+
+- **The sample strip** is a narrow tab on the main area's left edge. It names how many
+  samples the batch holds and which one is focused, or how many are selected. Click it to
+  open the sample table in place, with its search, its column settings, its selection
+  (Shift, Ctrl, and Ctrl+A for every filtered row) and its right-click menu. Click the
+  strip again to fold the table. The main area comes back the way you left it, open or
+  folded, after a reload.
+- **The ledger** lists the assignments, in one of two scopes, chosen with the switch at
+  its top (*The assignment ledger*, below):
+    - **This sample**: every peak of the focused sample with its assignment. It needs a
+      focused sample; without one it is disabled, and hovering it says so.
+    - **Whole batch**: the batch's batch peaks, each species seen across its samples.
+      A batch opens on it, so the ledger has rows as soon as the batch opens.
+
+    The bar beside the switch holds the scope's own action: the run shown and **Assign
+    sample** on **This sample**, **Assign batch** on **Whole batch**.
+
+- **The detail** shows what the ledger's focused row is, in three rows you can resize:
+    - On top, the inspector card. On **This sample** it is the focused peak's card
+      (*The peak inspector*, below). On **Whole batch** it is the card of the batch peak
+      whose m/z you clicked (*A batch peak's card*, below), closed with its **×**.
+    - In the middle, the focused sample's spectrum, zoomed to the focused peak and its
+      isotope envelope. While no sample is focused, as when a batch opens, it says how
+      to bring one in: a sample picked in the strip, or a point of the batch chart.
+    - At the bottom, the focused peak's time series over the acquisition: one line per
+      isotopologue, with their **Sum**. On **This sample**, **Curate** in the ledger or
+      **Re-search** on the card puts the formula search there instead. On **Whole
+      batch**, once rows of the ledger are plotted (their **Plot** box), it is the batch
+      chart instead: one trace per plotted species, one point per sample. A dotted line
+      marks the focused sample. Click a point to focus its sample and the peak it was
+      measured from: the spectrum shows them, the line moves, and the ledger stays on
+      **Whole batch**.
+
+The scope is part of the page's address, so a reload or a shared link opens on the same
+scope. A switch of scope is a step of the browser's history: **Back** returns to the scope
+you left, with its row.
+
 ## The assignment ledger
 
 A sample's **Assignments** ledger and a batch's **Batch peaks** ledger are one ledger in
-two scopes: a formula at an m/z with a tier, for each peak of the sample or each batch
-peak of the batch. Where something means the same in both, it has the same column, the
-same mark and the same words.
+two scopes, **This sample** and **Whole batch**: a formula at an m/z with a tier, for each
+peak of the sample or each batch peak of the batch. Where something means the same in
+both, it has the same column, the same mark and the same words.
 
 - **The header line** names the ledger and counts what it lists: the sample's peaks, or
   the batch's batch peaks. A batch peak count is of species, an isotope line counted with
   its compound, and hovering it says how many lines are folded. The batch and the sample
-  are the ones the top bar's breadcrumb names; clicking the batch there returns to the
-  batch.
-- **Batch peaks**, with a back arrow at the right of a sample's header line, returns to
-  the batch's ledger. It shows once the batch has batch peaks. The batch's ledger comes
-  back as you left it: its filters, its sort and its selection. When you opened the
-  sample from a batch peak's row, that row is also selected and scrolled into view.
-  The step is one of the browser's history, so the browser's **Back** button goes from
-  a sample opened from a row back to the batch's ledger, and **Forward** opens the
-  sample again. Where the batch peak's card opened it over another sample, **Back** goes
-  to that sample first.
+  are the ones the top bar's breadcrumb names.
+- **Whole batch**, in the switch above the ledger, returns from a sample's ledger to the
+  batch's. The batch's ledger comes back as you left it: its filters, its sort and its
+  selection. When you opened the sample from a batch peak's row, that row is also
+  selected and scrolled into view. The sample stays focused, and the detail still shows
+  its spectrum. The step is one of the browser's history, so the browser's **Back**
+  button goes from a sample opened from a row back to the batch's ledger, and **Forward**
+  opens the sample again. Where the batch peak's card opened it over another sample,
+  **Back** goes to that sample first. **This sample** is a step the same way: **Back**
+  returns to the batch's ledger.
 - **The columns** keep one name and one order in both (*The columns*, below). Formulas
   are set in the monospaced face. A cell with nothing to say is blank, with no dash and no
   *unassigned*: the tier chip says what the row is.
@@ -2114,17 +2161,17 @@ same mark and the same words.
   isotope match names it. In the batch's, the batch's stamp, its strip, or the compound's
   own record of its predicted lines names it. *M+1* or *M+2* names a line only where
   nothing names its substitution.
-- **Clicking an m/z**, or pressing Enter on it, opens its card. In a sample's ledger that
-  is the sample's own peak in the inspector, on the *Sample* tab. In the batch's it is
-  [the batch peak's card](#a-batch-peaks-card), on the *Batch* tab. The sample ledger's
+- **Clicking an m/z**, or pressing Enter on it, opens its card in the detail beside the
+  ledger. In a sample's ledger that is the sample's own peak in the inspector. In the
+  batch's it is [the batch peak's card](#a-batch-peaks-card). The sample ledger's
   rows can show before the sample's peaks have loaded: a row clicked then stays selected
   and its peak opens once they are in. Another click, or a switch to another sample,
   before then replaces it.
 - **A row's action** shows at the row's end on hover, while the row or one of its
   controls has the keyboard focus, and on the selected row: **Curate** in a sample's
-  ledger, which opens the formula search for the peak beside the inspector, and in the
+  ledger, which opens the formula search for the peak under the spectrum, and in the
   batch's, the arrow that opens the brightest sample, the one where the species is best
-  measured.
+  measured, on **This sample**.
 - **The filter bar and the tier bar** above the table narrow it: see *The filter bar*,
   below. The **Tier** column has no filter of its own, and the **Compound** column none
   either: the search box finds a formula or a listed name.
@@ -2228,8 +2275,8 @@ comes sooner.
 ### The filter bar
 
 The filter bar sits above the table, the same in both ledgers. Every choice in it is kept
-for that ledger: it holds when a sample is opened and closed again, which swaps the two
-ledgers, and after a reload. A sample's ledger and the batch's keep their own.
+for that ledger: it holds when you switch between **This sample** and **Whole batch**,
+and after a reload. A sample's ledger and the batch's keep their own.
 
 ```mermaid
 flowchart LR
@@ -2260,6 +2307,15 @@ flowchart LR
   with no rows has no chip. The role chips, **reagent** and **artifact**, sit apart after
   the tiers and are not in the bar: they are no confidence. A sample's ledger keeps its
   **to verify** chip at the right (*The verification queue*, below).
+- **The Targets chip**, after the role chips, keeps the rows a target compound names: the
+  matches of your target collections, read as ledger rows with their tier. In a sample's
+  ledger that is a peak the run matched to a target. In the batch's it is a batch peak
+  whose samples, where they read its formula, agree on one target compound; a compound
+  that declares neither a name nor a structure does not count there yet. Its number
+  counts those rows, whatever else is on. While it is on, the tier chips and the bar
+  count the target rows alone, so they say how your targets read, and a tier chip turned
+  on beside it keeps the target rows of that tier. It has no chip where no row is a
+  target's.
 - **Show** holds what the rows show:
     - *Rows*: **Isotopologue lines** unfolds each compound's lines under it, **Roles**
       shows or hides the reagent's and the artifacts' peaks and their chips, and in the
@@ -2368,8 +2424,8 @@ group sit under an *Ungrouped* line at the end.
 
 ## The peak inspector
 
-Select a peak in the spectrum or in the **Assignments** ledger, and the peak inspector
-beside the spectrum shows its assignment as one card. The card answers first and explains
+Select a peak in the spectrum or in the ledger on **This sample**, and the peak inspector,
+on top of the detail, shows its assignment as one card. The card answers first and explains
 after, so its first screen holds the answer, why the row holds its tier, and the verdict.
 
 ```mermaid
@@ -2653,10 +2709,10 @@ boxes read *—* with the reason under them, and it has no isotope pattern secti
 
 ### A batch peak's card
 
-Click an m/z in the *Batch peaks* ledger to open the batch peak's card, in a column beside
-the chart on the *Batch* tab. Drag the divider to set its width. The **×** above the card
-closes it and gives the chart its width back. A click elsewhere on the row still selects it
-for the chart. The card is about the batch's reading, and no one sample's:
+Click an m/z in the *Batch peaks* ledger to open the batch peak's card, at the top of the
+detail column, over the spectrum. Drag the divider under it to set its height. The **×**
+above the card closes it. A click elsewhere on the row still selects it for the chart. The
+card is about the batch's reading, and no one sample's:
 
 - **The answer**: the consensus formula, its ion line, and the batch's tier and level. The
   line under them says how firm the reading is, such as *in 40 of 81 samples, 31 of the 40
@@ -2672,7 +2728,7 @@ for the chart. The card is about the batch's reading, and no one sample's:
   order. A tick is a sample that holds the peak, and a gap one that does not. A tick's
   height is its intensity, as a share of the brightest. Its colour is the tier of the
   peak in that sample, named under the strip. Point at a tick to read its sample, and
-  click it to open that sample's card in the *Sample* tab. In a batch of many samples the
+  click it to open that sample's card on **This sample**. In a batch of many samples the
   strip scrolls.
 - **Why** it holds its tier: the rules of the batch that hold it down or kept it up, then
   the batch's readings that hold it back, and where the tier comes from. That is a vote
@@ -2750,9 +2806,9 @@ With the keyboard, **Enter** on an m/z opens the card and moves the focus to its
 verdict bar. The strip is one stop: the arrow
 keys, **Home** and **End** step through its ticks, and **Enter** opens one. **Escape**
 returns to the row's m/z and leaves the card open, while *Batch peaks* lists the row. It
-does not while a sample is open, since that sample's ledger is then in its place, while
-the ledger is loading or could not load, or while a filter hides the row. Closing the card with **&times;** returns to the row in the
-same way, else to the *Batch* tab.
+does not while the ledger is loading or could not load, or while a filter hides the row.
+Closing the card with **&times;** returns to the row in the same way, else to the detail
+column's heading.
 
 ## Assigning a peak yourself
 
@@ -3226,7 +3282,7 @@ that explanation.
 When such a sample has no run of its own, the inspector says so under the answer: *This sample
 has no assignment run of its own: the card shows what the batch ledger has for it.* Beside it,
 **Assign sample** opens the same run configuration as the button in the bar above the
-ledger, and the browser switches to **Assignments** to show it. A viewer sees it disabled,
+ledger, and the ledger switches to **This sample** to show it. A viewer sees it disabled,
 with the reason, as are the bar's and the one in the ledger's empty state. Like the bar's,
 the card's button waits while a run of the sample is queued, running or importing, and says
 so: the server takes one run of a sample at a time. A run of the sample fills what the batch
@@ -3331,7 +3387,7 @@ is curated once at its batch peak rather than sample by sample. The sections aft
 
 --8<-- "_help/batch-assignment.md"
 
-At batch level, with **Assignments** chosen in the switch above the ledger, the right
+With **Whole batch** chosen in the switch above the ledger, the right
 end of that bar says where the batch stands and offers **Assign batch**. What it says
 is the server's (*Where the batch stands*, below), so two people, or two tabs, see the
 same state. The button is filled when the batch needs a pass and outlined when it does
@@ -4749,10 +4805,10 @@ yourself always wins over this — it will not overwrite a choice you just made,
 refill a selection you cleared.
 
 To see how an assignment looks in a spectrum, click the row's action, the arrow at
-its end: it opens the brightest sample that holds the batch peak, with that peak focused, in the
-*Sample* tab - the same click-through as a data point in the batch chart, without having
-to tell which trace to click when several are plotted. When an earlier run is on screen,
-the jump reads that run's members.
+its end: it opens the brightest sample that holds the batch peak on **This sample**, with
+that peak focused. A click on a data point in the batch chart focuses a sample and its peak
+too, but stays on **Whole batch**, and you have to tell which trace to click when several
+are plotted. When an earlier run is on screen, the jump reads that run's members.
 
 The sample ledger reaches the batch chart too: the **Plot** box at the start of a row puts that species
 into the chart (it selects the batch peak the row's peak folded into, in the *Batch peaks*
