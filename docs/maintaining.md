@@ -3077,10 +3077,15 @@ mascope prod db script run reflag_tof_weak_peaks
   a calibration writes the peaks' m/z from their TOF index alone, which a
   detection never does; and on the axis a fit was made on, the peaks'
   heights are the least-squares heights of their shapes, on another they
-  are not. An axis counts as the one the peaks were fitted on where at most
-  1 % of the peaks miss by more than their baseline's noise; on the eight
-  files that set the bound, the right axis missed 0.1 to 0.4 % and a wrong
-  one 2.2 to 22.9 %.
+  are not. What counts is the share of the peaks that miss by more than
+  their baseline's noise:
+  - Where both axes are possible, the one with the lower share is taken, if
+    that is at most 3 %. On production files the right axis's share has no
+    clear upper end, so the comparison picks the axis, and the bound only
+    leaves out the files that fit neither well. On 96 files past 1 % on both
+    axes, the better one gave the flag a fresh detection gives on every peak.
+  - Where only the calibrated axis is possible, there is nothing to compare
+    it with, and it may miss at most 1 %.
 - **The signal-to-noise** the flag reads is this release's, as a detection
   reads it. The stored column is left as it is, and the run counts the files
   whose stored column differs from it.
@@ -3095,8 +3100,8 @@ mascope prod db script run reflag_tof_weak_peaks
   - *cached axis not its record's* or *cached axis not the recorded one*:
     the cached spectrum is on another axis than the calibration record says;
   - *fitted on neither axis*, *not fitted on its cached axis* or *axis
-    cannot be told*: the peaks' heights are no fit's on any axis the run can
-    read, with how many peaks miss on each. The instrument functions may
+    cannot be told*: too many of the peaks' heights are no fit's on any axis
+    the run can read, with how many peaks miss on each. The instrument functions may
     have changed since the file was detected, or it was calibrated, detected
     again and calibrated again, and no record keeps the axis it was detected
     on;
