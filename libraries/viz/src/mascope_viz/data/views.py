@@ -1251,11 +1251,12 @@ def series(
     bins are UTC hours (``1h`` in a zone a whole number of hours from UTC)
     or UTC days (``1D`` in UTC), with the window's first and last bins
     inside the window, no normalisation and no sum, ``stat`` median or
-    mean, ``band``
-    (10, 90) or None, every rollup day computed (``status().pending_rollups``
-    empty), no batch of the window with two batch peaks of one formula
-    (``n_shared_keys``) when a key is a formula's, and no bin where a
-    formula has two readings. The TIC is binned from the samples.
+    mean, ``band`` (10, 90) or None, a store that keeps rollups (not one
+    held in memory, :class:`~.frames.FrameStore`), every rollup day
+    computed (``status().pending_rollups`` empty), no batch of the window
+    with two batch peaks of one formula (``n_shared_keys``) when a key is
+    a formula's, and no bin where a formula has two readings. The TIC is
+    binned from the samples.
     """
     if stat not in STATS:
         raise ValueError(f"stat={stat!r} is none of {', '.join(STATS)}")
@@ -1395,7 +1396,8 @@ def _rollable(
     if _rollup_bin(edges, (None, None)) is None:
         return False
     meta = store.meta
-    if meta.get("pending_rollups"):
+    # A store held in memory keeps no rollups (``frames.FrameStore``)
+    if meta.get("pending_rollups") or meta.get("rollups") is False:
         return False
     if any(k.startswith("formula:") for k in values.keys):
         stamps = meta.get("batches", {})

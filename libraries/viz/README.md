@@ -125,6 +125,27 @@ A store lives under `$MASCOPE_VIZ_STORE`, else the user's cache directory
 workspace and resolved scope key. It is a cache: `store.remove()` deletes it,
 and the next sync rebuilds it. Run one sync at a time per store.
 
+### A store held in memory
+
+A server holds a batch's answers already: the samples listing and what the
+two compact series routes give. `frame_store` builds the store's tables from
+them with the code a sync builds them with, and the `FrameStore` it returns
+is read as a campaign store is (`table`, `meta`, `status`), so a chart kind
+draws the same figure from either. The figure route (`POST /api/figures`,
+`docs/dev/time_scopes.md` section 4.4) draws a batch or a window this way,
+reading the series in process, with no cache on disk.
+
+- `BatchFrames` is one batch: the batch's row, its samples, its ion series,
+  its batch-peak series and batch peaks, and its current ledger run, in the
+  shapes the SDK's `samples.list`, `batches.ion_series`,
+  `batch_peaks.series` and `batch_peaks.list` give them.
+- `narrow(samples, start=, end=, instruments=, modes=, polarity=)` keeps the
+  samples a scope holds. A sample is in a window when its start, its file's
+  start plus its own `t0`, falls in `[start, end)`; a bound without a zone is
+  UTC. A polarity-switching sample (`+-`) is of both polarities.
+- It keeps no rollups, and says so in its `meta` (`"rollups": False`): the
+  views bin its rows, which give the same values (`source` is then `rows`).
+
 ## Views
 
 The views are the only place the package aggregates. Each is a pandas
@@ -551,7 +572,11 @@ below.
 **The import boundary.** `mascope_viz.data` and `mascope_viz.charts`
 import pandas, NumPy and pyarrow, never matplotlib or plotly, so a server
 can build and send specs without the renderers (the note's section 2.8).
-`mascope_viz.render` imports each renderer only when it draws.
+The renderers are the package's `render` extra: drawing a figure, a digest
+or the command line's charts needs `pip install "mascope_viz[render]"`, and
+drawing without them says so. The Mascope backend installs the package
+without it. `mascope_viz.render` imports each renderer only when it draws,
+so it imports without them, its theme included.
 
 ## The chart kinds
 
