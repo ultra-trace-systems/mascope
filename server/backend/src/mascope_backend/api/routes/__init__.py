@@ -49,6 +49,7 @@ from mascope_backend.api.routes.dataset.acquisition.routes import (
     acquisition_datasets_router,
 )
 from mascope_backend.api.routes.dataset.dataset_routes import dataset_router
+from mascope_backend.api.routes.figures import figures_router
 from mascope_backend.api.routes.ionization_mechanisms.ionization_mechanisms_routes import (
     ionization_mechanisms_router,
 )
@@ -159,6 +160,7 @@ routers = [
     batch_peaks_router,
     batch_member_router,
     visualization_router,
+    figures_router,
     temp_router,
     cheminfo_router,
     reference_router,

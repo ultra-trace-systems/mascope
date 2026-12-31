@@ -111,7 +111,9 @@ it.
   hourly and daily rollups.
 - **A Figure spec** of eight primitives rendered by matplotlib and plotly,
   and a plan for the browser to render it too (section 2.8 of that note: a
-  figure endpoint and a Vue renderer, neither built).
+  figure endpoint and a Vue renderer). The endpoint is built for a batch
+  and a window, `POST /api/figures` (MAS-1027, section 4.4); the renderer
+  is MAS-1026.
 - **The location chain** (`lib/location/`,
   [`ui_state_persistence.md`](ui_state_persistence.md)) that a reload and a
   shared link restore, and the continuous URL mirror filed as MAS-717.

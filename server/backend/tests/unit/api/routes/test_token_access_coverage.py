@@ -17,7 +17,9 @@ what each one is). Every one of them is a read: a GET, or a POST that computes
 an answer without writing (a peak's time series, the aggregate match preview,
 the m/z query). ``SERIES_READS`` are the two compact per-batch series the
 visual digests chart from (``docs/dev/visual_digest.md``, phase 0 and
-appendix A), POSTs that compute and write nothing. ``SDK_WRITES`` are the data-organisation writes opened for the
+appendix A), and the figure route that draws a chart kind over them
+(``docs/dev/time_scopes.md``, section 4.4), POSTs that compute and write
+nothing. ``SDK_WRITES`` are the data-organisation writes opened for the
 SDK's write wrappers (phase 3 of the note), each after reading its ACL and its
 side effects; the destructive ones are marked. Every other route is in
 ``OTHER_TOKEN_ROUTES``, by the client that needs it.
@@ -105,6 +107,10 @@ TOOLKIT_READS = {
 SERIES_READS = {
     ("POST", "/api/match/records/ion/series"): "batches.ion_series",
     ("POST", "/api/batch-peaks/records/series"): "batch_peaks.series",
+    # A chart kind over those two series, in process: the SDK's
+    # figures.render and mascope_ai.chart's live figure
+    # (docs/dev/time_scopes.md, section 4.4)
+    ("POST", "/api/figures"): "figures.render",
 }
 
 #: (method, path) -> the SDK write wrapper that calls it. Each keeps its own
