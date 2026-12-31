@@ -20,6 +20,10 @@ register({
   active
 })
 
+// The chip says what the top bar's breadcrumb does not: which of the
+// collection's ions are selected for the Batch chart. The collection and the
+// ion whose match is open are the breadcrumb's (MAS-155); the tooltip still
+// spells the whole of it.
 const label = computed(() => {
   const collectionLabel = app.data.match.collection.focused?.target_collection_name
   const compoundName = app.data.match.ion.focused?.target_compound_name
@@ -35,21 +39,12 @@ const label = computed(() => {
       full: `Target Ion:
              ${collectionLabel} ❯ ${compoundLabel} ❯ ${ionLabel}`
     }
-  } else if (ionCount > 1) {
-    const ionsLabel = `${ionCount} Ions`
-    return {
-      short: `${collectionLabel} ❯ ${ionsLabel}`,
-      full: `Target Ions:
+  }
+  const ionsLabel = `${ionCount} ion${ionCount === 1 ? '' : 's'} selected`
+  return {
+    short: ionsLabel,
+    full: `Target Collection:
              ${collectionLabel} ❯ ${ionsLabel}`
-    }
-  } else if (ionCount == 0 && collectionLabel) {
-    return {
-      short: collectionLabel,
-      full: `Target Collection:
-             ${collectionLabel}`
-    }
-  } else {
-    return null
   }
 })
 </script>
