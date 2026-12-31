@@ -13,15 +13,10 @@ const app = useApp()
 // How many selected species the tooltip names before it only counts the rest.
 const TOOLTIP_NAMES = 10
 
-// The Batch peaks ledger's selection is what the Assignments batch chart plots,
-// and both are on screen only in Assignments mode (PaneTabBatch.vue), so that is
-// where the chip reflects it. A selection kept while the browser shows targets
-// is left alone - by the chip and by "clear all" - since nothing shows it there.
-const selected = computed(() =>
-  peakAssignmentEnabled && app.ui.matchMode.mode === 'assignments'
-    ? app.data.batchPeak.selected
-    : []
-)
+// The Batch peaks ledger's selection is what the batch chart plots. Both are
+// drawn only where peak assignment is on (the chemistry-first main area,
+// MAS-713), so that is where the chip reflects it.
+const selected = computed(() => (peakAssignmentEnabled ? app.data.batchPeak.selected : []))
 const active = computed(() => selected.value.length > 0)
 
 const clear = () => {

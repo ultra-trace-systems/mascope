@@ -1,20 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 
-// The switch bar is what made the old window-derived table heights wrong: it
-// sits above the panes and nothing subtracted it. Now the bar is simply the
-// first row of a flex column, so what matters is that the column is there in
-// both flag states - with the bar when peak assignment is on, without it when
-// it is off. The mode itself lives in the app.ui.matchMode store (mocked here;
-// its flag-off pinning to targets is covered by the store's own spec).
+// The ledger column of the chemistry-first main area (MAS-713). With peak
+// assignment on, a bar with the scope switch - This sample, Whole batch - and
+// the scope's action, over the scope's ledger, in one flex column; the scope
+// is the tab store's `active` (lib/ledger/scope.js). With it off, the target
+// browser as it always was, with no bar.
 
-let flagOn = true
-let initialMode = 'targets'
-let focusedSample = null
-
+const flags = vi.hoisted(() => ({ on: true }))
 vi.mock('@/lib/features', () => ({
   get peakAssignmentEnabled() {
-    return flagOn
+    return flags.on
   }
 }))
 
@@ -29,42 +26,35 @@ const helpStub = {
   bottom_end: () => ({})
 }
 
-function makeApp() {
-  return {
+let app
+function makeApp({ tab = 'batch', sample = null, collection = null } = {}) {
+  return reactive({
     data: {
       batch: { focused: 'test-batch' },
-      sample: { focused: focusedSample },
+      sample: { focused: sample },
       match: {
-        collection: { focused: null },
+        collection: { focused: collection },
         ion: { focused: null, unfocus: vi.fn() },
         visualized: { clear: vi.fn() }
       }
     },
-    ui: {
-      help: helpStub,
-      matchMode: {
-        mode: initialMode,
-        options: [
-          { label: 'Targets', value: 'targets' },
-          { label: 'Assignments', value: 'assignments' }
-        ]
-      }
-    }
-  }
+    ui: { help: helpStub, tab: { active: tab } }
+  })
 }
+vi.mock('@/stores', () => ({ useApp: () => app }))
 
-vi.mock('@/stores', () => ({ useApp: () => makeApp() }))
+// The way back and forth between the two ledgers, as steps of the browser's
+// history; its own spec covers what it writes.
+const ledgerReturn = vi.hoisted(() => ({ available: false, back: null, showSample: null }))
+const useBatchLedgerReturn = vi.hoisted(() => vi.fn(() => ledgerReturn))
+vi.mock('@/lib/panes/PaneBrowserMatch/stores/batchLedgerReturn.js', () => ({
+  useBatchLedgerReturn
+}))
 
 // Stubbed at the module boundary: the panes themselves are covered elsewhere,
 // and compiling them here would drag in the whole store and api tree.
 const paneStub = (name) => ({ default: { name, template: `<div class="${name}" />` } })
-// The run bar rides in the switch bar rather than being a pane, but it is
-// stubbed for the same reason: it reads the assignment-run store, which this
-// file's app facade does not carry. Its own behaviour is covered in
-// assignmentRunBar.spec.js; what matters here is where it renders.
 vi.mock('@/lib/panes/PaneBrowserMatch/AssignmentRunBar.vue', () => paneStub('AssignmentRunBar'))
-// The batch-level counterpart, in the same corner of the bar: it reaches the
-// HTTP client through its store, which this file has no runtime for.
 vi.mock('@/lib/panes/PaneBrowserMatch/BatchAssignControl.vue', () => paneStub('BatchAssignControl'))
 vi.mock('@/lib/panes/PaneBrowserMatch/MatchCollectionTable.vue', () =>
   paneStub('MatchCollectionTable')
@@ -80,112 +70,193 @@ vi.mock('@/lib/panes/PaneBrowserMatch/PaneBrowserBatchPeaks.vue', () =>
 const { default: PaneBrowserMatch } =
   await import('@/lib/panes/PaneBrowserMatch/PaneBrowserMatch.vue')
 
-function mountSwitch() {
+// The tooltip's text, kept on the element so a test can read what it would say.
+const tooltip = {
+  mounted: (el, { value }) => (el.dataset.tooltip = value ?? ''),
+  updated: (el, { value }) => (el.dataset.tooltip = value ?? '')
+}
+
+const SelectButtonStub = {
+  name: 'SelectButton',
+  props: ['modelValue', 'options', 'optionLabel', 'optionValue', 'optionDisabled'],
+  emits: ['update:modelValue'],
+  template: '<div class="select-button" />'
+}
+
+function mountColumn(options) {
+  app = makeApp(options)
   return mount(PaneBrowserMatch, {
     global: {
-      stubs: { SelectButton: true },
-      directives: { tooltip: {}, help: {} }
+      stubs: { SelectButton: SelectButtonStub },
+      directives: { tooltip, help: {} }
     }
   })
 }
+const children = (wrapper) =>
+  [...wrapper.find('.browser-switch').element.children].map((el) => el.className)
+const scopeSwitch = (wrapper) => wrapper.findComponent({ name: 'SelectButton' })
 
-describe('PaneBrowserMatch', () => {
-  beforeEach(() => {
-    flagOn = true
-    initialMode = 'targets'
-    focusedSample = null
-  })
+beforeEach(() => {
+  flags.on = true
+  ledgerReturn.available = false
+  ledgerReturn.back = vi.fn()
+  ledgerReturn.showSample = vi.fn()
+})
 
-  it('stacks the switch bar above the pane in one flex column', () => {
-    const wrapper = mountSwitch()
-    const column = wrapper.find('.browser-switch')
+describe('PaneBrowserMatch with peak assignment', () => {
+  it('stacks the bar over the batch ledger on Whole batch, in one flex column', () => {
+    const wrapper = mountColumn({ tab: 'batch' })
 
-    expect(column.exists()).toBe(true)
     // Order is the whole mechanism: the bar takes its natural height as the
-    // first row and the pane takes what is left. A pane rendered above the bar,
-    // or no pane at all, is the layout this change exists to prevent.
-    expect([...column.element.children].map((el) => el.className)).toEqual([
-      'switch-bar',
-      'MatchCollectionTable'
-    ])
+    // first row and the ledger takes what is left.
+    expect(children(wrapper)).toEqual(['switch-bar', 'PaneBrowserBatchPeaks'])
+    expect(scopeSwitch(wrapper).props('modelValue')).toBe('batch')
+    const bar = wrapper.find('.switch-bar')
+    expect(bar.find('.BatchAssignControl').exists()).toBe(true)
+    expect(bar.find('.AssignmentRunBar').exists()).toBe(false)
   })
 
-  it('keeps the column without the bar when peak assignment is off', () => {
-    flagOn = false
-    const wrapper = mountSwitch()
+  // The scope swaps the row source, and the bar's action with it, so the bar
+  // always offers the action that fills the table underneath it.
+  it("shows the sample's ledger and its run bar on This sample", () => {
+    const wrapper = mountColumn({ tab: 'sample', sample: { sample_item_id: 'si-1' } })
 
-    // No bar to subtract, so the pane gets the whole column - the legacy
-    // layout, reached by the same rules rather than by a second code path.
-    // (With the flag off the matchMode store pins the mode to targets; that
-    // pinning is the store spec's contract, mirrored by the mock here.)
-    expect(wrapper.find('.switch-bar').exists()).toBe(false)
-    expect(wrapper.find('.browser-switch').exists()).toBe(true)
-    expect(wrapper.find('.MatchCollectionTable').exists()).toBe(true)
-    expect(wrapper.find('.PaneBrowserBatchPeaks').exists()).toBe(false)
-  })
-
-  // The ledger's own action - the run selector and Assign sample for a sample,
-  // Assign batch for the batch - sits in the bar rather than in the
-  // ledger's header. That only keeps the flag-off layout if they are INSIDE the
-  // flag-gated bar: a row of their own beside it would survive the v-if above
-  // and put assignment controls in the legacy view.
-  it('keeps both action bars inside the flag-gated switch bar', () => {
-    flagOn = false
-    initialMode = 'assignments'
-
-    expect(mountSwitch().find('.BatchAssignControl').exists()).toBe(false)
-
-    focusedSample = { sample_item_id: 1 }
-    expect(mountSwitch().find('.AssignmentRunBar').exists()).toBe(false)
-  })
-
-  it('offers an action bar only in the assignments paradigm', () => {
-    const targets = mountSwitch()
-    expect(targets.find('.AssignmentRunBar').exists()).toBe(false)
-    expect(targets.find('.BatchAssignControl').exists()).toBe(false)
-
-    initialMode = 'assignments'
-    const wrapper = mountSwitch()
-    const bar = wrapper.find('.BatchAssignControl')
-
-    expect(bar.exists()).toBe(true)
-    // One row, not two: the bar is a child of the switch bar, so the column
-    // still has exactly the bar and the pane in it and the pane keeps the rest
-    // of the height (`.browser-switch > :not(.switch-bar)` takes what is left).
-    expect(wrapper.find('.switch-bar').element.contains(bar.element)).toBe(true)
-    expect([...wrapper.find('.browser-switch').element.children].map((el) => el.className)).toEqual(
-      ['switch-bar', 'PaneBrowserBatchPeaks']
-    )
-  })
-
-  // The two bars swap on the same condition as the two ledgers, so the bar
-  // always offers the action that fills the table underneath it - and never
-  // both at once, which would put two launch buttons in one row.
-  it('swaps the batch action for the sample one when a sample is focused', () => {
-    initialMode = 'assignments'
-    focusedSample = { sample_item_id: 1 }
-    const wrapper = mountSwitch()
-
-    expect(wrapper.find('.AssignmentRunBar').exists()).toBe(true)
+    expect(children(wrapper)).toEqual(['switch-bar', 'PaneBrowserAssignment'])
+    expect(scopeSwitch(wrapper).props('modelValue')).toBe('sample')
+    expect(wrapper.find('.switch-bar .AssignmentRunBar').exists()).toBe(true)
     expect(wrapper.find('.BatchAssignControl').exists()).toBe(false)
-    expect([...wrapper.find('.browser-switch').element.children].map((el) => el.className)).toEqual(
-      ['switch-bar', 'PaneBrowserAssignment']
-    )
   })
 
-  it('swaps to the assignment panes when the store mode says so', () => {
-    initialMode = 'assignments'
-    const wrapper = mountSwitch()
+  // On Whole batch a sample may be focused for the spectrum; the scope, not
+  // the focus, picks the ledger and its action.
+  it('keeps the batch ledger and Assign batch on Whole batch with a sample focused', () => {
+    const wrapper = mountColumn({ tab: 'batch', sample: { sample_item_id: 'si-1' } })
 
-    expect(wrapper.find('.PaneBrowserBatchPeaks').exists()).toBe(true)
-    expect(wrapper.find('.MatchCollectionTable').exists()).toBe(false)
+    expect(children(wrapper)).toEqual(['switch-bar', 'PaneBrowserBatchPeaks'])
+    expect(wrapper.find('.switch-bar .BatchAssignControl').exists()).toBe(true)
+    expect(wrapper.find('.AssignmentRunBar').exists()).toBe(false)
+  })
+
+  it('swaps the ledger as the scope moves', async () => {
+    const wrapper = mountColumn({ tab: 'batch', sample: { sample_item_id: 'si-1' } })
+    app.ui.tab.active = 'sample'
+    await wrapper.vm.$nextTick()
+    expect(children(wrapper)).toEqual(['switch-bar', 'PaneBrowserAssignment'])
+
+    app.ui.tab.active = 'batch'
+    await wrapper.vm.$nextTick()
+    expect(children(wrapper)).toEqual(['switch-bar', 'PaneBrowserBatchPeaks'])
+  })
+
+  // The flag-off layout's Match tab value, from a shared link, is no scope.
+  it('reads any other tab value as Whole batch', () => {
+    const wrapper = mountColumn({ tab: 'match', sample: { sample_item_id: 'si-1' } })
+    expect(children(wrapper)).toEqual(['switch-bar', 'PaneBrowserBatchPeaks'])
+    expect(scopeSwitch(wrapper).props('modelValue')).toBe('batch')
+  })
+
+  it('draws neither the target browser nor a ledger without a batch', () => {
+    app = makeApp()
+    app.data.batch.focused = null
+    const wrapper = mount(PaneBrowserMatch, {
+      global: { stubs: { SelectButton: SelectButtonStub }, directives: { tooltip, help: {} } }
+    })
+    expect(children(wrapper)).toEqual(['switch-bar'])
+  })
+
+  it('offers the two scopes, This sample disabled with its reason while no sample is focused', () => {
+    const wrapper = mountColumn({ tab: 'batch' })
+    const options = scopeSwitch(wrapper).props('options')
+
+    expect(options.map((option) => [option.label, option.value, option.disabled])).toEqual([
+      ['This sample', 'sample', true],
+      ['Whole batch', 'batch', false]
+    ])
+    const wrap = wrapper.find('.scope-switch-wrap')
+    const reason = 'This sample needs a sample: select one in the sample strip'
+    expect(wrap.attributes('data-tooltip')).toBe(reason)
+    expect(wrapper.find(`[id="${wrap.attributes('aria-describedby')}"]`).text()).toBe(reason)
+  })
+
+  it('enables This sample, with no reason, once a sample is focused', () => {
+    const wrapper = mountColumn({ tab: 'batch', sample: { sample_item_id: 'si-1' } })
+
+    expect(scopeSwitch(wrapper).props('options')[0].disabled).toBe(false)
+    expect(wrapper.find('.scope-switch-wrap').attributes('data-tooltip')).toBe('')
+    expect(wrapper.find('.scope-switch-wrap').attributes('aria-describedby')).toBeUndefined()
+  })
+
+  it("opens This sample as a step of the browser's history", () => {
+    const wrapper = mountColumn({ tab: 'batch', sample: { sample_item_id: 'si-1' } })
+    scopeSwitch(wrapper).vm.$emit('update:modelValue', 'sample')
+
+    expect(ledgerReturn.showSample).toHaveBeenCalledTimes(1)
+    expect(ledgerReturn.back).not.toHaveBeenCalled()
+  })
+
+  it("goes back to Whole batch by the ledger's way back, where it has one", () => {
+    ledgerReturn.available = true
+    const wrapper = mountColumn({ tab: 'sample', sample: { sample_item_id: 'si-1' } })
+    scopeSwitch(wrapper).vm.$emit('update:modelValue', 'batch')
+
+    expect(ledgerReturn.back).toHaveBeenCalledTimes(1)
+    // The way back moves the scope itself (its own spec).
+    expect(app.ui.tab.active).toBe('sample')
+  })
+
+  it('switches to Whole batch at once where there is no way back', () => {
+    const wrapper = mountColumn({ tab: 'sample', sample: { sample_item_id: 'si-1' } })
+    scopeSwitch(wrapper).vm.$emit('update:modelValue', 'batch')
+
+    expect(ledgerReturn.back).not.toHaveBeenCalled()
+    expect(app.ui.tab.active).toBe('batch')
+  })
+
+  it('does nothing for the scope already shown, or for none', () => {
+    ledgerReturn.available = true
+    const wrapper = mountColumn({ tab: 'sample', sample: { sample_item_id: 'si-1' } })
+    scopeSwitch(wrapper).vm.$emit('update:modelValue', 'sample')
+    scopeSwitch(wrapper).vm.$emit('update:modelValue', null)
+
+    expect(ledgerReturn.showSample).not.toHaveBeenCalled()
+    expect(ledgerReturn.back).not.toHaveBeenCalled()
+    expect(app.ui.tab.active).toBe('sample')
   })
 
   it('provides no table height for the panes to consume', () => {
-    const wrapper = mountSwitch()
+    const wrapper = mountColumn()
 
-    // The panes measure their own container now; a height provided here would
-    // be the window-derived value coming back.
+    // The panes measure their own container; a height provided here would be
+    // the window-derived value coming back.
     expect(wrapper.vm.$.provides?.['match-table-height']).toBeUndefined()
+  })
+})
+
+describe('PaneBrowserMatch without peak assignment', () => {
+  beforeEach(() => (flags.on = false))
+
+  // No bar, so the pane gets the whole column: the legacy layout, frozen by
+  // decision D2. Whatever the tab says, no assignment pane or action shows.
+  it('is the target browser, with no bar, on any tab', () => {
+    for (const tab of ['batch', 'sample']) {
+      const wrapper = mountColumn({ tab, sample: { sample_item_id: 'si-1' } })
+      expect(children(wrapper)).toEqual(['MatchCollectionTable'])
+      expect(wrapper.find('.switch-bar').exists()).toBe(false)
+      expect(wrapper.find('.AssignmentRunBar').exists()).toBe(false)
+      expect(wrapper.find('.BatchAssignControl').exists()).toBe(false)
+    }
+  })
+
+  // The store listens to the browser's Back and Forward for the ledgers'
+  // steps; where no ledger is drawn it is not made.
+  it("makes no store of the ledgers' history steps", () => {
+    useBatchLedgerReturn.mockClear()
+    mountColumn()
+    expect(useBatchLedgerReturn).not.toHaveBeenCalled()
+  })
+
+  it("drills into a collection's ions", () => {
+    const wrapper = mountColumn({ collection: { target_collection_id: 'tc-1' } })
+    expect(children(wrapper)).toEqual(['MatchIonTable'])
   })
 })

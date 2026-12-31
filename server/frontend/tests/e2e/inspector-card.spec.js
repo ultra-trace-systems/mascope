@@ -27,7 +27,10 @@ import {
  * with MASCOPE_E2E_REQUIRE_ASSIGNMENT set: there it fails where it would skip.
  */
 
-/** Open the sample in the Sample tab; whether the assignment views show. */
+/**
+ * Open the sample's ledger, This sample, with its card in the detail column;
+ * whether the assignment views show.
+ */
 async function openSample(page, target) {
   const query = new URLSearchParams({
     w: target.workspace.workspace_id,
@@ -61,7 +64,6 @@ test.describe('the peak inspector card', () => {
       target = await assignedCopy(api, scratch, source)
       expect(await openSample(page, target)).toBe(true)
     }
-    await page.getByText('Assignments', { exact: true }).first().click()
 
     // The ledger's first row with an assigned formula, the one the card
     // gives a Why box: its m/z cell opens it. Every row offers a verdict, the

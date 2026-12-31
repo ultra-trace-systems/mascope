@@ -136,7 +136,10 @@ test.afterAll(async ({ playwright }) => {
   }
 })
 
-/** Open the app on the batch, or on one of its samples, with the ledger in view. */
+/**
+ * Open the app on the batch's ledger, Whole batch, or on one of its samples'
+ * ledgers, This sample: the scope is the address's `tab` (lib/ledger/scope.js).
+ */
 async function openLedger(page, target, { sample = false } = {}) {
   const query = new URLSearchParams({
     w: target.workspace.workspace_id,
@@ -147,7 +150,6 @@ async function openLedger(page, target, { sample = false } = {}) {
     v: '1'
   })
   await page.goto(`/?${query}`)
-  await page.getByRole('group', { name: 'Targets or assignments' }).getByText('Assignments').click()
 }
 
 /**
@@ -308,8 +310,6 @@ test.describe('the assignment ledger', () => {
     const card = page.getByTestId('batch-peak-card')
     const heading = card.locator('[data-card-heading]')
     await expect(card).toHaveCount(0)
-    const chart = page.locator('#ChartBatchAssignments')
-    const whole = (await chart.boundingBox()).width
 
     // Enter on the m/z: the card, with the focus on its heading, and the row
     // not selected for the chart. Escape goes back to the m/z.
@@ -322,21 +322,14 @@ test.describe('the assignment ledger', () => {
     await expect(mz).toBeFocused()
     await expect(card).toBeVisible()
 
-    // A tick opens its sample's card, which names the batch peak.
+    // A tick opens its sample's card, which names the batch peak, on This
+    // sample: the sample's ledger beside it.
     const formula = (await heading.innerText()).trim()
     await card.getByTestId('strip-tick').first().click()
     const up = page.getByTestId('batch-open-peak')
     await expect(up).toBeVisible({ timeout: 30_000 })
     await expect(count).toHaveText(/^[\d,]+ peaks?$/)
-
-    // Closed beside the sample's ledger, which has no such row, the card gives
-    // the focus to its tab.
-    const batchTab = page.getByRole('tab', { name: 'Batch' })
-    await batchTab.click()
-    await page.getByTestId('batch-card-close').click()
     await expect(card).toHaveCount(0)
-    await expect(batchTab).toBeFocused()
-    await page.getByRole('tab', { name: 'Sample' }).click()
 
     // And back up, with the batch's ledger beside the same card.
     await up.click()
@@ -344,11 +337,12 @@ test.describe('the assignment ledger', () => {
     await expect(heading).toBeFocused()
     await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
 
-    // Closed, the chart has its width back.
-    expect((await chart.boundingBox()).width).toBeLessThan(whole)
+    // Closed, the detail says how to open one again, and the focus is back on
+    // the row's m/z.
     await page.getByTestId('batch-card-close').click()
     await expect(card).toHaveCount(0)
-    await expect.poll(async () => (await chart.boundingBox()).width).toBe(whole)
+    await expect(page.getByTestId('detail-card')).toContainText('No batch peak open')
+    await expect(mz).toBeFocused()
   })
 
   // The open card rides in the address: another card in its place is a step
@@ -513,5 +507,133 @@ test.describe('the assignment ledger', () => {
         `/target/collections/${collection.target_collection_id}?delete_orphan_compounds=true`
       )
     }
+  })
+})
+
+/**
+ * The chemistry-first main area (MAS-713): the sample strip, the ledger and the
+ * detail, with no tabs. Here rather than a file of its own: this file is one CI
+ * runs with the assignment views on.
+ */
+test.describe('the chemistry-first main area', () => {
+  test.use({ viewport: { width: 1600, height: 900 } })
+
+  /** The x-axis tick labels a Plotly chart draws now: SVG text, which has no innerText. */
+  const ticks = (chart) => chart.locator('.xtick text').allTextContents()
+
+  test('opens a batch on its ledger, with rows and no further click, and no tabs', async ({
+    page
+  }) => {
+    // The batch alone, as the outline opens it: no tab, no sample.
+    await page.goto(
+      `/?${new URLSearchParams({
+        w: target.workspace.workspace_id,
+        d: target.dataset.dataset_id,
+        b: target.batch.sample_batch_id,
+        v: '1'
+      })}`
+    )
+    await expect(page.getByTestId('ledger-count')).toHaveText(/^[\d,]+ batch peaks?$/, {
+      timeout: 30_000
+    })
+    await expect(page.locator('.ledger .p-datatable tbody tr').first()).toBeVisible()
+    const scopes = page.getByRole('group', { name: 'Ledger scope' })
+    await expect(scopes.getByRole('button', { name: 'Whole batch' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    // No sample is focused yet, so This sample waits for one.
+    await expect(scopes.getByRole('button', { name: 'This sample' })).toBeDisabled()
+    await expect(page.getByTestId('detail-column')).toBeVisible()
+    await expect(page.getByRole('tab')).toHaveCount(0)
+  })
+
+  test('opens the sample table from the strip and folds it again', async ({ page }) => {
+    await openLedger(page, target)
+    const tab = page.getByTestId('sample-strip-tab')
+    await expect(tab).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByTestId('sample-strip-count')).toHaveText(/^[\d,]+ samples?$/)
+    const table = page.locator('#sample-strip-table .p-datatable')
+    await expect(table).toHaveCount(0)
+
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-expanded', 'true')
+    await expect(table).toBeVisible()
+    // Open, it is the sample table: picking a sample names it on the strip.
+    await table.locator('tbody tr').first().click()
+    await expect(page.getByTestId('sample-strip-focus')).not.toHaveText('No sample selected')
+
+    // And it stays open through a reload.
+    await page.reload()
+    await expect(page.locator('#sample-strip-table .p-datatable')).toBeVisible({
+      timeout: 30_000
+    })
+    await page.getByTestId('sample-strip-tab').click()
+    await expect(page.locator('#sample-strip-table')).toHaveCount(0)
+  })
+
+  test("switches between This sample and Whole batch, the ledger's rows with it", async ({
+    page
+  }) => {
+    await openLedger(page, target, { sample: true })
+    const count = page.getByTestId('ledger-count')
+    await expect(count).toHaveText(/^[\d,]+ peaks?$/, { timeout: 30_000 })
+    const scopes = page.getByRole('group', { name: 'Ledger scope' })
+
+    await scopes.getByRole('button', { name: 'Whole batch' }).click()
+    await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
+    // The sample stays focused: the strip still names it.
+    await expect(page.getByTestId('sample-strip-focus')).not.toHaveText('No sample selected')
+
+    await scopes.getByRole('button', { name: 'This sample' }).click()
+    await expect(count).toHaveText(/^[\d,]+ peaks?$/, { timeout: 30_000 })
+
+    // Each switch is a step of the browser's history.
+    await page.goBack()
+    await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
+  })
+
+  test('updates the spectrum and the time series as a row of This sample is opened', async ({
+    page
+  }) => {
+    // The sample's peaks, its ledger and then the family's series, in turn.
+    test.setTimeout(90_000)
+    await openLedger(page, target, { sample: true })
+    await expect(page.getByTestId('ledger-count')).toHaveText(/^[\d,]+ peaks?$/, {
+      timeout: 30_000
+    })
+    const spectrum = page.locator('#ChartSampleSpectrum')
+    await expect(spectrum.locator('.xtick').first()).toBeVisible({ timeout: 30_000 })
+    const before = await ticks(spectrum)
+
+    // A row with an assigned formula: only one offers Curate.
+    const row = page
+      .locator('.ledger tbody tr')
+      .filter({
+        has: page.getByRole('button', { name: 'Curate: search other formulas for this peak' })
+      })
+      .first()
+    await row.getByTestId('ledger-mz').click()
+
+    // The spectrum zooms to the peak, and its family's time series is drawn.
+    await expect.poll(() => ticks(spectrum), { timeout: 30_000 }).not.toEqual(before)
+    const series = page.locator('#ChartAssignmentTimeseries')
+    await expect(series.locator('.legendtext').first()).toBeVisible({ timeout: 30_000 })
+  })
+
+  test('draws the batch chart under the spectrum once a row of Whole batch is plotted', async ({
+    page
+  }) => {
+    await openLedger(page, target)
+    await expect(page.getByTestId('ledger-count')).toHaveText(/^[\d,]+ batch peaks?$/, {
+      timeout: 30_000
+    })
+    const series = page.getByTestId('detail-series')
+    await expect(series.locator('#ChartBatchAssignments')).toHaveCount(0)
+
+    await page.locator('.ledger tbody tr').first().locator('td .p-checkbox').click()
+    const chart = series.locator('#ChartBatchAssignments')
+    await expect(chart).toBeVisible({ timeout: 30_000 })
+    await expect(chart.locator('.legendtext').first()).toBeVisible({ timeout: 30_000 })
   })
 })

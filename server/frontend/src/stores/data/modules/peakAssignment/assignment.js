@@ -157,6 +157,18 @@ export function tierHistogram(records) {
   return counts
 }
 
+/**
+ * The tier histogram of the rows a target compound names (`target_compound_id`):
+ * what the ledger's tier chips count while its Targets chip is on (MAS-713).
+ * Counted as `tierHistogram` counts, an isotopologue line with its compound.
+ *
+ * @param {Array<Object>} records the run's ledger rows
+ * @returns {Object<string, number>} counts by tier and by role
+ */
+export function targetTierHistogram(records) {
+  return tierHistogram((records ?? []).filter((record) => record.target_compound_id != null))
+}
+
 // Peak ASSIGNMENTS for the focused sample + focused run.
 //
 // One row per observed peak, keyed by sample_peak_id (unique within a run and
@@ -394,6 +406,8 @@ export const usePeakAssignment = defineStore('app.data.peakAssignment', () => {
 
   // Confidence-tier histogram for the run summary (see tierHistogram).
   const tierCounts = computed(() => tierHistogram(data.list.value))
+  // The same over the rows a target compound names (see targetTierHistogram).
+  const targetTierCounts = computed(() => targetTierHistogram(data.list.value))
 
   return {
     ...data,
@@ -407,6 +421,7 @@ export const usePeakAssignment = defineStore('app.data.peakAssignment', () => {
     curate,
     written: computed(() => written.value),
     tierCounts,
+    targetTierCounts,
     detailOf: detail.detailOf,
     loadDetail: detail.loadDetail,
     altScoresOf: altScores.resultOf,

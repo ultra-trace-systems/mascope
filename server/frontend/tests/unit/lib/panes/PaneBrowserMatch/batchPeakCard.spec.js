@@ -25,18 +25,19 @@ beforeEach(() => {
   available = true
   app = reactive({
     data: { batch: { focusedId: 'b-1' } },
-    ui: { matchMode: { mode: 'targets' }, tab: { active: 'sample' } }
+    ui: { tab: { active: 'sample' } }
   })
   card = useBatchPeakCard()
 })
 
 describe('useBatchPeakCard', () => {
-  it('opens a batch peak, brings its tab forward and asks for the focus', () => {
+  // The card is drawn on Whole batch, the scope the tab store's `active`
+  // holds (lib/ledger/scope.js).
+  it('opens a batch peak, switches the ledger to Whole batch and asks for the focus', () => {
     card.open('bp-1')
 
     expect(card.openId).toBe('bp-1')
     expect(card.focusHeading).toBe(true)
-    expect(app.ui.matchMode.mode).toBe('assignments')
     expect(app.ui.tab.active).toBe('batch')
     expect(back).not.toHaveBeenCalled()
   })
@@ -58,6 +59,9 @@ describe('useBatchPeakCard', () => {
   })
 
   it("comes up from a sample by the ledger's own way back, where there is one", () => {
+    // The way back is offered only while the sample's ledger is on screen,
+    // so it is taken before the card switches the scope.
+    back.mockImplementationOnce(() => expect(app.ui.tab.active).toBe('sample'))
     card.openFromSample('bp-1')
     expect(card.openId).toBe('bp-1')
     expect(back).toHaveBeenCalledTimes(1)

@@ -18,8 +18,14 @@ vi.mock('@/stores/data/modules/sample', () => ({ useSample: () => ({ focusedId: 
 
 vi.mock('@/stores/auth', () => ({ useAuth: () => ({ user: {}, onLogin: vi.fn() }) }))
 
-const { candidateMeasureKey, familyM0, fetchCandidateMeasure, linesByOwner, tierHistogram } =
-  await import('@/stores/data/modules/peakAssignment/assignment')
+const {
+  candidateMeasureKey,
+  familyM0,
+  fetchCandidateMeasure,
+  linesByOwner,
+  targetTierHistogram,
+  tierHistogram
+} = await import('@/stores/data/modules/peakAssignment/assignment')
 const { api } = await import('@/api')
 
 const M0 = {
@@ -197,6 +203,24 @@ describe('tierHistogram', () => {
 })
 
 // Step 3.4c: a derived row's alternative is measured on this sample before a pin.
+// What the ledger's tier chips count while its Targets chip is on (MAS-713):
+// the rows a target compound names, counted as the whole run is.
+describe('targetTierHistogram', () => {
+  it('counts the rows a target compound names, and no other', () => {
+    const counts = targetTierHistogram([
+      { peak_assignment_id: 'a', role: 'target', tier: 'assigned', target_compound_id: 'tc-1' },
+      { peak_assignment_id: 'b', role: 'target', tier: 'candidate', target_compound_id: 'tc-2' },
+      { peak_assignment_id: 'c', role: 'untargeted', tier: 'assigned', target_compound_id: null },
+      { peak_assignment_id: 'd', role: 'untargeted', tier: 'assigned' }
+    ])
+    expect(counts).toMatchObject({ assigned: 1, candidate: 1, unassigned: 0 })
+  })
+
+  it('counts nothing for no rows', () => {
+    expect(targetTierHistogram(null)).toEqual(tierHistogram([]))
+  })
+})
+
 describe('fetchCandidateMeasure', () => {
   it('asks the batch peak route for one identity on one sample', async () => {
     const entry = { candidate: 2, fit_score: 0.8 }

@@ -16,8 +16,11 @@ import { useApp } from '@/stores'
  * used. A chip with nothing in it is not drawn (`ledgerTierChips`). The bar
  * draws the tiers' shares in their order and colours; the roles (reagent,
  * artifact), which count the peaks the source and the instrument made and are
- * no confidence, are left out of it and sit apart after the tiers. The scope's
- * own items (the verification queue) follow at the right, in the default slot.
+ * no confidence, are left out of it and sit apart after the tiers. The Targets
+ * chip follows them, apart again: it narrows to the rows a target compound
+ * names, whatever their tier, so it is no tier either (MAS-713, in place of
+ * the Targets/Assignments switch). The scope's own items (the verification
+ * queue) follow at the right, in the default slot.
  */
 const props = defineProps({
   /** `ledgerTierChips` of the scope's counts. */
@@ -32,9 +35,15 @@ const props = defineProps({
   active: { type: Set, required: true },
   /** Whether the chips count the producing engine's tiers, and what that means. */
   engineView: { type: Boolean, default: false },
-  engineTooltip: { type: String, default: '' }
+  engineTooltip: { type: String, default: '' },
+  /**
+   * The Targets chip: `count`, the rows a target compound names, and whether
+   * it is `active`. Not drawn where null, or where no row is a target's and
+   * the chip is off.
+   */
+  targets: { type: Object, default: null }
 })
-defineEmits(['toggle'])
+defineEmits(['toggle', 'toggle-targets'])
 
 const app = useApp()
 
@@ -121,6 +130,26 @@ const barLabel = computed(() =>
           <b v-if="counted">{{ chip.count }}</b> {{ chip.label }}
         </button>
       </span>
+      <!-- The rows a target compound names: the targeted workflow's matches,
+           read in the ledger. No tier, so apart from both groups. -->
+      <button
+        v-if="targets && (targets.count > 0 || targets.active)"
+        type="button"
+        class="tier-stat targets-chip"
+        :class="{ active: targets.active }"
+        :aria-pressed="targets.active"
+        data-testid="targets-chip"
+        v-tooltip.top="
+          targets.active
+            ? 'Showing the rows a target compound names - click to show every row'
+            : 'Show only the rows a target compound names: the matches of your target collections'
+        "
+        @click="$emit('toggle-targets')"
+      >
+        <span class="pi ph ph-target" aria-hidden="true" />
+        <b v-if="counted">{{ targets.count }}</b>
+        Targets
+      </button>
       <span v-if="$slots.default" class="strip-end"><slot /></span>
     </div>
   </div>
@@ -170,6 +199,9 @@ const barLabel = computed(() =>
   flex-flow: row wrap;
   gap: 0.3rem;
   margin-left: 0.6rem;
+}
+.targets-chip {
+  margin-left: var(--space-2);
 }
 .strip-end {
   display: inline-flex;

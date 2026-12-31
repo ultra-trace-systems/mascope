@@ -46,7 +46,7 @@ export const useBatchChartSelection = defineStore('browser.match.batchChartSelec
     if (!record) {
       notify(
         'The Batch peaks ledger has not loaded this species yet. Open it first: ' +
-          "click Batch peaks in this ledger's header."
+          'click Whole batch in the bar above this ledger.'
       )
       return false
     }
@@ -96,7 +96,7 @@ export const useBatchChartSelection = defineStore('browser.match.batchChartSelec
     if (!records.length) {
       notify(
         'The Batch peaks ledger has not loaded these species yet. Open it first: ' +
-          "click Batch peaks in this ledger's header."
+          'click Whole batch in the bar above this ledger.'
       )
       return 0
     }

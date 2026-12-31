@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({ app: null, get: null, handlers: new Map() }))
 
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
 vi.mock('@/stores/auth', () => ({ useAuth: () => ({ user: { user_id: 1 } }) }))
+// The layout without peak assignment: the chain below the sample is the
+// Targets view's (SidebarMenu/locationChain.js).
+vi.mock('@/lib/features', () => ({ peakAssignmentEnabled: false }))
 vi.mock('@/stores/data/modules/dataset', () => ({ useDataset: () => ({ focusedId: 'ds-1' }) }))
 vi.mock('@/stores/data/modules/workspace', async (importOriginal) => ({
   ...(await importOriginal()),

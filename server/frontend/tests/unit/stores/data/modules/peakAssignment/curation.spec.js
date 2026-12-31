@@ -231,3 +231,21 @@ describe('peakAssignment curate()', () => {
     expect(patch).not.toHaveBeenCalled()
   })
 })
+
+// What the ledger's tier chips count while its Targets chip is on (MAS-713):
+// the store's histogram of the rows a target compound names, beside the run's.
+describe('peakAssignment targetTierCounts', () => {
+  it('counts the tiers of the rows a target compound names, beside every row', async () => {
+    const OTHER = { ...M0, peak_assignment_id: 'pa-x', sample_peak_id: 'p9', tier: 'candidate' }
+    servePage([
+      { ...M0, target_compound_id: 'tc-1' },
+      { ...CHILD, target_compound_id: 'tc-1' },
+      OTHER
+    ])
+    const store = usePeakAssignment()
+    await store.load()
+
+    expect(store.targetTierCounts).toMatchObject({ assigned: 1, candidate: 0 })
+    expect(store.tierCounts).toMatchObject({ assigned: 1, candidate: 1 })
+  })
+})

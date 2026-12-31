@@ -10,7 +10,9 @@ const { HISTORY_KEY, useBatchLedgerReturn } =
 
 const SAMPLES = [{ sample_item_id: 's-1' }, { sample_item_id: 's-2' }]
 
-function makeApp({ sample = null, batchPeaks = [{ batch_peak_id: 'bp-1' }], mode } = {}) {
+// The ledger's scope is the tab store's `active` (lib/ledger/scope.js): a
+// sample given here is open on This sample, and none leaves Whole batch.
+function makeApp({ sample = null, batchPeaks = [{ batch_peak_id: 'bp-1' }], scope } = {}) {
   const state = reactive({
     data: {
       batch: { focusedId: 'b-1' },
@@ -26,9 +28,18 @@ function makeApp({ sample = null, batchPeaks = [{ batch_peak_id: 'bp-1' }], mode
         })
       }
     },
-    ui: { matchMode: { mode: mode ?? 'assignments' } }
+    ui: { tab: { active: scope ?? (sample ? 'sample' : 'batch') } }
   })
   return state
+}
+
+/**
+ * A sample opened on This sample, as a jump from a row does: focused, with
+ * the ledger on its scope (focusSamplePeak).
+ */
+const open = (id) => {
+  app.data.sample.focusedId = id
+  app.ui.tab.active = 'sample'
 }
 
 // vue-router's own fields, as it keeps them in every entry it writes.
@@ -65,6 +76,12 @@ function make(options) {
 describe('batchLedgerReturn: when the way back is offered', () => {
   it('is offered on a sample of a batch that has batch peaks', () => {
     expect(make({ sample: 's-1' }).available).toBe(true)
+  })
+
+  // On Whole batch a sample may be focused for the spectrum: no sample's
+  // ledger is open, so there is nothing to go back from.
+  it('is not offered on Whole batch, a sample focused or not', () => {
+    expect(make({ sample: 's-1', scope: 'batch' }).available).toBe(false)
   })
 
   it('is not offered before the batch has a ledger', () => {
@@ -114,18 +131,21 @@ describe('batchLedgerReturn: from a batch ledger row and back', () => {
   it("the control is the browser's own Back after a jump", () => {
     make()
     store.leaveFromRow('bp-1', 's-1')
-    app.data.sample.focusedId = 's-1'
+    open('s-1')
 
     store.back()
     expect(back).toHaveBeenCalledTimes(1)
     // Nothing more until the browser lands on the entry behind.
-    expect(app.data.sample.unfocus).not.toHaveBeenCalled()
+    expect(app.ui.tab.active).toBe('sample')
 
     popTo({
       ...ROUTER_STATE,
       [HISTORY_KEY]: { level: 'batch', batchId: 'b-1', batchPeakId: 'bp-1' }
     })
-    expect(app.data.sample.unfocus).toHaveBeenCalledTimes(1)
+    // Whole batch again; the sample stays focused, for the spectrum.
+    expect(app.ui.tab.active).toBe('batch')
+    expect(app.data.sample.unfocus).not.toHaveBeenCalled()
+    expect(app.data.sample.focusedId).toBe('s-1')
     expect(store.reveal).toBe('bp-1')
   })
 
@@ -137,6 +157,7 @@ describe('batchLedgerReturn: from a batch ledger row and back', () => {
       [HISTORY_KEY]: { level: 'sample', batchId: 'b-1', sampleId: 's-2', batchPeakId: 'bp-1' }
     })
     expect(app.data.sample.focus).toHaveBeenCalledWith(SAMPLES[1])
+    expect(app.ui.tab.active).toBe('sample')
     expect(store.origin).toEqual({
       sample_batch_id: 'b-1',
       batch_peak_id: 'bp-1',
@@ -148,7 +169,7 @@ describe('batchLedgerReturn: from a batch ledger row and back', () => {
     make()
     store.leaveFromRow('bp-1', 's-1')
     store.stepped('s-2')
-    app.data.sample.focusedId = 's-2'
+    open('s-2')
 
     expect(entry()).toMatchObject({ level: 'sample', sampleId: 's-2', batchPeakId: 'bp-1' })
     expect(pushState).toHaveBeenCalledTimes(1)
@@ -162,7 +183,7 @@ describe('batchLedgerReturn: from a batch ledger row and back', () => {
 describe('batchLedgerReturn: from the batch card, with a sample open', () => {
   const opened = (id) => {
     store.leaveFromRow('bp-1', id)
-    app.data.sample.focusedId = id
+    open(id)
   }
 
   it("keeps the first sample's entry under the second's, with its mark", () => {
@@ -203,7 +224,7 @@ describe('batchLedgerReturn: from the batch card, with a sample open', () => {
   it("names a sample the list opened on its entry, not the current one's", () => {
     make()
     opened('s-1')
-    app.data.sample.focusedId = 's-3'
+    open('s-3')
     const replace = vi.spyOn(window.history, 'replaceState')
     opened('s-2')
     expect(replace.mock.calls[0][0][HISTORY_KEY]).toEqual({
@@ -272,7 +293,7 @@ describe('batchLedgerReturn: from the batch card, with a sample open', () => {
 
     store.back()
     expect(back).not.toHaveBeenCalled()
-    expect(app.data.sample.focusedId).toBeNull()
+    expect(app.ui.tab.active).toBe('batch')
     expect(store.reveal).toBe('bp-2')
     expect(entry()).toEqual({ level: 'batch', batchId: 'b-1', batchPeakId: 'bp-2' })
   })
@@ -284,20 +305,24 @@ describe('batchLedgerReturn: reached another way', () => {
     store.back()
 
     expect(back).not.toHaveBeenCalled()
-    expect(app.data.sample.unfocus).toHaveBeenCalledTimes(1)
+    expect(app.ui.tab.active).toBe('batch')
+    expect(app.data.sample.unfocus).not.toHaveBeenCalled()
     expect(store.reveal).toBeNull()
     expect(entry()).toEqual({ level: 'batch', batchId: 'b-1', batchPeakId: null })
     const [pushed] = pushState.mock.calls[0]
     expect(pushed).toMatchObject({ position: 4 })
 
-    // The entry behind names the sample, so Back opens it again.
+    // The entry behind names the sample, so Back opens its ledger again: it
+    // is still focused, so only the scope moves.
     popTo({ ...ROUTER_STATE, [HISTORY_KEY]: { level: 'sample', batchId: 'b-1', sampleId: 's-2' } })
-    expect(app.data.sample.focus).toHaveBeenCalledWith(SAMPLES[1])
+    expect(app.ui.tab.active).toBe('sample')
+    expect(app.data.sample.focusedId).toBe('s-2')
   })
 
   it('brings no row back once the reader moved to a sample the row did not open', () => {
     make()
     store.leaveFromRow('bp-1', 's-1')
+    open('s-1')
     // The sample list, not a step: the history entry still names s-1.
     app.data.sample.focusedId = 's-2'
 
@@ -335,22 +360,22 @@ describe('batchLedgerReturn: never Back out of the app', () => {
 
     store.back()
     expect(back).not.toHaveBeenCalled()
-    expect(app.data.sample.unfocus).toHaveBeenCalledTimes(2)
+    expect(app.ui.tab.active).toBe('batch')
     expect(entry()).toEqual({ level: 'batch', batchId: 'b-1', batchPeakId: null })
   })
 
   it('a row jump, Back, another sample from the list, the control, Back: still no Back', () => {
     make()
     store.leaveFromRow('bp-1', 's-1')
-    app.data.sample.focusedId = 's-1'
+    open('s-1')
     landOn({
       ...ROUTER_STATE,
       [HISTORY_KEY]: { level: 'batch', batchId: 'b-1', batchPeakId: 'bp-1' }
     })
-    expect(app.data.sample.focusedId).toBeNull()
+    expect(app.ui.tab.active).toBe('batch')
 
-    // The sample list: no entry of its own.
-    app.data.sample.focusedId = 's-2'
+    // Another sample, on This sample by a way that writes no entry of its own.
+    open('s-2')
     store.back()
     expect(back).not.toHaveBeenCalled()
     landOn({
@@ -371,28 +396,24 @@ describe('batchLedgerReturn: entries that name nothing on screen', () => {
   it("ignores another batch's entry", () => {
     make({ sample: 's-1' })
     popTo({ ...ROUTER_STATE, [HISTORY_KEY]: { ...batchEntry, batchId: 'b-2' } })
-    expect(app.data.sample.unfocus).not.toHaveBeenCalled()
-  })
-
-  it('ignores an entry while the browser shows targets', () => {
-    make({ sample: 's-1', mode: 'targets' })
-    popTo({ ...ROUTER_STATE, [HISTORY_KEY]: batchEntry })
-    expect(app.data.sample.unfocus).not.toHaveBeenCalled()
+    expect(app.ui.tab.active).toBe('sample')
   })
 
   it("ignores an entry that is not this store's", () => {
     make({ sample: 's-1' })
     popTo({ ...ROUTER_STATE })
     popTo(null)
-    expect(app.data.sample.unfocus).not.toHaveBeenCalled()
+    expect(app.ui.tab.active).toBe('sample')
   })
 
-  it('does not unfocus again on the batch ledger, nor focus a sample it lacks', () => {
+  it('unfocuses nothing on the batch ledger, and focuses no sample it lacks', () => {
     make()
     popTo({ ...ROUTER_STATE, [HISTORY_KEY]: batchEntry })
     expect(app.data.sample.unfocus).not.toHaveBeenCalled()
+    expect(app.ui.tab.active).toBe('batch')
     popTo({ ...ROUTER_STATE, [HISTORY_KEY]: { level: 'sample', batchId: 'b-1', sampleId: 's-9' } })
     expect(app.data.sample.focus).not.toHaveBeenCalled()
+    expect(app.ui.tab.active).toBe('batch')
   })
 
   it('stops listening once disposed', () => {
@@ -400,7 +421,7 @@ describe('batchLedgerReturn: entries that name nothing on screen', () => {
     store.$dispose()
     store = null
     popTo({ ...ROUTER_STATE, [HISTORY_KEY]: batchEntry })
-    expect(app.data.sample.unfocus).not.toHaveBeenCalled()
+    expect(app.ui.tab.active).toBe('sample')
   })
 })
 
@@ -433,6 +454,13 @@ describe('batchLedgerReturn: guards', () => {
     expect(app.data.sample.unfocus).not.toHaveBeenCalled()
   })
 
+  it('goes nowhere on Whole batch with a sample focused for the spectrum', () => {
+    make({ sample: 's-1', scope: 'batch' })
+    store.back()
+    expect(pushState).not.toHaveBeenCalled()
+    expect(back).not.toHaveBeenCalled()
+  })
+
   it("brings back no row of another batch's", () => {
     make({ sample: 's-1' })
     store.origin = { sample_batch_id: 'b-2', batch_peak_id: 'bp-1', sample_item_id: 's-1' }
@@ -452,5 +480,76 @@ describe('batchLedgerReturn: guards', () => {
       sampleId: 's-2',
       batchPeakId: null
     })
+  })
+})
+
+describe("batchLedgerReturn: the scope switch's This sample", () => {
+  it("opens the focused sample's ledger as a step over the batch ledger's", () => {
+    make({ sample: 's-2', scope: 'batch' })
+    const replace = vi.spyOn(window.history, 'replaceState')
+    store.showSample()
+
+    expect(app.ui.tab.active).toBe('sample')
+    expect(replace.mock.calls[0][0][HISTORY_KEY]).toEqual({
+      level: 'batch',
+      batchId: 'b-1',
+      batchPeakId: null
+    })
+    expect(pushState).toHaveBeenCalledTimes(1)
+    expect(entry()).toEqual({
+      level: 'sample',
+      batchId: 'b-1',
+      sampleId: 's-2',
+      batchPeakId: null,
+      overBatch: true
+    })
+    // Whole batch again is the browser's own Back.
+    store.back()
+    expect(back).toHaveBeenCalledTimes(1)
+  })
+
+  // A sample opened from a row keeps the row on its entry: This sample again
+  // writes nothing over it.
+  it('leaves the entry of a sample a row opened as it was', () => {
+    make()
+    store.leaveFromRow('bp-1', 's-1')
+    open('s-1')
+    const before = entry()
+    const replace = vi.spyOn(window.history, 'replaceState')
+    store.showSample()
+
+    expect(replace).not.toHaveBeenCalled()
+    expect(entry()).toEqual(before)
+    expect(store.origin).toMatchObject({ batch_peak_id: 'bp-1', sample_item_id: 's-1' })
+  })
+
+  it('does nothing without a focused sample, or on This sample already', () => {
+    make({ scope: 'batch' })
+    store.showSample()
+    expect(app.ui.tab.active).toBe('batch')
+    expect(pushState).not.toHaveBeenCalled()
+    store.$dispose()
+
+    make({ sample: 's-1' })
+    store.showSample()
+    expect(pushState).not.toHaveBeenCalled()
+  })
+})
+
+describe('batchLedgerReturn: a row opened from Whole batch, a sample focused for the spectrum', () => {
+  // The entry it leaves is the batch ledger's whatever sample is focused:
+  // on Whole batch no sample's ledger is open.
+  it("leaves the batch ledger's entry and pushes the sample's, even the same sample", () => {
+    make({ sample: 's-1', scope: 'batch' })
+    const replace = vi.spyOn(window.history, 'replaceState')
+    store.leaveFromRow('bp-1', 's-1')
+
+    expect(replace.mock.calls[0][0][HISTORY_KEY]).toEqual({
+      level: 'batch',
+      batchId: 'b-1',
+      batchPeakId: 'bp-1'
+    })
+    expect(pushState).toHaveBeenCalledTimes(1)
+    expect(entry()).toMatchObject({ level: 'sample', sampleId: 's-1', overBatch: true })
   })
 })

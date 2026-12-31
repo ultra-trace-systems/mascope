@@ -52,6 +52,7 @@ import {
   useAssignmentLauncher
 } from '@/lib/panes/PaneBrowserMatch/stores/assignmentLauncher.js'
 import { useLedgerLensStore } from '@/lib/ledger/useLedgerLens.js'
+import { SCOPE_SAMPLE } from '@/lib/ledger/scope.js'
 import { useBatchPeakCuration } from '../stores/batchPeakCuration.js'
 import { usePreview } from '../preview.js'
 import { useChangeGate } from '../changeGate.js'
@@ -1269,11 +1270,11 @@ export function useAssignmentCard({ showSearch }) {
   // flight, which the server would refuse as busy.
   const assignHold = computed(() => assignHoldReason(app, useAssignmentLauncher()))
   const assignRefusal = computed(() => assignRefusalReason(app, useAssignmentLauncher()) ?? '')
-  // The same action as the bar's: the run configuration, which the ledger owns,
-  // opens over the Assignments ledger, so the browser switches to it first.
+  // The same action as the bar's: the run configuration, which the sample's
+  // ledger owns, opens over it, so the ledger switches to This sample first.
   function assignSample() {
     if (assignRefusal.value) return
-    app.ui.matchMode.mode = 'assignments'
+    app.ui.tab.active = SCOPE_SAMPLE
     useAssignmentLauncher().configVisible = true
   }
   // Where each missing part would be. A row the ledger serves carries none of
@@ -2157,14 +2158,14 @@ export function useAssignmentCard({ showSearch }) {
   // The group in the ledger, and in the batch chart
   // (docs/dev/assignment_ledger_and_card.md, section 3.5). The card is a
   // sample's row, so Show in the ledger narrows this sample's ledger to the
-  // group: the assignments are what the browser shows, and the lens lists
+  // group, on This sample: the assignments are what the ledger shows, and the lens lists
   // every member, the sample's own rows and the ones it lacks. Plot them puts
   // the group's batch peaks in the batch chart.
   // The stores are reached on the click, not at setup: the card is drawn in
   // places that never use them.
   function showGroupInLedger(group) {
     if (!group) return
-    app.ui.matchMode.mode = 'assignments'
+    app.ui.tab.active = SCOPE_SAMPLE
     useLedgerLensStore().open('sample', group, {
       sampleId: app.data.sample.focusedId,
       rows: app.data.peakAssignment.peak.list

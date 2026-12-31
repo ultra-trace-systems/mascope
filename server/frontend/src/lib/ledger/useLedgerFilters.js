@@ -48,6 +48,13 @@ export function ledgerTierChips(counts, { engineView = false, roles = true, acti
  * choices, held in its ledger view (./useLedgerView.js) when the scope hands
  * that over as `state`, so they persist; without one they are held here.
  *
+ * The Targets chip narrows the rows to those a target compound names
+ * (`hasTarget`), the targeted workflow's rows read in the ledger
+ * (docs/dev/peak_assignment_paradigm.md, section 5.4). It joins the tier chips
+ * rather than being one of them: a target row has a tier of its own, so the
+ * two narrow together, and the Targets chip on with two tiers is the target
+ * rows of either tier.
+ *
  * The tier chips are multi-select in both scopes: no chip on is every row, a
  * chip on is its bucket, two on are either. A chip names a bucket of one view
  * (this server's tiers or the producing engine's), so switching the view drops
@@ -64,8 +71,10 @@ export function ledgerTierChips(counts, { engineView = false, roles = true, acti
  * @param {Object} options
  * @param {Function} options.bucketOf the bucket a row's chip is, in the view
  *   the strip is in
- * @param {Object} [options.state] the scope's ledger view: `tiers`, `search`,
- *   `roles`, `verdict` and `engineView`
+ * @param {Object} [options.state] the scope's ledger view: `tiers`, `targets`,
+ *   `search`, `roles`, `verdict` and `engineView`
+ * @param {Function} [options.hasTarget] whether a target compound names a row,
+ *   for the Targets chip; without it the chip filters nothing
  * @param {Object<string, string>} [options.menus] column field -> match mode
  * @param {Object<string, Function>} [options.valueOf] what a menu reads, where
  *   that is not the field it is named by
@@ -83,6 +92,7 @@ export function ledgerTierChips(counts, { engineView = false, roles = true, acti
 export function useLedgerFilters({
   bucketOf,
   state = null,
+  hasTarget = null,
   menus = {},
   valueOf = {},
   menuShown = {},
@@ -92,7 +102,15 @@ export function useLedgerFilters({
   tolerancePpm = BATCH_SEARCH_PPM
 }) {
   const choices =
-    state ?? reactive({ tiers: [], search: '', roles: true, verdict: 'all', engineView: false })
+    state ??
+    reactive({
+      tiers: [],
+      targets: false,
+      search: '',
+      roles: true,
+      verdict: 'all',
+      engineView: false
+    })
 
   // The buckets the strip offers now, and the chips on among them.
   const offered = computed(
@@ -104,6 +122,12 @@ export function useLedgerFilters({
     if (at >= 0) choices.tiers.splice(at, 1)
     else choices.tiers.push(key)
   }
+  // The Targets chip, on or off. Off where the scope cannot tell a target row.
+  const targetsOn = computed(() => Boolean(hasTarget) && choices.targets === true)
+  function toggleTargets() {
+    choices.targets = !choices.targets
+  }
+
   // The user's switch between the two views, not a run that loads with or
   // without engine tiers: the chips a reader set must survive the remount.
   watch(
@@ -162,8 +186,8 @@ export function useLedgerFilters({
 
   /**
    * The first filter on that hides a top-level row, or null when it passes:
-   * `roles`, `tiers`, `search`, `menu:<field>` or `verdict`, in the order
-   * `passes` reads them. What lets a scope say which filter hides a row.
+   * `roles`, `tiers`, `targets`, `search`, `menu:<field>` or `verdict`, in the
+   * order `passes` reads them. What lets a scope say which filter hides a row.
    *
    * @param {Object} row
    * @param {{ verdicts?: boolean }} [options] as `passes`
@@ -173,6 +197,7 @@ export function useLedgerFilters({
     const bucket = bucketOf(row)
     if (!choices.roles && roleBuckets.has(bucket)) return 'roles'
     if (activeTiers.value.size && !activeTiers.value.has(bucket)) return 'tiers'
+    if (targetsOn.value && !hasTarget(row)) return 'targets'
     if (
       search &&
       parsedSearch.value.kind !== 'none' &&
@@ -203,5 +228,15 @@ export function useLedgerFilters({
     return hiddenBy(row, options) === null
   }
 
-  return { activeTiers, toggleTier, filters, verdictFilter, searchQuery, passes, hiddenBy }
+  return {
+    activeTiers,
+    toggleTier,
+    targetsOn,
+    toggleTargets,
+    filters,
+    verdictFilter,
+    searchQuery,
+    passes,
+    hiddenBy
+  }
 }

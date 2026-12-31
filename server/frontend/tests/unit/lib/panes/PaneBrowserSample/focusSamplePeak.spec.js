@@ -59,6 +59,15 @@ describe('focusSamplePeak', () => {
     expect(app.ui.tab.active).toBe('sample')
   })
 
+  // The batch chart on Whole batch focuses its point's sample and peak and
+  // stays where it is drawn (MAS-713).
+  it('focuses the peak and leaves the view where it is, asked to', async () => {
+    const app = makeApp()
+    expect(await focusSamplePeak(app, SAMPLE, 7, { show: false })).toBe('peak')
+    expect(app.data.peak.focus).toHaveBeenCalledWith(PEAK)
+    expect(app.ui.tab.active).toBe('batch')
+  })
+
   it('leaves the peak alone when the focus moved to another sample while waiting', async () => {
     const app = makeApp({ focusedAfterSwitch: 's-2' })
     expect(await focusSamplePeak(app, SAMPLE, 7)).toBe('moved')

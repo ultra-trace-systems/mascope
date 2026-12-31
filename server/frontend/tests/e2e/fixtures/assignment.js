@@ -12,16 +12,18 @@ import { expect, skipUnlessRequired } from './index'
 export const RUN_TIMEOUT = 360_000
 
 /**
- * Whether the page shows the assignment views: the Targets or assignments
- * switch. It is drawn with the browser pane, which every stack draws, so the
- * answer is known once that pane is: seconds, not a wait for a switch that
- * never comes on a stack with the views off. The pane is in the page from
- * the start but shows only once the batch the page opens on is focused (the
- * main area says what comes next until then), so it is waited for on screen.
+ * Whether the page shows the assignment views: the ledger's scope switch,
+ * This sample or Whole batch, of the chemistry-first main area. It is drawn
+ * with the ledger column, which every stack draws (the target browser where
+ * the views are off), so the answer is known once that column is: seconds,
+ * not a wait for a switch that never comes on a stack with the views off. The
+ * column is in the page from the start but shows only once the batch the page
+ * opens on is focused (the main area says what comes next until then), so it
+ * is waited for on screen.
  */
 export async function assignmentViewsShown(page) {
   await page.locator('.browser-switch').first().waitFor({ state: 'visible', timeout: 30_000 })
-  return (await page.getByRole('group', { name: 'Targets or assignments' }).count()) > 0
+  return (await page.getByRole('group', { name: 'Ledger scope' }).count()) > 0
 }
 
 /** Every demo batch, with where it is, in the order the API lists them. */

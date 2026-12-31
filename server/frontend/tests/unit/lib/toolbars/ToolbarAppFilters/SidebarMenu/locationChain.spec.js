@@ -11,6 +11,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const mocks = vi.hoisted(() => ({
   app: null,
+  // With peak assignment on, the view below the sample is the ledger's
+  // (MAS-713).
+  flags: { peakAssignment: false },
   menus: {
     batch: null,
     dataset: null,
@@ -21,6 +24,11 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
+vi.mock('@/lib/features', () => ({
+  get peakAssignmentEnabled() {
+    return mocks.flags.peakAssignment
+  }
+}))
 vi.mock('@/stores/auth', () => ({ useAuth: () => ({ user: { user_id: 1 } }) }))
 vi.mock('@/stores/data/modules/workspace', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -81,6 +89,8 @@ const workspaceMenu = vi.fn()
 // The order the unfocus calls came in, by level.
 let closed
 
+// `mode` is the view below the sample: 'targets' is the layout without peak
+// assignment, 'assignments' the layout with it.
 const mountMenu = async ({
   samples = [SAMPLES[0]],
   mode = 'targets',
@@ -93,6 +103,7 @@ const mountMenu = async ({
 } = {}) => {
   closed = []
   const close = (level) => vi.fn(() => closed.push(level))
+  mocks.flags.peakAssignment = mode !== 'targets'
   mocks.app = reactive({
     data: {
       workspace: { focused: WORKSPACE, unfocus: close('workspace') },
@@ -129,7 +140,6 @@ const mountMenu = async ({
         active: destination,
         home: vi.fn(() => (mocks.app.ui.destination.active = null))
       },
-      matchMode: { mode },
       split: { left: 30 },
       help: { set: vi.fn() },
       notification: { clearRecentBadge: vi.fn() }
