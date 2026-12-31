@@ -9,6 +9,7 @@ import {
   glasbey,
   glasbeySource,
   ink,
+  ISOTOPE_OFFSET,
   isotopeColour,
   withAlpha
 } from '@/lib/charts/colors.js'
@@ -216,19 +217,33 @@ describe('ink', () => {
 })
 
 // The match charts colour an isotope from its theme's list by its index among
-// the isotopes drawn, so one isotope has one colour in the spectrum and the
-// time series (#3874).
+// the isotopes drawn, two places in, so one isotope has one colour in the
+// spectrum and the time series and the first is not red under the red target
+// m/z marker (#3874).
 describe('isotopeColour', () => {
-  it.each(['light', 'dark'])("takes the %s theme's list at the index", (theme) => {
+  it.each(['light', 'dark'])("takes the %s theme's list two places past the index", (theme) => {
     const dark = theme === 'dark'
-    expect([0, 1, 2].map((index) => isotopeColour(index, dark))).toEqual(glasbey[theme].slice(0, 3))
+    expect(ISOTOPE_OFFSET).toBe(2)
+    expect([0, 1, 2].map((index) => isotopeColour(index, dark))).toEqual(glasbey[theme].slice(2, 5))
+  })
+
+  it.each([
+    ['light', '#b500ff'],
+    ['dark', '#00acc6']
+  ])('starts the first isotope on the %s theme at %s', (theme, colour) => {
+    expect(isotopeColour(0, theme === 'dark')).toBe(colour)
+  })
+
+  it('keeps the first isotope off the red at the head of the light list', () => {
+    expect(glasbey.light[0]).toBe('#d60000')
+    expect(isotopeColour(0, false)).not.toBe(glasbey.light[0])
   })
 
   it.each(['light', 'dark'])("wraps around the %s list's length", (theme) => {
     const dark = theme === 'dark'
     const length = glasbey[theme].length
-    expect(isotopeColour(length, dark)).toBe(glasbey[theme][0])
-    expect(isotopeColour(length + 2, dark)).toBe(glasbey[theme][2])
+    expect(isotopeColour(length - 2, dark)).toBe(glasbey[theme][0])
+    expect(isotopeColour(length, dark)).toBe(glasbey[theme][2])
   })
 
   it('gives the two themes different colours for the first isotope', () => {

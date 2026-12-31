@@ -196,8 +196,11 @@ the list of the theme in use. The backend still colours the match charts'
 traces from colorcet's unfiltered `glasbey_hv`, the same in both themes, as it
 does not know the theme; each trace it colours also carries its isotope's
 index among those drawn, `isotope_index`, and the spectra and the time series
-colour it from the theme's list by that index, so one isotope has one colour
-in both (`lib/charts/matchTraces.js`, #3874). The matched peak the backend
+colour it from the theme's list by that index plus two, so one isotope has one
+colour in both (`isotopeColour` in `colors.js`, `lib/charts/matchTraces.js`,
+#3874). The offset keeps the first isotope off red `#d60000` on light, which
+the red target m/z marker is drawn on: it starts at `#b500ff` on light and
+`#00acc6` on dark. The matched peak the backend
 sends white carries `matched_peak` and takes `matchedPeak` in `ink`: `#222222`
 on light, white on dark. A trace with neither key is drawn as it came. Where a chart has
 five series or fewer, the series take the guide's palette in order, Series 1 the

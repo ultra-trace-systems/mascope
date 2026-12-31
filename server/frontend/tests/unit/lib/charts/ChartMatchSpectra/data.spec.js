@@ -75,24 +75,24 @@ describe('ChartMatchSpectra isotope colours', () => {
     app.ui.darkmode.active = theme === 'dark'
     stream([profile('m0', 0), profile('m1', 1)])
 
-    expect(colours()).toEqual(glasbey[theme].slice(0, 2))
+    expect(colours()).toEqual(glasbey[theme].slice(2, 4))
     expect(store.traces).toHaveLength(2)
   })
 
   it('recolours the isotopes when the theme changes', async () => {
     stream([profile('m0', 0), profile('m1', 1)])
-    expect(colours()).toEqual(glasbey.light.slice(0, 2))
+    expect(colours()).toEqual(glasbey.light.slice(2, 4))
 
     app.ui.darkmode.active = true
     await nextTick()
-    expect(colours()).toEqual(glasbey.dark.slice(0, 2))
+    expect(colours()).toEqual(glasbey.dark.slice(2, 4))
   })
 
   it('gives an isotope streamed later its colour too', () => {
     stream([profile('m0', 0)])
     stream([profile('m1', 1)])
 
-    expect(colours()).toEqual(glasbey.light.slice(0, 2))
+    expect(colours()).toEqual(glasbey.light.slice(2, 4))
   })
 
   it('keeps the colour a trace without the key came with', () => {
