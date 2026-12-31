@@ -51,11 +51,16 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
     is_fold_id,
     member_target_id,
 )
-from mascope_backend.api.new.peak_assignments.identification_level import level_lines
+from mascope_backend.api.new.peak_assignments.identification_level import (
+    contract_columns,
+    level_lines,
+)
+from mascope_backend.api.new.peak_assignments.level_rules import OFF_CALIBRATION_Z
 from mascope_backend.api.new.peak_assignments.listing import reference_listing
 from mascope_backend.api.new.peak_assignments.model_readers import (
     detail_with_calibration,
 )
+from mascope_backend.api.new.peak_assignments.peak_facts import PEAK_FACTS
 from mascope_backend.api.new.peak_assignments.peak_ids import load_peak_ids
 from mascope_backend.api.new.peak_assignments.profiles import RESOLVED_PROFILE_KEY
 from mascope_backend.api.new.peak_assignments.radical_marks import (
@@ -86,6 +91,7 @@ from mascope_backend.db import (
 from mascope_backend.runtime import runtime
 from mascope_reference.scope import SAMPLE_POLARITIES
 from mascope_tools.composition.arbitration import CANDIDATE_DENSITY
+from mascope_tools.composition.formula_shape import PLAUSIBILITY_FLOOR
 from mascope_tools.composition.known_window import KnownWindow
 from mascope_tools.composition.measurement_model import LEGACY_SCORING_KEY
 
@@ -386,11 +392,10 @@ def _provenance_scalars(
     hover which of these it is; the slim row carries no provenance to read it
     from. None on a row no hand edit wrote.
 
-    ``level_evidence`` and ``level_lift`` are the two lines beside the row's
-    identification level, which is the row's own ``level`` column
-    (:func:`~mascope_backend.api.new.peak_assignments.identification_level.level_lines`):
-    what a reader may state of the row is a column, filtered and exported as
-    the tier is, and the facts and rivals behind it stay inspector detail.
+    ``level_evidence``, ``level_lift`` and the contract's ``ion_only_why``,
+    ``fact_kind`` and ``fact_family`` are beside the row's ``level`` column
+    (``identification_level``): what a reader may state of the row is a
+    column, filtered and exported as the tier is.
 
     ``unexplained``, ``unexplained_rule``, ``unexplained_refused`` and
     ``refused_candidates`` are why a row without a formula has none
@@ -416,6 +421,7 @@ def _provenance_scalars(
         "manual_action": _manual_action(provenance),
         **_rule_records(provenance),
         **level_lines(provenance),
+        **contract_columns(provenance),
         **ledger_columns(provenance),
     }
 
@@ -496,7 +502,46 @@ def _rule_records(provenance: dict) -> dict:
             if isinstance(separation, dict)
             else None
         ),
+        "level_5b_facts": level_5b_facts(provenance),
     }
+
+
+#: The level's 5b rules a row's recorded facts can name, as the card's check
+#: of them reads each (MAS-1634): its own lines contradict it, a CF2 ladder
+#: its lines refute, a neutral no widening of the level space admits, the mass
+#: gate's z past 6, and a plausibility under the floor.
+LEVEL_5B_FACTS = (
+    "contradicted_own_lines",
+    "refuted_cf2_ladder",
+    "outside_enumerable_space",
+    "off_calibration",
+    "plausibility_floor",
+)
+
+
+def level_5b_facts(provenance: dict) -> list[str] | None:
+    """The 5b rules a row's recorded facts name (:data:`LEVEL_5B_FACTS`),
+    read off the facts, never off the level: what the card counts at 4 or
+    above, where any count is a break. None on a row with no facts record."""
+    facts = provenance.get(PEAK_FACTS)
+    if not isinstance(facts, dict):
+        return None
+    lines = ((facts.get("isotope_lines") or {}).get("source")) or {}
+    ladder = facts.get("cf2_ladder") or {}
+    widened = (facts.get("competitors") or {}).get("widened") or {}
+    z = provenance.get("mass_z")
+    plausibility = provenance.get("plausibility")
+    found = {
+        "contradicted_own_lines": bool(lines.get("contradicted")),
+        "refuted_cf2_ladder": isinstance(ladder, dict)
+        and bool(ladder.get("refuted_by")),
+        "outside_enumerable_space": isinstance(widened, dict)
+        and widened.get("admitted") is False,
+        "off_calibration": isinstance(z, (int, float)) and abs(z) > OFF_CALIBRATION_Z,
+        "plausibility_floor": isinstance(plausibility, (int, float))
+        and plausibility < PLAUSIBILITY_FLOOR,
+    }
+    return [name for name in LEVEL_5B_FACTS if found[name]]
 
 
 async def _ledger_run(

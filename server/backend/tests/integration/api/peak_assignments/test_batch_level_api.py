@@ -1,16 +1,18 @@
 # ruff: noqa: F811 - the batch and its fixtures come from test_batch_checks_api
-"""Integration tests for the batch's identification level (step 5.8c).
+"""Integration tests for the batch's identification level (MAS-1634).
 
 On the batch the isotope checks' tests seed (``test_batch_checks_api``): a
 bromide cluster with its 81Br line stamped and locked, a labelled cluster
 whose 14N twin is present, a labelled reading with no twin, and a neutral seen
-through two channels. One sample is folded from a run of its own, whose rows
-here carry the levels that run stated. The rules are the pure tests'
-(``unit/.../test_batch_level.py``); what is proven here is the stage's
-contract: the level written on each batch peak off the real records, read only
-while they stand, nothing else moving, the consensus keeping the record while
-its reading stands, and the ledger, the members' export rows and a sample's
-detail serving it. See ``batch_level.py``.
+through two channels. One sample is folded from a run of its own. Each batch
+peak that reads a formula is one pooled pair levelled by peaky's rules from
+the batch's records; the rules are the pure tests'
+(``unit/.../test_batch_level.py``, ``test_level_rules.py``). What is proven
+here is the stage's contract: a record written on each batch peak off the real
+records, read only while they stand, the batch's own vetoes read, nothing else
+moving, the consensus keeping the record while its reading stands, and the
+ledger, the members' export rows and a sample's detail serving it. See
+``batch_level.py``.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -30,9 +32,6 @@ from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
 
 from mascope_backend.api.new.peak_assignments import amine_facts, series_line_facts
 from mascope_backend.api.new.peak_assignments.batch_checks import run_batch_checks
-from mascope_backend.api.new.peak_assignments.batch_isotopologues import (
-    run_batch_isotopologues,
-)
 from mascope_backend.api.new.peak_assignments.batch_level import run_batch_levels
 from mascope_backend.api.new.peak_assignments.batch_peaks import is_stale
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
@@ -101,6 +100,8 @@ def _level(anchor):
 
 
 async def _levels(session_factory, checks_batch, stated=STATED):
+    """The batch's checks and its levels, with no instrument class record: the
+    facts are recorded all the same, every level reads NA."""
     await run_batch_checks(checks_batch["batch_id"], batch_peak_run_id="run-checks")
     await _state_levels(session_factory, checks_batch, stated)
     summary = await run_batch_levels(
@@ -109,44 +110,136 @@ async def _levels(session_factory, checks_batch, stated=STATED):
     return summary, await _anchors(session_factory, checks_batch["batch_id"])
 
 
-async def test_the_lock_lifts_the_bromide_and_the_twin_pins_the_label(
+#: The instrument class an assessed Orbitrap batch's level stage hands the
+#: level (``tof_facts``).
+ORBITRAP = {"class": "orbitrap", "assessed": True, "r200": 120000.0}
+
+
+async def _windows(session_factory, batch_id):
+    """Give each batch peak that reads a formula the window record the pass's
+    level stage writes first (``batch_window``), with no competitor in it: the
+    seed carries no level space."""
+    async with session_factory() as session:
+        anchors = (
+            (
+                await session.execute(
+                    select(BatchPeak).where(BatchPeak.sample_batch_id == batch_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for anchor in anchors:
+            if not anchor.consensus_formula or anchor.consensus_role:
+                continue
+            provenance = dict(anchor.provenance or {})
+            provenance["calibrated_window"] = {
+                "formula": anchor.consensus_formula,
+                "ion_formula": anchor.consensus_ion_formula,
+                "ionization_mechanism_id": anchor.ionization_mechanism_id,
+                "pooled_mz": anchor.mz,
+                "competitors": {
+                    "competitors": [],
+                    "competitors_total": 0,
+                    "not_counted": [],
+                },
+                "series_chains": {"chains": [], "competitors": []},
+            }
+            anchor.provenance = provenance
+        await session.commit()
+
+
+#: The run sample's split of the bromide cluster, as its run's level stage
+#: records it (MAS-1702): its [M+Br]- reading, and an [M-H]- one the bromide
+#: grid's element space has no bromine for.
+SPLIT_P = {
+    "ion": "C2H4BrO2-",
+    "channel": "[M+Br]-",
+    "grid": ["[M+Br]-", "[M-H]-"],
+    "space": {
+        "profile": "BR",
+        "context": "ambient-air",
+        "element_ranges": "C0-40 H0-80 N0-3 O0-18 S0-2",
+        "nox_skeleton": False,
+    },
+}
+
+#: The run sample's rows' evidence in the assessed batch: over the lowconf
+#: band (0.45), so no ceiling holds a pair at 5a.
+EVIDENCE = 0.9
+
+
+async def _evidence(session_factory, checks_batch):
+    """Give the run sample's committed rows their evidence, and the bromide
+    cluster's row its split, as its run records them."""
+    rows = checks_batch["run_rows"]
+    async with session_factory() as session:
+        for key in ("p", "x", "x14", "y", "h", "u"):
+            row = await session.get(PeakAssignment, rows[key])
+            provenance = dict(row.provenance or {})
+            provenance["evidence"] = EVIDENCE
+            if key == "p":
+                provenance["peak_facts"] = {"split": SPLIT_P}
+            row.provenance = provenance
+        await session.commit()
+
+
+async def _assessed(session_factory, checks_batch, run_id="run-level"):
+    """The batch's checks, its windows, and its levels on an Orbitrap."""
+    batch_id = checks_batch["batch_id"]
+    await run_batch_checks(batch_id, batch_peak_run_id="run-checks")
+    await _state_levels(session_factory, checks_batch)
+    await _evidence(session_factory, checks_batch)
+    await _windows(session_factory, batch_id)
+    summary = await run_batch_levels(
+        batch_id, batch_peak_run_id=run_id, instrument=ORBITRAP
+    )
+    return summary, await _anchors(session_factory, batch_id)
+
+
+async def test_each_batch_peak_is_levelled_as_one_pooled_pair(
     async_session_factory, checks_batch
 ):
     before = await _anchors(async_session_factory, checks_batch["batch_id"])
-    summary, anchors = await _levels(async_session_factory, checks_batch)
+    summary, anchors = await _assessed(async_session_factory, checks_batch)
 
+    levels = {
+        key: (_level(anchors[key]) or {}).get("level")
+        for key in ("p", "x", "x14", "y", "h", "u", "line")
+    }
+    # The bromide cluster's split is pinned, its one other reading outside
+    # the element space, and no positive fact supports it: 4b. The labelled
+    # reading with no twin is rejected by its label veto. Every other reading
+    # recorded no decompositions, so its split is open: 4c. A batch peak that
+    # reads no formula states none.
+    assert levels == {
+        "p": "4b",
+        "x": "4c",
+        "x14": "4c",
+        "y": "5b",
+        "h": "4c",
+        "u": "4c",
+        "line": None,
+    }
     bromide = _level(anchors["p"])
-    assert bromide["level"] == "4a"
-    assert bromide["moved_by"] == ["halogen_lock"]
-    assert bromide["members"] == {"5a": 1}
-    assert bromide["members_under_batch"] == {"4a": 1}
-    assert bromide["read_from"] == checks_batch["samples"][RUN_SAMPLE]
-    assert bromide["batch_peak_run_id"] == "run-level"
-    [out] = bromide["rivals"]
-    assert (out["test"], out["record"]) == ("isotopes", "batch_checks.halogen_lock")
-    assert f"stamped in {N_SAMPLES} of {N_SAMPLES} samples" in out["detail"]
-    lock = bromide["batch_facts"]["halogen_lock"]
-    assert (lock["stamping_run_id"], lock["batch_peak_run_id"]) == (
-        "run-stamp",
-        "run-checks",
-    )
+    assert bromide["rules_version"] >= 9
+    assert bromide["scale"].startswith("peaky ")
     assert (bromide["formula"], bromide["ion_formula"]) == ("C2H4O2", "C2H4BrO2-")
-
+    assert bromide["batch_peak_run_id"] == "run-level"
+    assert (bromide["claim"], bromide["split"]["pinned"]) == ("neutral", True)
+    assert (bromide["ion_only_why"], bromide["fact_kind"]) == ("", "")
+    assert bromide["competitors_left"] == []
+    # Its members' own run levels stay beside it.
+    assert bromide["members"] == {"5a": 1}
     cluster = _level(anchors["x"])
-    assert (cluster["level"], cluster["moved_by"]) == ("4a", ["label_twin"])
-    assert "the split is pinned by the label twin" in cluster["evidence"]
-    # No twin read present, no pin.
-    assert _level(anchors["y"])["level"] == "4b"
-    # A member's 3b is kept: the batch's lifts end at 4 and 4a.
-    assert _level(anchors["h"])["level"] == "3b"
-    # A batch peak no member's run stated a level of has none.
-    assert _level(anchors["u"]) is None
-    assert _level(anchors["line"]) is None
-
-    assert summary["anchors_read"] == 4
-    assert summary["levels"] == {"3b": 1, "4a": 2, "4b": 1}
-    assert (summary["lifted"], summary["refuted"]) == (2, 0)
-    assert (summary["by_halogen_lock"], summary["by_label_twin"]) == (1, 1)
+    assert cluster["claim"] == "ion"
+    assert cluster["ion_only_why"].startswith("split open")
+    vetoed = _level(anchors["y"])
+    assert vetoed["claim"] == "tentative"
+    assert vetoed["rejected_by"] == ["contradicted_label_twin"]
+    assert summary["anchors_read"] == 6
+    assert summary["levels"] == {"4b": 1, "4c": 4, "5b": 1}
+    assert summary["level_rules"]["options"]["label_alone_4b"] == "on"
     assert summary["anchors_moved"] == 0
     # Nothing else moves: no consensus, tier, or run row.
     for key, anchor in anchors.items():
@@ -167,84 +260,56 @@ async def test_the_lock_lifts_the_bromide_and_the_twin_pins_the_label(
     assert stated == "5a"
 
 
-async def test_a_lock_whose_stamping_no_longer_stands_lifts_nothing(
+async def test_a_batch_veto_rejects_the_pooled_pair_until_it_lifts(
+    async_session_factory, checks_batch
+):
+    # The labelled reading whose 14N twin the batch reads absent: its label
+    # veto (rule K) is the batch's own fact, and the pair reads 5b by it.
+    batch_id = checks_batch["batch_id"]
+    _, anchors = await _assessed(async_session_factory, checks_batch)
+    assert anchors["y"].provenance["batch_checks"]["vetoes"]["label_veto"]
+    assert _level(anchors["y"])["level"] == "5b"
+    # With the veto gone the pair reads what its split gives it.
+    async with async_session_factory() as session:
+        anchor = await session.get(BatchPeak, anchors["y"].batch_peak_id)
+        provenance = dict(anchor.provenance)
+        checks = dict(provenance["batch_checks"])
+        checks["vetoes"] = {}
+        provenance["batch_checks"] = checks
+        anchor.provenance = provenance
+        await session.commit()
+    await run_batch_levels(batch_id, batch_peak_run_id="run-level", instrument=ORBITRAP)
+    anchors = await _anchors(async_session_factory, batch_id)
+    assert _level(anchors["y"])["level"] == "4c"
+
+
+async def test_a_batch_not_assessed_reads_na_on_every_pair(
     async_session_factory, checks_batch
 ):
     batch_id = checks_batch["batch_id"]
     await run_batch_checks(batch_id, batch_peak_run_id="run-checks")
-    # A later stamping replaces the record the lock was read off.
-    await run_batch_isotopologues(batch_id, batch_peak_run_id="run-stamp-2")
-    await _state_levels(async_session_factory, checks_batch)
-
-    summary = await run_batch_levels(batch_id, batch_peak_run_id="run-level")
-    anchors = await _anchors(async_session_factory, batch_id)
-
-    bromide = _level(anchors["p"])
-    assert bromide["level"] == "5a"
-    assert "halogen_lock" not in bromide["batch_facts"]
-    assert summary["by_halogen_lock"] == 0
-
-
-async def test_a_stamped_bromine_line_refutes_a_halogen_free_reading(
-    async_session_factory, checks_batch
-):
-    batch_id = checks_batch["batch_id"]
-    anchors = await _anchors(async_session_factory, batch_id)
-    line = anchors["line"]
-    rows = checks_batch["run_rows"]
-    # The line's own members read it as a monoisotopic formula holding no
-    # bromine, which the batch stamped as the bromide cluster's 81Br line.
-    async with async_session_factory() as session:
-        await session.execute(
-            update(BatchPeak)
-            .where(BatchPeak.batch_peak_id == line.batch_peak_id)
-            .values(consensus_formula="C4H6O5", consensus_ion_formula="C4H5O5-")
-        )
-        await session.execute(
-            update(PeakAssignment)
-            .where(PeakAssignment.peak_assignment_id == rows["line"])
-            .values(
-                assigned_formula="C4H6O5",
-                ion_formula="C4H5O5-",
-                role="M0",
-                tier="assigned",
-                level="4a",
-                provenance={
-                    "identification_level": {
-                        "level": "4a",
-                        "evidence": "every rival out",
-                    }
-                },
-            )
-        )
-        await session.commit()
-
-    summary, anchors = await _levels(async_session_factory, checks_batch)
-
-    refuted = _level(anchors["line"])
-    assert (refuted["level"], refuted["members"]) == ("5b", {"4a": 1})
-    assert refuted["evidence"].startswith(
-        "refuted by the batch's isotopes: the batch stamped this peak as the 81Br "
-        "line of C2H4BrO2-"
+    await _windows(async_session_factory, batch_id)
+    summary = await run_batch_levels(
+        batch_id,
+        batch_peak_run_id="run-level",
+        instrument={"class": "tof", "assessed": False, "reason": "no_tof_axis"},
     )
-    assert refuted["rivals"][0]["formula"] == "C2H4O2"
-    assert refuted["rivals"][0]["line"] == "81Br"
-    stamp = refuted["batch_facts"]["stamped_as"]
-    assert stamp["parent_batch_peak_id"] == anchors["p"].batch_peak_id
-    assert stamp["batch_peak_run_id"] == "run-stamp"
-    assert (summary["refuted"], summary["by_stamped_halogen_line"]) == (1, 1)
+    anchors = await _anchors(async_session_factory, batch_id)
+    assert _level(anchors["p"])["level"] == "NA"
+    assert summary["levels"] == {"NA": summary["anchors_read"]}
 
 
 async def test_the_consensus_keeps_the_record_while_the_reading_stands(
     async_session_factory, checks_batch
 ):
     batch_id = checks_batch["batch_id"]
-    _, anchors = await _levels(async_session_factory, checks_batch)
+    _, anchors = await _assessed(async_session_factory, checks_batch)
+    stated = _level(anchors["x"])["level"]
     await recompute_batch_consensus(
         batch_id, {anchor.batch_peak_id for anchor in anchors.values() if anchor}
     )
     anchors = await _anchors(async_session_factory, batch_id)
-    assert _level(anchors["x"])["level"] == "4a"
+    assert _level(anchors["x"])["level"] == stated
     # Every sample reads the labelled cluster as another formula: its level,
     # read for the old one, is kept marked stale; the others stand.
     for i in range(N_SAMPLES):
@@ -253,7 +318,7 @@ async def test_the_consensus_keeps_the_record_while_the_reading_stands(
     assert anchors["x"].consensus_formula == "C11H20O3"
     assert _level(anchors["x"]) is None
     assert is_stale(anchors["x"].provenance["identification_level"])
-    assert _level(anchors["p"])["level"] == "4a"
+    assert _level(anchors["p"]) is not None
 
 
 async def test_a_member_reading_another_formula_is_not_counted(
@@ -417,21 +482,11 @@ async def test_the_level_records_each_batch_peaks_lines_along_the_series(
 
 async def test_a_new_reading_replaces_the_last(async_session_factory, checks_batch):
     batch_id = checks_batch["batch_id"]
-    await _levels(async_session_factory, checks_batch)
-    # The run sample's row of the labelled cluster no longer states a level.
-    async with async_session_factory() as session:
-        await session.execute(
-            update(PeakAssignment)
-            .where(PeakAssignment.peak_assignment_id == checks_batch["run_rows"]["x"])
-            .values(level=None, provenance=None)
-        )
-        await session.commit()
-
-    await run_batch_levels(batch_id, batch_peak_run_id="run-level-2")
+    await _assessed(async_session_factory, checks_batch)
+    await run_batch_levels(
+        batch_id, batch_peak_run_id="run-level-2", instrument=ORBITRAP
+    )
     anchors = await _anchors(async_session_factory, batch_id)
-
-    assert _level(anchors["x"]) is None
-    assert "identification_level" not in (anchors["x"].provenance or {})
     assert _level(anchors["p"])["batch_peak_run_id"] == "run-level-2"
 
 
@@ -439,8 +494,9 @@ async def test_the_ledger_the_members_and_a_sample_s_detail_serve_it(
     guest_client, async_session_factory, checks_batch
 ):
     batch_id, samples = checks_batch["batch_id"], checks_batch["samples"]
-    _, anchors = await _levels(async_session_factory, checks_batch)
+    _, anchors = await _assessed(async_session_factory, checks_batch)
     ids = {key: anchor.batch_peak_id for key, anchor in anchors.items() if anchor}
+    record = _level(anchors["p"])
 
     response = await guest_client.get(
         f"/api/batch-peaks/batch/{batch_id}", params={"min_n_present": 1}
@@ -448,13 +504,13 @@ async def test_the_ledger_the_members_and_a_sample_s_detail_serve_it(
     assert response.status_code == 200, response.text
     ledger = {row["batch_peak_id"]: row for row in response.json()["data"]}
     bromide = ledger[ids["p"]]
-    assert bromide["level"] == "4a"
-    assert bromide["level_evidence"] == _level(anchors["p"])["evidence"]
-    assert bromide["level_lift"] == _level(anchors["p"])["lift"]
-    assert bromide["identification_level"]["moved_by"] == ["halogen_lock"]
+    assert bromide["level"] == record["level"]
+    assert bromide["level_evidence"] == record["evidence"]
+    assert bromide["level_lift"] == record["lift"]
+    assert "pair_facts" not in bromide["identification_level"]
     # The members' split stays beside it.
     assert (bromide["member_level"], bromide["member_levels"]) == ("5a", {"5a": 1})
-    assert ledger[ids["u"]]["level"] is None
+    assert ledger[ids["line"]]["level"] is None
 
     response = await guest_client.get(
         f"/api/batch-peaks/batch/{batch_id}/members",
@@ -462,9 +518,14 @@ async def test_the_ledger_the_members_and_a_sample_s_detail_serve_it(
     )
     assert response.status_code == 200, response.text
     members = {row["batch_peak_id"]: row for row in response.json()["data"]}
-    assert members[ids["p"]]["batch_level"] == "4a"
+    assert members[ids["p"]]["batch_level"] == record["level"]
     assert members[ids["p"]]["batch_level_lift"] == bromide["level_lift"]
-    assert members[ids["u"]]["batch_level"] is None
+    # The contract's columns: why a 4c reads the ion only, and the kinds of a
+    # 4a's facts, none here.
+    assert members[ids["x"]]["batch_ion_only_why"].startswith("split open")
+    assert members[ids["p"]]["batch_ion_only_why"] is None
+    assert members[ids["p"]]["batch_fact_kind"] is None
+    assert members[ids["line"]]["batch_level"] is None
 
     async def detail(peak_assignment_id):
         response = await guest_client.get(
@@ -479,14 +540,12 @@ async def test_the_ledger_the_members_and_a_sample_s_detail_serve_it(
     own = await detail(rows["p"])
     assert own["level"] == "5a"
     borrowed = own["batch_level"]
-    assert (borrowed["level"], borrowed["stated"], borrowed["borrowed"]) == (
-        "4a",
-        "5a",
-        True,
-    )
-    assert borrowed["batch_peak_id"] == ids["p"]
-    # Where the batch moves nothing, the row shows its own level alone.
-    assert (await detail(rows["h"]))["batch_level"] is None
+    # The batch's level beside the row's own, where the two differ.
+    if record["level"] != "5a":
+        assert (borrowed["level"], borrowed["borrowed"]) == (record["level"], True)
+        assert borrowed["batch_peak_id"] == ids["p"]
+    else:
+        assert borrowed is None
 
 
 async def test_a_sample_with_no_run_of_its_own_carries_its_batch_peaks_level(
@@ -496,7 +555,7 @@ async def test_a_sample_with_no_run_of_its_own_carries_its_batch_peaks_level(
     ``batch_level``, in the list and in the detail, beside a ``level`` of its
     own that stays None (``fold_view.member_batch_level``)."""
     samples = checks_batch["samples"]
-    _, anchors = await _levels(async_session_factory, checks_batch)
+    _, anchors = await _assessed(async_session_factory, checks_batch)
     ids = {key: anchor.batch_peak_id for key, anchor in anchors.items() if anchor}
     record = _level(anchors["p"])
 
@@ -508,15 +567,15 @@ async def test_a_sample_with_no_run_of_its_own_carries_its_batch_peaks_level(
     bromide = rows[ids["p"]]
     assert bromide["level"] is None
     assert bromide["batch_level"] == {
-        "level": "4a",
+        "level": record["level"],
         "evidence": record["evidence"],
         "lift": record["lift"],
         "batch_peak_id": ids["p"],
-        "batch_level": "4a",
+        "batch_level": record["level"],
         "about": "batch_peak",
     }
     # A batch peak that states no level of its own gives its row none.
-    assert rows[ids["u"]]["batch_level"] is None
+    assert rows[ids["line"]]["batch_level"] is None
 
     response = await guest_client.get(
         f"/api/peak-assignments/sample/{samples['S03']}/assignment/"
@@ -573,9 +632,10 @@ async def test_a_batch_peak_records_its_split_from_its_members_records(
     assert readings["[M-H]-"]["formula"] == "C2H5BrO2"
     assert readings["[M-H]-"]["fails"] == "element_space"
     assert facts["space"]["profile"] == "BR"
-    # The level is the members' as before, and a batch peak whose members
+    # This pass recorded no instrument class, so the batch is not assessed:
+    # its facts are recorded all the same, and a batch peak whose members
     # record no split records none.
-    assert _level(anchors["p"])["level"] == "4a"
+    assert _level(anchors["p"])["level"] == "NA"
     assert "split_facts" not in _level(anchors["x"])
 
 
@@ -672,6 +732,7 @@ async def test_a_uronium_batch_peak_records_its_amine_facts(
     assert tracked["best"]["r"] == 1.0
     # The batch's peaks span the scan.
     assert facts["scan"][0] == pytest.approx(min(a.mz for a in anchors.values()))
-    # No other batch peak records any, and the level is the members' as before.
-    assert _level(anchors["h"])["level"] == "3b"
+    # No other batch peak records any; with no instrument class recorded the
+    # batch is not assessed.
+    assert _level(anchors["h"])["level"] == "NA"
     assert "amine_facts" not in _level(anchors["p"])

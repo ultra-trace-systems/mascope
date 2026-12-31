@@ -1147,7 +1147,7 @@ class TestTheSamplesRow:
         assert values["level"] is None
         assert "identification_level" not in values["provenance"]
 
-    @pytest.mark.parametrize("owner_level", [None, "4c", "", 4])
+    @pytest.mark.parametrize("owner_level", [None, "4d", "", 4])
     def test_an_owner_level_outside_the_scale_leaves_the_line_none(self, owner_level):
         # The owner has a level block, but its level is no level of the
         # scale: the line takes neither the value nor the block.

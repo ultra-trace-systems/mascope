@@ -27,7 +27,9 @@ from mascope_tools.composition.profiles import (
 
 # Bump when the assignment algorithm changes in a way that affects results.
 # Stored on every PeakAssignmentRun so runs stay reproducible and comparable.
-PEAK_ASSIGNMENT_ENGINE_VERSION = "0.5.0"
+# 0.6.0 (MAS-1634): the identification level on peaky's scale and rules; the
+# step that changes results bumps it (decision 41 retired the stage gates).
+PEAK_ASSIGNMENT_ENGINE_VERSION = "0.6.0"
 
 # The first engine version whose every row's evidence is on the fit-score v2
 # scale. Stage A scored with v2 before it; the untargeted stage moved to v2

@@ -494,6 +494,7 @@ async def test_the_level_stage_records_the_amine_facts_after_the_split():
         shortlist=None,
         searched_mechanisms=[],
         instrument_type="orbi",
+        instrument_class=None,
         resolved_profile=resolved(),
         lines=None,
         tiering={},

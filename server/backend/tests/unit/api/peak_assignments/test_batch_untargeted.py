@@ -2993,8 +2993,7 @@ def test_rivals_measured_later_join_the_frames_already_read():
 async def test_a_measured_lists_reading_reads_its_grid_rivals_as_a_runs_does():
     # A run puts a list's reading to the search, which counts the grid's
     # closed-shell rivals into its density and records what it saw
-    # (``engine.GRID_RIVALS``); the identification level then reads the row's
-    # rivals as measured. So does the same reading measured on a member.
+    # (``engine.GRID_RIVALS``). So does the same reading measured on a member.
     known = pd.DataFrame(
         [
             {
@@ -3031,13 +3030,6 @@ async def test_a_measured_lists_reading_reads_its_grid_rivals_as_a_runs_does():
     ]
     assert tied["formula"] == "CH2N2O5"
     assert grid["fit_tied"] == 1
-    level = row["provenance"]["identification_level"]
-    assert "rivals not measured" not in level["evidence"]
-    assert sorted(entry["formula"] for entry in level["rivals"]) == [
-        "C5H8O4",
-        "C6H10O5",
-        "CH2N2O5",
-    ]
     # The grid is asked of the reading's own peak, not of its 81Br line's.
     assert measured["p2"]["role"] == "iso_child"
     ((reading,), asked) = mocks["grid"][0]

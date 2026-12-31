@@ -148,7 +148,12 @@ async def test_given_readings_are_elected_off_the_loop():
 @pytest.mark.asyncio
 async def test_the_level_is_stated_off_the_loop():
     threads: dict = {}
-    summary = {"level_rules_version": 1, "levels": {}, "rivals_not_measured": 0}
+    summary = {
+        "level_rules_version": 9,
+        "scale": "peaky 0.13.0",
+        "levels": {},
+        "unlevelled": 0,
+    }
     ctx = _ctx(
         {},
         sample=SimpleNamespace(sample_item_name="Sample One", sample_item_id="si-1"),
@@ -157,6 +162,7 @@ async def test_the_level_is_stated_off_the_loop():
         config=SimpleNamespace(stage_b_confidence=False),
         searched_mechanisms=[],
         instrument_type="orbi",
+        instrument_class=None,
         resolved_profile=SimpleNamespace(context=None, profile=None),
         lines=None,
         tiering={},

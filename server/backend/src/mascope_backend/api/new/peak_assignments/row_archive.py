@@ -13,7 +13,7 @@ Nothing here reads or writes the database.
 
 from mascope_backend.api.new.peak_assignments import unexplained
 from mascope_backend.api.new.peak_assignments.config import MAX_ALTERNATIVES_CEILING
-from mascope_backend.api.new.peak_assignments.identification_level import is_level
+from mascope_backend.api.new.peak_assignments.identification_level import is_stated
 from mascope_backend.api.new.peak_assignments.row_terms import (
     ACTION_DEMOTE_ISOTOPOLOGUE,
     ROLE_UNASSIGNED,
@@ -106,7 +106,7 @@ def engine_verdict(entry: dict) -> tuple[str | None, str | None]:
     """
     tier = normalize_tier(entry.get("engine_tier"))
     level = entry.get("engine_level")
-    return (tier if tier in TIERS else None, level if is_level(level) else None)
+    return (tier if tier in TIERS else None, level if is_stated(level) else None)
 
 
 def previous_winner(assignment: PeakAssignment) -> dict | None:

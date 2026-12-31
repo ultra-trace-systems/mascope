@@ -1,0 +1,222 @@
+"""Stored levels derived again from the facts each run recorded (MAS-1634).
+
+A change to a rule needs a new rules version and a re-level from the stored
+facts, never a new run (``relevel``): these tests store rows as a run wrote
+them and level them again, once as they are, once with a rule changed.
+"""
+
+from __future__ import annotations
+
+import copy
+
+from mascope_backend.api.new.peak_assignments import (
+    identification_level,
+    level_rules,
+    relevel,
+)
+from mascope_backend.api.new.peak_assignments import level_scale as scale
+from mascope_backend.api.new.peak_assignments.identification_level import (
+    IDENTIFICATION_LEVEL,
+    apply_levels,
+)
+from mascope_backend.api.new.peak_assignments.relevel import (
+    BEFORE,
+    is_stale,
+    relevel_rows,
+    rules_version_of,
+)
+
+
+NOTATIONS = {"im-no3": "[M+NO3]-", "im-h": "[M-H]-", "im-mh": "[M+H]+"}
+
+ORBITRAP = {
+    "instrument_class": {
+        "reference_mz": 200.0,
+        "orbitrap_r200": 50000.0,
+        "r200": 120000.0,
+        "class": "orbitrap",
+        "file_type": "orbi",
+        "assessed": True,
+    },
+    "calibrated_window": {"calibrated_alone": True, "mu_ppm": 0.1, "sigma_ppm": 0.4},
+}
+
+
+def model(**changes) -> dict:
+    out = copy.deepcopy(ORBITRAP)
+    for key, value in changes.items():
+        out[key] = value
+    return out
+
+
+def reading(formula, mechanism, *, committed=False, plausible=True, **more) -> dict:
+    out = {"mechanism": mechanism, "formula": formula, "plausible": plausible}
+    if committed:
+        out["committed"] = True
+    out.update(more)
+    return out
+
+
+def facts(**changes) -> dict:
+    """A committed nitrate cluster's facts: its ion unique in its window, its
+    one decomposition the committed one, no line in band."""
+    base = {
+        "competitors": {
+            "window": {"low_ppm": -1.1, "high_ppm": 1.3},
+            "space": "level",
+            "competitors": [],
+            "competitors_total": 0,
+            "not_counted": [],
+            "not_counted_total": 0,
+            "kept_out": [],
+            "kept_out_total": 0,
+            "alternatives_measured": False,
+            "detail": "",
+        },
+        "isotope_lines": {
+            "file": {"gate": 100.0, "height": 1e5},
+            "lines": [],
+            "competitors": [],
+            "source": {
+                "nmin": 1,
+                "files": 1,
+                "a": [],
+                "b": [],
+                "matched": {"neutral": [], "adduct": [], "lines": []},
+                "competitors_tested": 0,
+                "excluded": [],
+                "contradicted": False,
+            },
+            "c13_gate": {"fact": False, "why": "few_files"},
+        },
+        "split": {
+            "ion": "C10H16NO7-",
+            "channel": "[M+NO3]-",
+            "grid": ["[M+NO3]-", "[M-H]-"],
+            "readings": [
+                reading("C10H16O4", "[M+NO3]-", committed=True),
+                reading("C10H17NO7", "[M-H]-", plausible=False, fails="senior_cap"),
+            ],
+            "locked": [],
+            "space": {"profile": "NO3", "context": "chamber"},
+        },
+        "formula_structures": {"count": None, "detail": "not enumerated"},
+        "name_universe": {
+            "evaluable": False,
+            "not_evaluated": "the reference data lacks mcm331",
+            "n": 1,
+            "lift": False,
+            "name": None,
+            "detail": "not evaluated",
+        },
+    }
+    base.update(changes)
+    return base
+
+
+def row(
+    row_id="r1",
+    *,
+    formula="C10H16O4",
+    mechanism="im-no3",
+    ion="C10H16NO7-",
+    peak_facts=None,
+    **provenance,
+) -> dict:
+    return {
+        "peak_assignment_id": row_id,
+        "role": "M0",
+        "assigned_formula": formula,
+        "ion_formula": ion,
+        "ionization_mechanism_id": mechanism,
+        "source": "untargeted",
+        "provenance": {
+            "evidence": 0.8,
+            "plausibility": 0.9,
+            "peak_facts": facts() if peak_facts is None else peak_facts,
+            **provenance,
+        },
+    }
+
+
+CONFIG = {
+    "measurement_model": ORBITRAP,
+    "resolved_profile": {"profile": "NO3"},
+    "level_space": {"nox_skeleton": False},
+}
+
+
+def stored(**changes) -> dict:
+    """A row as its run stored it, with an own in-band 18O line and two
+    structures for its formula: 4a by this build's rules."""
+    lines = copy.deepcopy(facts()["isotope_lines"])
+    lines["source"]["matched"] = {"neutral": ["O"], "adduct": [], "lines": ["18O"]}
+    one = row(
+        peak_facts=facts(
+            isotope_lines=lines, formula_structures={"count": 2, "detail": "two"}
+        )
+    )
+    one.update(changes)
+    return one
+
+
+def test_a_stored_run_is_levelled_again_from_its_facts():
+    one = stored()
+    summary = relevel_rows([one], CONFIG, NOTATIONS)
+    assert one["level"] == scale.LEVEL_4A
+    assert summary["levels"] == {"4a": 1}
+    assert summary["level_rules_version"] == level_rules.RULES_VERSION
+
+
+def test_a_rule_changed_re_levels_stored_rows_without_a_new_run(monkeypatch):
+    rows = [stored()]
+    apply_levels(
+        rows, notation_by_id=NOTATIONS, measurement_model=ORBITRAP, profile_name="NO3"
+    )
+    assert rows[0]["level"] == scale.LEVEL_4A
+    config = {
+        **CONFIG,
+        "identification_level": {"level_rules_version": level_rules.RULES_VERSION},
+    }
+    assert not is_stale(config)
+    # 2c's rule changed to read two structures as one, under a new version.
+    bumped = level_rules.RULES_VERSION + 1
+    monkeypatch.setattr(level_rules, "SINGLE_STRUCTURE", 2)
+    for module in (level_rules, identification_level, relevel):
+        monkeypatch.setattr(module, "RULES_VERSION", bumped)
+    assert is_stale(config)
+    summary = relevel_rows(rows, config, NOTATIONS)
+    assert rows[0]["level"] == scale.LEVEL_2C
+    assert rows[0]["provenance"][IDENTIFICATION_LEVEL]["rules_version"] == bumped
+    assert summary["level_rules_version"] == bumped
+    assert summary["levels"] == {"2c": 1}
+
+
+def test_a_level_of_the_old_scale_is_kept_apart_and_never_relabelled():
+    old = {"level": "4b", "evidence": "the split is open", "lift": "settle it"}
+    one = stored(level="4b")
+    one["provenance"][IDENTIFICATION_LEVEL] = old
+    relevel_rows([one], CONFIG, NOTATIONS)
+    assert one["provenance"][BEFORE] == old
+    assert one["level"] == scale.LEVEL_4A
+
+
+def test_a_run_from_before_the_facts_is_marked_for_a_rerun():
+    old = {"level": "4a", "evidence": "pinned", "lift": "MS/MS"}
+    one = row(peak_facts={"rivals": []})
+    one["level"] = "4a"
+    one["provenance"][IDENTIFICATION_LEVEL] = old
+    summary = relevel_rows([one], CONFIG, NOTATIONS)
+    assert summary["needs_rerun"] is True
+    assert one["level"] is None
+    assert one["provenance"][BEFORE] == old
+
+
+def test_a_run_from_before_any_level_record_is_stale():
+    assert rules_version_of({}) is None
+    assert is_stale({})
+    assert is_stale({"identification_level": {"level_rules_version": 8}})
+    assert is_stale({"tiering": {"identification_level": {"level_rules_version": 7}}})
+    assert not is_stale(
+        {"identification_level": {"level_rules_version": level_rules.RULES_VERSION}}
+    )

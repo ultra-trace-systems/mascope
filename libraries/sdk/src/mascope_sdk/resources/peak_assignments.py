@@ -441,10 +441,11 @@ class PeakAssignmentsResource(BaseResource):
                        those two frames alone silently drops every hand-assigned
                        peak, and every reagent and artifact peak with it.
         :type source: str, optional
-        :param level: Filter by identification level, in the scale the
-                      engines share: ``5a`` | ``5b`` | ``4a`` | ``4b`` | ...
-                      (``1``, ``2a``, ``2b``, ``3a`` to ``3d``). Only the rows
-                      of an in-app run made since the level carry one, so this
+        :param level: Filter by identification level, on peaky's scale:
+                      ``5b`` | ``5a`` | ``4c`` | ``4b`` | ``4a`` | ``3c`` |
+                      ``2c`` | ... (``1``, ``2a``, ``2b``, ``3a`` to ``3d``),
+                      or a bucket, ``reagent`` | ``NA``. Only the rows of an
+                      in-app run made since the level carry one, so this
                       matches nothing on an imported or an older run.
         :type level: str, optional
         :return: A DataFrame with one row per observed peak, containing:
@@ -554,22 +555,35 @@ class PeakAssignmentsResource(BaseResource):
                    where the run did not read the peak's width. These four
                    let a reader of a whole run, such as the gate card, skip
                    one :meth:`detail` read per row.
-                 - ``level``: the row's identification level in the scale the
-                   in-app engine and the reference engine share
-                   (Schymanski et al. 2014): the number, and a letter for the
-                   kind of evidence that earned it - ``5b`` a mass whose
-                   reading its isotopes refute, its chemistry rules out or
-                   the instrument could not test, ``5a`` a mass with rivals
-                   no test excluded, ``4b`` the ion's formula with the
-                   molecule-reagent split open, ``4a`` the neutral formula.
-                   An isotopologue carries its monoisotopic row's level. It
-                   moves no tier. Null on a row that commits no formula, an
-                   imported row and a run made before the level.
+                 - ``level``: the row's identification level on peaky's
+                   scale (scale 0.13; Schymanski et al. 2014), derived by
+                   its rules from the facts the run recorded - ``5b``
+                   rejected by a check or untestable, ``5a`` a competitor
+                   ion left in the calibrated window or a ceiling, ``4c``
+                   the ion's formula only, ``4b`` the neutral formula by
+                   exclusion, ``4a`` the split pinned with a positive fact,
+                   ``3c`` one named compound, ``2c`` one structure by
+                   enumeration - or a bucket, ``reagent`` (the reagent's
+                   own molecules) or ``NA`` (not assessed on the instrument
+                   class, as a TOF sample alone). An isotopologue carries
+                   its monoisotopic row's level. It moves no tier. Null on
+                   a row that commits no formula, an imported row, a row of
+                   a sample with no calibrated window and a run made before
+                   the level.
                  - ``level_evidence``: one line naming what earned the level.
-                 - ``level_lift``: what would raise it, from the tests the row
-                   is missing. The facts and the rivals behind all three,
-                   each rival with the test that excluded it or ``open``, are
+                 - ``level_lift``: what would raise it, from the facts the
+                   row lacks. The facts and the competitors behind all three,
+                   each with the test that put it out or ``open``, are
                    ``provenance.identification_level`` in :meth:`detail`.
+                 - ``ion_only_why``: on a ``4c``, why the row reads the ion
+                   formula only, ``<kind>: <detail>`` (``ion-only channel``,
+                   ``acid cluster``, ``record-made row``, ``split open``);
+                   null elsewhere.
+                 - ``fact_kind``, ``fact_family``: on a ``4a``, ``3c`` or
+                   ``2c``, the kinds of its positive facts, each family
+                   before its kinds (``ion: 13C, 34S | split: 15N label``),
+                   and the families (``ion``, ``split``, ``ion|split``);
+                   null elsewhere.
                  - ``engine_level``: the identification level the engine
                    that produced the row stated, in the same scale, as an
                    import sent it beside its ``engine_tier``. Null on an
@@ -802,13 +816,16 @@ class PeakAssignmentsResource(BaseResource):
         Rule ``unread_line`` neither caps nor keeps a tier: none of the lines
         the run asked is absent, and some could not be read (state
         ``untestable`` in ``predicted_envelope``, below); ``lines`` names
-        them, and the identification level reads the row at 5a at most.
-        Rules only ever demote, and the run's ``config.tiering`` records the
+        them; the identification level, on peaky's rules, caps nothing on
+        a line it cannot read. Rules only ever demote, and the run's ``config.tiering`` records the
         rule set's version and the thresholds it judged at - a tier is only
         comparable across two runs together with those. Beside it,
         ``config.identification_level`` records the level rules' version
-        (``level_rules_version``) and how many rows the run stated at each
-        level; an older run keeps that inside ``config.tiering``. A peak read as an
+        (``level_rules_version``, 9 and up on peaky's scale, ``scale``),
+        the level options, how many rows the run stated at each level and
+        bucket, and, where its rows lack a fact the rules read,
+        ``needs_rerun`` with ``missing_facts``; an older run keeps that
+        inside ``config.tiering``. A peak read as an
         assigned neighbour's isotopologue (rule ``envelope_claim``) carries
         ``provenance.envelope_claim``: the line, its predicted and observed
         height, how its mass error follows the neighbour's, and the reading it
@@ -865,14 +882,21 @@ class PeakAssignmentsResource(BaseResource):
         identification level reads and the tier reasons cite:
         ``absent_line`` and ``unread_line`` (as the reasons of those names
         less ``rule`` and ``caps``), ``unresolved_peak`` where no partner on
-        a separated peak lifts it, ``separated_through``, and ``rivals``, each
-        rival of a measured shortlist with the test that put it out, as the
-        level lists them, and ``formula_structures``: how many structures
-        its neutral formula permits by enumeration under the rules of
-        peaky's level 2c (``count``, None where the formula was not
-        enumerated, ``peroxide``, ``rules`` and the sentence ``detail``). A
-        row from an older run has no such block, and its
-        level reads the same facts off its ``tier_reasons``. A committed monoisotopic row carries
+        a separated peak lifts it, ``separated_through``, and
+        ``formula_structures``: how many structures its neutral formula
+        permits by enumeration under the rules of peaky's level 2c
+        (``count``, None where the formula was not enumerated, ``peroxide``,
+        ``rules`` and the sentence ``detail``); beside them the facts the
+        level stage records and the level reads: ``competitors``,
+        ``isotope_lines``, ``split``, ``amine``, ``fluorine``, ``cf2_ladder``
+        and ``name_universe``. The level's record,
+        ``provenance.identification_level``, holds the level, its
+        ``claim``, ``evidence`` and ``lift``, ``ion_only_why``,
+        ``fact_kind``, ``fact_family``, the ``competitors_left``, the
+        reasons of a 5b (``rejected_by``, ``untested``) and the
+        ``ceilings`` of a 5a, the ``split``, ``rule_3c_why`` and its
+        ``rivals``: the competitors in the window, each with the test that
+        put it out or ``open``. A committed monoisotopic row carries
         ``provenance.rival_set``: the other ions the run measured on its peak,
         each with its fit, mass error, whether its own line sits there, the
         frame it was measured in (``known_set`` or ``search``) and whether the
@@ -882,8 +906,7 @@ class PeakAssignmentsResource(BaseResource):
         ranking made of it, each only where the gate kept its line there. The
         ten with the best evidence are named; ``rivals_unlisted`` counts the
         others it measured, and ``rivals_unlisted_tied`` those of them whose
-        fit ties the row's, which the identification level leaves open. The
-        row's ``confidence``, ``is_tie`` and ``candidate_density`` are read
+        fit ties the row's. The row's ``confidence``, ``is_tie`` and ``candidate_density`` are read
         off the whole set.
         A row whose stored ``alternatives`` the run's cap cut carries
         ``provenance.rivals_past_cap``: how many rival formulas the cap left
@@ -892,8 +915,7 @@ class PeakAssignmentsResource(BaseResource):
         shortlist names, which carry no measurement of their own, and
         ``contenders_past_cap``, the formulas of the others: other readings'
         lines on the peak. Its ``rival_set`` counts under
-        ``contenders_not_held`` the ones of those no frame measured there. The
-        identification level counts both counts as rivals not tested.
+        ``contenders_not_held`` the ones of those no frame measured there.
         A list hit of a run that searched carries ``provenance.grid_rivals``:
         the closed-shell formulas the search could not separate from it on its
         own scale, the first few by name, its fit on that scale, how many

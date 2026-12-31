@@ -318,6 +318,69 @@ class TestTheRuleRecordsOnTheLedger:
         assert read({}) is None
 
 
+#: A row whose recorded facts name every 5b rule the card counts (MAS-1634).
+_EVERY_5B_FACT = {
+    "peak_facts": {
+        "isotope_lines": {"source": {"contradicted": True}},
+        "cf2_ladder": {"refuted_by": ["13C"]},
+        "competitors": {"widened": {"admitted": False}},
+    },
+    "mass_z": -6.5,
+    "plausibility": 0.05,
+}
+
+
+class TestTheLevelOnTheLedger:
+    """The level's columns beside the row's ``level`` (MAS-1634): the
+    contract's three, and the 5b rules its facts name, which the card's G15
+    counts at 4 or above."""
+
+    def test_every_5b_rule_its_facts_name(self):
+        assert _provenance_scalars(dict(_EVERY_5B_FACT))["level_5b_facts"] == [
+            "contradicted_own_lines",
+            "refuted_cf2_ladder",
+            "outside_enumerable_space",
+            "off_calibration",
+            "plausibility_floor",
+        ]
+
+    def test_facts_that_name_none(self):
+        provenance = {
+            "peak_facts": {
+                "isotope_lines": {"source": {"contradicted": False}},
+                "cf2_ladder": {"refuted_by": []},
+                "competitors": {"widened": {"admitted": True}},
+            },
+            # At the line: z of 6 and the floor itself are no rule's.
+            "mass_z": 6.0,
+            "plausibility": 0.1,
+        }
+        assert _provenance_scalars(provenance)["level_5b_facts"] == []
+
+    def test_a_row_with_no_facts_record_names_none_at_all(self):
+        # Not measured, not "nothing found": a run before the facts.
+        assert _provenance_scalars({"mass_z": 9.0})["level_5b_facts"] is None
+
+    def test_the_contract_columns_come_off_the_level_record(self):
+        record = {
+            "level": "4a",
+            "ion_only_why": "",
+            "fact_kind": "13C; route",
+            "fact_family": "ion; split",
+        }
+        scalars = _provenance_scalars({"identification_level": record})
+        assert (
+            scalars["ion_only_why"],
+            scalars["fact_kind"],
+            scalars["fact_family"],
+        ) == (None, "13C; route", "ion; split")
+        ion = {"level": "4c", "ion_only_why": "split open: the split is open"}
+        assert _provenance_scalars({"identification_level": ion})["ion_only_why"] == (
+            "split open: the split is open"
+        )
+        assert _provenance_scalars({})["fact_kind"] is None
+
+
 def _card_metrics():
     """The gate card's metrics module (``tooling/assignment_compare``), loaded
     from the checkout: it is a script folder, not a package."""
@@ -363,6 +426,12 @@ _RULE_SHAPES = {
             {"rule": "no_close_rival", "detail": "", "caps": False},
         ],
         "series": {"has_anchor": True},
+    },
+    "facts naming every 5b rule": _EVERY_5B_FACT,
+    "facts naming no 5b rule": {
+        "peak_facts": {"competitors": {"widened": {"admitted": True}}},
+        "mass_z": 0.4,
+        "plausibility": 0.8,
     },
 }
 
