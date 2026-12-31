@@ -288,9 +288,9 @@ Click the number to go to them. Clicking it does not select the row, so what
 **Process selected** would process stays as it was.
 
 - **One sample** opens its batch with the sample selected, on the **Sample**
-  tab.
+  tab, or with peak assignment on, on **This sample**.
 - **Several samples in one batch** opens the batch with all of them selected,
-  on the **Batch** tab.
+  on the **Batch** tab, or with peak assignment on, on **Whole batch**.
 - **Samples in several batches** opens a short list first. Each batch is shown
   as *workspace > dataset > batch*, your own workspaces first, tagged
   **Acquisition** or **Analysis**, and **Archived** where its workspace is.
