@@ -130,6 +130,14 @@ LARGE_SAMPLE_SIZE_THRESHOLD = 5
 #: version 3 finds the calibrants on the axis most of them agree on rather
 #: than within the refine window of the file's own axis
 #: (``tof_calibrant_search``).
+#:
+#: Still 3 since the automatic calibration stopped retrying a TOF file at
+#: wider tolerances (``calibration_attempts``, MAS-1765), on purpose. A fit
+#: made at the first attempt is the same before and after that change; only
+#: a file whose fit needed a wider tolerance now gets none, and keeps the
+#: axis it has. A new version would put every file the TOF re-calibration
+#: has brought to this one off target (``recalibrate_tof``, about 67,000),
+#: and its next run would fit them all again to the same result.
 TOF_CALIBRATION_NODE_VERSION = 3
 
 #: The TOF models the node fits, by Tofwerk mode, as a TOF fit's record names

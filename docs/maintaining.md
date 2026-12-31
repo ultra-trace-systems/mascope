@@ -3450,8 +3450,14 @@ That is what the customer note before a run quotes, with what analysis
 batches go through during the run (*What users of analysis batches see*,
 below). The dry run refits as the
 [audit](#auditing-a-tof-instruments-mass-calibration) does, with the audit's
-read-only handler, so the two report the same fit for a file, but it also goes
-through the wider tolerances ingest retries with when a fit warns. Like the
+read-only handler, so the two report the same fit for a file, and it makes
+the attempts ingest makes: one, at the mode's own tolerance. Ingest no longer
+retries a TOF file at a wider tolerance, which only let a wrong peak pass as a
+calibrant (*How a TOF file's calibrants are found* in the
+[calibration page](user/how-it-works/calibration.md#how-a-tof-files-calibrants-are-found)).
+A file whose fit needed one now ends as a failed fit does, and keeps the axis
+it has. One that already holds such a fit from this node version, with
+`quality.mz_error_tolerance` above 15, is on target and keeps it. Like the
 audit it never computes a peak timeseries a store lacks; the run does, as
 ingest would, so on the odd file the run keeps other calibrants than the dry
 run reported. The ledger has what the run did.
@@ -3500,8 +3506,8 @@ The dump is not what a run is undone from: the live ingest goes on for the
 days a run takes, and restoring the dump would lose what it added. The ledger
 is what undoes a run (step 3).
 
-- **What it applies.** What ingest would: the node's fit, through the same
-  widening tolerance, judged by the same quality bar under the server's
+- **What it applies.** What ingest would: the node's fit, at the same one
+  attempt at the mode's tolerance, judged by the same quality bar under the server's
   `calibration_quality_gate`, with a failed fit leaving the same marker on a
   file still on the converter's calibration. One thing differs: a fit below
   the bar never replaces a record that cleared it (`status: ok`). That file
