@@ -274,7 +274,9 @@ test.describe('sample file upload', () => {
     await page.locator('#max-datetime').fill(range.max)
     await page.locator('#max-datetime').press('Enter')
     await page.getByPlaceholder('Search filenames').fill(token)
-    await expect(page.getByRole('cell', { name: new RegExp(token) })).toBeVisible({
+    // The Filename cell by its whole name: the Samples cell's link names the
+    // file too ("Open the sample of ...").
+    await expect(page.getByRole('cell', { name: sampleFile.filename, exact: true })).toBeVisible({
       timeout: 60_000
     })
 

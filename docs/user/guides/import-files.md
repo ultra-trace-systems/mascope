@@ -239,7 +239,7 @@ To import files you already have on your machine:
 4. Watch the progress notification until the uploads finish.
 
 However they arrive, uploaded files appear in the raw-files table (listed by
-filename, status, polarity, and datetime), and Mascope processes each one
+instrument, filename, status, samples, polarity, and datetime), and Mascope processes each one
 automatically in the background: for every ionization mode in the file it
 creates a calibrated, matched **sample** in the instrument's
 `Acquisitions <instrument>` workspace. Those acquisition records are read-only —
@@ -276,6 +276,40 @@ processed by an older release. When an Orbitrap method runs more than one
 experiment in one polarity - alternating scan ranges or scan modes, or the same
 scan defined twice - the detail also says that peak detection pools those scan
 streams into one peak list.
+
+### Open a file's samples
+
+The **Samples** column counts the samples made from each file that you can
+open: those in workspaces you are a member of. A file acquired in both
+polarities has a sample in each polarity's acquisition batch, and every batch
+you imported it into adds its samples to the count.
+
+Click the number to go to them. Clicking it does not select the row, so what
+**Process selected** would process stays as it was.
+
+- **One sample** opens its batch with the sample selected, on the **Sample**
+  tab.
+- **Several samples in one batch** opens the batch with all of them selected,
+  on the **Batch** tab.
+- **Samples in several batches** opens a short list first. Each batch is shown
+  as *workspace > dataset > batch*, your own workspaces first, tagged
+  **Acquisition** or **Analysis**, and **Archived** where its workspace is.
+  Under each batch are its samples, with their polarity and their time window
+  in the file, in minutes. **Open in this batch** opens all of that batch's
+  samples; **Open** beside a sample opens that sample alone.
+
+Going there leaves Raw files as it was: its page, its filters and its
+selection. Click **Raw files** in the sidebar to come back.
+
+A **0** is not a link. Hover it to read why: *Still being processed* while the
+file waits to be processed, *Choose its chemistry first* for a file that needs
+one, and otherwise *No samples that you can open*. That last one is also what a
+file shows when its samples are only in workspaces you are not a member of.
+
+The count follows processing as it happens. A sample imported into a batch
+elsewhere is counted the next time the list loads. If a file's samples were
+deleted or re-processed since the list loaded, the click says so and the count
+drops to 0.
 
 ### Choose the chemistry of a file that needs one
 
@@ -473,7 +507,8 @@ the copy flow above for routine work.
    Select files of a single polarity, or pick a polarity from the dropdown if a
    file contains both.
 3. Click **Process selected**:
-   - **One file** opens a dialog to create a single sample from it. Its
+   - **One file** opens a dialog to create a single sample from it. Its title
+     names the batch the sample goes into: the one open behind Raw files. Its
      **Ionization Mode** is preselected from the token in the filename; when the
      filename carries no configured token, choose the mode the file was acquired
      in — the list offers every mode of the sample's polarity.
