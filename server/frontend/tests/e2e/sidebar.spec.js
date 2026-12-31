@@ -1,9 +1,9 @@
-import { test, expect, outline, sidebar } from './fixtures'
+import { test, expect, outline, outlineName, outlineNode, sidebar } from './fixtures'
 
 // The navigation sidebar (MAS-712): the demo workspace's dataset and batch in
 // its outline, another batch picked in place of the open one, the rail and its
 // flyout on a narrow window, a shared link to Raw files, and the ways back
-// from it to the batch.
+// from it to the batch; and a batch opened from the keyboard alone (MAS-1728).
 
 /**
  * The first demo batch with samples, and another of its dataset. Reads the
@@ -37,22 +37,9 @@ const link = (found, extra = {}) =>
 const address = (page) => page.evaluate(() => window.location.search)
 const param = async (page, key) => new URLSearchParams(await address(page)).get(key)
 
-/**
- * A batch's name as the outline lists it. In an instrument's acquisition
- * workspace a batch sits under its month, and one whose name opens with a
- * date in that month reads by its day and the rest of the name
- * (lib/sidebar/outline.js, dayLabel): `11 - Bromide` for `2025-08-11 Bromide`.
- * The demo's batches are such ones.
- */
-const listed = (found, batch) => {
-  const { workspace } = found
-  const acquisition = workspace.is_system && /acqui/i.test(workspace.workspace_name)
-  const match = /^(\d{4}-\d{2})-(\d{2})(?![\d:])[\s_-]*(.*)$/s.exec(batch.sample_batch_name)
-  const time = new Date(batch.first_sample_datetime_utc ?? batch.sample_batch_utc_created)
-  const month = `${time.getFullYear()}-${String(time.getMonth() + 1).padStart(2, '0')}`
-  if (!acquisition || !match || match[1] !== month) return batch.sample_batch_name
-  return match[3] ? `${match[2]} - ${match[3]}` : match[2]
-}
+// A node of the outline is named by its record's whole name, also where its
+// row shortens it (a batch under its month reads by its day, outline.js
+// dayLabel): the name a screen reader reads and a locator finds.
 
 /** The batch named in the top bar's breadcrumb. */
 const crumb = (page, name) => page.locator('menu.breadcrum').getByRole('button', { name })
@@ -72,22 +59,80 @@ test.describe('the navigation sidebar at 1920px', () => {
     await expect(page.locator('aside.sidebar')).toBeVisible()
     await expect(page.locator('aside.sidebar.rail')).toHaveCount(0)
     const nav = await outline(page)
-    await expect(
-      nav.getByRole('button', { name: found.dataset.dataset_name, exact: true })
-    ).toBeVisible()
-    const open = nav.getByRole('button', { name: listed(found, found.batch), exact: true })
+    await expect(outlineName(nav, found.dataset.dataset_name)).toBeVisible()
+    const open = outlineNode(nav, found.batch.sample_batch_name)
     await expect(open).toHaveAttribute('aria-current', 'page', { timeout: 30_000 })
     await expect(crumb(page, found.batch.sample_batch_name)).toBeVisible()
 
     // Another batch in place of the open one: no step back to an empty area.
-    await nav.getByRole('button', { name: listed(found, found.other), exact: true }).click()
+    await outlineName(nav, found.other.sample_batch_name).click()
     await expect(crumb(page, found.other.sample_batch_name)).toBeVisible({ timeout: 30_000 })
-    await expect(
-      nav.getByRole('button', { name: listed(found, found.other), exact: true })
-    ).toHaveAttribute('aria-current', 'page')
+    await expect(outlineNode(nav, found.other.sample_batch_name)).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
     await expect(page.getByText('No batch open')).toHaveCount(0)
     await expect(page.locator('#charts')).toBeVisible()
     await expect.poll(() => param(page, 'b')).toBe(found.other.sample_batch_id)
+  })
+})
+
+// The outline is a tree with one tab stop (MAS-1728): Tab reaches it on the
+// node where the app is, the arrow keys walk its nodes, whatever levels the
+// workspace has (an acquisition workspace's months), and Enter opens a batch.
+test.describe('the outline from the keyboard at 1920px', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } })
+
+  test('opens a batch with the keyboard alone', async ({ page, api }) => {
+    const found = await demoBatches(api)
+    test.skip(!found, 'The demo data has no batch with samples')
+    const { workspace, dataset, batch } = found
+    await page.goto(
+      `/?${new URLSearchParams({ w: workspace.workspace_id, d: dataset.dataset_id, v: '1' })}`
+    )
+    const nav = await outline(page)
+    const home = outlineNode(nav, dataset.dataset_name)
+    await expect(home).toHaveAttribute('aria-current', 'page', { timeout: 30_000 })
+    await expect(nav.getByRole('tree').locator('[role="treeitem"][tabindex="0"]')).toHaveCount(1)
+
+    // Tab from the top of the page reaches the outline on the open dataset.
+    const focused = () =>
+      page.evaluate(() => {
+        const item = document.activeElement
+        return item?.getAttribute('role') === 'treeitem'
+          ? {
+              name: item.getAttribute('aria-label'),
+              expanded: item.getAttribute('aria-expanded')
+            }
+          : null
+      })
+    let at = null
+    for (let tabs = 0; tabs < 60 && !at; tabs++) {
+      await page.keyboard.press('Tab')
+      at = await focused()
+    }
+    expect(at?.name).toBe(dataset.dataset_name)
+
+    // One tab stop: Tab leaves the tree at once, Shift+Tab comes back to it.
+    await page.keyboard.press('Tab')
+    expect(await focused()).toBeNull()
+    await page.keyboard.press('Shift+Tab')
+    expect((await focused())?.name).toBe(dataset.dataset_name)
+
+    // Down the dataset to the batch, opening what is closed on the way.
+    const target = batch.sample_batch_name
+    for (let steps = 0; steps < 200 && at?.name !== target; steps++) {
+      await page.keyboard.press(at?.expanded === 'false' ? 'ArrowRight' : 'ArrowDown')
+      await page.waitForTimeout(50)
+      at = await focused()
+    }
+    expect(at?.name).toBe(target)
+
+    await page.keyboard.press('Enter')
+    await expect(crumb(page, batch.sample_batch_name)).toBeVisible({ timeout: 30_000 })
+    await expect(outlineNode(nav, batch.sample_batch_name)).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('#charts')).toBeVisible()
+    await expect.poll(() => param(page, 'b')).toBe(batch.sample_batch_id)
   })
 })
 
@@ -107,9 +152,11 @@ test.describe('the navigation sidebar at 1280px', () => {
     await sidebar(page).getByRole('button', { name: 'Outline', exact: true }).click()
     const nav = page.getByRole('navigation', { name: 'Outline' })
     await expect(nav).toBeVisible()
-    await expect(
-      nav.getByRole('button', { name: listed(found, found.batch), exact: true })
-    ).toHaveAttribute('aria-current', 'page', { timeout: 30_000 })
+    await expect(outlineNode(nav, found.batch.sample_batch_name)).toHaveAttribute(
+      'aria-current',
+      'page',
+      { timeout: 30_000 }
+    )
 
     // Escape folds it away again.
     await page.keyboard.press('Escape')
@@ -135,7 +182,7 @@ test.describe('a shared link to Raw files', () => {
     // Picking the batch in the outline brings it back, and Back returns to
     // Raw files.
     const nav = await outline(page)
-    await nav.getByRole('button', { name: listed(found, found.batch), exact: true }).click()
+    await outlineName(nav, found.batch.sample_batch_name).click()
     await expect(page.locator('#charts')).toBeVisible()
     await expect.poll(() => param(page, 'to')).toBeNull()
 

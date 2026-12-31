@@ -9,7 +9,14 @@
 // unless a batch of another dataset is open (useOutline). A right-click opens
 // the level's own context menu, as the dataset and batch tables did; the
 // section's "+" creates a dataset, and a dataset's own "+" a batch in it.
-import { computed } from 'vue'
+//
+// The keyboard walks it as a WAI-ARIA tree (outline.js, `treeKey`): one tab
+// stop, the arrow keys, Home and End over the nodes on screen, Enter or Space
+// for what a click on the name does, `+` on a dataset for its own "+", and the
+// menu key or Shift+F10 for the node's menu. The keys know the nodes as a
+// list, `tree` below, not the levels: a level added between the dataset and
+// the batch (the months) takes them as it is.
+import { computed, ref } from 'vue'
 
 import Button from 'primevue/button'
 
@@ -23,7 +30,16 @@ import { useApp } from '@/stores'
 import { isAcquisitionWorkspace } from '@/stores/data/modules/workspace'
 
 import SidebarTreeNode from './SidebarTreeNode.vue'
-import { dayLabel, groupByMonth, nodeState, sortBatches, sortDatasets } from './outline'
+import {
+  dayLabel,
+  groupByMonth,
+  nodeState,
+  sortBatches,
+  sortDatasets,
+  tabStop,
+  treeKey,
+  visibleNodes
+} from './outline'
 import { useOutline } from './useOutline'
 
 const app = useApp()
@@ -43,7 +59,6 @@ const batchesOf = (dataset) => {
   const batches = outline.batchesOf(dataset.dataset_id)
   return batches ? sortBatches(batches) : null
 }
-const monthsOf = (dataset) => groupByMonth(outline.batchesOf(dataset.dataset_id) ?? [])
 
 const countLabel = (n) => `${n} batch${n === 1 ? '' : 'es'}`
 
@@ -75,9 +90,10 @@ const batchSpaceMenu = (dataset, event) => {
 
 // A batch whose calibration collection changed opens the calibration dialog;
 // any other actionable status refreshes its matches. As the batch table did.
-// The status is out of the tab order: it gives way to a long name and is then
-// out of sight, and Tab would stop on a button nobody sees. The keyboard
-// reaches both actions in the batch's menu, under Process.
+// The status is out of the tab order, and no key of the tree acts on it: it
+// gives way to a long name and is then out of sight, and a key would act on a
+// button nobody sees. The keyboard reaches both actions in the batch's menu
+// (the menu key or Shift+F10 on the batch), under Process, which names them.
 const onStatusAction = (batch) => {
   if (batch.status === 'recalibrate') {
     batchMenu.row = batch
@@ -88,6 +104,93 @@ const onStatusAction = (batch) => {
 }
 
 const loading = computed(() => app.data.dataset.pending && !app.data.dataset.list.length)
+
+// The outline's nodes, as the template draws them and the keys walk them:
+// each with its `key`, whether it is open, its children where it can have
+// any, where it stands in the focused chain, and what Enter, a toggle and `+`
+// do on it. A dataset's children are listed only while it is open and its
+// batches are read: its months in an acquisition workspace, else its batches.
+const batchNode = (batch, label = batch.sample_batch_name) => ({
+  key: `batch:${batch.sample_batch_id}`,
+  batch,
+  label,
+  state: nodeState('batch', batch.sample_batch_id, focus.value),
+  select: () => outline.pick(batch)
+})
+const monthNode = (dataset, month) => ({
+  key: `month:${dataset.dataset_id}:${month.key ?? 'undated'}`,
+  month,
+  expanded: outline.isMonthOpen(dataset.dataset_id, month.key),
+  children: month.batches.map((batch) =>
+    batchNode(batch, dayLabel(batch.sample_batch_name, month.key))
+  ),
+  select: () => outline.toggleMonth(dataset.dataset_id, month.key),
+  toggle: () => outline.toggleMonth(dataset.dataset_id, month.key)
+})
+const tree = computed(() =>
+  datasets.value.map((dataset) => {
+    const expanded = outline.isExpanded(dataset.dataset_id)
+    const batches = expanded ? batchesOf(dataset) : null
+    const children = !batches?.length
+      ? []
+      : byMonth.value
+        ? groupByMonth(batches).map((month) => monthNode(dataset, month))
+        : batches.map((batch) => batchNode(batch))
+    return {
+      key: `dataset:${dataset.dataset_id}`,
+      dataset,
+      expanded,
+      batches,
+      children,
+      state: nodeState('dataset', dataset.dataset_id, focus.value),
+      select: () => outline.browse(dataset),
+      toggle: () => outline.toggle(dataset.dataset_id),
+      create: () => createBatch(dataset)
+    }
+  })
+)
+const visible = computed(() => visibleNodes(tree.value))
+
+// The one tab stop: the node the focus was on last, while it is on screen,
+// else the node where the app is, else the first (outline.js, `tabStop`).
+const list = ref()
+const last = ref(null)
+const tabKey = computed(() => tabStop(visible.value, last.value))
+const itemOf = (target) => {
+  const item = target?.closest?.('[role="treeitem"]')
+  return item && list.value?.contains(item) ? item : null
+}
+const onFocusin = (event) => {
+  const item = itemOf(event.target)
+  if (item) last.value = item.dataset.key
+}
+const focusNode = (key) =>
+  [...(list.value?.querySelectorAll('[role="treeitem"]') ?? [])]
+    .find((item) => item.dataset.key === key)
+    ?.focus()
+
+// A key on a node itself, not on a control in its row, with no modifier but
+// Shift (which `+` takes on many keyboards). The tree's own keys move nothing
+// else, the list's scroll included, even where they find nowhere to go.
+const TREE_KEYS = ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End', 'Enter', ' ']
+const onKeydown = (event) => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return
+  if (event.target?.getAttribute?.('role') !== 'treeitem') return
+  const key = event.target.dataset.key
+  if (event.key === '+') {
+    const node = visible.value.find((entry) => entry.node.key === key)?.node
+    if (!node?.create) return
+    event.preventDefault()
+    node.create()
+    return
+  }
+  if (!TREE_KEYS.includes(event.key)) return
+  event.preventDefault()
+  const action = treeKey(visible.value, key, event.key)
+  if (action?.focus) focusNode(action.focus)
+  else if (action?.toggle) action.toggle.toggle()
+  else if (action?.select) action.select.select()
+}
 </script>
 
 <template>
@@ -108,87 +211,102 @@ const loading = computed(() => app.data.dataset.pending && !app.data.dataset.lis
     <p v-if="app.data.dataset.error" class="outline-note">Could not load the datasets.</p>
     <p v-else-if="loading" class="outline-note">Loading datasets…</p>
     <p v-else-if="!datasets.length" class="outline-note">No datasets yet.</p>
-    <ul class="outline-tree">
+    <ul
+      ref="list"
+      role="tree"
+      aria-label="Datasets"
+      class="outline-tree"
+      @focusin="onFocusin"
+      @keydown="onKeydown"
+    >
       <SidebarTreeNode
-        v-for="dataset in datasets"
-        :key="dataset.dataset_id"
+        v-for="node in tree"
+        :key="node.key"
+        :nodeKey="node.key"
+        :tabbable="node.key === tabKey"
         icon="ph-folder"
-        :label="dataset.dataset_name"
-        :tip="dataset.dataset_description || null"
-        :state="nodeState('dataset', dataset.dataset_id, focus)"
+        :label="node.dataset.dataset_name"
+        :tip="node.dataset.dataset_description || null"
+        :state="node.state"
         expandable
-        :expanded="outline.isExpanded(dataset.dataset_id)"
-        @select="outline.browse(dataset)"
-        @toggle="outline.toggle(dataset.dataset_id)"
-        @menu="(event) => datasetMenu.onClick({ data: dataset, originalEvent: event })"
+        :expanded="node.expanded"
+        @select="node.select"
+        @toggle="node.toggle"
+        @menu="(event) => datasetMenu.onClick({ data: node.dataset, originalEvent: event })"
       >
         <template #actions>
           <Button
             icon="pi ph ph-plus"
-            :aria-label="`Create batch in ${dataset.dataset_name}`"
+            :aria-label="`Create batch in ${node.dataset.dataset_name}`"
             v-tooltip.right="'Create batch (right-click to paste)'"
             severity="secondary"
             text
             size="small"
             class="node-button"
-            @click="createBatch(dataset)"
-            @contextmenu.prevent.stop="(event) => batchSpaceMenu(dataset, event)"
+            tabindex="-1"
+            @click="node.create"
+            @contextmenu.prevent.stop="(event) => batchSpaceMenu(node.dataset, event)"
           />
         </template>
         <template #end>
           <BaseCountBadge
-            v-if="datasetCount(dataset)"
-            :value="datasetCount(dataset).length"
-            :label="countLabel(datasetCount(dataset).length)"
+            v-if="datasetCount(node.dataset)"
+            :value="datasetCount(node.dataset).length"
+            :label="countLabel(datasetCount(node.dataset).length)"
           />
         </template>
-        <li v-if="outline.errorOf(dataset.dataset_id)" class="outline-note nested">
+        <li v-if="outline.errorOf(node.dataset.dataset_id)" role="none" class="outline-note nested">
           Could not load the batches.
         </li>
-        <li v-else-if="!batchesOf(dataset)" class="outline-note nested">Loading batches…</li>
+        <li v-else-if="!node.batches" role="none" class="outline-note nested">Loading batches…</li>
         <li
-          v-else-if="!batchesOf(dataset).length"
+          v-else-if="!node.batches.length"
+          role="none"
           class="outline-note nested"
-          @contextmenu.prevent.stop="(event) => batchSpaceMenu(dataset, event)"
+          @contextmenu.prevent.stop="(event) => batchSpaceMenu(node.dataset, event)"
         >
           No batches yet.
         </li>
         <template v-else-if="byMonth">
           <SidebarTreeNode
-            v-for="month in monthsOf(dataset)"
-            :key="month.key ?? 'undated'"
+            v-for="month in node.children"
+            :key="month.key"
+            :nodeKey="month.key"
+            :tabbable="month.key === tabKey"
             :depth="1"
             icon="ph-calendar-blank"
-            :label="month.label"
+            :label="month.month.label"
             expandable
-            :expanded="outline.isMonthOpen(dataset.dataset_id, month.key)"
-            @select="outline.toggleMonth(dataset.dataset_id, month.key)"
-            @toggle="outline.toggleMonth(dataset.dataset_id, month.key)"
+            :expanded="month.expanded"
+            @select="month.select"
+            @toggle="month.toggle"
           >
-            <template v-if="!outline.isMonthOpen(dataset.dataset_id, month.key)" #end>
+            <template v-if="!month.expanded" #end>
               <BaseCountBadge
-                :value="month.batches.length"
-                :label="countLabel(month.batches.length)"
+                :value="month.children.length"
+                :label="countLabel(month.children.length)"
               />
             </template>
             <SidebarTreeNode
-              v-for="batch in month.batches"
-              :key="batch.sample_batch_id"
+              v-for="item in month.children"
+              :key="item.key"
+              :nodeKey="item.key"
+              :tabbable="item.key === tabKey"
               :depth="2"
               icon="ph-hash"
-              :label="dayLabel(batch.sample_batch_name, month.key)"
-              :fullLabel="batch.sample_batch_name"
-              :tip="batch.sample_batch_description || null"
+              :label="item.label"
+              :fullLabel="item.batch.sample_batch_name"
+              :tip="item.batch.sample_batch_description || null"
               endYields
-              :state="nodeState('batch', batch.sample_batch_id, focus)"
-              @select="outline.pick(batch)"
-              @menu="(event) => batchMenu.onClick({ data: batch, originalEvent: event })"
+              :state="item.state"
+              @select="item.select"
+              @menu="(event) => batchMenu.onClick({ data: item.batch, originalEvent: event })"
             >
               <template #end>
                 <BaseStatusIcon
-                  :status="batch.status"
+                  :status="item.batch.status"
                   :config="batchStatus.config"
-                  :onAction="() => onStatusAction(batch)"
+                  :onAction="() => onStatusAction(item.batch)"
                   :tabbable="false"
                 />
               </template>
@@ -197,22 +315,24 @@ const loading = computed(() => app.data.dataset.pending && !app.data.dataset.lis
         </template>
         <template v-else>
           <SidebarTreeNode
-            v-for="batch in batchesOf(dataset)"
-            :key="batch.sample_batch_id"
+            v-for="item in node.children"
+            :key="item.key"
+            :nodeKey="item.key"
+            :tabbable="item.key === tabKey"
             :depth="1"
             icon="ph-hash"
-            :label="batch.sample_batch_name"
-            :tip="batch.sample_batch_description || null"
+            :label="item.label"
+            :tip="item.batch.sample_batch_description || null"
             endYields
-            :state="nodeState('batch', batch.sample_batch_id, focus)"
-            @select="outline.pick(batch)"
-            @menu="(event) => batchMenu.onClick({ data: batch, originalEvent: event })"
+            :state="item.state"
+            @select="item.select"
+            @menu="(event) => batchMenu.onClick({ data: item.batch, originalEvent: event })"
           >
             <template #end>
               <BaseStatusIcon
-                :status="batch.status"
+                :status="item.batch.status"
                 :config="batchStatus.config"
-                :onAction="() => onStatusAction(batch)"
+                :onAction="() => onStatusAction(item.batch)"
                 :tabbable="false"
               />
             </template>

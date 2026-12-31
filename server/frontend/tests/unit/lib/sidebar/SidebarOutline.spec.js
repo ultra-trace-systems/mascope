@@ -122,13 +122,16 @@ const setup = async ({
   await flushPromises()
 }
 
-// The name button of the node with this label, and the node itself.
-const nameButton = (label) =>
-  wrapper.findAll('button.name').find((button) => button.text() === label)
-const node = (label) => nameButton(label)?.element.closest('li')
-const caret = (label) => wrapper.find(`button[aria-label$="${label}"].caret`)
-const current = () => wrapper.findAll('[aria-current="page"]').map((button) => button.text())
-const under = (label) => [...node(label).querySelectorAll('button.name')].map((b) => b.textContent)
+// The name of the node with this label, the node itself (its treeitem), its
+// caret, and whether it is open.
+const nameOf = (label) => wrapper.findAll('.name').find((name) => name.text() === label)
+const node = (label) => nameOf(label)?.element.closest('li')
+const caret = (label) =>
+  wrapper.findAll('.caret').find((span) => span.element.closest('li') === node(label))
+const expanded = (label) => node(label).getAttribute('aria-expanded')
+const labelOf = (item) => item.querySelector(':scope > .node-row .node-label').textContent
+const current = () => [...document.querySelectorAll('[aria-current="page"]')].map(labelOf)
+const under = (label) => [...node(label).querySelectorAll('.name')].map((name) => name.textContent)
 
 // The server's batches by dataset, as `GET /sample/batches` answers them.
 const answer = (byDataset) => {
@@ -169,14 +172,14 @@ describe('the outline from the stores', () => {
   it('lists the datasets, the focused one open with its batches', async () => {
     await setup()
 
-    expect(wrapper.findAll('button.name').map((button) => button.text())).toEqual([
+    expect(wrapper.findAll('.name').map((name) => name.text())).toEqual([
       'Alpha',
       'Run 2',
       'Run 1',
       'Beta'
     ])
-    expect(caret('Alpha').attributes('aria-expanded')).toBe('true')
-    expect(caret('Beta').attributes('aria-expanded')).toBe('false')
+    expect(expanded('Alpha')).toBe('true')
+    expect(expanded('Beta')).toBe('false')
   })
 
   it('marks the focused batch where the app is, and its dataset as the chain', async () => {
@@ -219,7 +222,7 @@ describe('the outline from the stores', () => {
 
     await caret('Beta').trigger('click')
     await flushPromises()
-    expect(nameButton('Run 3')).toBeTruthy()
+    expect(nameOf('Run 3')).toBeTruthy()
     expect(count('Beta')).toBeNull()
   })
 
@@ -244,7 +247,7 @@ describe('the outline from the stores', () => {
   it("puts the name's tooltip away on a right-click", async () => {
     await setup()
     const left = vi.fn()
-    nameButton('Run 2').element.addEventListener('mouseleave', left)
+    nameOf('Run 2').element.addEventListener('mouseleave', left)
 
     node('Run 2')
       .querySelector('.node-row')
@@ -274,7 +277,7 @@ describe('a click in the outline', () => {
   it('on a batch focuses it, and brings the batch back to the main area', async () => {
     await setup()
 
-    await nameButton('Run 2').trigger('click')
+    await nameOf('Run 2').trigger('click')
 
     expect(mocks.app.data.batch.focus).toHaveBeenCalledWith({ sample_batch_id: 'b2' })
     expect(mocks.app.ui.destination.home).toHaveBeenCalled()
@@ -287,7 +290,7 @@ describe('a click in the outline', () => {
     mocks.get = vi.fn().mockResolvedValue([batch('b3', 'Run 3', 'd2')])
     await setup()
 
-    await nameButton('Beta').trigger('click')
+    await nameOf('Beta').trigger('click')
     await flushPromises()
 
     expect(mocks.app.data.dataset.focus).not.toHaveBeenCalled()
@@ -298,8 +301,8 @@ describe('a click in the outline', () => {
       use: 'read',
       type: 'load_batches'
     })
-    expect(caret('Beta').attributes('aria-expanded')).toBe('true')
-    expect(nameButton('Run 3')).toBeTruthy()
+    expect(expanded('Beta')).toBe('true')
+    expect(nameOf('Run 3')).toBeTruthy()
     expect(current()).toEqual(['Run 1'])
     // A click in the outline is a step to the workspace's batches: the main
     // area leaves Raw files or Recent.
@@ -311,10 +314,10 @@ describe('a click in the outline', () => {
   it('on a batch of another dataset focuses that dataset and queues the batch', async () => {
     mocks.get = vi.fn().mockResolvedValue([batch('b3', 'Run 3', 'd2')])
     await setup()
-    await nameButton('Beta').trigger('click')
+    await nameOf('Beta').trigger('click')
     await flushPromises()
 
-    await nameButton('Run 3').trigger('click')
+    await nameOf('Run 3').trigger('click')
 
     expect(mocks.app.data.batch.lazyFocus).toHaveBeenCalledWith({ sample_batch_id: 'b3' })
     expect(mocks.app.data.dataset.focus).toHaveBeenCalledWith({ dataset_id: 'd2' })
@@ -325,7 +328,7 @@ describe('a click in the outline', () => {
   it('on a dataset with no batch open focuses it', async () => {
     await setup({ batchId: null })
 
-    await nameButton('Beta').trigger('click')
+    await nameOf('Beta').trigger('click')
 
     expect(mocks.app.data.dataset.focus).toHaveBeenCalledWith({ dataset_id: 'd2' })
     expect(mocks.app.ui.destination.home).toHaveBeenCalled()
@@ -343,10 +346,10 @@ describe('a click in the outline', () => {
         : Promise.resolve([batch('b3', 'Run 3', 'd2')])
     )
     await setup()
-    await nameButton('Beta').trigger('click')
+    await nameOf('Beta').trigger('click')
     await flushPromises()
 
-    await nameButton('Run 3').trigger('click')
+    await nameOf('Run 3').trigger('click')
     mocks.app.data.batch.pending = true
     await flushPromises()
 
@@ -376,7 +379,7 @@ describe('a click in the outline', () => {
 
     mocks.app.data.batch.pending = true
     await nextTick()
-    expect(nameButton('Run 1')).toBeTruthy()
+    expect(nameOf('Run 1')).toBeTruthy()
     expect(wrapper.text()).not.toContain('Loading batches')
 
     mocks.app.data.batch.list = []
@@ -402,30 +405,30 @@ describe('a click in the outline', () => {
     first([batch('b3', 'Run 3', 'd2')])
     await flushPromises()
 
-    expect(nameButton('Run 4')).toBeTruthy()
-    expect(nameButton('Run 3')).toBeUndefined()
+    expect(nameOf('Run 4')).toBeTruthy()
+    expect(nameOf('Run 3')).toBeUndefined()
   })
 
   it('starts closed in another workspace, but for what it focuses', async () => {
     await setup()
     await caret('Beta').trigger('click')
-    expect(caret('Beta').attributes('aria-expanded')).toBe('true')
+    expect(expanded('Beta')).toBe('true')
 
     mocks.app.data.workspace.focusedId = 'w9'
     await nextTick()
 
-    expect(caret('Beta').attributes('aria-expanded')).toBe('false')
+    expect(expanded('Beta')).toBe('false')
   })
 
   it('on a caret opens or closes the node and focuses nothing', async () => {
     await setup()
 
     await caret('Alpha').trigger('click')
-    expect(caret('Alpha').attributes('aria-expanded')).toBe('false')
-    expect(nameButton('Run 1')).toBeUndefined()
+    expect(expanded('Alpha')).toBe('false')
+    expect(nameOf('Run 1')).toBeUndefined()
 
     await caret('Alpha').trigger('click')
-    expect(caret('Alpha').attributes('aria-expanded')).toBe('true')
+    expect(expanded('Alpha')).toBe('true')
     expect(mocks.app.data.dataset.focus).not.toHaveBeenCalled()
     expect(mocks.app.data.batch.focus).not.toHaveBeenCalled()
   })
@@ -457,7 +460,7 @@ describe('the batches of a dataset not focused', () => {
   const browseBeta = async () => {
     answer({ d1: D1(), d2: D2() })
     await setup()
-    await nameButton('Beta').trigger('click')
+    await nameOf('Beta').trigger('click')
     await flushPromises()
   }
 
@@ -471,7 +474,7 @@ describe('the batches of a dataset not focused', () => {
 
     await fire('updated', 'b4', { status: 'processing' }, ['status'])
     expect(node('Run 4').querySelector('.status').dataset.status).toBe('processing')
-    expect(nameButton('Run 4')).toBeTruthy()
+    expect(nameOf('Run 4')).toBeTruthy()
 
     await fire('deleted', 'b3')
     expect(under('Beta')).toEqual(['Beta', 'Run 4'])
@@ -479,7 +482,7 @@ describe('the batches of a dataset not focused', () => {
     await fire('created', 'b5', batch('b5', 'Run 5', 'd2'))
     await fire('created', 'b6', batch('b6', 'Run 6', 'd9'))
     expect(under('Beta')).toEqual(['Beta', 'Run 5', 'Run 4'])
-    expect(nameButton('Run 6')).toBeUndefined()
+    expect(nameOf('Run 6')).toBeUndefined()
 
     // An event told twice changes nothing more.
     await fire('created', 'b5', batch('b5', 'Run 5', 'd2'))
@@ -537,7 +540,7 @@ describe('the batches of a dataset not focused', () => {
     })
     mocks.get.mockClear()
 
-    await nameButton('Run 3').trigger('click')
+    await nameOf('Run 3').trigger('click')
     await flushPromises()
 
     expect(mocks.app.data.dataset.focusedId).toBe('d2')
@@ -625,7 +628,7 @@ describe('the batches of a dataset not focused', () => {
     mocks.app.data.batch.pending = true
     await nextTick()
 
-    await nameButton('Beta').trigger('click')
+    await nameOf('Beta').trigger('click')
     await nextTick()
     expect(mocks.app.data.dataset.focusedId).toBe('d2')
     expect(node('Alpha').textContent).toContain('Loading batches')
@@ -696,21 +699,21 @@ describe('an acquisition workspace', () => {
   it('groups the batches by month, closed but for the focused batch', async () => {
     await setup({ workspace: ACQ_WS, batches: ACQ_BATCHES, batchId: 'b1' })
 
-    expect(caret('December 2026').attributes('aria-expanded')).toBe('true')
-    expect(caret('November 2026').attributes('aria-expanded')).toBe('false')
-    expect(nameButton('09 - Uronium')).toBeTruthy()
-    expect(nameButton('20 - Nitrate')).toBeUndefined()
+    expect(expanded('December 2026')).toBe('true')
+    expect(expanded('November 2026')).toBe('false')
+    expect(nameOf('09 - Uronium')).toBeTruthy()
+    expect(nameOf('20 - Nitrate')).toBeUndefined()
     expect(current()).toEqual(['02 - Bromide'])
   })
 
   it('opens a month from its name or its caret', async () => {
     await setup({ workspace: ACQ_WS, batches: ACQ_BATCHES, batchId: 'b1' })
 
-    await nameButton('November 2026').trigger('click')
-    expect(nameButton('20 - Nitrate')).toBeTruthy()
+    await nameOf('November 2026').trigger('click')
+    expect(nameOf('20 - Nitrate')).toBeTruthy()
 
     await caret('November 2026').trigger('click')
-    expect(nameButton('20 - Nitrate')).toBeUndefined()
+    expect(nameOf('20 - Nitrate')).toBeUndefined()
   })
 
   // The month says the rest of the date: under it a batch reads by its day
@@ -729,8 +732,8 @@ describe('an acquisition workspace', () => {
       'Blank run',
       '02 - Bromide'
     ])
-    expect(nameButton('02 - Bromide').attributes('data-tip')).toBe('2026-12-02 Bromide')
-    expect(nameButton('Blank run').attributes('data-tip')).toBe('Blank run')
+    expect(nameOf('02 - Bromide').attributes('data-tip')).toBe('2026-12-02 Bromide')
+    expect(nameOf('Blank run').attributes('data-tip')).toBe('Blank run')
     // Its status gives way to that label, as a batch's does in a flat list,
     // and is out of the tab order.
     expect(node('09 - Uronium').querySelector('.node-main.end-yields .status')).not.toBeNull()
@@ -760,6 +763,274 @@ describe('an acquisition workspace', () => {
     })
 
     expect(wrapper.text()).not.toContain('December 2026')
-    expect(nameButton('2026-11-20 Nitrate')).toBeTruthy()
+    expect(nameOf('2026-11-20 Nitrate')).toBeTruthy()
+  })
+})
+
+// The WAI-ARIA tree pattern on the outline (MAS-1728): one tab stop that
+// roves with the focus, and the keys over the nodes on screen, whatever their
+// level. Every key pressed here checks that exactly one node is a tab stop.
+describe('the keyboard in the outline', () => {
+  const at = (time) => ({ first_sample_datetime_utc: time })
+  const ACQ = [
+    batch('b1', '2026-12-02 Bromide', 'd1', at('2026-12-02T10:00:00')),
+    batch('b2', '2026-12-09 Uronium', 'd1', at('2026-12-09T10:00:00')),
+    batch('b3', '2026-11-20 Nitrate', 'd1', at('2026-11-20T10:00:00'))
+  ]
+
+  const items = () => [...document.querySelectorAll('[role="treeitem"]')]
+  const stops = () => items().filter((item) => item.getAttribute('tabindex') === '0')
+  const stop = () => {
+    expect(stops()).toHaveLength(1)
+    return labelOf(stops()[0])
+  }
+  const focused = () => {
+    const item = document.activeElement
+    expect(item?.getAttribute('role')).toBe('treeitem')
+    return labelOf(item)
+  }
+  const press = async (key, init = {}, target = document.activeElement) => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+    target.dispatchEvent(event)
+    await flushPromises()
+    stop()
+    return event
+  }
+  const walk = async (key, times) => {
+    const seen = []
+    for (let i = 0; i < times; i++) {
+      await press(key)
+      seen.push(focused())
+    }
+    return seen
+  }
+
+  it('draws a tree: its items by level, the open ones expanded, where the app is current', async () => {
+    await setup()
+
+    const tree = wrapper.find('[role="tree"]')
+    expect(tree.exists()).toBe(true)
+    expect(items().map((item) => [labelOf(item), item.getAttribute('aria-level')])).toEqual([
+      ['Alpha', '1'],
+      ['Run 2', '2'],
+      ['Run 1', '2'],
+      ['Beta', '1']
+    ])
+    expect(node('Alpha').getAttribute('aria-expanded')).toBe('true')
+    expect(node('Beta').getAttribute('aria-expanded')).toBe('false')
+    expect(node('Run 1').hasAttribute('aria-expanded')).toBe(false)
+    expect(node('Alpha').querySelector(':scope > [role="group"]')).not.toBeNull()
+    expect(node('Run 1').getAttribute('aria-current')).toBe('page')
+    expect(node('Alpha').getAttribute('aria-current')).toBe('true')
+    expect(node('Run 2').hasAttribute('aria-current')).toBe(false)
+    // Nothing in a row is a tab stop of its own.
+    const tabbable = [...tree.element.querySelectorAll('button, [tabindex="0"]')].filter(
+      (element) => element.getAttribute('tabindex') !== '-1'
+    )
+    expect(tabbable.map(labelOf)).toEqual(['Run 1'])
+  })
+
+  it('is one tab stop: the open batch, else the open dataset, else the first node', async () => {
+    await setup()
+    expect(stop()).toBe('Run 1')
+
+    mocks.app.data.batch.focusedId = null
+    await nextTick()
+    expect(stop()).toBe('Alpha')
+
+    mocks.app.data.dataset.focusedId = null
+    await nextTick()
+    expect(stop()).toBe('Alpha')
+    expect(node('Alpha').getAttribute('aria-current')).toBeNull()
+  })
+
+  it('goes back to the node that had the focus last, while it is on screen', async () => {
+    await setup()
+    node('Run 2').focus()
+    await nextTick()
+    expect(stop()).toBe('Run 2')
+
+    node('Run 2').blur()
+    await nextTick()
+    expect(stop()).toBe('Run 2')
+
+    node('Beta').focus()
+    await nextTick()
+    expect(stop()).toBe('Beta')
+
+    // Gone from the screen, the open batch takes the tab stop back.
+    node('Run 2').focus()
+    await nextTick()
+    await caret('Alpha').trigger('click')
+    expect(stop()).toBe('Alpha')
+  })
+
+  it('steps through the nodes on screen with Up, Down, Home and End', async () => {
+    await setup()
+    node('Alpha').focus()
+
+    expect(await walk('ArrowDown', 4)).toEqual(['Run 2', 'Run 1', 'Beta', 'Beta'])
+    expect(await walk('ArrowUp', 4)).toEqual(['Run 1', 'Run 2', 'Alpha', 'Alpha'])
+    await press('End')
+    expect(focused()).toBe('Beta')
+    expect(stop()).toBe('Beta')
+    await press('Home')
+    expect(focused()).toBe('Alpha')
+  })
+
+  it('opens a node with Right, then steps into it; Left steps out, then closes it', async () => {
+    answer({ d2: [batch('b3', 'Run 3', 'd2')] })
+    await setup()
+    node('Beta').focus()
+
+    await press('ArrowRight')
+    expect(node('Beta').getAttribute('aria-expanded')).toBe('true')
+    expect(focused()).toBe('Beta')
+    expect(under('Beta')).toEqual(['Beta', 'Run 3'])
+
+    await press('ArrowRight')
+    expect(focused()).toBe('Run 3')
+    await press('ArrowRight')
+    expect(focused()).toBe('Run 3')
+
+    await press('ArrowLeft')
+    expect(focused()).toBe('Beta')
+    await press('ArrowLeft')
+    expect(node('Beta').getAttribute('aria-expanded')).toBe('false')
+    expect(focused()).toBe('Beta')
+    await press('ArrowLeft')
+    expect(focused()).toBe('Beta')
+    // Nothing of the focus changed in the app.
+    expect(mocks.app.data.dataset.focus).not.toHaveBeenCalled()
+    expect(mocks.app.data.batch.focus).not.toHaveBeenCalled()
+  })
+
+  it('goes to a node with Enter or Space, as a click on its name does', async () => {
+    await setup()
+    node('Run 2').focus()
+
+    const enter = await press('Enter')
+    expect(enter.defaultPrevented).toBe(true)
+    expect(mocks.app.data.batch.focus).toHaveBeenCalledWith({ sample_batch_id: 'b2' })
+    expect(mocks.app.ui.sidebar.closeFlyout).toHaveBeenCalled()
+    expect(current()).toEqual(['Run 2'])
+
+    // A dataset opens, and with a batch of another one open is not focused.
+    node('Beta').focus()
+    await press(' ')
+    expect(node('Beta').getAttribute('aria-expanded')).toBe('true')
+    expect(mocks.app.data.dataset.focus).not.toHaveBeenCalled()
+    expect(current()).toEqual(['Run 2'])
+  })
+
+  it('walks the months of an acquisition workspace as it walks any level', async () => {
+    await setup({ workspace: ACQ_WS, batches: ACQ, batchId: 'b1' })
+    expect(stop()).toBe('02 - Bromide')
+    node('Alpha').focus()
+
+    expect(await walk('ArrowDown', 5)).toEqual([
+      'December 2026',
+      '09 - Uronium',
+      '02 - Bromide',
+      'November 2026',
+      'Beta'
+    ])
+    // A batch named by its day under its month is read out by its whole name.
+    expect(node('02 - Bromide').getAttribute('aria-label')).toBe('2026-12-02 Bromide')
+    expect(node('Alpha').getAttribute('aria-label')).toBe('Alpha')
+    expect(node('December 2026').getAttribute('aria-level')).toBe('2')
+    expect(node('09 - Uronium').getAttribute('aria-level')).toBe('3')
+
+    node('November 2026').focus()
+    await press('ArrowRight')
+    expect(node('November 2026').getAttribute('aria-expanded')).toBe('true')
+    await press('ArrowRight')
+    expect(focused()).toBe('20 - Nitrate')
+    await press('ArrowLeft')
+    expect(focused()).toBe('November 2026')
+    await press('Enter')
+    expect(node('November 2026').getAttribute('aria-expanded')).toBe('false')
+    await press('ArrowLeft')
+    expect(focused()).toBe('Alpha')
+
+    node('09 - Uronium').focus()
+    await press('Enter')
+    expect(mocks.app.data.batch.focus).toHaveBeenCalledWith({ sample_batch_id: 'b2' })
+  })
+
+  it("takes a dataset's + from the key, and on a batch nothing", async () => {
+    await setup({ batchId: null })
+    node('Run 2').focus()
+    await press('+')
+    expect(mocks.batchMenu.dialog.op).toBeNull()
+
+    node('Beta').focus()
+    const plus = await press('+', { shiftKey: true })
+    expect(plus.defaultPrevented).toBe(true)
+    expect(mocks.app.data.dataset.focus).toHaveBeenCalledWith({ dataset_id: 'd2' })
+    expect(mocks.batchMenu.dialog.op).toBe('create')
+  })
+
+  it("opens the focused node's menu on the menu key, under its row", async () => {
+    await setup()
+    const keyMenu = (item) =>
+      item.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 900 })
+      )
+    const row = (label) => node(label).querySelector(':scope > .node-row')
+    row('Alpha').getBoundingClientRect = () => ({ left: 10, bottom: 40 })
+
+    node('Alpha').focus()
+    keyMenu(node('Alpha'))
+    expect(mocks.datasetMenu.onClick).toHaveBeenCalledTimes(1)
+    const [{ data, originalEvent }] = mocks.datasetMenu.onClick.mock.calls[0]
+    expect(data.dataset_id).toBe('d1')
+    expect([originalEvent.clientX, originalEvent.clientY]).toEqual([34, 40])
+
+    keyMenu(node('Run 2'))
+    expect(mocks.batchMenu.onClick.mock.calls[0][0].data.sample_batch_id).toBe('b2')
+    expect(mocks.datasetMenu.onClick).toHaveBeenCalledTimes(1)
+  })
+
+  // A right-click in an open node but off its own row, on a note under it,
+  // goes on up to the outline's empty-space menu, as before the tree.
+  it('leaves a right-click on a note under a node to the outline', async () => {
+    mocks.get = vi.fn(() => new Promise(() => {}))
+    await setup()
+    await caret('Beta').trigger('click')
+    const note = [...node('Beta').querySelectorAll('.outline-note')].find((li) =>
+      li.textContent.includes('Loading batches')
+    )
+
+    note.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+
+    expect(mocks.datasetMenu.onClick).toHaveBeenCalledTimes(1)
+    expect(mocks.datasetMenu.onClick.mock.calls[0][0].data).toBeNull()
+  })
+
+  it('leaves a key on a control in a row, or with a modifier, alone', async () => {
+    await setup({ batchId: null })
+    node('Alpha').focus()
+    const plus = wrapper.find('button[aria-label="Create batch in Alpha"]').element
+    expect(plus.getAttribute('tabindex')).toBe('-1')
+
+    const onButton = await press('ArrowDown', {}, plus)
+    expect(onButton.defaultPrevented).toBe(false)
+    expect(focused()).toBe('Alpha')
+
+    const withCtrl = await press('ArrowDown', { ctrlKey: true })
+    expect(withCtrl.defaultPrevented).toBe(false)
+    expect(focused()).toBe('Alpha')
+
+    const other = await press('a')
+    expect(other.defaultPrevented).toBe(false)
+  })
+
+  // The keys stop the list's scroll where they find nowhere to go too.
+  it('takes its own keys even at the ends', async () => {
+    await setup()
+    node('Beta').focus()
+    expect((await press('ArrowDown')).defaultPrevented).toBe(true)
+    expect(focused()).toBe('Beta')
   })
 })
