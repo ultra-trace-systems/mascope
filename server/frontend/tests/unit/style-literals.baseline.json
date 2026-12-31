@@ -1,7 +1,6 @@
 {
   "font_size": {
     "lib/base/BaseBrandLogo.vue": 2,
-    "lib/base/BaseBreadcrumb.vue": 1,
     "lib/base/BaseClaimEvidence.vue": 5,
     "lib/base/BaseClaimStructure.vue": 3,
     "lib/base/BaseClaimWindow.vue": 3,
@@ -66,7 +65,6 @@
   "spacing": {
     "App.vue": 4,
     "lib/base/BaseBrandLogo.vue": 2,
-    "lib/base/BaseBreadcrumb.vue": 4,
     "lib/base/BaseClaimEvidence.vue": 2,
     "lib/base/BaseClaimStructure.vue": 2,
     "lib/base/BaseClaimWindow.vue": 2,

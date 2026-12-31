@@ -7,7 +7,6 @@ import BaseTabbedPanel from '@/lib/base/BaseTabbedPanel.vue'
 
 // The barrel pulls in the runtime config; the panel needs only these three.
 vi.mock('@/lib/base', () => ({
-  BaseBreadcrumb: { template: '<nav />' },
   BaseStatusIcon: { template: '<span />' },
   BaseLoadError: { template: '<div class="load-error">failed</div>' }
 }))
@@ -190,5 +189,52 @@ describe('BaseTabbedPanel', () => {
     expect(wrapper.find('#help-root').exists()).toBe(true)
     expect(body(wrapper).attributes('data-help')).toBe('body')
     expect(body(wrapper).attributes('aria-busy')).toBe('true')
+  })
+})
+
+// The header is a label with a count and the pane's own actions: the location
+// is the top bar's breadcrumb's to spell, never a pane's (MAS-155). A pane
+// that drills a level down has a way back that says where it goes, at full
+// opacity, in place of a faint caret.
+describe('the header', () => {
+  let wrapper
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+  })
+
+  const header = () => wrapper.get('.p-panel-header')
+
+  it('names the pane and its count, and takes no breadcrumb', () => {
+    wrapper = mountPanel({ count: '12' })
+
+    expect(header().get('.label').text()).toMatch(/^Ions\s*12$/)
+    expect(header().get('[data-testid="panel-count"]').text()).toBe('12')
+    expect(header().find('nav').exists()).toBe(false)
+    expect(BaseTabbedPanel.props.breadcrumb).toBeUndefined()
+  })
+
+  it('shows no count when it has none', () => {
+    wrapper = mountPanel()
+
+    expect(header().find('[data-testid="panel-count"]').exists()).toBe(false)
+  })
+
+  it('labels the way back, and takes it on a click', async () => {
+    const clear = vi.fn()
+    wrapper = mountPanel({ clear, backLabel: 'Collections' })
+
+    const back = header().get('button.back-button')
+    expect(back.text()).toBe('Collections')
+    expect(back.find('.ph-caret-left').exists()).toBe(true)
+    await back.trigger('click')
+    expect(clear).toHaveBeenCalledOnce()
+  })
+
+  it('has no way back where nothing drills', () => {
+    wrapper = mountPanel()
+
+    expect(header().find('button.back-button').exists()).toBe(false)
   })
 })

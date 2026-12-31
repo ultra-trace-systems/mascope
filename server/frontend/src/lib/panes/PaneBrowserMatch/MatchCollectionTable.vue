@@ -9,7 +9,6 @@ import { matchLegendHtml } from '@/lib/matchCategories'
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField, BaseEmptyState } from '@/lib/base'
 import { num } from '@/lib/formatters'
 import { collectionTypeIcons, isAlarmCollectionType } from '@/lib/constants'
-import { prettyTrim } from '@/lib/utils'
 
 import { useApp } from '@/stores'
 import { useCollectionContextMenu } from './stores'
@@ -30,55 +29,19 @@ const hasAlarmCollection = computed(() =>
   )
 )
 
-// Breadcrumb configuration - simple single level
-const breadcrumb = computed(() => {
-  const entityName = app.data.sample.focused
-    ? app.data.sample.focused.sample_item_name
-    : app.data.batch.focused?.sample_batch_name || null
-
-  // Nothing focused: no chain to show, so the panel is headed by its plain
-  // label instead (BaseTabbedPanel falls back to it without a breadcrumb).
-  if (!entityName) return null
-
-  return {
-    items: [
-      {
-        icon: 'pi pi-hashtag',
-        disabled: false,
-        tooltip: 'Back to batch',
-        action: () => app.data.sample.unfocus()
-      },
-      {
-        icon: app.data.sample.focused ? 'pi pi-tag' : 'pi pi-hashtag',
-        label: `${prettyTrim(entityName, 25)}`,
-        disabled: true,
-        tooltip: app.data.sample.focused
-          ? `Matched collections for sample:\n ${app.data.sample.focused.sample_item_name}`
-          : `Matched collections for batch:\n ${app.data.batch.focused.sample_batch_name}`
-      },
-      {
-        icon: 'pi ph ph-crosshair',
-        label: 'Target collections',
-        action: () => {}, // Dummy action to switch cursor to pointer
-        disabled: false,
-        tooltip: "Right click to manage batch's target collections",
-        contextMenu: {
-          items: contextMenu.entries.value
-        },
-        contextMenuHandler: async (event) => {
-          // Trigger "edit batch targets" context menu from breadcrumb
-          await contextMenu.onClick(event)
-        }
-      }
-    ].slice(app.data.sample.focused ? 0 : 1)
-  }
-})
+// The pane's header: its name and how many collections the batch has. The
+// batch or sample they are matched in is the top bar's breadcrumb's to say.
+const count = computed(() =>
+  app.data.batch.focused && !app.data.match.collection.pending
+    ? (app.data.match.collection.list?.length ?? 0).toLocaleString('en-US')
+    : null
+)
 </script>
 
 <template>
   <BaseTabbedPanel
-    :breadcrumb="breadcrumb"
     label="Target collections"
+    :count="count"
     icon="pi ph ph-crosshair"
     :loading="app.data.match.collection.pending"
     :error="app.data.match.collection.error"

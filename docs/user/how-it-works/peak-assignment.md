@@ -1915,8 +1915,8 @@ same mark and the same words.
 - **The header line** names the ledger and counts what it lists: the sample's peaks, or
   the batch's batch peaks. A batch peak count is of species, an isotope line counted with
   its compound, and hovering it says how many lines are folded. The batch and the sample
-  are the ones the sidebar and the sample's filter chip name; removing that chip returns
-  to the batch.
+  are the ones the top bar's breadcrumb names; clicking the batch there returns to the
+  batch.
 - **Batch peaks**, with a back arrow at the right of a sample's header line, returns to
   the batch's ledger. It shows once the batch has batch peaks. The batch's ledger comes
   back as you left it: its filters, its sort and its selection. When you opened the

@@ -12,16 +12,10 @@ import { matchLegendHtml } from '@/lib/matchCategories'
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField } from '@/lib/base'
 import { PopoverTargetCompoundAdd } from '@/lib/dialogs'
 import { num } from '@/lib/formatters'
-import { collectionTypeIcons, isAlarmCollectionType } from '@/lib/constants'
-import { prettyTrim } from '@/lib/utils'
+import { isAlarmCollectionType } from '@/lib/constants'
 
 import { useApp } from '@/stores'
-import {
-  useCollectionContextMenu,
-  useIonContextMenu,
-  useIonScroller,
-  useIonTableCustomizer
-} from './stores'
+import { useIonContextMenu, useIonScroller, useIonTableCustomizer } from './stores'
 import { useSampleScroller } from '@/lib/panes/PaneBrowserSample/stores'
 import MatchCollectionContextMenu from './MatchCollectionContextMenu.vue'
 import MatchIonContextMenu from './MatchIonContextMenu.vue'
@@ -29,7 +23,6 @@ import MatchIonTableCustomizer from './MatchIonTableCustomizer.vue'
 
 const app = useApp()
 const ionTable = ref(null)
-const collectionContextMenu = useCollectionContextMenu()
 const ionContextMenu = useIonContextMenu()
 const sampleScroller = useSampleScroller()
 const ionScroller = useIonScroller()
@@ -47,68 +40,13 @@ const isAlarmCollection = computed(() =>
   isAlarmCollectionType(app.data.match.collection.focused?.target_collection_type)
 )
 
-// --- Breadcrumb Navigation ---
-const breadcrumb = computed(() => {
-  const collection = app.data.match.collection.focused
-  if (!collection) return null
-
-  const entityName = app.data.sample.focused
-    ? app.data.sample.focused.sample_item_name
-    : app.data.batch.focused?.sample_batch_name || ''
-
-  return {
-    items: [
-      {
-        icon: 'pi pi-hashtag',
-        disabled: false,
-        tooltip: 'Back to batch',
-        action: () => app.data.sample.unfocus()
-      },
-      {
-        icon: app.data.sample.focused ? 'pi pi-tag' : 'pi pi-hashtag',
-        label: `${prettyTrim(entityName, 25)}`,
-        disabled: true,
-        tooltip: app.data.sample.focused
-          ? `Matched ions for sample:\n ${app.data.sample.focused.sample_item_name}`
-          : `Matched ions for batch:\n ${app.data.batch.focused.sample_batch_name}`
-      },
-      {
-        icon: 'pi ph ph-crosshair',
-        label: 'Target collections',
-        action: () => app.data.match.collection.unfocus(),
-        tooltip: 'Back to target collections',
-        contextMenu: {
-          items: collectionContextMenu.entries.value
-        },
-        contextMenuHandler: async (event) => {
-          // Trigger "edit batch targets" context menu from breadcrumb
-          await collectionContextMenu.onClick(event)
-        }
-      },
-      {
-        icon: collectionTypeIcons[collection.target_collection_type] || 'pi ph ph-target',
-        label: `${collection.target_collection_name}`,
-        action: () => {}, // Dummy action to switch cursor to pointer
-        tooltip: collection.target_collection_description
-          ? `${collection.target_collection_description} (${collection.target_collection_type?.toLowerCase()})`
-          : collection.target_collection_type?.toLowerCase() || 'Collection targets',
-        contextMenu: {
-          items: collectionContextMenu.entries.value
-        },
-        contextMenuHandler: (event) => {
-          // Manually trigger collection context menu from breadcrumb
-          collectionContextMenu.selection = collection
-          collectionContextMenu.ref?.toggle(event)
-        }
-      },
-      {
-        icon: 'pi ph ph-atom',
-        label: `${app.data.match.ion.list.length} ions`,
-        disabled: true
-      }
-    ].slice(app.data.sample.focused ? 0 : 1)
-  }
-})
+// --- Header ---
+// The pane's name and how many ions the collection matched. The batch, the
+// sample and the collection are the top bar's breadcrumb's to say; the pane
+// keeps only the way back to the collections it drilled in from.
+const count = computed(() =>
+  app.data.match.ion.pending ? null : app.data.match.ion.list.length.toLocaleString('en-US')
+)
 
 // --- Data & Computed ---
 const mechanismMap = computed(
@@ -336,7 +274,11 @@ watch(
 
 <template>
   <BaseTabbedPanel
-    :breadcrumb="breadcrumb"
+    label="Ions"
+    icon="pi ph ph-atom"
+    :count="count"
+    :clear="() => app.data.match.collection.unfocus()"
+    backLabel="Collections"
     :loading="app.data.match.ion.pending"
     :error="app.data.match.ion.error"
     :onRetry="() => app.data.match.ion.load('retry')"
