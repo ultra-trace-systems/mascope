@@ -192,6 +192,44 @@ def test_two_precursor_mixture_with_known_branching():
     assert w.absent == () and w.candidates["C6H9O+"] == (Y,)
 
 
+def _assert_same_window(a, b) -> None:
+    """Two attributions of one window agree in every table they hand out."""
+    assert a.spectra == b.spectra and a.absent == b.absent
+    assert a.candidates == b.candidates
+    for name in ("fragments", "branching", "roles", "ion_int", "frag_int", "ion_n"):
+        pd.testing.assert_frame_equal(getattr(a, name), getattr(b, name), obj=name)
+    pd.testing.assert_series_equal(a.tic, b.tic)
+
+
+@pytest.mark.parametrize("where", [0, 2, 4])
+def test_a_spectrum_with_no_peaks_is_no_energy_of_the_window(where):
+    """A key with no readings had no peaks: it measured nothing and is left out
+    (peaky's ``_window_parents``), first, in the middle or last. Kept as the
+    lowest energy, it would be the row the intact test, the split and the
+    branching read: the mixture's intact-test calls would turn ambiguous and
+    every branching row NaN."""
+    rows, specs = _readings(X, _mixture(), (X, Y))
+    ms1 = {X: 0.5, Y: 0.5}
+    want = M.attribute_window(rows, specs, [X, Y], ms1_shares=ms1)
+    keys = [*specs]
+    keys.insert(where, _key(X, 5.0))
+    got = M.attribute_window(rows, keys, [X, Y], ms1_shares=ms1)
+    assert got.spectra == tuple(specs)
+    _assert_same_window(got, want)
+    assert _frags(got).loc["C10H17+", "basis"] == "intact test"
+    assert not got.branching["branching"].isna().all()
+    # read from a spectrum that holds no peak, as the route reads one
+    steps = _mixture()
+    steps.insert(where, (5.0, {}))
+    rows, keys = _readings(X, steps, (X, Y))
+    assert len(keys) == len(specs) + 1
+    _assert_same_window(M.attribute_window(rows, keys, [X, Y], ms1_shares=ms1), want)
+    # no spectrum measured anything: an empty window, no row anywhere
+    w = M.attribute_window([], keys, [X, Y], ms1_shares=ms1)
+    assert w.spectra == () and w.fragments.empty and w.branching.empty
+    assert w.tic.empty and w.ion_int.empty
+
+
 def test_the_guard_withdraws_a_call_the_ion_cannot_carry():
     """peaky: test_the_guard_withdraws_a_call_the_ion_cannot_carry. A 1 %
     co-isolate loses what the fragment holds at its onset while the main ion is
@@ -983,6 +1021,20 @@ def test_the_intact_test_reads_the_onset_every_candidate_shares():
         r = M.attribute_fragments(ion, f, flat, cands, shared=shared).iloc[0]
         assert (r["basis"] == "intact test") is moved, e1
         assert ("a stray)" in r["test_note"]) is moved, e1
+    # exactly ONSET_STRAY_SHARE is still a stray: phi 0.025 then 0.5 divides
+    # to 0.05 exactly (15 / 300 above rounds below it)
+    half = pd.Series(2000.0, index=idx)
+    edge = pd.DataFrame({"F": [50.0, 1000.0, 1000.0]}, index=idx)
+    assert (50.0 / 2000.0) / (1000.0 / 2000.0) == M.ONSET_STRAY_SHARE
+    r = M.attribute_fragments(ion, edge, half, cands, shared=shared).iloc[0]
+    assert (r["call"], r["basis"], r["excluded"]) == ("B", "intact test", "A")
+    assert r["test_note"].endswith(
+        "holding at most 0.05x its TIC fraction at e2: a stray)"
+    )
+    edge = pd.DataFrame({"F": [np.nextafter(50.0, 100.0), 1000.0, 1000.0]}, index=idx)
+    r = M.attribute_fragments(ion, edge, half, cands, shared=shared).iloc[0]
+    assert (r["call"], r["basis"]) == ("ambiguous", "ambiguous")
+    assert "more than a stray" in r["test_note"]
     # not at the lowest energy: the test runs at the fragment's own onset
     sh = pd.DataFrame({"F": [False, False, True]}, index=idx)
     r = M.attribute_fragments(ion, late, flat, cands, shared=sh).iloc[0]
@@ -1302,6 +1354,9 @@ def test_a_fragment_only_absent_ions_can_make_is_no_ions():
     )
     assert both.branching[both.branching["ion"] == Y].empty
     pd.testing.assert_frame_equal(alone.branching, both.branching)
+    # no held candidate, and the key stays
+    assert both.candidates["C5H9O+"] == (Y,)
+    assert both.held_candidates["C5H9O+"] == ()
     # two absent ions: said of both
     Z = "C9H17O+"
     w = _run(X, steps, (X, Y, Z), {X: 1.0, Y: 0.0, Z: 0.0})
@@ -1335,10 +1390,18 @@ def test_an_absent_ion_is_in_no_curve_through_a_shared_fragment():
     ]
     w = _run(X, steps, (X, Y), {X: 1.0})
     assert w.absent == ()  # no MS1 share known for Y: not absent
+    assert w.held_candidates == w.candidates
+    assert w.held_candidates["C10H17+"] == (X, Y)
     w = _run(X, steps, (X, Y), {X: 1.0, Y: 0.0})
     assert w.absent == (Y,)
     assert _frags(w).loc["C10H17+", "call"] == X
     assert w.branching[w.branching["ion"] == Y].empty
+    # `candidates` keeps Y, as the fragments table does; a curve reads the
+    # held ones (peaky's `cand_c`), where Y is in none
+    assert w.candidates["C10H17+"] == (X, Y)
+    assert _frags(w).loc["C10H17+", "candidates"] == f"{X};{Y}"
+    assert w.candidates["C5H9O+"] == (Y,)
+    assert w.held_candidates == {"C10H17+": (X,), "C5H9O+": ()}
 
 
 def test_an_excluded_candidate_weighs_0_among_three():
@@ -1386,9 +1449,11 @@ def test_a_precursor_that_does_not_fragment():
     fr = roles.assign(role="fragment", key="F+", candidates="C10H17+")
     _, frag_i, _ = M.intensity_matrices(fr[fr["mz"] < 130], specs, ["C10H17+"])
     assert list(frag_i.columns) == ["F+"]
-    # a spectrum the window names but no reading holds: an empty energy
+    # a spectrum the window names but no reading holds measured nothing: no
+    # energy of the window
     w = M.attribute_window(rows, [*specs, "empty"], ["C10H17+"])
-    assert w.tic["empty"] == 0 and w.ion_int.loc["empty", "C10H17+"] == 0
+    assert w.spectra == tuple(specs) and "empty" not in w.tic.index
+    assert list(w.ion_int.index) == specs
 
 
 def _shared_pair():

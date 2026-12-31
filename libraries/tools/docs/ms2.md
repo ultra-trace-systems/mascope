@@ -703,7 +703,11 @@ tolerance=DEFAULT_TOLERANCE)`:
 - **`spectra`**: the spectrum keys of the breakdown, **the lowest energy
   first**, of one activation kind (an NCE of HCD is not one of CID). The first
   row is the reference of the intact test, the guard, the split and the
-  branching. A key with no readings is an empty spectrum.
+  branching. A key with no readings is a spectrum with no peaks (every peak
+  keeps a row, an unexplained one at least): it measured nothing, is no
+  energy of any curve, and is left out, as peaky leaves it out. So it never
+  becomes that first row. `WindowAttribution.spectra` holds the keys that
+  stay.
 - **`order`**: the window ions' labels as the readings name them, the target
   first; the readings may name no other.
 - **`ms1_shares`**: each window ion's share of the MS1 isolation window, read
@@ -870,7 +874,16 @@ merged `roles`, the matrices `ion_int`, `frag_int` and `ion_n` (precursor
 peaks per spectrum and ion) on the rows `spectra`, `tic` (each spectrum's
 summed intensity of every peak but a flagged one, as `spectrum_counts` counts
 it), `absent`, `candidates` (fragment key -> the window ions that can make it),
-`fragments`, `branching`, and `weights` (fragment key -> candidate -> weight).
+`held_candidates`, `fragments`, `branching`, and `weights` (fragment key ->
+candidate -> weight).
+
+`candidates` lists every composition candidate, **the absent ions
+included**, as the `fragments` table does. `held_candidates` is the same
+mapping without the absent ions, every key kept (an empty tuple for a
+fragment only absent ions can make): it is what a survival curve reads, so
+that an absent ion is in no curve, not even with an F_lo of 0 through a
+fragment it shares with an ion the sample holds (peaky's `cand_c`). The
+branching reads the same either way: an absent ion weighs 0 everywhere.
 
 **`roles`** (`ROLES_COLUMNS`): `spectrum`, `peak`, `mz`, `mz_cal`,
 `intensity`, `role`, `ion`, `key`, `candidates` (`';'`), `formulas` and
