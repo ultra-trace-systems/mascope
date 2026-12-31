@@ -92,7 +92,9 @@ const generated = reactive({
 const title = computed(
   () =>
     ({
-      create: `Create a new sample item`,
+      // Named, as the import dialog names it: Process selected creates into
+      // the focused batch, and opening a raw file's samples moves the focus.
+      create: `Create a new sample item in "${app.data.batch.focused?.sample_batch_name ?? 'selected'}" batch`,
       update: `Update sample item "${original.value?.sample_item_name}"`
     })[action.value]
 )

@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
   app: null,
   uppy: null,
   confirm: null,
-  peakAssignment: false
+  peakAssignment: false,
+  sampleLinks: null
 }))
 
 vi.mock('@/api', () => ({
@@ -43,6 +44,12 @@ vi.mock('@uppy/vue', () => ({
 }))
 vi.mock('@uppy/dashboard', () => ({ default: class Dashboard {} }))
 vi.mock('@uppy/drop-target', () => ({ default: class DropTarget {} }))
+// The store the Samples column and the picker share (lib/sampleLinks.js),
+// reduced to the state the pane reads and the actions it calls.
+vi.mock('@/lib/sampleLinks', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSampleLinks: () => mocks.sampleLinks
+}))
 vi.mock('@/lib/toolbars', () => ({
   InstrumentSelector: { name: 'InstrumentSelector', template: '<div />' }
 }))
@@ -76,12 +83,22 @@ const passthrough = (name) => ({
     disabled: null,
     value: null,
     files: null,
+    groups: null,
+    filename: null,
     resume: { type: Boolean, default: false },
     instrument: null,
     polarity: null,
     model: null
   },
-  emits: ['update:modelValue', 'update:visible', 'update:action', 'click', 'configure', 'submit'],
+  emits: [
+    'update:modelValue',
+    'update:visible',
+    'update:action',
+    'click',
+    'configure',
+    'submit',
+    'open'
+  ],
   // The empty slot the way DataTable renders it: only with nothing to list.
   template: '<div><slot /><slot v-if="!value?.length" name="empty" /><slot name="footer" /></div>'
 })
@@ -105,7 +122,8 @@ const stubs = Object.fromEntries(
     'DialogFileUpload',
     'DialogIonizationOp',
     'DialogChooseChemistry',
-    'DialogCalibrationTrend'
+    'DialogCalibrationTrend',
+    'DialogOpenSamples'
   ].map((name) => [name, passthrough(name)])
 )
 
@@ -182,6 +200,13 @@ describe('PaneTabAcquisitions', () => {
     mocks.app = makeApp()
     mocks.confirm = { require: vi.fn() }
     mocks.peakAssignment = false
+    mocks.sampleLinks = reactive({
+      picker: null,
+      open: vi.fn(),
+      closePicker: vi.fn(),
+      openSamples: vi.fn(),
+      isBusy: () => false
+    })
   })
 
   // Raw files fills the main area, and the breadcrumb is what names it: a
@@ -211,6 +236,7 @@ describe('PaneTabAcquisitions', () => {
         'instrument',
         'filename',
         'processing_status',
+        'sample_item_count',
         'polarity',
         'datetime'
       ])
@@ -224,6 +250,65 @@ describe('PaneTabAcquisitions', () => {
 
       const instrument = columns(wrapper).find((c) => c.props('field') === 'instrument')
       expect(instrument.props('sortable')).toBe(true)
+    })
+  })
+
+  // A file's samples, counted per row; the count is the link to them
+  // (docs/dev/raw_file_sample_links.md, section 4.3). The cell itself is
+  // SampleCountCell, tested in its own spec.
+  describe('the Samples column', () => {
+    const samplesColumn = (wrapper) =>
+      columns(wrapper).find((c) => c.props('field') === 'sample_item_count')
+
+    it('comes after Status, headed Samples', () => {
+      const wrapper = mountPane()
+
+      const fields = columns(wrapper).map((c) => c.props('field'))
+      expect(fields.indexOf('sample_item_count')).toBe(fields.indexOf('processing_status') + 1)
+      expect(samplesColumn(wrapper).props('header')).toBe('Samples')
+    })
+
+    // The count is added to each page outside the query that sorts and
+    // pages, so the server cannot sort on it.
+    it('does not sort', () => {
+      expect(samplesColumn(mountPane()).props('sortable')).toBe(false)
+    })
+  })
+
+  describe('the picker of a file in several batches', () => {
+    const picker = (wrapper) => wrapper.findComponent({ name: 'DialogOpenSamples' })
+    const GROUPS = [{ sample_batch_id: 'b1', items: [] }]
+
+    it('is shut until a count names several batches', () => {
+      expect(picker(mountPane()).props('visible')).toBe(false)
+    })
+
+    it("shows the store's groups under the file's name", async () => {
+      const wrapper = mountPane()
+      mocks.sampleLinks.picker = { file: file('a', 'Orbi-Lab1'), groups: GROUPS }
+      await wrapper.vm.$nextTick()
+
+      expect(picker(wrapper).props('visible')).toBe(true)
+      expect(picker(wrapper).props('groups')).toEqual(GROUPS)
+      expect(picker(wrapper).props('filename')).toBe('Orbi-Lab1_a.raw')
+    })
+
+    it('goes where it says, through the store', async () => {
+      mocks.sampleLinks.picker = { file: file('a', 'Orbi-Lab1'), groups: GROUPS }
+      const wrapper = mountPane()
+
+      await picker(wrapper).vm.$emit('open', { batch: 'b1' })
+
+      expect(mocks.sampleLinks.open).toHaveBeenCalledWith({ batch: 'b1' })
+    })
+
+    it('is shut through the store', async () => {
+      mocks.sampleLinks.picker = { file: file('a', 'Orbi-Lab1'), groups: GROUPS }
+      const wrapper = mountPane()
+
+      await picker(wrapper).vm.$emit('update:visible', false)
+
+      expect(mocks.sampleLinks.closePicker).toHaveBeenCalled()
     })
   })
 
@@ -751,6 +836,7 @@ describe('PaneTabAcquisitions', () => {
 describe('the row height', () => {
   it("asks the density for the virtual scroller's row height", () => {
     mocks.app = makeApp()
+    mocks.sampleLinks = reactive({ picker: null })
     mountPane()
     expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(28)
   })
