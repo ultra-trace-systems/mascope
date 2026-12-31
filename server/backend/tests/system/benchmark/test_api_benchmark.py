@@ -29,8 +29,8 @@ the encode reading is a lower bound.
 
 The groups: the sample list, a collection's batch-level ion aggregate, the
 chart series of every collection ion in chunks, and the calibration trend of
-the stack's largest TOF instrument and polarity, per file over every file it
-has (the scaling clones samples, not files, so the trend reads the dataset's
+the stack's largest TOF instrument and polarity, per file over its latest
+5,000 files, the most the route lists one by one (the scaling clones samples, not files, so the trend reads the dataset's
 own; it skips on a stack with no TOF calibration record).
 
 Every measurement is also written to ``$GITHUB_STEP_SUMMARY`` as a table so the
@@ -430,26 +430,45 @@ def test_chart_series_full_load(bench_stack):
 @requires_bench_stack
 def test_calibration_trend_per_file(bench_stack):
     """The calibration trend of the TOF instrument and polarity with the most
-    files on it, one by one, over every file it has.
+    files on it, one by one, over its latest ``TREND_MAX_FILES`` files.
 
-    The scaling clones samples, not files, so the trend reads the dataset's
-    own files whatever the scale: its answer size is the dataset's, and the
-    group's ``rows`` is the files it lists.
+    The route bins a window of more files than that, so the window starts at
+    the latest file it can still list one by one: the largest per-file answer
+    it serves. The scaling clones samples, not files, so the trend reads the
+    dataset's own files whatever the scale: its answer size is the dataset's,
+    and the group's ``rows`` is the files it lists.
     """
+    from mascope_backend.api.controllers.calibration.calibration_trend import (
+        TREND_MAX_FILES,
+    )
+
     on_trend = (
         "(json_typeof(mz_calibration -> 'quality') = 'object'"
         " OR mz_calibration ->> 'status' = 'failed')"
     )
     found = _psql_read(
-        "SELECT instrument, polarity, min(datetime_utc), max(datetime_utc)"
-        " FROM sample_file"
+        "SELECT instrument, polarity FROM sample_file"
         f" WHERE instrument_type = 'tof' AND {on_trend}"
         " GROUP BY instrument, polarity ORDER BY count(*) DESC, instrument, polarity"
         " LIMIT 1"
     )
     if not found:
         pytest.skip("no TOF file on this stack has a calibration record to trend")
-    instrument, polarity, earliest, latest = found[0]
+    instrument, polarity = found[0]
+    files = (
+        "FROM sample_file WHERE instrument_type = 'tof'"
+        f" AND instrument = {_sql_text(instrument)}"
+        f" AND polarity = {_sql_text(polarity)} AND {on_trend}"
+    )
+    # The route reads a time with no offset as UTC; psql's own rendering of a
+    # timestamptz (a bare "+00") is one it refuses.
+    as_utc = "to_char({} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US')"
+    ((earliest, latest),) = _psql_read(
+        f"SELECT {as_utc.format('min(datetime_utc)')},"
+        f" {as_utc.format('max(datetime_utc)')} FROM ("
+        f"SELECT datetime_utc {files}"
+        f" ORDER BY datetime_utc DESC LIMIT {TREND_MAX_FILES}) AS latest"
+    )
     m = Measurement("GET /calibration/trend (per file)")
     MEASUREMENTS.append(m)
     resp, elapsed = _timed(
@@ -499,6 +518,11 @@ SERIES_SELECTIONS = [
 #: (ChartBatchAssignments/data.js, CHUNK_SIZE); the chart plots at most 300.
 SERIES_CHUNK = 100
 MARKER = "[bench-clone"
+
+
+def _sql_text(value: str) -> str:
+    """``value`` as an SQL string literal."""
+    return "'" + value.replace("'", "''") + "'"
 
 
 def _psql_read(sql: str) -> list[list[str]]:
@@ -706,8 +730,9 @@ def test_encode_render_seconds_of_a_small_body():
     assert size == len(b'{"data":[{"id":"a","value":1.5,"ok":true,"tags":["x"]}]}')
 
     m = Measurement("small")
-    m.record(0.1, size, 1, 0.002, 0.001)
-    m.record(0.1, size, 1, 0.001, 0.003)
+    # Each figure's largest comes first, so keeping the last value fails.
+    m.record(0.1, size, 1, 0.002, 0.003)
+    m.record(0.1, size, 1, 0.001, 0.001)
     assert (m.max_encode_s, m.max_render_s) == (0.002, 0.003)
 
     # A response goes through both steps on its way into a measurement.
