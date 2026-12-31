@@ -43,6 +43,7 @@ def test_the_stages_run_in_the_order_the_plan_names():
         "judge",
         "cap",
         "level",
+        "ms2",
         "persist",
     ]
     assert ROUND == (Stage.REFIT, Stage.JUDGE, Stage.CAP)

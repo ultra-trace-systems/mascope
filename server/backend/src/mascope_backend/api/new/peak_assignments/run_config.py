@@ -20,6 +20,7 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     FRAGMENTS_KEY,
     LEVELS_KEY,
     MEASUREMENT_MODEL_KEY,
+    MS2_KEY,
     NAME_UNIVERSE_KEY,
     PARTNER_GATE_KEY,
     SEARCH_SCOPE_KEY,
@@ -195,6 +196,7 @@ async def _record_resolved_profile(
     batch_decisions: dict | None = None,
     levels: dict | None = None,
     name_universe: dict | None = None,
+    ms2: dict | None = None,
 ) -> None:
     """Write the resolved chemistry onto a run that is about to use it.
 
@@ -224,28 +226,34 @@ async def _record_resolved_profile(
     :param batch_decisions: What it read of its sample's batch decisions.
     :param levels: What its level pass stated.
     :param name_universe: The name universe its formulas were read in.
+    :param ms2: What its MS2 pass read (``ms2_pass.record_ms2_support``), on
+        a run of a sample whose file records MS2 alone: the groups it read,
+        those it did not and why, and the rows it gave support. Under its own
+        key beside the rest, and absent on every other run, which is then as
+        it was before the pass.
     """
+    stored = _stored_run_config(
+        config,
+        resolved_profile,
+        search_scope,
+        measurement_model,
+        cross_channel,
+        tiering,
+        partner_gate,
+        fragments,
+        ionization_setup,
+        envelope_tolerance,
+        decoy_arm,
+        batch_decisions,
+        levels,
+        name_universe,
+    )
+    if ms2 is not None:
+        stored[MS2_KEY] = ms2
     async with async_session() as session:
         await session.execute(
             update(PeakAssignmentRun)
             .where(PeakAssignmentRun.peak_assignment_run_id == peak_assignment_run_id)
-            .values(
-                config=_stored_run_config(
-                    config,
-                    resolved_profile,
-                    search_scope,
-                    measurement_model,
-                    cross_channel,
-                    tiering,
-                    partner_gate,
-                    fragments,
-                    ionization_setup,
-                    envelope_tolerance,
-                    decoy_arm,
-                    batch_decisions,
-                    levels,
-                    name_universe,
-                )
-            )
+            .values(config=stored)
         )
         await session.commit()

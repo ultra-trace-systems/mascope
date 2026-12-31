@@ -38,6 +38,7 @@ waits: if the computation exceeds the limit, the server responds with 504.
 
 import asyncio
 import json
+from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
@@ -57,14 +58,19 @@ from mascope_backend.api.new.ms2.inventory import (
     batch_ms2_groups,
     sample_ms2_inventory,
 )
+from mascope_backend.method_keys import usable_streams
 from mascope_backend.runtime import runtime
+from mascope_file import io as m_io
 from mascope_file.name import get_sample_file_type
+from mascope_signal.ms2_store import LAYOUT as STORE_LAYOUT
 from mascope_signal.ms2_store import (
     PRECURSOR_FIELDS,
     Ms2Store,
     group_key,
+    holds_fragmentation,
     parse_group_key,
 )
+from mascope_signal.ms2_store import VERSION as STORE_VERSION
 from mascope_thermo.thermo import NoScansFoundError, locate_precursors, ms2_summary
 from mascope_tools.composition.ms2 import CORE_VERSION
 
@@ -85,6 +91,16 @@ REASON_UNSUPPORTED = "unsupported"
 #: Why the isolation windows list no MS1 centroid: the sample has no MS1
 #: scans, an acquisition of fragmentation scans alone.
 REASON_NO_MS1_SCANS = "no_ms1_scans"
+#: Why the engine's MS2 pass reads no group of a sample whose file's census
+#: holds a fragmentation stream (:func:`stored_groups`): its file records no
+#: MS2 store, converted before the store existed and not backfilled yet; its
+#: store is of a layout or version this build does not read; its props record
+#: one that cannot be opened; or the sample has no polarity, which the store
+#: selects its groups by.
+NO_STORE_NOT_WRITTEN = "not_written"
+NO_STORE_OTHER_VERSION = "other_version"
+NO_STORE_UNREADABLE = "unreadable"
+NO_POLARITY = "no_polarity"
 #: What a group's window says when there is none to draw.
 NO_WIDTH_NOTE = (
     "Its scans store no isolation width and none was asked for, so its window "
@@ -1036,6 +1052,105 @@ def _the_group(groups: list[dict], parent_peak_mz: float, activation: str):
         ),
         None,
     )
+
+
+@dataclass(frozen=True)
+class SampleGroups:
+    """A sample's MS2 groups as its file's MS2 store holds them, for the
+    engine's MS2 pass (:func:`stored_groups`).
+
+    :param store: The store, None where none is read.
+    :param groups: The sample's groups, as the summary lists them; empty
+        where none is read.
+    :param precursors: Each group's precursor, by (parent peak m/z,
+        activation), on the file's calibrated axis.
+    :param reason: Why none is read, None where they are:
+        :data:`NO_STORE_NOT_WRITTEN`, :data:`NO_STORE_OTHER_VERSION`,
+        :data:`NO_STORE_UNREADABLE` or :data:`NO_POLARITY`.
+    :param note: The reason, in words.
+    """
+
+    store: Ms2Store | None
+    groups: list[dict]
+    precursors: dict
+    reason: str | None = None
+    note: str | None = None
+
+
+def _ms2_props(filename: str) -> tuple[bool, dict] | None:
+    """Whether a file's census holds a fragmentation stream, and the MS2
+    store its props record; None for props that cannot be read."""
+    try:
+        props = m_io.read_props(filename)
+    except (OSError, ValueError):
+        return None
+    streams = usable_streams(props.get("scan_streams"))
+    return holds_fragmentation(streams), props.get("ms2_store") or {}
+
+
+def _no_store(recorded: dict) -> SampleGroups:
+    """The groups of a file whose census holds a fragmentation stream and
+    whose MS2 store is not read, and why."""
+    if not recorded:
+        reason, note = (
+            NO_STORE_NOT_WRITTEN,
+            "Its file records no MS2 store: it was converted before the store "
+            "existed, and the backfill has not written one yet.",
+        )
+    elif recorded.get("layout") != STORE_LAYOUT or recorded.get("version") != (
+        STORE_VERSION
+    ):
+        reason, note = (
+            NO_STORE_OTHER_VERSION,
+            f"Its file's MS2 store is of layout {recorded.get('layout')!r} "
+            f"version {recorded.get('version')!r}, which this build does not "
+            f"read ({STORE_LAYOUT!r} version {STORE_VERSION}).",
+        )
+    else:
+        reason, note = (
+            NO_STORE_UNREADABLE,
+            "Its file's props record an MS2 store that could not be opened.",
+        )
+    return SampleGroups(None, [], {}, reason, note)
+
+
+async def stored_groups(sample) -> SampleGroups | None:
+    """The sample's MS2 groups as its file's MS2 store holds them, for the
+    engine's MS2 pass, which reads a store and never the raw file.
+
+    The groups the readings route reads a window of
+    (:func:`read_group_window`): those of the store, of the sample's
+    polarity and window, which are the ones the group inventory lists for it.
+
+    :return: None for a sample whose file records no MS2 - not a raw Orbitrap
+        file, a census with no fragmentation stream, props that cannot be read
+        - and for one that holds no group. A sample of a file whose census
+        holds a fragmentation stream and whose store is not read, or with no
+        polarity to select its groups by, has no group and a reason.
+    """
+    if await _unsupported(sample.filename):
+        return None
+    read = await asyncio.to_thread(_ms2_props, sample.filename)
+    if read is None or not read[0]:
+        return None
+    store = await _open_store(sample.filename)
+    if store is None:
+        return _no_store(read[1])
+    try:
+        held = await _store_groups(sample, store)
+    except NoScansFoundError:
+        return None
+    if held is None:
+        return SampleGroups(
+            store,
+            [],
+            {},
+            NO_POLARITY,
+            "The sample has no polarity, and its file's MS2 store holds its "
+            "groups per polarity.",
+        )
+    groups, precursors = held
+    return SampleGroups(store, groups, precursors) if groups else None
 
 
 def _described(sample, parent_peak_mz: float, activation: str) -> dict:

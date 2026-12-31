@@ -3562,6 +3562,38 @@ async def test_the_run_records_the_setup_it_searched_under():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("read", [None, {"groups": 2, "groups_read": 1}])
+async def test_the_run_records_what_its_ms2_pass_read(read):
+    """What the MS2 pass read of the judged rows is on the run's config
+    beside the rest, once the rows are judged; a run whose sample records no
+    MS2 writes no key for it (``ms2_pass``)."""
+    from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+    from mascope_backend.api.new.peak_assignments.row_terms import MS2_KEY
+
+    peaks = _peaks_df([("p1", 181.0707, 10000.0)])
+    recorder = _Recorder()
+    _start(_patches(recorder, peaks, _stage_a_rows()))
+    record = patch(
+        f"{_PIPE}.ms2_pass.record_ms2_support",
+        new_callable=AsyncMock,
+        return_value=read,
+    ).start()
+
+    await _run(PeakAssignmentConfig(run_untargeted=False))
+
+    sample, rows, mechanism_ids = record.await_args.args
+    assert sample.sample_item_id == "si-1"
+    assert [row["sample_peak_id"] for row in rows] == ["p1", "p2"]
+    assert mechanism_ids == ["im-1"]
+    first, last = recorder.recorded_configs()
+    assert MS2_KEY not in first
+    if read is None:
+        assert MS2_KEY not in last
+    else:
+        assert last[MS2_KEY] == read
+
+
+@pytest.mark.asyncio
 async def test_the_calibration_is_looked_up_for_the_profile_the_run_resolved():
     """The curve's record of its profile is compared with the run's own (MAS-63)."""
     from mascope_backend.api.new.peak_assignments.calibration_store import (
