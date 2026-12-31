@@ -229,6 +229,27 @@ SPECIES = _Species(
 )
 
 
+def test_a_species_says_the_mechanism_it_is_read_under():
+    """The summary gives each species' mechanism, the adduct: the app's
+    renderer lays a compound's series out by it, overlaid, split or one
+    alone, without reading it out of a key."""
+    found = resolve(SPECIES, ["formula:C9H14O4|[M-H]-", "C6H10O5", "tic"])
+
+    assert [s.to_dict()["mechanism"] for s in found.species] == [
+        "[M-H]-",
+        "[M+I]-",
+        "[M+H]+",
+        None,
+    ]
+    assert [s.to_dict()["formula"] for s in found.species][:3] == [
+        "C9H14O4",
+        "C6H10O5",
+        "C6H10O5",
+    ]
+    for kind in KINDS:
+        assert "species[].mechanism" in registry.get(kind).summary, kind
+
+
 def test_a_species_is_a_key_a_name_or_a_formula():
     def keys(species) -> list[str]:
         return resolve(SPECIES, species).keys
@@ -266,6 +287,7 @@ def test_a_species_without_a_name_is_named_by_its_formula_or_key():
         "key": "tic",
         "name": "TIC",
         "formula": None,
+        "mechanism": None,
         "polarity": None,
     }
 
