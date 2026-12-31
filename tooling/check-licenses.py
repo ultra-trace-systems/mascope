@@ -236,12 +236,6 @@ PYTHON_REVIEWED = {
     "matplotlib-inline@0.2.1": (
         "BSD-3-Clause - verbatim BSD 3-Clause text in the LICENSE file in its wheel"
     ),
-    "tuspyserver@4.4.1": (
-        "MIT - the published package declares nothing and names no project URL, "
-        "but the upstream repository (github.com/edihasaj/tuspyserver, author "
-        "matches) carries MIT License text. No tag exists for this version, so "
-        "the evidence is the LICENSE on the default branch"
-    ),
     # Locked for one platform, so on any other there is no installed metadata
     # to read. Verified against their PyPI metadata at these exact versions.
     #
@@ -252,6 +246,11 @@ PYTHON_REVIEWED = {
     # A package is platform-conditional when every dependency edge naming it in
     # uv.lock carries a `sys_platform` / `os_name` / `platform_system` marker.
     "appnope@0.1.4": "BSD-2-Clause - License-Expression in the project's PyPI metadata",
+    # For Emscripten (Python in a browser) only, through httpx2.
+    "httpx2-jsfetch@1.0": (
+        "BSD-3-Clause - License-Expression in the project's PyPI metadata, and "
+        "verbatim BSD 3-Clause text in the LICENSE.md in its wheel"
+    ),
     # In the File Agent's lockfile only, as PyInstaller's macOS dependency. The
     # agent is built on Windows, where this is never installed.
     "macholib@1.16.4": "MIT - `License: MIT` and the MIT classifier on PyPI",
