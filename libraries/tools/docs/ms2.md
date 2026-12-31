@@ -631,9 +631,11 @@ S/N floor, as the centroids route lists them), `mz`, `mz_cal`, `intensity`,
 `n_candidates`, `n_parents`, `ladder_support` and `note` (`flag_note`). JSON
 has no NaN, so an empty text and a NaN are `null`; `loss_pieces`,
 `loss_name` and `is_precursor` are `len(pieces)`, `' + '.join(pieces)` and
-`role == 'precursor'`. `ions_source` is `named`: the ledger's window ions
-(`ledger`) and the batch's targets (`targets`) come with the engine's MS2
-pass.
+`role == 'precursor'`. `ions_source` is `named`. The engine's MS2 pass
+(`peak_assignments.ms2_pass`) reads each window through this same read, over
+the ions its ledger and its batch name, and caches it here: a request that
+names those ions in the same order is served that entry. Reading them by
+default, as `ledger` and `targets`, is GitHub #2917.
 
 **The cache.** The readings are kept in the file's MS2 store
 (`readings/<key>`, `Ms2Store.cached_readings` and `cache_readings`), keyed by

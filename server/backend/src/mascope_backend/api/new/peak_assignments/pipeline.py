@@ -15,7 +15,9 @@ asks (:data:`STAGES`):
 7. **judge** the readings: the reading changes and what the caps read of them;
 8. **cap** the tiers, which only lowers one;
 9. state the **level** (``identification_level.apply_levels``);
-10. **persist** what the path keeps.
+10. read the sample's **MS2** over the judged ledger, a run alone, and record
+    what it says of each row's formula (``ms2_pass``), moving nothing;
+11. **persist** what the path keeps.
 
 The refit, judge and cap stages are one round (:data:`ROUND`): a cap can leave
 a line in doubt on an assigned neighbour's envelope, which the next round reads
@@ -43,7 +45,7 @@ the batch's declared inputs and the pass every stage fills), then beside each
 other ``stage_resolve`` (resolve and claim) and ``stage_elect`` (elect),
 ``stage_a_reads`` (Stage A's assignments and the neighbour reads) and
 ``stage_propose`` (propose). This module keeps the score, refit, judge, cap,
-level and persist stages and the runner. None of the five imports it.
+level, MS2 and persist stages and the runner. None of the five imports it.
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ from mascope_backend.api.new.peak_assignments import (
     given_rivals,
     judging_loop,
     kept_measurement,
+    ms2_pass,
     name_universe,
     prepasses,
     rival_set,
@@ -593,6 +596,24 @@ def _level_persons_choice(rows: list[dict]) -> None:
         row["level"] = level["level"]
 
 
+# --- ms2 ------------------------------------------------------------------------
+
+
+async def ms2(ctx: RunContext) -> None:
+    """Read the sample's MS2 windows over the judged ledger, on a path that
+    reads them (:attr:`AssignmentPath.reads_ms2`), and record on each row a
+    window holds what its fragments say of its formula and its rivals'
+    (``ms2_pass.record_ms2_support``). After the level, which it moves no
+    more than it moves a tier or a tie; the run records what it read
+    (:attr:`RunContext.ms2`). A sample whose file records no MS2 leaves
+    every row and the run's record as they were."""
+    if not ctx.path.reads_ms2:
+        return
+    ctx.ms2 = await ms2_pass.record_ms2_support(
+        ctx.sample, ctx.judged.rows, ctx.mechanism_ids
+    )
+
+
 # --- persist --------------------------------------------------------------------
 
 
@@ -659,6 +680,7 @@ STAGE_FUNCTIONS: dict[Stage, Callable[[RunContext], Awaitable[None]]] = {
     Stage.JUDGE: judge,
     Stage.CAP: cap,
     Stage.LEVEL: level,
+    Stage.MS2: ms2,
     Stage.PERSIST: persist,
 }
 
@@ -723,6 +745,7 @@ __all__ = [
     "keep_search_rows",
     "ledger_rows",
     "level",
+    "ms2",
     "persist",
     "propose",
     "refit",

@@ -878,6 +878,75 @@ This is the "which of the well-fitting compositions is most likely" problem — 
 identification. Reliability at scale is estimated with **target–decoy** methods, the
 established approach for large-scale MS annotation ([Scheubert et al. 2017][sch17]).
 
+## MS2 support — what the fragments say of a formula
+
+A sample whose file holds fragmentation (MS2) spectra has a second kind of evidence about
+its formulas. A fragment of a singly charged ion is a sub-formula of it, and the
+difference is the neutral it lost. A run reads it as its last step, once the stages have
+settled the ledger, and records on each row what it found. It moves nothing.
+
+**The windows.** Each precursor the instrument isolated is one window: its spectra at
+every collision energy, read together. The run reads the groups the file's MS2 store
+holds for the sample's polarity and time window. That is the store written when the
+file was converted, Orbitrap files only. A window is read the way the
+[MS2 readings](../guides/import-files.md#fragmentation-ms2-acquisitions) are read for
+the same ions, and the answer is cached in the store where those readings are cached.
+So a request that names the same ions in the same order is answered from that entry.
+
+**The ions are named, never guessed.** A window is read against these ions, each once,
+in this order:
+
+1. the assigned and candidate rows whose ion lies in the window, assigned first and
+   brighter first;
+2. the rivals the run could not separate from each of those rows' readings
+   (*rivals left standing*, above), where they lie in the window;
+3. the target ions of the batch's target collections that lie in it.
+
+Two ions within the reading tolerance of each other are aliases. One peak reads as both,
+so only the first named is read, and the other is recorded as its alias. One ion must be
+the window's precursor, at its key. A window with no such ion is not read. A row whose
+ion the reading cannot parse, such as a sodium adduct, says so and names no ion. Its
+rivals are not named either.
+
+**How a fragment is read.** Every peak of every spectrum is read against every ion of the
+window. A reading is kept only when the loss splits into at most three molecules of a
+fixed library, plus at most one unnamed piece that keeps Senior's rules
+([Senior 1951][sen51]; [Kind and Fiehn 2007][kf07]). A fourth molecule is admitted only
+when the step before it is seen. Harmonic ghosts and side lobes are flagged and left out
+of every sum. The rules and every threshold are in the
+[MS2 readings reference](https://github.com/ultra-trace-systems/mascope/blob/master/libraries/tools/docs/ms2.md).
+
+**What a row records** (`provenance.ms2_support`), per window it lies in:
+
+- the window's key, the row's ion and its role there: `target` (the precursor) or
+  `co_isolate`, or the ion it was read as an alias of;
+- per energy, its **products**: the peaks its formula explains, each by its best
+  reading, and their share of the spectrum's intensity after ghosts and side lobes;
+- its **diagnostic** products among them: those no other ion of the window explains,
+  with their formulas, and their share;
+- its **named losses**: the losses of those readings that split into library molecules
+  alone, with the molecules;
+- the same for each of its rivals the window holds, so both sides of a tie are on
+  record. A product two ions both explain is diagnostic of neither.
+
+A window that was not read says why: `no_target` when none of its ions is the precursor,
+`failed` when the read failed.
+
+**What it moves.** Nothing: no tier, no tie and no level. MS2 support says which formula
+the fragments favour, never which structure ([Schymanski et al. 2014][sch14]). It is
+recorded first, and measured on a harness before it may break a tie.
+
+**What the run records** (`ms2_support` in the run's configuration): how many groups the
+sample holds, how many were read, and the keys of those not read by reason. The
+reasons are `no_window_ion`, when no row, rival or target ion lies in the window, and the
+two above. It also gives the windows read and those served from the cache, the rows given
+support, and the aliases left out. A sample whose file records MS2 but whose store is not
+read says why under `unread`. The reason is `not_written` for a file converted before
+the store existed and not backfilled yet, and `other_version` for a store this build does
+not read. It is `unreadable` for one that cannot be opened, and `no_polarity` for a
+sample with no polarity. A run on a sample whose file holds no MS2 writes nothing here:
+its rows and its record are as they were before this step.
+
 ## Calibrated confidence (probability of being correct)
 
 **P(correct)** is the assignment's evidence calibrated into an actual probability of
@@ -4634,6 +4703,8 @@ engine found, and leave the rest of the table alone.
   molecular formulas obtained by accurate mass spectrometry.* BMC Bioinformatics 2007,
   8:105. [link](https://bmcbioinformatics.biomedcentral.com/articles/10.1186/1471-2105-8-105)
   ([open access](https://pmc.ncbi.nlm.nih.gov/articles/PMC1851972/))
+- <a id="sen51"></a>Senior, J. K. *Partitions and their representative graphs.* Am. J.
+  Math. 1951, 73(3):663–689. [link](https://doi.org/10.2307/2372318)
 - <a id="mt93"></a>McLafferty, F. W.; Tureček, F. *Interpretation of Mass Spectra*,
   4th ed. University Science Books, Mill Valley, 1993; chapter 2, the isotopic clusters
   of chlorine, bromine and silicon.
@@ -4885,6 +4956,7 @@ engine found, and leave the rest of the table alone.
 
 [kf06]: #kf06
 [kf07]: #kf07
+[sen51]: #sen51
 [per13]: #per13
 [bl07]: #bl07
 [rf69]: #rf69

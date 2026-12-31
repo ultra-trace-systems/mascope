@@ -153,6 +153,13 @@ BATCH_DECISIONS_KEY = "batch_decisions"
 #: by why. Written only by a run whose profile names a ladder.
 FRAGMENTS_KEY = "fragments"
 
+#: Key under which a run records what its MS2 pass read (``ms2_pass``): on each
+#: row an MS2 window holds, the window's groups and what their spectra explain
+#: of its formula and of its rivals'; on the run, the groups its sample holds,
+#: those read and those not read by why. Written only for a sample whose file
+#: records MS2: a run on any other is byte for byte what it was before the pass.
+MS2_KEY = "ms2_support"
+
 
 #: Key under which a decoy run's stored config records what it ran against:
 #: the control's id, the window a shift had to clear, the channels it swapped

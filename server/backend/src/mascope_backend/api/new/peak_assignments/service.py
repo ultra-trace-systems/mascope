@@ -714,13 +714,9 @@ async def auto_assign_sample_peaks(
         )
 
 
-async def keep_run(ctx: RunContext) -> dict:
-    """A run keeps its ledger: what it recorded of each stage on its run, the
-    rows, and then its run completed and folded into the batch ledger.
-
-    :return: The run's outcome, as the assign task reports it.
-    """
-    sample = ctx.sample
+async def _record_stages(ctx: RunContext) -> None:
+    """What a run recorded of each stage, written on its run row
+    (``run_config._record_resolved_profile``)."""
     judged = ctx.judged
     plan = ctx.decoy_plan
     search = ctx.search
@@ -750,7 +746,19 @@ async def keep_run(ctx: RunContext) -> dict:
         ctx.batch.record(ctx.batch_applied),
         levels=ctx.levels,
         name_universe=ctx.name_universe,
+        ms2=ctx.ms2,
     )
+
+
+async def keep_run(ctx: RunContext) -> dict:
+    """A run keeps its ledger: what it recorded of each stage on its run, the
+    rows, and then its run completed and folded into the batch ledger.
+
+    :return: The run's outcome, as the assign task reports it.
+    """
+    sample = ctx.sample
+    plan = ctx.decoy_plan
+    await _record_stages(ctx)
     await ctx.progress(0.8)
     all_assignments, committed_rows, unassigned_assignments = ledger_rows(ctx)
     # Insert owners before children: owner_peak_assignment_id is a

@@ -65,6 +65,7 @@ class Stage(StrEnum):
     JUDGE = "judge"
     CAP = "cap"
     LEVEL = "level"
+    MS2 = "ms2"
     PERSIST = "persist"
 
 
@@ -139,6 +140,9 @@ class AssignmentPath:
     :param proposal: What its propose stage proposes.
     :param measurement: Where its measurement model comes from.
     :param rules: What its judge and cap stages ask.
+    :param reads_ms2: Whether its MS2 stage reads the sample's MS2 over the
+        ledger it judged (``ms2_pass``): a run's alone, which keeps a ledger
+        of the sample's own.
     """
 
     name: str
@@ -146,15 +150,21 @@ class AssignmentPath:
     proposal: Proposal
     measurement: Measurement
     rules: Rules = Rules.RUN
+    reads_ms2: bool = False
 
     def stages(self) -> tuple[Stage, ...]:
         """The stages this path runs, in order, a round counted once."""
         return STAGES[STAGES.index(self.start) :]
 
 
-#: A sample's run: the known set and the search, at the measurement it fits.
+#: A sample's run: the known set and the search, at the measurement it fits,
+#: and its MS2 read over what it judged.
 RUN = AssignmentPath(
-    "run", Stage.RESOLVE, Proposal.KNOWN_AND_SEARCH, Measurement.FITTED
+    "run",
+    Stage.RESOLVE,
+    Proposal.KNOWN_AND_SEARCH,
+    Measurement.FITTED,
+    reads_ms2=True,
 )
 
 #: A decoy arm of a run (``decoy.py``): its control's measurement.
@@ -465,6 +475,10 @@ class RunContext:
     #: The name universe the run's committed formulas were read in
     #: (``name_universe.record_name_universe``); None where none was read.
     name_universe: dict | None = None
+    # -- ms2
+    #: What the MS2 pass read of the sample (``ms2_pass.record_ms2_support``);
+    #: None where the path reads none, or the sample's file records none.
+    ms2: dict | None = None
     # -- persist
     result: Any = None
 
