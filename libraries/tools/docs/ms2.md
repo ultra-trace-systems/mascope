@@ -3,18 +3,21 @@
 *Reference for `mascope_tools.composition.ms2.readings` (`read_fragments`,
 `ladder_gate` and the functions under them), `.subformula` (the element
 tables, the ion's gates, the loss decomposition, the parent grid and the mass
-offset, all re-exported by `.readings`) and `.hygiene` (`flag_harmonics`,
-`flag_satellites`, `read_window`, `spectrum_counts`), and for how the
+offset, all re-exported by `.readings`), `.hygiene` (`flag_harmonics`,
+`flag_satellites`, `read_window`, `spectrum_counts`) and `.attribute`
+(`attribute_window` and the functions under it, section 12), and for how the
 readings route serves them (section 11). The rules are peaky's
-(`peaky/ms2/subformula.py`, `peaky/ms2/readings.py` and the side-lobe rule of
-`peaky/ms2/attribute.py`, peaky PRs 78, 80 and 82), ported with peaky's known
-answers as tests (`libraries/tools/tests/test_ms2_readings.py`,
-`test_ms2_hygiene.py`), so that the two engines read one spectrum alike. The
-design note is `docs/dev/ms2_analysis.md`, section 2.4.*
+(`peaky/ms2/subformula.py`, `peaky/ms2/readings.py` and
+`peaky/ms2/attribute.py`, peaky PRs 78, 80, 82 and 84), ported with peaky's
+known answers as tests (`libraries/tools/tests/test_ms2_readings.py`,
+`test_ms2_hygiene.py`, `test_ms2_attribute.py`), so that the two engines read
+one spectrum alike. The design note is `docs/dev/ms2_analysis.md`, sections
+2.4 and 2.7.*
 
 > Keep this in sync with the code. Every threshold below is a named constant in
-> `subformula.py`, `readings.py` or `hygiene.py`; `test_ms2_readings.py` and
-> `test_ms2_hygiene.py` fail when one is missing here or its value differs.
+> `subformula.py`, `readings.py`, `hygiene.py` or `attribute.py`;
+> `test_ms2_readings.py`, `test_ms2_hygiene.py` and `test_ms2_attribute.py`
+> fail when one is missing here or its value differs.
 
 ## 1. What it is - and what it is not
 
@@ -29,7 +32,7 @@ It is a **composition test**, applied to every ion of the isolation window (the
 target and its co-isolates) with the same rules. It never decides *which*
 window ion a fragment came from: a peak two window ions can both explain keeps
 both readings (`n_parents` 2). Attribution needs intensities across collision
-energies and is a later module's (`ms2.attribute`, MAS-399). `read_fragments`
+energies and is `ms2.attribute`'s (section 12). `read_fragments`
 reads every peak it is given; harmonic ghosts and side lobes, centroids that are
 no ions at all, are `hygiene`'s (section 5): `read_window` reads a window's
 spectra and makes each of them one row with no formula.
@@ -397,14 +400,14 @@ debugging, as peaky's `--keep-harmonics`.
 ## 6. Constants
 
 In `mascope_tools.composition.ms2.subformula`, re-exported by `.readings`, but
-for `CORE_VERSION`, which is in `.readings`, and the six of section 5, which
-are in `.hygiene`.
+for `CORE_VERSION`, which is in `.readings`, the six of section 5, which are
+in `.hygiene`, and the five of section 12, which are in `.attribute`.
 
 | constant | value | role |
 |---|---|---|
 | `READING_TOLERANCE_PPM` | `5.0` ppm | relative half-width of the reading window |
 | `READING_TOLERANCE_MDA` | `0.3` mDa | absolute floor of the window (the low-mass offset) |
-| `CORE_VERSION` | `1` | the core's version: what a reading was made by, and what the readings route caches it under (section 11). Raised whenever a rule, a threshold, the library or the masses change a reading, a flag or a count; `test_ms2_hygiene` pins the readings of peaky's public fixtures to it |
+| `CORE_VERSION` | `1` | the core's version: what a reading or an attribution was made by, and what the readings route caches it under (section 11). Raised whenever a rule, a threshold, the library or the masses change a reading, a flag, a count, a call, a weight or a branching; `test_ms2_hygiene` pins the readings of peaky's public fixtures to it, `test_ms2_attribute` their attribution |
 | `K_MAX_DEFAULT` | `3` | most molecules a loss may split into |
 | `K_MAX_LIMIT` | `6` | `k_max` above this raises; 6 still reads NH3 + 5 H2O (H13NO5, DBE -5). The search holds only multisets that fit inside the loss and stops at the first size that reads: the tests' eight deep losses at 6 take 5 to 40 ms each, once (cached), and 20 to 60 times longer without the pruning |
 | `LADDER_K` | `4` | the piece count `ladder_gate` admits on a ladder |
@@ -428,6 +431,11 @@ are in `.hygiene`.
 | `HARMONIC_CLEAR_SN` | `10.0` | the S/N a reading above every cap needs to make its place an ion's |
 | `SATELLITE_RATIO` | `50.0` | how many times brighter than a side lobe its line is, at least: peaky's MS1 side-lobe guard's ratio |
 | `SATELLITE_FWHM` | `5.0` | how many of its line's widths (m/z / resolving power) a side lobe lies within: the outer edge of peaky's MS1 side-lobe band (1 to 5) |
+| `INTACT_FRACTION` | `0.98` | the intact test: a candidate still at this share of its lowest-energy TIC fraction where the fragment appears has not fragmented. A margin over the scatter of an intact precursor between energies (about +-2 % on peaky's exploratory file), not a fit |
+| `BRANCHING_FLAG` | `1.05` | a branching sum above this is flagged (room for the averaged spectra's noise), and the mass-balance guard withdraws a call whose fragment grew by more than this times what the called ion held |
+| `ONSET_STRAY_SHARE` | `0.05` | what some candidates read before the first energy every candidate reads a fragment moves its onset there only at or under this share of the fragment's TIC fraction at that energy |
+| `POLYOXY_MAX_C` | `1` | a carbon-poor polyoxy composition holds at most this many C |
+| `POLYOXY_MIN_O` | `4` | ... and at least this many O, and nothing but C, H, N, [15N] and O |
 
 ## 7. The loss library (priority order)
 
@@ -494,9 +502,10 @@ return `{spectrum key: (PeakFlag or None, ...)}` (section 5);
 ## 9. Properties and gotchas
 
 - **Composition, not attribution.** `n_parents` above 1 means two window ions
-  can both make the peak; nothing here prefers one. In peaky's monoterpene
-  ammonium-adduct window, 137, 81, 95 and 109 are sub-formulas of both
-  C10H20[15N]+ and the co-isolated C10H19O+.
+  can both make the peak; nothing in the readings prefers one. In peaky's
+  monoterpene ammonium-adduct window, 137, 81, 95 and 109 are sub-formulas of
+  both C10H20[15N]+ and the co-isolated C10H19O+. Which of them made it is
+  section 12's.
 - **Fewest pieces wins before named pieces.** A loss that is valid as ONE
   unnamed molecule is never split into two named ones: C11H15O2+ -> C2H3O+
   reads `C9H12O`, not `H2O + C9H10`.
@@ -553,6 +562,10 @@ return `{spectrum key: (PeakFlag or None, ...)}` (section 5);
   named precursor keeps one in. On peaky's three public fixtures the two
   agree on every fragment and precursor (no lobe among them); the 113 lobes are
   peaks peaky reads as unexplained and counts in its TIC.
+- **Attribution reads the core's flags.** Peaky's `satellite_fragments` and
+  `set_aside_fragments` are not ported: a lobe is flagged before any fragment
+  is formed, and the attribution reads it as no fragment and out of the TIC
+  (section 12.6).
 - **Where a window ion's precursor is a ghost**, peaky reads it as the ghost;
   so does `read_window` (no MS2 scan holds a line at four or nine times its
   window's m/z), while a lobe never takes a named precursor (section 5.2).
@@ -648,6 +661,273 @@ at most `READINGS_CACHE_LOCK_TIMEOUT` (5 s); an entry counts once the cache's
 `order` lists it, so a write cut short is never served. A file with no store
 is read raw, and cached nowhere.
 
+## 12. Attribution: which window ion made each fragment
+
+`mascope_tools.composition.ms2.attribute` reads ONE window's readings across
+its energies and decides, per fragment, which window ion made it, as far as
+the spectra say and no further. The readings say which ions CAN make a peak
+(`n_parents`, section 9); attribution needs the intensities across the
+energies. It is peaky's `ms2/attribute.py` (peaky PRs 80 and 84). There is
+**no least-squares deconvolution**: with two or three window ions and five or
+six energies a fit has as many unknowns as points, and it would hand back a
+number for a fragment the data cannot attribute. Pure: no I/O, no server. The
+breakdown route (MAS-400) is its first caller.
+
+```mermaid
+flowchart TD
+  A["the window's readings, the lowest energy first"] --> B["peak_roles, merge_fragment_peaks"]
+  B --> C["candidates_across: ions that read it at its signal-weighted m/z"]
+  C --> D{"candidates the sample holds"}
+  D -- "none" --> E["absent only: no ion takes it"]
+  D -- "one" --> F["composition"]
+  D -- "several" --> G{"intact test leaves one?"}
+  G -- yes --> H{"guard: could it carry the growth?"}
+  H -- yes --> I["intact test"]
+  H -- no --> J["ambiguous: share_weights"]
+  G -- no --> J
+  I --> K["branching per ion and energy"]
+  J --> K
+  F --> K
+```
+
+### 12.1 Inputs
+
+`attribute_window(readings, spectra, order, *, ms1_shares=None,
+tolerance=DEFAULT_TOLERANCE)`:
+
+- **`readings`**: the window's readings, `Reading` rows or their frame, as the
+  readings route makes them: `read_window` at `k_max` `LADDER_K`, then
+  `ladder_gate`. Rows of a spectrum not in `spectra` are left out.
+- **`spectra`**: the spectrum keys of the breakdown, **the lowest energy
+  first**, of one activation kind (an NCE of HCD is not one of CID). The first
+  row is the reference of the intact test, the guard, the split and the
+  branching. A key with no readings is an empty spectrum.
+- **`order`**: the window ions' labels as the readings name them, the target
+  first; the readings may name no other.
+- **`ms1_shares`**: each window ion's share of the MS1 isolation window, read
+  before any activation. `0` is measured: the window was read and holds no
+  centroid at the ion. NaN, or no entry, is not known (an ion beyond the
+  inventoried window, no MS1 window at all); such an ion is never absent.
+- **`tolerance`**: the reading window the readings were read with.
+
+### 12.2 Peaks and fragments
+
+1. **Roles** (`peak_roles`). One row per (spectrum, peak): `'precursor'`
+   (its rank-1 precursor reading wins over any fragment reading of the peak;
+   `ion` is the first window ion, in window order, whose precursor it is, and
+   `candidates` all of them), `'fragment'` (`key` is `fragment_key` of the
+   rank-1 formulas, `candidates` the window ions that read it, `formulas` and
+   `losses` each one's rank-1 formula and loss), `'unexplained'`, or the flag
+   of a peak `hygiene` flagged, `'harmonic'` or `'satellite'`: no ion, no
+   fragment, out of the TIC.
+2. **One fragment across the energies** (`merge_fragment_peaks`). A peak's
+   rank-1 formula can change between energies where two compositions lie
+   within the reading window of each other (the N[15N] / CHO alias,
+   0.44 mDa): keyed per spectrum, one fragment would be two rows, one with a
+   late onset, neither with its whole intensity. The fragment peaks of the
+   window are linked when they share a rank-1 formula or when their
+   calibrated m/z lie within the reading window of each other: single
+   linkage, the shortest links first, the formula links before the m/z ones.
+   A group is named by `fragment_key` of every formula read in it, so a name
+   with `' | '` says the peak read as more than one composition. **Never two
+   resolved peaks**: two peaks of one spectrum more than the reading window
+   apart are two ions, and no chain of links joins them (a cannot-link). A
+   weak centroid between two resolved fragments, within the window of both,
+   joins neither and keeps its own name. Two peaks of one spectrum in a
+   group are one fragment, summed.
+3. **Where it sits** (`fragment_mz`). The mean of its peaks' calibrated m/z,
+   each weighted by the share of its spectrum's TIC it holds: a centroid of a
+   few counts, whose position says little, moves it little, and a spectrum
+   scaled as a whole (a drift of the precursor supply, space charge) not at
+   all. No intensity: the plain mean.
+4. **What it can be there** (`fragment_compositions`). The formulas read
+   anywhere in it whose exact m/z lies within the reading window of that
+   position.
+5. **Its candidates** (`candidates_across`). The window ions that read it, in
+   some spectrum, as one of those formulas, in window order. A stray centroid
+   where only one ion can read the peak neither makes a candidate nor vetoes
+   one. An ion that reads it only as formulas beyond the window of the
+   position is no candidate, said in the note; when no formula read in it
+   lies within the window, every ion that reads it is a candidate, said.
+6. **The polyoxy rule.** Where the formulas it can be hold an organic one
+   (more than `POLYOXY_MAX_C` C) and a carbon-poor polyoxy one
+   (`polyoxy_inorganic`: at most `POLYOXY_MAX_C` C, at least `POLYOXY_MIN_O`
+   O, only C, H, N, [15N] and O), an ion that reads it only as the latter is
+   no candidate, said. In 15N data C2F3 = H2[15N]O4 within 0.21 mDa, so a
+   fluorinated co-isolate's CF3COO- (C2F3O2-) reads as H2[15N]O6-, a
+   sub-formula of every [M+[15N]O3]- cluster. Only an organic reader the
+   sample holds outranks: one the sample lacks (12.3) cannot have made the
+   peak, and the polyoxy readers stay candidates, said.
+
+### 12.3 Absent ions
+
+A named ion **the sample lacks** (`absent_ions`) has no precursor at **any**
+energy of the window AND a measured MS1 share of 0. An ion seen only at a later
+energy is not absent; neither is one whose MS1 share is not known. An ion list
+shared across windows names ions a sample lacks, and such an ion decides
+nothing: it weighs 0 in every fragment it shares, is set aside before the
+intact test and the guard (and from the guard's bound), is not waited for where
+every candidate must read a fragment, takes no fragment by the polyoxy rule,
+and has no branching. A fragment only absent ions can make is no window ion's:
+call `''`, basis `'absent only'`, every weight 0, said. One candidate the
+sample holds takes the fragment by `'composition'`, said.
+
+### 12.4 The call
+
+`attribute_fragments(ion_int, frag_int, tic, candidates, ms1_shares, shared)`,
+on the precursor and fragment intensities of `intensity_matrices` and each
+spectrum's TIC. Fractions are of the TIC: a spectrum scaled as a whole moves
+no call, weight or branching.
+
+1. **One candidate**: `'composition'`, weight 1.
+2. **Several**: the **intact test** (`intact_test`) on TIC-normalised
+   precursor fractions. A candidate whose fraction at the fragment's onset is
+   still at least `INTACT_FRACTION` of its fraction **at the lowest energy**
+   has lost nothing while the fragment appeared, and is excluded. Against the
+   lowest energy, not the step before the onset: an ion that fell before the
+   onset may still be the one making the fragment. The test does not run
+   when the fragment is present at the lowest energy (in-source, or formed
+   below the lowest step), never present, or when it would exclude every
+   candidate; a candidate absent at the lowest energy cannot be tested and
+   stays.
+3. **The onset every candidate shares** (`shared_presence`). The onset the
+   test reads is the first energy at which every candidate the sample holds
+   reads the fragment, when what some of them read before it is a stray: at
+   every earlier energy at most `ONSET_STRAY_SHARE` of the fragment's TIC
+   fraction there. A weak peak only some candidates can read sits where the
+   others cannot make it, so it is not yet the fragment they share. A larger
+   presence is the fragment itself, placed by a sub-ppm jitter, and its own
+   onset stands. No energy at which every candidate reads it: no onset, no
+   test, said.
+4. **The mass-balance guard.** One candidate left: the call stands unless
+   the fragment's TIC-fraction gain over the lowest energy, at **any** energy,
+   exceeds `BRANCHING_FLAG` times what the called ion held at the lowest
+   energy (`held_at_lowest`: its precursor plus every fragment only it can
+   make, as its in-source products still carry what they go on to make).
+   Then most of the fragment must come from a candidate the onset excluded,
+   and the call is withdrawn, said. Peaky's case: on its exploratory file
+   C9H11+ appears where the main ion is still 98.7 % of itself and a 0.55 %
+   co-isolate has lost what the fragment holds; by a later energy the
+   fragment holds 17 times all that co-isolate ever held.
+5. **Else `'ambiguous'`**, split among the candidates left by
+   `share_weights`, each by what is measured of IT, so one candidate's
+   missing number never changes how the others split:
+   - a **survivor** (its precursor at the lowest energy): by it,
+     `'ms2 survivors'`, whatever the MS1 window holds;
+   - none, an MS1 share above 0 and candidates with both a survivor and a
+     share to set the scale: the share on the survivors' scale,
+     `'ms1 window'`;
+   - none and no MS1 share that can weigh it, but a precursor at a later
+     energy: that precursor where first seen, `'ms2 first seen'`, a lower
+     bound (it may be fragmenting there already);
+   - no candidate with a survivor and every one with an MS1 share: the
+     shares alone, `'ms1 window'`;
+   - else an equal split over the candidates not absent, `'equal'`: a prior,
+     said.
+   An excluded candidate weighs 0. The note names every candidate weighed by
+   another source than its survivor, and why.
+
+The `weight_source` of a fragment (`WEIGHT_SOURCES`) names the parts of its
+split in this order, joined by `' + '`, or how else it was given:
+
+- `'composition'`, `'intact test'`: one candidate took it;
+- `'ms2 survivors'`;
+- `'ms2 survivors + ms1 window'`;
+- `'ms2 survivors + ms2 first seen'`;
+- `'ms2 survivors + ms2 first seen + ms1 window'`;
+- `'ms2 first seen'`;
+- `'ms1 window'`;
+- `'equal'`;
+- `'none'`: absent only.
+
+Weights always sum to 1 over a fragment's candidates, but for `'absent only'`
+(0), and an absent ion always weighs 0: tested under a seeded fuzz.
+
+### 12.5 Branching
+
+`branching(ion_int, frag_int, tic, weights, candidates)`:
+b(X, f, E) = w(X, f) (phi_f(E) - phi_f(E0)) / (phi_X(E0) - phi_X(E)), phi =
+intensity / TIC, E0 the lowest energy. NaN where X lost nothing; a fragment
+that shrinks (it fragments on) counts negative. An energy where X is
+unobserved, neither its precursor nor any fragment it can make there, has no
+branching, gain or loss: X was not seen there. Summed over X's fragments it
+cannot exceed 1, a precursor giving no more than it lost; `branching_breach`
+flags a sum above `BRANCHING_FLAG`, and any growth of X's products at an
+energy where it lost nothing or gained, where the ratio is NaN. Flagged, never
+clipped: a breach says a fragment is mis-attributed or a weight is wrong.
+
+Every rule here reads **observed** peaks. A product below the scan's first
+mass leaves the TIC, which falls and inflates every fraction that stays: a
+co-isolate that fragments can then hold its fraction and read intact, and
+branching sums exceed 1.
+
+### 12.6 Outputs
+
+`attribute_window` returns a `WindowAttribution`: `spectra`, `order`, the
+merged `roles`, the matrices `ion_int`, `frag_int` and `ion_n` (precursor
+peaks per spectrum and ion) on the rows `spectra`, `tic` (each spectrum's
+summed intensity of every peak but a flagged one, as `spectrum_counts` counts
+it), `absent`, `candidates` (fragment key -> the window ions that can make it),
+`fragments`, `branching`, and `weights` (fragment key -> candidate -> weight).
+
+**`roles`** (`ROLES_COLUMNS`): `spectrum`, `peak`, `mz`, `mz_cal`,
+`intensity`, `role`, `ion`, `key`, `candidates` (`';'`), `formulas` and
+`losses` (`'ion: value; ...'`).
+
+**`fragments`** (`FRAGMENTS_COLUMNS`), one row per fragment, in the order its
+key first appears:
+
+| column | meaning |
+|---|---|
+| `key` | the fragment's name: its formula, or every formula read in it joined by `' \| '` |
+| `mz` | where it sits, its signal-weighted m/z |
+| `mz_theo` | its formula's exact m/z; NaN for a name of two formulas |
+| `compositions` | the formulas it can be where it sits, joined by `' \| '` |
+| `candidates` / `n_candidates` | the window ions that can make it, in window order (`';'`) / how many |
+| `losses` | each candidate's loss, `'ion: loss name; ...'`, from the lowest energy at which it reads the fragment as one of its compositions (`fragment_losses`) |
+| `call` | the ion it is given, `'ambiguous'`, or `''` (absent only) |
+| `basis` | `'composition'`, `'intact test'`, `'ambiguous'` or `'absent only'` (`BASES`) |
+| `weights` | a dict, candidate -> weight |
+| `weight_source` | where the weights came from (12.4, `WEIGHT_SOURCES`) |
+| `excluded` | the candidates the intact test excluded (`';'`) |
+| `test_note` | why: the absent ions set aside, the onset, the test, the guard, the split, then the candidates' note (12.2) |
+
+`attribute_fragments` returns the same rows without `mz`, `mz_theo`,
+`compositions` and `losses` (`ATTRIBUTION_COLUMNS`).
+
+**`branching`** (`BRANCHING_COLUMNS`), one row per (energy above the lowest,
+ion, fragment it weighs above 0): `spectrum`, `ion`, `key`, `weight`,
+`frag_gain` (the weighted TIC-fraction gain), `ion_loss` (the ion's
+TIC-fraction loss) and `branching`. The breakdown sums them per (energy, ion).
+
+What MAS-400's breakdown adds is not here: survival, E50s, a fragment's onset
+energy and `in_source`, the ion budget.
+
+### 12.7 Known answers, and where it differs from peaky
+
+- **Peaky's synthetic cases** are its tests, ported with its answers: the
+  two-precursor mixture with exact branching, the guard and its bound, the
+  intact test against the lowest energy, the stray centroid and its mirror,
+  the absent named ion (it moves no other ion's weight, nor the onset), the
+  later-seen ion weighed where first seen, the organonitrate alias at the
+  tolerance edge, the polyoxy rule.
+- **Peaky's public fixtures** (`fixtures/ms2/peaky_attribution.json`, written
+  with peaky's own code): over the same spectra, every one of the 75
+  fragments of the 12 windows peaky analyses gets peaky's candidates, call,
+  basis, weight source, excluded and weights.
+- **Side lobes are out of the TIC.** Peaky keeps the peaks of a side lobe in
+  the TIC, unexplained; this core keeps every flagged peak out (section 10).
+  The TIC moves wherever a window holds a lobe, and with it every TIC
+  fraction: on peaky's fixtures 5 windows hold lobes, the calls do not move,
+  and the branching moves by up to 0.2. Read with peaky's TIC, the branching
+  is peaky's to 1e-9 in every window. The guard's note on peaky's 179.107
+  window reads `grew by 0.008398 ... more than the 0.005575` where peaky's
+  reads 0.008291 and 0.005528.
+- **Shape.** The reading window is one `Tolerance` (peaky's `tol_ppm` and
+  `tol_mda`); spectra are keys in a caller's order, not NCE columns, so a
+  fragment's onset energy is the breakdown's; `attribute_window` is the part
+  of peaky's `analyze_window` that attributes.
+
 ## References
 
 - Kind, T.; Fiehn, O. *Seven Golden Rules for heuristic filtering of molecular
@@ -657,5 +937,6 @@ is read raw, and cached nowhere.
 - NIST. *Atomic Weights and Isotopic Compositions for All Elements*, version
   4.1 (2015), relative atomic masses from AME2012.
   [link](https://physics.nist.gov/cgi-bin/Compositions/stand_alone.pl)
-- Peaky, `docs/MS2.md` sections 1 to 9, 11.2 and 11.12 (harmonic ghosts);
+- Peaky, `docs/MS2.md` sections 1 to 9, 11.2, 11.5 (fragments and
+  attribution) and 11.12 (harmonic ghosts);
   [github.com/ultra-trace-systems/peaky](https://github.com/ultra-trace-systems/peaky).
