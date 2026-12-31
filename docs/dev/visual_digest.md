@@ -564,6 +564,14 @@ The live view is the output this plan did not have. It needs two things:
    server: that is the real cost of the app drawing long series itself
    (MAS-218's option (a)), and decision 8's answer takes it on as the
    rollups of [`time_scopes.md`](time_scopes.md) section 4.3.
+   The route is `POST /api/figures` (MAS-1027): a chart kind, a scope of
+   [`time_scopes.md`](time_scopes.md) section 4.1 and the kind's
+   parameters in, the spec and a provenance block out, token-accessible.
+   It draws `species_series`, `diurnal` and `period_boxes` over a `batch`
+   or `window` scope, from the two series routes' controllers called in
+   process; `mascope_viz.data.frame_store` holds their answers as the
+   campaign store's tables, in memory. The server installs the package
+   without its `render` extra, which matplotlib and plotly now are.
 2. **A Figure renderer component in the app.** One Vue component that
    draws a Figure spec with plotly.js, beside the hand-written navigation
    charts, sharing the theme (section 2.4) so the two read as one system.
