@@ -8,9 +8,12 @@ plotly (HTML), in the light or the dark theme (:mod:`.theme`).
 Both draw from the spec alone, every primitive, with what they share
 decided once in :mod:`.common`. matplotlib and plotly are imported when a
 figure is drawn, not when this package is: :mod:`mascope_viz.data` and
-:mod:`mascope_viz.charts` never import them.
+:mod:`mascope_viz.charts` never import them. They are the package's
+``render`` extra (``pip install "mascope_viz[render]"``), which a server
+that only builds specs goes without; drawing without them says so.
 """
 
+import importlib.util
 import os
 from pathlib import Path
 from typing import Any
@@ -24,6 +27,27 @@ from ..charts.spec import Figure
 from . import mpl as _mpl
 from . import plotly as _plotly
 from . import theme as _themes
+
+
+#: The extra that installs the renderers.
+EXTRA = "mascope_viz[render]"
+
+
+def _needs(name: str) -> None:
+    """Refuse to draw without *name* (``matplotlib``, ``plotly``), naming
+    the extra that installs it: the package installs without the renderers,
+    and this package imports without them, so its theme stays usable."""
+    try:
+        missing = importlib.util.find_spec(name) is None
+    except ModuleNotFoundError:
+        missing = True
+    if missing:
+        raise ModuleNotFoundError(
+            f"mascope_viz.render draws with {name}, which is not installed: "
+            f'install the renderers with pip install "{EXTRA}". The Figure spec '
+            "itself (mascope_viz.charts) needs neither.",
+            name=name,
+        )
 
 
 #: What :func:`save` writes, by extension.
@@ -42,11 +66,13 @@ PLOTLYJS = ("inline", "cdn", "directory")
 
 def matplotlib(fig: Figure, *, theme: "str | _themes.Theme" = "light") -> Any:
     """*fig* drawn with matplotlib: a :class:`matplotlib.figure.Figure`."""
+    _needs("matplotlib")
     return _mpl.render(fig, theme=theme)
 
 
 def plotly(fig: Figure, *, theme: "str | _themes.Theme" = "light") -> Any:
     """*fig* drawn with plotly: a :class:`plotly.graph_objects.Figure`."""
+    _needs("plotly")
     return _plotly.render(fig, theme=theme)
 
 
@@ -97,6 +123,7 @@ def save(
             post_script=_plotly.post_script(),
         )
         return path
+    _needs("matplotlib")
     import matplotlib as mpl
 
     resolved = _themes.get(theme)

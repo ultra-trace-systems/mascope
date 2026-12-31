@@ -1167,6 +1167,47 @@ def test_the_data_layer_and_the_charts_import_without_the_renderers():
     assert result.stdout.strip() == "ok"
 
 
+#: Drawing with each renderer missing, as an install without the render
+#: extra has them, and the error saying how to install them.
+_DRAWN_WITHOUT_RENDERERS = textwrap.dedent(
+    """
+    import sys, tempfile, pathlib
+    sys.modules["matplotlib"] = None
+    sys.modules["plotly"] = None
+    sys.path.insert(0, {tests!r})
+    from fixtures import specs
+    import mascope_viz.render as render
+    out = pathlib.Path(tempfile.mkdtemp())
+    draws = (
+        lambda: render.plotly(specs.series()),
+        lambda: render.matplotlib(specs.series()),
+        lambda: render.save(specs.series(), out / "figure.png"),
+        lambda: render.save(specs.series(), out / "figure.html"),
+    )
+    for draw in draws:
+        try:
+            draw()
+        except ModuleNotFoundError as e:
+            assert 'pip install "mascope_viz[render]"' in str(e), str(e)
+        else:
+            raise AssertionError("drew without the renderers")
+    print("ok")
+    """
+)
+
+
+def test_drawing_without_the_renderers_names_their_extra():
+    """matplotlib and plotly are the render extra: the package installs
+    without them, and drawing then says how to install them."""
+    result = subprocess.run(
+        [sys.executable, "-c", _DRAWN_WITHOUT_RENDERERS.format(tests=str(TESTS))],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
 def test_the_render_functions_keep_their_names_after_the_modules_import():
     import mascope_viz.render.mpl  # noqa: F401
     import mascope_viz.render.plotly  # noqa: F401
