@@ -58,8 +58,8 @@ screen:
   role, which opens **Settings**, **About** and **Log out**.
 - **Top bar** — a breadcrumb showing where you are, from the workspace down
   to the deepest thing you have open: workspace › dataset › batch › sample,
-  then the target collection and the ion whose match is open, or in the
-  **Assignments** view the ledger row you picked. While **Raw files** or
+  then the target collection and the ion whose match is open, or with peak
+  assignment on the ledger row you picked. While **Raw files** or
   **Recent** is open it shows that page's name, then your batch dimmed. On the
   right are chips for the active filters of the open batch that the
   breadcrumb does not name, such as the target ions selected for the Batch
@@ -189,8 +189,8 @@ same sample, or another batch peak opened from the **Batch peaks** ledger in
 place of the one open, is a step; clicking from one sample to the next is not,
 and neither is picking the first peak in a sample, opening the first batch
 peak or closing it. The open batch peak is part of the address too, so a
-reload or a link opens it again. While **Targets** hides it, the address
-leaves it out. After browsing many peaks, the
+reload or a link opens it again. While **This sample** shows the sample's
+card in its place, the address leaves it out. After browsing many peaks, the
 breadcrumb still goes up a level in one click. To show a colleague exactly what
 you see, use **Copy link to this view** in the top bar and send them the link,
 or copy the address. A link taken while **Raw files** is open opens on **Raw
@@ -223,11 +223,11 @@ inside the window turn orange, and three things follow it:
 
 - The *Samples* pane lists only the samples inside the window. Samples you had
   selected outside it are deselected.
-- The batch ledger, under **Assignments**, lists only the batch peaks seen in
+- The batch ledger, on **Whole batch**, lists only the batch peaks seen in
   the window's samples. Its **Samples** column counts those samples alone:
   `3/8` is seen in 3 of the window's 8 samples of that mode and instrument
   type.
-- The **Batch** tab's chart, on its **Datetime** or **Time of day** axis,
+- The batch chart, on its **Datetime** or **Time of day** axis,
   zooms to the window, and stays there as its data reloads. Double-click the
   chart to see the whole batch again; the window itself stays.
 
@@ -241,8 +241,8 @@ the window behind. The window is part of the address, so a reload, a bookmark
 and a shared link keep it. Setting or clearing a window is not a step of its
 own for the browser's **Back** button.
 
-The time series under the spectrum on the **Sample** tab counts seconds from
-the start of the sample's file, and does not follow the window.
+The time series under a sample's spectrum counts seconds from the start of the
+sample's file, and does not follow the window.
 
 ```mermaid
 flowchart LR
@@ -320,20 +320,18 @@ may ask you for. A column you added from there stays until you remove it.
 
 Once samples and matches exist, the remaining tabs come alive:
 
-- **Batch** — compare matches across all samples in the batch; the
-  *Targets* / *Assignments* switch above the browser decides whether it plots
-  target matches or the batch peaks you select.
+- **Batch** — compare matches across all samples in the batch.
 - **Sample** — the selected sample's sum spectrum and detected peaks, with
-  interactive peak assignment: the ledger of what each peak was assigned, the
-  peak inspector, and the assignment time series.
+  the peak list and the composition search.
 - **Match** — one ion's match in detail: per-isotope spectra, the timeseries of
   matched peaks, and the match parameters.
 
-The Sample and Match tabs answer different questions and both stay available:
-Match reads one *target* ion, in the selected sample or across the batch on the
-Batch tab; Sample reads every *peak* of one sample. [Peak assignment](../how-it-works/peak-assignment.md) is what fills the
-Sample tab's ledger; switching it off leaves the targeted workflow, and the
-Match tab, exactly as they are.
+With [peak assignment](../how-it-works/peak-assignment.md) switched on, an
+open batch has no tabs. The main area leads with the chemistry: the sample
+table folded to a strip on its left edge, the assignment ledger of the focused
+sample or of the whole batch, and beside it the detail, with the peak
+inspector over the spectrum and the time series:
+[The main area](../how-it-works/peak-assignment.md#the-main-area) describes it.
 
 The [Concepts](../concepts/index.md) page explains the terms these views use;
 [How it works](../how-it-works/index.md) covers the processing behind them.
