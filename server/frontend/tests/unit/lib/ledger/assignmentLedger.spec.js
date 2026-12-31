@@ -793,6 +793,53 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(wrapper.emitted('toggle-tier')).toEqual([['reagent']])
   })
 
+  // The Targets chip (MAS-713): the rows a target compound names, in place of
+  // the Targets/Assignments switch. No tier, so after the roles, apart.
+  it('draws the Targets chip after the role chips, with its count, and reports a click', async () => {
+    const wrapper = mountLedger(scope, { props: { targets: { count: 4, active: false } } })
+    const chip = wrapper.find('[data-testid="targets-chip"]')
+    expect(chip.text()).toBe('4 Targets')
+    expect(chip.attributes('aria-pressed')).toBe('false')
+    expect(chip.classes()).not.toContain('active')
+    const order = [...wrapper.find('.tier-chips').element.children].map(
+      (el) => el.dataset.testid ?? el.className
+    )
+    expect(order.indexOf('targets-chip')).toBe(order.indexOf('role-chips') + 1)
+    await chip.trigger('click')
+    expect(wrapper.emitted('toggle-targets')).toEqual([[]])
+    expect(wrapper.emitted('toggle-tier')).toBeUndefined()
+  })
+
+  it('says the Targets chip is on', () => {
+    const wrapper = mountLedger(scope, { props: { targets: { count: 4, active: true } } })
+    const chip = wrapper.find('[data-testid="targets-chip"]')
+    expect(chip.attributes('aria-pressed')).toBe('true')
+    expect(chip.classes()).toContain('active')
+  })
+
+  // As a tier chip with nothing in it: hidden, unless it is on, so the filter
+  // it holds can be seen and turned off.
+  it('hides the Targets chip with no target row, unless it is on, and without one at all', () => {
+    expect(
+      mountLedger(scope, { props: { targets: { count: 0, active: false } } })
+        .find('[data-testid="targets-chip"]')
+        .exists()
+    ).toBe(false)
+    expect(
+      mountLedger(scope, { props: { targets: { count: 0, active: true } } })
+        .find('[data-testid="targets-chip"]')
+        .text()
+    ).toBe('0 Targets')
+    expect(mountLedger(scope).find('[data-testid="targets-chip"]').exists()).toBe(false)
+  })
+
+  it('shows no count on the Targets chip while the rows failed to load', () => {
+    const wrapper = mountLedger(scope, {
+      props: { targets: { count: 4, active: false }, error: new Error('boom') }
+    })
+    expect(wrapper.find('[data-testid="targets-chip"]').text()).toBe('Targets')
+  })
+
   // The bar draws the tiers' shares, in their order; the roles are no
   // confidence and stay out of it.
   it('draws the tier bar over the chips, the tiers only, by share', () => {

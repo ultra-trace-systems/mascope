@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 
+import { SCOPE_BATCH, SCOPE_SAMPLE, scopeOf } from '@/lib/ledger/scope.js'
 import { locationFromQuery } from '@/lib/location/url'
 import { useApp } from '@/stores'
 
@@ -13,14 +14,15 @@ export const HISTORY_KEY = 'mascopeLedger'
  * The way back from a sample's Assignments ledger to its batch's Batch peaks
  * ledger, as a step of the browser's history.
  *
- * The two ledgers are one pane that swaps on the sample focus
- * (PaneBrowserMatch): the batch's with no sample focused, the sample's with
- * one. Going back is unfocusing the sample. The Batch peaks ledger keeps its
- * filters, its sort and its selection in stores that outlive the pane, so
- * they are as the reader left them; what this store adds is the row they came
- * from (selected and scrolled to, `reveal`) and an entry in the browser's
- * history for each step, so its Back and Forward buttons move between the two
- * ledgers as the in-app control does.
+ * The two ledgers are one pane that swaps on the scope switch
+ * (PaneBrowserMatch, lib/ledger/scope.js): the batch's on Whole batch, the
+ * sample's on This sample. Going back is switching to Whole batch; the sample
+ * stays focused, and the detail column's spectrum shows it. The Batch peaks
+ * ledger keeps its filters, its sort and its selection in stores that outlive
+ * the pane, so they are as the reader left them; what this store adds is the
+ * row they came from (selected and scrolled to, `reveal`) and an entry in the
+ * browser's history for each step, so its Back and Forward buttons move
+ * between the two ledgers as the in-app control does.
  *
  * An entry's state names the level, the batch, the sample and the row, beside
  * vue-router's own fields in the same `history.state` (the entry's position
@@ -31,8 +33,9 @@ export const HISTORY_KEY = 'mascopeLedger'
  *
  * So both stores answer the browser's Back and Forward onto such an entry.
  * The location's handler runs first (its store is made in `App.vue`, before
- * the pane's) and drives the stores to the entry's address: the sample's
- * entry opens the sample, the batch ledger's closes it. This store's handler
+ * the pane's) and drives the stores to the entry's address, the scope with
+ * them (the location's `tab`): the sample's entry opens the sample on This
+ * sample, the batch ledger's switches to Whole batch. This store's handler
  * then adds what the address does not carry, the row to reveal and the
  * origin, and does not depend on the sample being still open when it runs.
  * Where the two disagree, the address wins: the mirror rewrites an entry's
@@ -55,16 +58,24 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
    */
   const reveal = ref(null)
 
-  const inAssignments = () => app.ui.matchMode?.mode === 'assignments'
+  const inSampleScope = () => scopeOf(app.ui.tab?.active) === SCOPE_SAMPLE
+
+  /**
+   * The sample whose ledger is on screen: the focused one, on This sample.
+   * On Whole batch a sample may be focused too, for the spectrum, and no
+   * sample's ledger is open.
+   */
+  const openSampleId = () => (inSampleScope() ? app.data.sample.focusedId : null)
 
   /**
    * Whether the sample's ledger offers the way back: a sample of a focused
-   * batch is open, and that batch has a Batch peaks ledger to go back to.
+   * batch is open on This sample, and that batch has a Batch peaks ledger to
+   * go back to.
    */
   const available = computed(
     () =>
       Boolean(app.data.batch.focusedId) &&
-      Boolean(app.data.sample.focusedId) &&
+      Boolean(openSampleId()) &&
       (app.data.batchPeak?.list?.length ?? 0) > 0
   )
 
@@ -112,7 +123,7 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
 
   const showBatch = (batchPeakId) => {
     reveal.value = batchPeakId ?? null
-    app.data.sample.unfocus()
+    app.ui.tab.active = SCOPE_BATCH
   }
 
   /**
@@ -121,10 +132,12 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
    * sample is focused.
    *
    * The batch peak's card opens one too, and can do so with another sample
-   * open: the entry it leaves is then that sample's, so Back returns to it,
-   * and the new one lies over no batch ledger. With the same sample open, the
-   * entry stays and takes the row. A row other than the one it had costs it
-   * its mark: the batch ledger's entry behind it names the old row.
+   * open on This sample: the entry it leaves is then that sample's, so Back
+   * returns to it, and the new one lies over no batch ledger. With the same
+   * sample open, the entry stays and takes the row. A row other than the one
+   * it had costs it its mark: the batch ledger's entry behind it names the old
+   * row. On Whole batch no sample's ledger is open, a sample focused for the
+   * spectrum or not, so the entry it leaves is the batch ledger's.
    *
    * @param {string} batchPeakId - the row's batch peak
    * @param {string} sampleItemId - the sample it opens
@@ -133,7 +146,7 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
     const batchId = app.data.batch.focusedId
     if (!batchId || !sampleItemId) return
     const rowId = batchPeakId ?? null
-    const openId = app.data.sample.focusedId
+    const openId = openSampleId()
     const left = openId
       ? sampleEntry(batchId, openId)
       : { level: 'batch', batchId, batchPeakId: rowId }
@@ -163,6 +176,18 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
   }
 
   /**
+   * The scope switch's This sample: the focused sample's ledger in place of
+   * the batch's, as a step of the browser's history over the batch ledger's,
+   * so Back returns to it as it does from a sample a row opened.
+   */
+  function showSample() {
+    const sampleId = app.data.sample.focusedId
+    if (!app.data.batch.focusedId || !sampleId || inSampleScope()) return
+    leaveFromRow(null, sampleId)
+    app.ui.tab.active = SCOPE_SAMPLE
+  }
+
+  /**
    * The inspector card stepped to another member of the row's batch peak:
    * the reader still came from that row, now in this sample.
    *
@@ -184,12 +209,12 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
    * nothing, and the browser's Back would leave the app.
    *
    * @returns {'history' | 'pushed' | null} how it went back: by the browser's
-   *   Back, whose popstate is still to come; by an entry of its own, the
-   *   sample closed at once; or not at all, with no sample open
+   *   Back, whose popstate is still to come; by an entry of its own, Whole
+   *   batch on screen at once; or not at all, with no sample's ledger open
    */
   function back() {
     const batchId = app.data.batch.focusedId
-    const sampleId = app.data.sample.focusedId
+    const sampleId = openSampleId()
     if (!batchId || !sampleId) return null
     const entry = entryOf(window.history.state)
     if (
@@ -209,16 +234,18 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
   }
 
   // The browser's Back or Forward onto one of this store's entries. Only in
-  // the batch it was written for, and only while the browser shows the
-  // assignment ledgers: elsewhere the entry names nothing on screen.
+  // the batch it was written for: elsewhere the entry names nothing on screen.
+  // The store itself is made only where the assignment ledgers are drawn, by
+  // the ledgers and what they open, so with peak assignment off it never
+  // listens.
   function onPopState(event) {
     const entry = entryOf(event.state)
-    if (!entry || entry.batchId !== app.data.batch.focusedId || !inAssignments()) return
+    if (!entry || entry.batchId !== app.data.batch.focusedId) return
     if (entry.level === 'batch') {
-      // The row is the entry's whatever the focus: the location's own handler
-      // may have closed the sample already.
+      // The row is the entry's whatever the scope: the location's own handler
+      // may have switched to Whole batch already.
       reveal.value = entry.batchPeakId ?? null
-      if (app.data.sample.focusedId) app.data.sample.unfocus()
+      app.ui.tab.active = SCOPE_BATCH
       return
     }
     if (entry.level === 'sample') {
@@ -239,10 +266,11 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
           }
         : null
       if (app.data.sample.focusedId !== entry.sampleId) app.data.sample.focus(sample)
+      app.ui.tab.active = SCOPE_SAMPLE
     }
   }
   window.addEventListener('popstate', onPopState)
   onScopeDispose(() => window.removeEventListener('popstate', onPopState))
 
-  return { origin, reveal, available, leaveFromRow, stepped, back }
+  return { origin, reveal, available, leaveFromRow, showSample, stepped, back }
 })

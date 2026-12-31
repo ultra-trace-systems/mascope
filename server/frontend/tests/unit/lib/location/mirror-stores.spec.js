@@ -198,10 +198,17 @@ beforeEach(async () => {
       }
     },
     ui: {
-      tab: { active: 'batch', hydrate: vi.fn(), endHydrate: vi.fn() },
+      // A restored tab is the scope of the ledger (lib/ledger/scope.js), as
+      // the tab store's hydrate sets it.
+      tab: {
+        active: 'batch',
+        hydrate: vi.fn((tab) => {
+          if (tab) app.current.ui.tab.active = tab
+        }),
+        endHydrate: vi.fn()
+      },
       // The scope's window (stores/ui/scope.js): none, the whole batch.
       scope: { active: null, apply: vi.fn() },
-      matchMode: { mode: 'targets' },
       // The sidebar's destination store, as stores/ui/destination.js has it.
       destination: {
         active: null,
@@ -551,9 +558,9 @@ describe("the batch peak's card on the real stores", () => {
     await settle()
     expect(card().openId).toBe('bp2-A')
     expect(query().get('bp')).toBe('bp2-A')
-    // Opened as the reader's own open does, the assignment ledgers shown, but
-    // without taking the keyboard focus to the card.
-    expect(app.current.ui.matchMode.mode).toBe('assignments')
+    // Opened on the address's own scope, without taking the keyboard focus to
+    // the card.
+    expect(app.current.ui.tab.active).toBe('batch')
     expect(card().focusHeading).toBe(false)
   })
 
@@ -599,48 +606,57 @@ describe("the batch peak's card on the real stores", () => {
     expect(query().has('bp')).toBe(false)
   })
 
-  it('leaves a card hidden in Targets out of the address, and Back keeps Targets', async () => {
+  // This sample shows the sample's card in the detail column: the batch
+  // peak's stays open behind it, hidden (MAS-713).
+  it('leaves a card hidden on This sample out of the address, and keeps it open', async () => {
     openBatch('A')
     await settle()
-    card().open('bp1-A')
-    await settle()
-    expect(query().get('bp')).toBe('bp1-A')
-    const entries = window.history.length
-
-    // Targets hides the card without closing it: the entry is rewritten
-    // without it.
-    app.current.ui.matchMode.mode = 'targets'
-    await settle()
-    expect(card().openId).toBe('bp1-A')
-    expect(query().has('bp')).toBe(false)
-    expect(window.history.length).toBe(entries)
-
     openSample('a1')
     await settle()
-    expect(query().has('bp')).toBe(false)
-    window.history.back()
-    await settle()
-    expect(chain.sample.selectedIds).toEqual([])
-    expect(app.current.ui.matchMode.mode).toBe('targets')
-    expect(query().has('bp')).toBe(false)
-    // Still open behind the switch: Assignments shows it, and the entry names
-    // it again.
-    expect(card().openId).toBe('bp1-A')
-    app.current.ui.matchMode.mode = 'assignments'
+    card().open('bp1-A')
     await settle()
     expect(query().get('bp')).toBe('bp1-A')
-    expect(window.history.length).toBe(entries)
+
+    app.current.ui.tab.active = 'sample'
+    await settle()
+    expect(card().openId).toBe('bp1-A')
+    expect(query().get('tab')).toBe('sample')
+    expect(query().has('bp')).toBe(false)
+
+    // An address of This sample names no card: the hidden one stays open.
+    await openLink('w=w1&d=d1&b=A&s=a1&tab=sample&v=1')
+    await settle()
+    expect(card().openId).toBe('bp1-A')
+    expect(query().has('bp')).toBe(false)
+
+    // Whole batch shows it again, and the entry names it.
+    app.current.ui.tab.active = 'batch'
+    await settle()
+    expect(query().get('bp')).toBe('bp1-A')
   })
 
-  it('closes a card hidden in Targets for an address that names another', async () => {
+  it('closes the card for an address of Whole batch that names none', async () => {
     openBatch('A')
     await settle()
     card().open('bp1-A')
     await settle()
-    app.current.ui.matchMode.mode = 'targets'
+    await openLink('w=w1&d=d1&b=A&tab=batch&v=1')
+    await settle()
+    expect(card().openId).toBe(null)
+    expect(query().has('bp')).toBe(false)
+  })
+
+  it('closes a card hidden on This sample for an address that names another', async () => {
+    openBatch('A')
+    await settle()
+    openSample('a1')
+    await settle()
+    card().open('bp1-A')
+    await settle()
+    app.current.ui.tab.active = 'sample'
     await settle()
     // A link to another card of the batch while its ledger reloads: the
-    // hidden card is not the one named, and does not wait behind the switch.
+    // hidden card is not the one named, and does not wait behind the scope.
     latency.batchPeak = 3000
     chain.batchPeak.load('reload')
     await openLink('w=w1&d=d1&b=A&bp=bp2-A&tab=batch&v=1')
@@ -649,21 +665,23 @@ describe("the batch peak's card on the real stores", () => {
     expect(card().openId).toBe(null)
     await settle()
     expect(card().openId).toBe('bp2-A')
-    expect(app.current.ui.matchMode.mode).toBe('assignments')
+    expect(app.current.ui.tab.active).toBe('batch')
     expect(query().get('bp')).toBe('bp2-A')
   })
 
-  it('keeps Targets on a reload of an address written there', async () => {
+  it('keeps This sample on a reload of an address written there', async () => {
     openBatch('A')
+    await settle()
+    openSample('a1')
     await settle()
     card().open('bp1-A')
     await settle()
-    app.current.ui.matchMode.mode = 'targets'
+    app.current.ui.tab.active = 'sample'
     await settle()
     await openLink(query().toString())
     await settle()
     expect(chain.batch.focusedId).toBe('A')
-    expect(app.current.ui.matchMode.mode).toBe('targets')
+    expect(app.current.ui.tab.active).toBe('sample')
     expect(query().has('bp')).toBe(false)
   })
 
@@ -733,6 +751,8 @@ describe("the batch peak's card on the real stores", () => {
       // The reader leaves the ledger from bp1's row into a1, as the ledger does.
       ledgerReturn.leaveFromRow('bp1-A', 'a1')
       openSample('a1')
+      // The ledger opens the row's sample on This sample.
+      app.current.ui.tab.active = 'sample'
       await settle()
       expect(query().get('s')).toBe('a1')
       const position = window.history.state.position
@@ -771,19 +791,26 @@ describe("the batch peak's card on the real stores", () => {
     // a1 opened from the sample table, not from a ledger row: the way up adds
     // the ledger's entry of its own, with no Back to wait for.
     openSample('a1')
+    app.current.ui.tab.active = 'sample'
     await settle()
     card().openFromSample('bp2-A')
     await settle()
-    expect(chain.sample.selectedIds).toEqual([])
+    // Whole batch, the sample still focused for the spectrum (MAS-713).
+    expect(app.current.ui.tab.active).toBe('batch')
+    expect(chain.sample.selectedIds).toEqual(['a1'])
     expect(card().openId).toBe('bp2-A')
     expect(query().get('bp')).toBe('bp2-A')
+    // Nothing is left for a later popstate to take.
+    expect(card().takeCarried()).toBe(null)
 
-    // Back onto a1's entry: its own card, not the one asked for then.
+    // Back onto a1's entry, This sample: it names no card, and the one open
+    // stays, hidden.
     window.history.back()
     await settle()
+    expect(app.current.ui.tab.active).toBe('sample')
     expect(chain.sample.selectedIds).toEqual(['a1'])
-    expect(card().openId).toBe('bp1-A')
-    expect(query().get('bp')).toBe('bp1-A')
+    expect(card().openId).toBe('bp2-A')
+    expect(query().has('bp')).toBe(false)
   })
 
   it("adds its popstate handler before the ledger's way back adds its own", () => {

@@ -100,6 +100,7 @@ let verdictPeakId
 let runRecord
 // What the store's histogram answers for the strip above the table.
 let tierCountsRecord
+let targetTierCountsRecord
 // The run's verification queue, in the server's order.
 let queueList
 // The detail row a click on a pill reads (`loadDetail`), or a function of the
@@ -188,6 +189,7 @@ function makeApp() {
           reloading: assignmentsReloading,
           error: assignmentsError,
           tierCounts: tierCountsRecord,
+          targetTierCounts: targetTierCountsRecord,
           childrenOf: (id) => childrenByOwner.get(id) ?? [],
           // Stands in for the store's family resolution; the rule itself is
           // pinned against the real implementation in
@@ -555,6 +557,7 @@ beforeEach(() => {
   overlayRecord = null
   runRecord = null
   tierCountsRecord = {}
+  targetTierCountsRecord = {}
   queueList = []
   batchPeakList = []
   writtenRef.value = null
@@ -4165,6 +4168,17 @@ describe('PaneBrowserAssignment engine-tier view', () => {
     expect(wrapper.find('.engine-view-label').text()).toBe("engine's tiers")
   })
 
+  // With the Targets chip on too, the engine's tiers of the target rows alone
+  // (MAS-713).
+  it("counts the engine's tiers of the target rows alone with the Targets chip on", async () => {
+    assignmentList[0].target_compound_id = 'tc-1'
+    const wrapper = await mountPane()
+    await flip(wrapper)
+    await wrapper.find('[data-testid="targets-chip"]').trigger('click')
+
+    expect(chips(wrapper)).toEqual(['1 candidate', '1 Targets'])
+  })
+
   // A line with no owner is a row of its own and counts under its tier
   // (mascope#3661); a line that names its M0 counts with it.
   it("counts an isotopologue with no owner under the engine's tier", async () => {
@@ -4513,6 +4527,76 @@ describe('PaneBrowserAssignment row actions', () => {
     expect(cell.attributes('aria-label')).toBe('Record a verdict')
     expect(cell.find('.pi').exists()).toBe(false)
     expect(cell.find('[class*="ph-"]').exists()).toBe(false)
+  })
+})
+
+// The Targets chip (MAS-713): the rows a target compound names - a peak the
+// run matched to a target, `target_compound_id` - in place of the
+// Targets/Assignments switch. While it is on, the tier chips count the target
+// rows alone.
+describe('PaneBrowserAssignment the Targets chip', () => {
+  const targeted = (id, tier, compound) => {
+    const fam = family({ id, mz: 100 + id.length, intensity: 10, formula: 'C6H6O', tier })
+    if (compound) fam.parent.target_compound_id = compound
+    return fam
+  }
+
+  beforeEach(() => {
+    runList = [{ peak_assignment_run_id: 'run-1', status: 'completed' }]
+    seed(
+      targeted('t1', 'assigned', 'tc-1'),
+      targeted('t2', 'candidate', 'tc-2'),
+      targeted('n1', 'assigned', null),
+      targeted('n2', 'unassigned', null)
+    )
+    tierCountsRecord = { assigned: 2, candidate: 1, unassigned: 1 }
+    targetTierCountsRecord = { assigned: 1, candidate: 1 }
+  })
+
+  const targetsChip = (wrapper) => wrapper.find('[data-testid="targets-chip"]')
+  const tierChips = (wrapper) =>
+    wrapper.findAll('.tier-stat:not(.queue-chip):not(.targets-chip)').map((chip) => chip.text())
+
+  it('counts the rows a target compound names', async () => {
+    const wrapper = await mountPane()
+    expect(targetsChip(wrapper).text()).toBe('2 Targets')
+    expect(targetsChip(wrapper).attributes('aria-pressed')).toBe('false')
+  })
+
+  it('narrows the ledger to them, and the tier chips follow, until clicked again', async () => {
+    const wrapper = await mountPane()
+    expect(tierChips(wrapper)).toEqual(['2 assigned', '1 candidate', '1 unassigned'])
+
+    await targetsChip(wrapper).trigger('click')
+    expect(ids(wrapper).sort()).toEqual(['t1', 't2'])
+    expect(targetsChip(wrapper).attributes('aria-pressed')).toBe('true')
+    expect(targetsChip(wrapper).text()).toBe('2 Targets')
+    expect(tierChips(wrapper)).toEqual(['1 assigned', '1 candidate'])
+
+    // With a tier chip: the target rows of that tier.
+    await wrapper.find('.tier-stat.assigned').trigger('click')
+    expect(ids(wrapper)).toEqual(['t1'])
+
+    await wrapper.find('.tier-stat.assigned').trigger('click')
+    await targetsChip(wrapper).trigger('click')
+    expect(ids(wrapper).sort()).toEqual(['n1', 'n2', 't1', 't2'])
+    expect(tierChips(wrapper)).toEqual(['2 assigned', '1 candidate', '1 unassigned'])
+  })
+
+  it('is kept for the sample ledger, through a remount', async () => {
+    const first = await mountPane()
+    await targetsChip(first).trigger('click')
+    first.unmount()
+
+    const second = await mountPane()
+    expect(ids(second).sort()).toEqual(['t1', 't2'])
+    expect(targetsChip(second).attributes('aria-pressed')).toBe('true')
+  })
+
+  it('has no chip on a run whose rows no target names', async () => {
+    seed(targeted('n1', 'assigned', null))
+    const wrapper = await mountPane()
+    expect(targetsChip(wrapper).exists()).toBe(false)
   })
 })
 
@@ -5284,49 +5368,18 @@ describe('PaneBrowserAssignment rows and their actions', () => {
 
 // The way back to the batch's Batch peaks ledger, in the header line, through
 // the real store (stores/batchLedgerReturn.js has the history's own spec).
-describe('PaneBrowserAssignment back to Batch peaks', () => {
-  const backButton = (wrapper) => wrapper.find('[data-testid="back-to-batch-peaks"]')
-  let pushState
-  beforeEach(() => {
-    window.history.replaceState({ position: 1, current: '/' }, '')
-    pushState = vi.spyOn(window.history, 'pushState')
-  })
-  afterEach(() => {
-    vi.restoreAllMocks()
-    sampleUnfocus.mockClear()
-  })
-
-  it('is offered on a sample of a batch with batch peaks, named as that ledger is', async () => {
-    batchPeakList = [{ batch_peak_id: 'bp-1' }]
-    const wrapper = await mountPane()
-    const button = backButton(wrapper)
-    expect(button.exists()).toBe(true)
-    expect(button.attributes('label')).toBe('Batch peaks')
-    expect(button.attributes('aria-label')).toBe('Back to Batch peaks')
-    // In the ledger's header line.
-    expect(wrapper.find('.header-end [data-testid="back-to-batch-peaks"]').exists()).toBe(true)
-    wrapper.unmount()
-  })
-
-  it('is not offered while the batch has no batch peaks yet', async () => {
-    const wrapper = await mountPane()
-    expect(backButton(wrapper).exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it("goes back to the batch's ledger as a step of the browser's history", async () => {
-    batchPeakList = [{ batch_peak_id: 'bp-1' }]
-    const wrapper = await mountPane()
-    await backButton(wrapper).trigger('click')
-
-    expect(sampleUnfocus).toHaveBeenCalledTimes(1)
-    expect(pushState).toHaveBeenCalledTimes(1)
-    expect(window.history.state.mascopeLedger).toEqual({
-      level: 'batch',
-      batchId: 'sb-1',
-      batchPeakId: null
-    })
-    wrapper.unmount()
+// The way back to the batch's ledger is the scope switch's Whole batch, over
+// the ledger (PaneBrowserMatch.vue, MAS-713), so the sample's own header line
+// carries no second one.
+describe('PaneBrowserAssignment and the way back to the batch', () => {
+  it('draws no back control of its own, the batch having batch peaks or not', async () => {
+    for (const list of [[], [{ batch_peak_id: 'bp-1' }]]) {
+      batchPeakList = list
+      const wrapper = await mountPane()
+      expect(wrapper.find('[data-testid="back-to-batch-peaks"]').exists()).toBe(false)
+      expect(wrapper.find('.header-end').exists()).toBe(false)
+      wrapper.unmount()
+    }
   })
 })
 
@@ -5626,6 +5679,21 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
       wrapper.vm.toggleTier('assigned')
       await wrapper.vm.$nextTick()
       expect(note(wrapper).exists()).toBe(false)
+    })
+
+    // MAS-713: the Targets chip narrows to the rows a target compound names.
+    it('names the Targets chip that hides it', async () => {
+      const fam = family({ id: 'a', mz: 200.1, intensity: 1000, formula: 'C10H12' })
+      fam.parent.source = 'manual'
+      const targeted = family({ id: 't', mz: 300.1, intensity: 10, formula: 'C6H6O' })
+      targeted.parent.target_compound_id = 'tc-1'
+      seed(fam, targeted)
+      const wrapper = await mountPane()
+      await wrapper.find('[data-testid="targets-chip"]').trigger('click')
+      await write(wrapper, fam.parent)
+      expect(note(wrapper).text()).toBe(
+        'The row you assigned by hand (C10H12 at m/z 200.1000) is hidden by the Targets chip.'
+      )
     })
 
     it('names the search that hides it', async () => {

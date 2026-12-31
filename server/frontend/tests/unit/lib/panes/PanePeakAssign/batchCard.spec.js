@@ -157,7 +157,6 @@ function makeApp(row) {
     },
     auth: { user: { id: 'u-1' } },
     ui: {
-      matchMode: { mode: 'targets' },
       tab: { active: 'sample' },
       help: { docUrl: (path = '') => `/docs/${path}` }
     }

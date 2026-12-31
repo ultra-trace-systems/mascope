@@ -852,7 +852,7 @@ describe('Back onto the Batch peaks ledger', () => {
   // The ledger store beside the location store, made after it as the pane's
   // is after App.vue's, on one app whose sample focus both read.
   const withLedger = () => {
-    const { data, ui } = app.current
+    const { data } = app.current
     const samples = [{ sample_item_id: 's1' }]
     Object.assign(data.sample, {
       list: samples,
@@ -871,7 +871,6 @@ describe('Back onto the Batch peaks ledger', () => {
       })
     })
     data.batchPeak = { list: [{ batch_peak_id: 'bp-1' }] }
-    ui.matchMode = { mode: 'assignments' }
     start()
     return useBatchLedgerReturn()
   }

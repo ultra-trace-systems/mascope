@@ -67,13 +67,13 @@ test.describe('Assign batch', () => {
       tab: 'batch'
     })
     await page.goto(`/?${query}`)
-    const modeSwitch = page.getByRole('group', { name: 'Targets or assignments' })
-    const switchShown = await modeSwitch
+    // The ledger's scope switch, on Whole batch: the batch opens on it.
+    const scopeSwitch = page.getByRole('group', { name: 'Ledger scope' })
+    const switchShown = await scopeSwitch
       .waitFor({ state: 'visible', timeout: 15_000 })
       .then(() => true)
       .catch(() => false)
     skipUnlessRequired(!switchShown, 'The assignment views are off on this stack')
-    await modeSwitch.getByText('Assignments').click()
 
     const control = page.getByTestId('assign-status')
     try {

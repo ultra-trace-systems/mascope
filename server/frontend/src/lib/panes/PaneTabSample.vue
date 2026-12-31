@@ -1,73 +1,29 @@
 <script setup>
-import { computed, onScopeDispose } from 'vue'
-
 import Splitter from 'primevue/splitter'
 import SplitterPanel from 'primevue/splitterpanel'
 
-import { PaneBrowserPeak, PanePeakAssign, PanePeakSearch } from '@/lib/panes'
-import { ChartSampleSpectrum, ChartAssignmentTimeseries } from '@/lib/charts'
-import { peakAssignmentEnabled } from '@/lib/features'
-import { usePeakSearch } from '@/lib/panes/PanePeakAssign/stores/peakSearch.js'
+import { PaneBrowserPeak, PanePeakSearch } from '@/lib/panes'
+import { ChartSampleSpectrum } from '@/lib/charts'
 
-// Two layouts share this tab. With peak-centric assignment off, the Sample tab
-// is the long-standing spectrum-over-(ledger | composition search) arrangement.
-// With it on, it becomes the assignment workspace: the inspector in a column of
-// its own, the whole height of the tab, beside the spectrum over the assignment
-// time series (or the search).
+// The Sample tab of the targeted layout, which the dashboard draws with peak
+// assignment off: the long-standing spectrum over the peak ledger and the
+// composition search, side by side. With assignment on there is no Sample
+// tab: the inspector, the spectrum and the time series are the detail column
+// of the chemistry-first main area (PaneDetail.vue, MAS-713).
 //
-// The layouts keep separate saved splits: the legacy one stays on the original
-// key so an existing user's saved layout survives, and the assignment layout
-// (different panes, different sensible ratio) gets its own. Its rows - the
-// spectrum over what is below it - are saved on that key, and the inspector's
-// column on one of its own.
-const splitKey = peakAssignmentEnabled ? 'sample-tab-assign-split' : 'sample-tab-split'
-const columnsKey = 'sample-tab-assign-columns'
-
 // The tab fills the dashboard (routes/Dashboard.vue) and every pane in it
-// fills its row: the charts follow theirs by themselves (BaseChartPlotly
-// watches its container), and the ledger's and the search's tables scroll in
-// what their headers leave of it (scrollHeight="flex"). No height here is a
-// number, whichever divider moves.
-
-// The bottom pane shows the assignment time series by default; "Re-search" in
-// the inspector, or Curate on a row of the sample ledger, flips it to the
-// composition search for the focused peak. Closed when this view goes.
-const peakSearch = usePeakSearch()
-const showSearch = computed({
-  get: () => peakSearch.open,
-  set: (open) => (peakSearch.open = open)
-})
-onScopeDispose(() => (peakSearch.open = false))
+// fills its row: the chart follows its own (BaseChartPlotly watches its
+// container), and the ledger's and the search's tables scroll in what their
+// headers leave of it (scrollHeight="flex"). No height here is a number,
+// whichever divider moves.
 </script>
 
 <template>
   <div class="pane-wrapper">
     <Splitter
-      v-if="peakAssignmentEnabled"
-      stateStorage="local"
-      :stateKey="columnsKey"
-      class="sample-splitter"
-    >
-      <SplitterPanel :size="36" class="inspector-panel" :minSize="15">
-        <PanePeakAssign v-model:showSearch="showSearch" />
-      </SplitterPanel>
-      <SplitterPanel :size="64" :minSize="25">
-        <Splitter layout="vertical" stateStorage="local" :stateKey="splitKey" class="rows-splitter">
-          <SplitterPanel :size="55" :minSize="10">
-            <ChartSampleSpectrum />
-          </SplitterPanel>
-          <SplitterPanel :size="45" :minSize="10">
-            <PanePeakSearch v-if="showSearch" @close="showSearch = false" />
-            <ChartAssignmentTimeseries v-else />
-          </SplitterPanel>
-        </Splitter>
-      </SplitterPanel>
-    </Splitter>
-    <Splitter
-      v-else
       layout="vertical"
       stateStorage="local"
-      :stateKey="splitKey"
+      stateKey="sample-tab-split"
       class="sample-splitter"
     >
       <SplitterPanel :minSize="10">
@@ -89,21 +45,7 @@ onScopeDispose(() => (peakSearch.open = false))
   width: 100%;
 }
 
-.rows-splitter {
-  height: 100%;
-  width: 100%;
-  border: none;
-}
-
-/* The inspector column scrolls on its own when the assignment card is taller
-   than the tab, and never pushes the charts beside it. */
-.inspector-panel {
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-/* Legacy layout: ledger and composition search side by side, wrapping on narrow
-   viewports. */
+/* Ledger and composition search side by side, wrapping on narrow viewports. */
 .row {
   display: flex;
   flex-flow: row wrap;

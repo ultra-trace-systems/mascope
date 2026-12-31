@@ -3,8 +3,12 @@ import { untilStoreSettled } from '@/lib/store/settle'
 import { useSampleScroller } from './sampleScroller.js'
 
 /**
- * Focus a sample, then one of its peaks, and bring the Sample tab (spectrum
- * and inspector) forward.
+ * Focus a sample, then one of its peaks, and bring the sample's view forward:
+ * the Sample tab, or with peak assignment on the ledger's This sample, whose
+ * detail column shows the spectrum and the inspector (the tab store's
+ * `active` is both, lib/ledger/scope.js). With `show: false` the view stays
+ * where it is: the batch chart focuses the sample of a point it draws on
+ * Whole batch, and Whole batch is where it is drawn.
  *
  * The click-through the batch chart offers on a data point and the batch
  * ledger offers on a row, spelled out once. The sample switch reloads the peak
@@ -23,12 +27,14 @@ import { useSampleScroller } from './sampleScroller.js'
  * @param {object} sample - the sample record to focus
  * @param {string|number|null} samplePeakId - the peak to focus within it, or
  *   nothing to stop at the sample
+ * @param {{ show?: boolean }} [options] - `show: false` leaves the view as it
+ *   is
  * @returns {Promise<'sample'|'peak'|'moved'|'missing'>} what was focused:
  *   the sample alone (no peak asked for), the peak, nothing more because the
  *   focus moved to another sample while the peaks loaded, or nothing more
  *   because the peak is not in the sample's loaded list
  */
-export async function focusSamplePeak(app, sample, samplePeakId) {
+export async function focusSamplePeak(app, sample, samplePeakId, { show = true } = {}) {
   app.data.sample.focus(sample)
   useSampleScroller().scrollToSample(app.data.sample.focusedId)
   if (samplePeakId == null) return 'sample'
@@ -43,6 +49,6 @@ export async function focusSamplePeak(app, sample, samplePeakId) {
   if (!peak) return 'missing'
 
   app.data.peak.focus(peak)
-  app.ui.tab.active = 'sample'
+  if (show) app.ui.tab.active = 'sample'
   return 'peak'
 }

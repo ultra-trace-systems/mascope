@@ -71,7 +71,8 @@ const loadDetail = vi.fn(() => Promise.resolve())
 
 // The browser's paradigm switch and the Assign sample launcher, which the
 // card's own Assign sample sets: one object each, so a test reads them back.
-const matchMode = reactive({ mode: 'targets' })
+// The ledger's scope (lib/ledger/scope.js), the tab store's `active`.
+const tab = reactive({ active: 'batch' })
 const launcher = reactive({ configVisible: false, launchingId: null })
 
 // What a test sets, read by the app through getters so a change after the
@@ -166,7 +167,7 @@ function makeApp() {
       ionization: { mechanism: { list: [] } }
     },
     ui: {
-      matchMode,
+      tab,
       help: { set: vi.fn(), docUrl: (path = '') => `/docs/${path}` }
     }
   }
@@ -267,7 +268,7 @@ const buttonsLabelled = (wrapper, label) =>
 
 beforeEach(() => {
   reset()
-  matchMode.mode = 'targets'
+  tab.active = 'batch'
   launcher.configVisible = false
   launcher.launchingId = null
   loadDetail.mockImplementation(() => Promise.resolve())
@@ -679,7 +680,7 @@ describe('card states: a sample with no run of its own', () => {
     expect(buttonsLabelled(wrapper, 'Confirm')[0].attributes('disabled')).toBeUndefined()
   })
 
-  it("opens the bar's run configuration over the Assignments ledger", async () => {
+  it("opens the bar's run configuration over the sample's ledger", async () => {
     serveFromLedger()
     const wrapper = await mountCard()
 
@@ -688,7 +689,7 @@ describe('card states: a sample with no run of its own', () => {
     expect(assign.attributes('disabled')).toBeUndefined()
     await assign.trigger('click')
     expect(launcher.configVisible).toBe(true)
-    expect(matchMode.mode).toBe('assignments')
+    expect(tab.active).toBe('sample')
   })
 
   it('offers a viewer Assign sample disabled, with what would enable it', async () => {
@@ -715,11 +716,11 @@ describe('card states: a sample with no run of its own', () => {
       expect(assign.element.parentElement.getAttribute('data-tooltip')).toBe(reason)
       const described = assign.attributes('aria-describedby')
       expect(wrapper.find(`[id="${described}"]`).text()).toBe(reason)
-      // A click while held opens nothing, nor switches the browser.
+      // A click while held opens nothing, nor switches the ledger's scope.
       wrapper.vm.assignSample()
       await assign.trigger('click')
       expect(launcher.configVisible).toBe(false)
-      expect(matchMode.mode).toBe('targets')
+      expect(tab.active).toBe('batch')
       return assign
     }
 

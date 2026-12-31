@@ -439,7 +439,7 @@ const provisional = TIERING_PROVISIONAL
         icon-pos="right"
         class="batch-step"
         data-testid="batch-open-peak"
-        v-tooltip.top="'Open the card of the batch peak this sample was opened from (Batch tab)'"
+        v-tooltip.top="'Open the card of the batch peak this sample was opened from (Whole batch)'"
         @click="openBatchPeak"
       />
     </div>

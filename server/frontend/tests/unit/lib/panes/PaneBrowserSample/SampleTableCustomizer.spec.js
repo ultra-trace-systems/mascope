@@ -85,6 +85,31 @@ describe('the MS2 column in the customizer', () => {
   })
 })
 
+// The sample strip (MAS-713) draws the table only once it is opened, after the
+// batch's samples came in: the columns are read on mount then, not only when
+// the list changes.
+describe('the customizer drawn after the samples loaded', () => {
+  it('reads the columns as it mounts', async () => {
+    mocks.app.data.sample.list = SAMPLES
+    mount(SampleTableCustomizer, {
+      global: {
+        directives: { tooltip: {} },
+        stubs: {
+          Button: true,
+          Popover: { template: '<div><slot /></div>' },
+          SelectButton: SelectButtonStub,
+          Listbox: ListboxStub
+        }
+      }
+    })
+    await nextTick()
+    expect(mocks.customizer.config.columns.map(({ field }) => field)).toEqual([
+      'sample_item_name',
+      'index'
+    ])
+  })
+})
+
 // A record as the sample view gives it: the fields a user reads beside the
 // database keys, and a custom attribute whose name happens to end in _id.
 const RECORD = {

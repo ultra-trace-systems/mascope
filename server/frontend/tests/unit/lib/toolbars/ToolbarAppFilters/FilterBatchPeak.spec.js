@@ -2,14 +2,19 @@ import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 
-// The chip for the Batch peaks ledger's selection - the species the Assignments
-// batch chart plots. It names what is selected, takes the selection away when
-// removed, and stays out of the way outside Assignments mode, where the
-// selection drives nothing on screen.
+// The chip for the Batch peaks ledger's selection - the species the batch chart
+// plots. It names what is selected, takes the selection away when removed, and
+// stays out of the way with peak assignment off, where the selection drives
+// nothing on screen.
 
 let app
 vi.mock('@/stores', () => ({ useApp: () => app }))
-vi.mock('@/lib/features', () => ({ peakAssignmentEnabled: true }))
+const flags = vi.hoisted(() => ({ on: true }))
+vi.mock('@/lib/features', () => ({
+  get peakAssignmentEnabled() {
+    return flags.on
+  }
+}))
 // A stand-in for PrimeVue's Chip: the spec is about what the filter passes it.
 vi.mock('primevue/chip', () => ({
   default: {
@@ -26,9 +31,8 @@ function peak(batch_peak_id, consensus_formula = null, mz = 100) {
   return { batch_peak_id, consensus_formula, mz }
 }
 
-function makeApp(selected, mode = 'assignments') {
+function makeApp(selected) {
   const state = reactive({
-    ui: { matchMode: { mode } },
     data: {
       batchPeak: {
         selected,
@@ -113,12 +117,17 @@ describe('FilterBatchPeak', () => {
     expect(wrapper.find('.chip').exists()).toBe(false)
   })
 
-  it('leaves a selection alone in targets mode, where nothing plots it', () => {
-    app = makeApp([peak('bp-1', 'C6H6O')], 'targets')
-    const { wrapper, filter } = mountChip()
-    expect(filter.active.value).toBe(false)
-    expect(wrapper.find('.chip').exists()).toBe(false)
-    filter.clear()
-    expect(app.data.batchPeak.unfocus).not.toHaveBeenCalled()
+  it('leaves a selection alone with peak assignment off, where nothing plots it', () => {
+    flags.on = false
+    try {
+      app = makeApp([peak('bp-1', 'C6H6O')])
+      const { wrapper, filter } = mountChip()
+      expect(filter.active.value).toBe(false)
+      expect(wrapper.find('.chip').exists()).toBe(false)
+      filter.clear()
+      expect(app.data.batchPeak.unfocus).not.toHaveBeenCalled()
+    } finally {
+      flags.on = true
+    }
   })
 })

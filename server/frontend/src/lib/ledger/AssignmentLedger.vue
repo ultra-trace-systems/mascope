@@ -47,8 +47,8 @@ import './narrow.css'
  *   search box, Show - the scope's menu of what the rows show - and the
  *   overflow menu, with the listing switch both scopes share and the scope's
  *   actions;
- * - the tier bar over its chips, multi-select, with the scope's items at its
- *   right;
+ * - the tier bar over its chips, multi-select, the Targets chip after them,
+ *   and the scope's items at its right;
  * - one inline spinner, one inline load error and one empty state where the
  *   table would be, so the strip and the bar above stay usable;
  * - the shared columns (section 3.2), sentence case, in this order: the
@@ -157,6 +157,12 @@ const props = defineProps({
   strip: { type: Boolean, default: true },
   chips: { type: Array, required: true },
   activeTiers: { type: Set, required: true },
+  /**
+   * The Targets chip (LedgerTierStrip's `targets`): the rows a target
+   * compound names, and whether the chip is on. Null where the scope offers
+   * none.
+   */
+  targets: { type: Object, default: null },
   engineView: { type: Boolean, default: false },
   engineViewTooltip: { type: String, default: '' },
   /** Show, the scope's view menu: its tooltip and help card. */
@@ -201,6 +207,7 @@ const emit = defineEmits([
   'update:sortOrder',
   'update:search',
   'toggle-tier',
+  'toggle-targets',
   'open-verdict',
   'open-mz',
   'toggle-family',
@@ -505,7 +512,9 @@ const engineChipTooltip = (row) =>
         :active="activeTiers"
         :engineView="engineView"
         :engineTooltip="engineViewTooltip"
+        :targets="targets"
         @toggle="$emit('toggle-tier', $event)"
+        @toggle-targets="$emit('toggle-targets')"
       >
         <!-- The scope's own items, at the strip's right. -->
         <slot v-if="$slots.strip" name="strip" />

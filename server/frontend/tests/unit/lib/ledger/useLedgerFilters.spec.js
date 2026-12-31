@@ -95,6 +95,66 @@ describe('useLedgerFilters', () => {
     expect(ROWS.map((row) => passes(row))).toEqual(ROWS.map((row) => hiddenBy(row) === null))
   })
 
+  // The Targets chip (MAS-713): the rows a target compound names, joined with
+  // the tier chips rather than one of them.
+  describe('the Targets chip', () => {
+    const TARGETS = new Set([1, 3])
+    const hasTarget = (row) => TARGETS.has(row.id)
+    const make = () => {
+      const state = reactive({ tiers: [], targets: false, search: '', roles: true, verdict: 'all' })
+      return { state, ...useLedgerFilters({ bucketOf: (row) => row.bucket, state, hasTarget }) }
+    }
+
+    it('narrows to the target rows while it is on, and is off at first', () => {
+      const { passes, targetsOn, toggleTargets, state } = make()
+      expect(targetsOn.value).toBe(false)
+      expect(shown(passes)).toEqual([1, 2, 3, 4])
+
+      toggleTargets()
+      expect(state.targets).toBe(true)
+      expect(targetsOn.value).toBe(true)
+      expect(shown(passes)).toEqual([1, 3])
+
+      toggleTargets()
+      expect(state.targets).toBe(false)
+      expect(shown(passes)).toEqual([1, 2, 3, 4])
+    })
+
+    it('narrows with the tier chips: the target rows of the tiers on', () => {
+      const { passes, toggleTargets, toggleTier } = make()
+      toggleTargets()
+      toggleTier('assigned')
+      expect(shown(passes)).toEqual([1])
+      toggleTier('unassigned')
+      expect(shown(passes)).toEqual([1, 3])
+    })
+
+    it('names itself as what hides a row, after the tiers', () => {
+      const { hiddenBy, toggleTargets, toggleTier } = make()
+      toggleTargets()
+      expect(hiddenBy(ROWS[1])).toBe('targets')
+      expect(hiddenBy(ROWS[0])).toBeNull()
+      toggleTier('assigned')
+      expect(hiddenBy(ROWS[1])).toBe('tiers')
+    })
+
+    it('filters nothing where the scope cannot tell a target row', () => {
+      const state = reactive({ tiers: [], targets: true, search: '', roles: true, verdict: 'all' })
+      const { passes, targetsOn } = useLedgerFilters({ bucketOf: (row) => row.bucket, state })
+      expect(targetsOn.value).toBe(false)
+      expect(shown(passes)).toEqual([1, 2, 3, 4])
+    })
+
+    it('holds its own choice without a ledger view', () => {
+      const { passes, toggleTargets } = useLedgerFilters({
+        bucketOf: (row) => row.bucket,
+        hasTarget
+      })
+      toggleTargets()
+      expect(shown(passes)).toEqual([1, 3])
+    })
+  })
+
   it('filters by every chip that is on, and by none while none is', () => {
     const { toggleTier, passes, activeTiers } = useLedgerFilters({ bucketOf: (row) => row.bucket })
     expect(shown(passes)).toEqual([1, 2, 3, 4])

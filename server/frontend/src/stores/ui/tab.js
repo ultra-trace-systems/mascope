@@ -4,9 +4,17 @@ import { defineStore } from 'pinia'
 import { useData } from '../data'
 
 // The tab the others fall back to once what they show is gone, and the one a
-// page opens on. Every chart tab shows the open batch: Raw files, a global
-// list, is a destination of the navigation sidebar (stores/ui/destination.js),
-// not a tab. With no batch open the Batch tab says what it waits for.
+// page opens on. Every chart tab shows the open batch: Raw files and the
+// finder, global lists, are destinations of the navigation sidebar
+// (stores/ui/destination.js), not tabs. With no batch open the Batch tab says
+// what it waits for.
+//
+// With peak assignment on, the main area has no chart tabs (MAS-713): the
+// ledger, beside the detail column, is the first thing it shows. Its scope
+// switch is this store's `active`, `sample` for This sample and `batch` for
+// Whole batch (lib/ledger/scope.js), so the rules below are the scope's: a
+// batch whose samples load opens on the whole batch, and a sample unfocused
+// leaves This sample for it. The location keeps it as it kept the tab.
 const DEFAULT_TAB = 'batch'
 
 // Safety cap on how long automatic tab switching stays suppressed after a

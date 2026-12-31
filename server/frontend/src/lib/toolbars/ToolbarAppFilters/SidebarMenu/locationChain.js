@@ -1,5 +1,6 @@
 import { computed } from 'vue'
 
+import { peakAssignmentEnabled } from '@/lib/features'
 import { locationCrumbs } from '@/lib/location/crumbs'
 import { outlineOrder } from '@/lib/sidebar/outline'
 import { useSampleScroller } from '@/lib/panes/PaneBrowserSample/stores/sampleScroller.js'
@@ -42,7 +43,9 @@ export function useLocationChain() {
       ),
       samples: app.data.sample?.selected ?? [],
       sampleOrder: sampleOrder.value,
-      mode: app.ui.matchMode?.mode,
+      // With peak assignment on, the chain below the sample follows the
+      // ledger: its focused row (MAS-713). Without it, the Targets view.
+      mode: peakAssignmentEnabled ? 'assignments' : 'targets',
       collection: app.data.match?.collection.focused ?? null,
       ion: app.data.match?.visualized.ion ?? null,
       peak,

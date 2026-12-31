@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 
 import { copyText } from '@/lib/clipboard'
 import { peakAssignmentEnabled } from '@/lib/features'
+import { SCOPE_BATCH, scopeOf } from '@/lib/ledger/scope.js'
 import { makeLogger } from '@/lib/logging'
 import { useBatchPeakCard } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js'
 import { useApp } from '@/stores'
@@ -341,12 +342,13 @@ export const useLocation = defineStore('app.location', () => {
     raw.visualizedIon = data.match.visualized.ion?.target_ion_id ?? null
     raw.isotope = data.match.visualized.isotopeSelected?.target_isotope_id ?? null
     raw.window = ui.scope.active
-    // The card only while it is on screen: in Targets it stays open but
-    // hidden, and an address naming it would bring Assignments back. The
-    // store is made here in either mode (the first read makes it, after the
+    // The card only while it is on screen: on This sample the detail column
+    // shows the sample's card, the batch peak's stays open but hidden
+    // (MAS-713), and an address naming it would bring Whole batch back. The
+    // store is made here in either scope (the first read makes it, after the
     // popstate handler).
     const openCard = batchPeakCard()?.openId ?? null
-    raw.batchPeak = ui.matchMode?.mode === 'assignments' ? openCard : null
+    raw.batchPeak = scopeOf(ui.tab.active) === SCOPE_BATCH ? openCard : null
     raw.tab = ui.tab.active
     raw.destination = ui.destination.active
     return normalizeLocation(raw)
@@ -361,9 +363,9 @@ export const useLocation = defineStore('app.location', () => {
    * the entry without it. The hold waits for it (`cardRestoring`), and ends
    * it when the reader leaves the place first (holdUntilSettled). A ledger
    * that fails to load drops the card at once; one that never lands ends the
-   * restore at CONVERGE_TIMEOUT_MS. In Targets the card is hidden, not
-   * closed: the address leaves it out (`read`), and an address that names no
-   * card leaves it be.
+   * restore at CONVERGE_TIMEOUT_MS. On This sample the card is hidden, not
+   * closed: the address leaves it out (`read`), and an address of This sample
+   * that names no card leaves it be.
    */
   const restoreBatchPeak = (loc) => {
     stopCardRestore()
@@ -371,10 +373,11 @@ export const useLocation = defineStore('app.location', () => {
     const card = batchPeakCard()
     if (!card) return
     const id = loc.batchPeak
-    // A card hidden in Targets is not in the address, and one that names
-    // none leaves it be: it shows again when the reader switches back.
-    const { data, ui } = useApp()
-    const hidden = !id && ui.matchMode?.mode !== 'assignments'
+    // A card hidden on This sample is not in the address, and an address of
+    // This sample that names none leaves it be: it shows again when the
+    // reader switches back to Whole batch.
+    const { data } = useApp()
+    const hidden = !id && scopeOf(loc.tab) !== SCOPE_BATCH
     if (card.openId !== id && !hidden) card.restore(null)
     if (!id || !loc.batch) return
 

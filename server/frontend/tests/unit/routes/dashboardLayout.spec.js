@@ -29,6 +29,9 @@ const SIZED_BY_CONTAINER = [
   'lib/charts/ChartMatchTimeseries/ChartMatchTimeseries.vue',
   'lib/panes/PaneTabBatch.vue',
   'lib/panes/PaneTabSample.vue',
+  'lib/panes/PaneDetail.vue',
+  'lib/panes/PaneBrowserSample/SampleStrip.vue',
+  'lib/panes/PaneBrowserMatch/PaneBrowserMatch.vue',
   'lib/panes/PaneTabMatch/PaneTabMatch.vue',
   'lib/panes/PaneBrowserSample/SampleTable.vue',
   'lib/panes/PaneRecent.vue',
@@ -111,6 +114,31 @@ describe('the dashboard layout', () => {
     for (const selector of [...chain, '#charts :deep(.p-tabpanel)']) {
       expect(rule(selector), selector).toMatch(/flex: 1 1 0;\s*min-height: 0;/)
     }
+  })
+
+  // The chemistry-first main area (MAS-713): a row of the strip and the
+  // ledger-detail splitter, each the main area's height; the detail a column
+  // of its header and its rows, which take what the header leaves.
+  it('fills the main area with the strip, the ledger and the detail, with peak assignment on', () => {
+    const dashboard = (selector) => rules(style('routes/Dashboard.vue'), selector)
+    expect(dashboard('.chemistry-main')).toMatch(
+      /display: flex;\s*flex-direction: row;[^}]*min-height: 0;\s*min-width: 0;/
+    )
+    expect(dashboard('.ledger-detail')).toMatch(/flex: 1 1 0;\s*min-width: 0;\s*height: 100%;/)
+
+    const detail = (selector) => rules(style('lib/panes/PaneDetail.vue'), selector)
+    expect(detail('.detail')).toMatch(
+      /display: flex;\s*flex-direction: column;\s*height: 100%;\s*min-height: 0;/
+    )
+    expect(detail('.detail-header')).toMatch(/flex: 0 0 auto;/)
+    expect(detail('.rows')).toMatch(/flex: 1 1 0;\s*min-height: 0;/)
+    expect(detail('.card-panel')).toMatch(/overflow-y: auto;/)
+
+    const strip = (selector) =>
+      rules(style('lib/panes/PaneBrowserSample/SampleStrip.vue'), selector)
+    expect(strip('.sample-strip')).toMatch(/height: 100%;\s*min-height: 0;/)
+    expect(strip('.strip-tab')).toMatch(/width: 30px;/)
+    expect(strip('.strip-table')).toMatch(/flex: 1 1 0;\s*min-width: 0;\s*min-height: 0;/)
   })
 
   it('gives a tab pane the whole tab', () => {

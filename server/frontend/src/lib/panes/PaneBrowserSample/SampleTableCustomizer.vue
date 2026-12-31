@@ -158,7 +158,9 @@ onMounted(() => {
 // write to local storage when any options update
 watch(() => customizer.config, writeConfig, { deep: true })
 
-// read from local storage when a batch is loaded
+// read from local storage when a batch is loaded, and on mount where it has
+// loaded already: the sample strip of the chemistry-first main area (MAS-713)
+// draws the table only once it is opened, after the samples came in.
 watch(
   () => app.data.sample.list,
   (samples) => {
@@ -166,7 +168,8 @@ watch(
     if (samples.length > 0) {
       readConfig()
     }
-  }
+  },
+  { immediate: true }
 )
 
 // utils

@@ -90,7 +90,7 @@ import BatchPeakContinuityPopover from './BatchPeakContinuityPopover.vue'
  * The batch scope of the assignment ledger (lib/ledger/AssignmentLedger.vue):
  * the selection surface for the peak-centric batch overview. A virtual-scrolled,
  * multi-select table of the batch's batch peaks (cross-sample m/z anchors); the
- * rows the user selects here are exactly what the Assignments chart plots, so
+ * rows the user selects here are exactly what the batch chart plots, so
  * the chart never renders 1000+ traces at once. This pane is the scope's
  * configuration: its rows, its own columns (the sample count, and the batch's
  * readings as badges, Across the batch), its strip items (the instrument
@@ -521,6 +521,12 @@ const childrenByParent = computed(() => {
 // isotopologues are drawn underneath.
 const parents = computed(() => decorated.value.filter((row) => !row.parentId))
 
+// Whether the batch peak's consensus names a target compound: its members that
+// read the consensus formula agree on one (`reference_listing.target`). The
+// read serves the target only where the compound declares a name or a key, so
+// one that declares neither does not count yet (mascope#4195).
+const hasTarget = (row) => row.target != null
+
 const familyHoldsBlend = (row) =>
   blendOf(row) != null ||
   (childrenByParent.value.get(row.batch_peak_id) ?? []).some((child) => blendOf(child) != null)
@@ -592,9 +598,19 @@ const byConfidence = (a, b) =>
 // it, and its m/z and its isotope lines', within the window an imported batch
 // result is matched at: the rows come from many runs, with no one run's mass
 // gate to search at.
-const { activeTiers, toggleTier, filters, verdictFilter, searchQuery, passes } = useLedgerFilters({
+const {
+  activeTiers,
+  toggleTier,
+  targetsOn,
+  toggleTargets,
+  filters,
+  verdictFilter,
+  searchQuery,
+  passes
+} = useLedgerFilters({
   bucketOf: (row) => (readsEngineTiers.value ? row.engineBucket : row.bucket),
   state: view,
+  hasTarget,
   menus: { member_level: FilterMatchMode.EQUALS },
   // The menu filters on the level the column draws, a claim's included.
   valueOf: { member_level: (row) => row.shownLevel?.level ?? null },
@@ -1031,9 +1047,13 @@ watch(
 // Counted over `parents`, the same population the table shows at top level and
 // the header counts: an isotopologue carries its family's formula and tier, so
 // counting it counts one species twice.
+// With the Targets chip on, the chips count the target rows alone, so they
+// say how the targets read, and a tier chip turned on beside it says what it
+// will leave.
 const tierChips = computed(() => {
   const counts = {}
   for (const row of parents.value) {
+    if (targetsOn.value && !hasTarget(row)) continue
     const bucket = readsEngineTiers.value ? row.engineBucket : row.bucket
     counts[bucket] = (counts[bucket] ?? 0) + 1
   }
@@ -1043,6 +1063,15 @@ const tierChips = computed(() => {
     active: activeTiers.value
   })
 })
+
+// The Targets chip (MAS-713): the batch peaks whose consensus names a target
+// compound, the targeted workflow's matches read as ledger rows
+// (docs/dev/peak_assignment_paradigm.md, section 5.4). Counted over `parents`,
+// as the tier chips are, whatever the other filters keep.
+const targetsChip = computed(() => ({
+  count: parents.value.filter(hasTarget).length,
+  active: targetsOn.value
+}))
 
 // The ledger's count, in its header line: species, not anchors, so it matches
 // the tier strip and the rows at top level. The shell's breadcrumb names the
@@ -1153,7 +1182,7 @@ const tierCap = (row) => holdingCap(row.tier_reasons, row.consensus_tier)
 // The bars of the intensity column are drawn over every batch peak shown.
 const intensities = computed(() => shown.value.map((bp) => bp.max_intensity))
 
-// The m/z opens the batch peak's own card, beside the Batch tab's chart.
+// The m/z opens the batch peak's own card, in the detail column.
 const peakCard = useBatchPeakCard()
 const openPeakCard = (row) => peakCard.open(row.batch_peak_id)
 
@@ -1246,12 +1275,13 @@ watch(
         Each row is a batch peak: one species followed across the batch's
         samples, with its consensus formula and tier, the number of samples
         it appears in, and the highest intensity it reaches in any of them.
-        Isotopologue peaks are folded under their main peak. The rows
-        selected here are what the batch chart plots, up to
-        ${MAX_SELECTED_BATCH_PEAKS} at once: filter first, then Ctrl+A
-        selects all filtered rows. <b>Assign batch</b>, in the bar above,
-        runs the batch's assignment. Select a sample to switch to its own
-        assignment ledger.
+        Isotopologue peaks are folded under their main peak. The
+        <b>Targets</b> chip keeps the rows whose consensus formula a target
+        compound names. The rows selected here are what the batch chart under
+        the spectrum plots, up to ${MAX_SELECTED_BATCH_PEAKS} at once: filter
+        first, then Ctrl+A selects all filtered rows. <b>Assign batch</b>, in
+        the bar above, runs the batch's assignment. <b>This sample</b>, above,
+        switches to the focused sample's own assignment ledger.
         </p>`,
         { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
       )
@@ -1274,6 +1304,7 @@ watch(
     searchTooltip="A formula, a listed name, or an m/z: an m/z matches within 5 ppm; an m/z typed with fewer decimals matches every peak it rounds to"
     :chips="tierChips"
     :activeTiers="activeTiers"
+    :targets="targetsChip"
     :engineView="readsEngineTiers"
     engineViewTooltip="The chips count and filter by the engine's tier, from the imported batch result. The Tier column and the sort still use the consensus tier."
     :viewMenuTooltip="
@@ -1331,6 +1362,7 @@ watch(
     "
     :lens="lens"
     @toggle-tier="toggleTier"
+    @toggle-targets="toggleTargets"
     @open-verdict="openVerdict"
     @open-mz="openPeakCard"
     @toggle-family="toggleFamily"
@@ -1739,7 +1771,7 @@ watch(
         :disabled="jump.pendingId != null || !data.n_present"
         aria-label="Open the brightest sample with this peak in focus"
         v-tooltip.top="
-          'Open the brightest sample with this peak in focus (Sample tab). For the samples ' +
+          'Open the brightest sample with this peak in focus (This sample). For the samples ' +
           'behind the level, click the level instead'
         "
         @click.stop="openBrightest(data)"

@@ -76,7 +76,8 @@ const helpStub = {
 
 // The browser's paradigm and the batch ledger the card's group actions reach:
 // Show in the ledger switches to the assignments, Plot them selects batch peaks.
-const matchMode = { mode: 'targets' }
+// The ledger's scope (lib/ledger/scope.js), the tab store's `active`.
+const tab = { active: 'batch' }
 const batchPeakLedger = {
   list: [],
   selected: [],
@@ -153,7 +154,7 @@ function makeApp() {
       },
       ionization: { mechanism: { list: mechanisms } }
     },
-    ui: { help: helpStub, matchMode, notification: { push: notificationPush } }
+    ui: { help: helpStub, tab, notification: { push: notificationPush } }
   }
 }
 
@@ -7772,11 +7773,11 @@ describe('PanePeakAssign the card, answer first', () => {
           },
           batch_groups: [channels]
         }
-        matchMode.mode = 'targets'
+        tab.active = 'batch'
         const wrapper = await mountPane()
         await wrapper.find('[data-testid="group-show"]').trigger('click')
 
-        expect(matchMode.mode).toBe('assignments')
+        expect(tab.active).toBe('sample')
         expect(useLedgerLensStore().lenses.sample).toMatchObject({
           group: channels,
           sampleId: 'si-1'

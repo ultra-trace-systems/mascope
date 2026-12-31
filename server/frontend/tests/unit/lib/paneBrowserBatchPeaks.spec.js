@@ -716,6 +716,65 @@ describe('PaneBrowserBatchPeaks tier strip', () => {
   })
 })
 
+// The Targets chip (MAS-713): the batch peaks whose consensus names a target
+// compound - its members that read the consensus formula agree on one, served
+// as `reference_listing.target` - in place of the Targets/Assignments switch.
+// While it is on, the tier chips count the target rows alone.
+describe('PaneBrowserBatchPeaks the Targets chip', () => {
+  const listing = (name) => ({
+    name: null,
+    source: null,
+    inchikey: null,
+    tags: [],
+    total: 0,
+    target: { label: 'target', name, inchikey: null, listed: false }
+  })
+  const peaks = [
+    peak('bp-t1', 'assigned', 0.9, { reference_listing: listing('glucose') }),
+    peak('bp-t2', 'candidate', 0.6, { reference_listing: listing('fructose') }),
+    peak('bp-n1', 'assigned', 0.8),
+    peak('bp-n2', 'unassigned', null),
+    // An isotope line of a target row folds under it: no species of its own.
+    peak('bp-t1-iso', 'assigned', 0.9, {
+      mz: 182.07,
+      isotopologue_of: 'bp-t1',
+      reference_listing: listing('glucose')
+    })
+  ]
+  const targetsChip = () => wrapper.find('[data-testid="targets-chip"]')
+  const tierChips = () =>
+    wrapper.findAll('.tier-stat:not(.targets-chip)').map((chip) => chip.text())
+  const ids = () => wrapper.vm.rows.map((row) => row.batch_peak_id)
+
+  it('counts the species whose consensus a target compound names', async () => {
+    wrapper = await mountPane({ peaks })
+    expect(targetsChip().text()).toBe('2 Targets')
+  })
+
+  it('narrows the ledger to them, and the tier chips follow, until clicked again', async () => {
+    wrapper = await mountPane({ peaks })
+    expect(tierChips()).toEqual(['2 assigned', '1 candidate', '1 unassigned'])
+
+    await targetsChip().trigger('click')
+    expect(ids().sort()).toEqual(['bp-t1', 'bp-t2'])
+    expect(targetsChip().attributes('aria-pressed')).toBe('true')
+    expect(tierChips()).toEqual(['1 assigned', '1 candidate'])
+
+    await wrapper.find('.tier-stat.candidate').trigger('click')
+    expect(ids()).toEqual(['bp-t2'])
+
+    await wrapper.find('.tier-stat.candidate').trigger('click')
+    await targetsChip().trigger('click')
+    expect(ids()).toHaveLength(4)
+    expect(tierChips()).toEqual(['2 assigned', '1 candidate', '1 unassigned'])
+  })
+
+  it('has no chip where no consensus names a target', async () => {
+    wrapper = await mountPane({ peaks: [peak('bp-n1', 'assigned', 0.8)] })
+    expect(targetsChip().exists()).toBe(false)
+  })
+})
+
 // The cells of an anchor a source role accounts for: the ion in the formula
 // column, the role as the chip, and the tier column sorting it after the tiers.
 describe('PaneBrowserBatchPeaks reagent anchors', () => {
@@ -4439,7 +4498,7 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     wrapper = await mountPane({ peaks: PEAKS() })
     const card = useBatchPeakCard()
     app.data.batch.focusedId = 'b-1'
-    app.ui = { ...app.ui, matchMode: {}, tab: {} }
+    app.ui = { ...app.ui, tab: {} }
     // That draws the pane again, which sets its ref to the ledger anew.
     await flushPromises()
     const backTo = (id) => {
