@@ -22,6 +22,7 @@ vi.mock('@/stores', async () => {
       },
       ui: {
         darkmode: { active: false },
+        scope: { active: null },
         help: { docUrl: (path = '') => `/docs/${path}` }
       }
     })

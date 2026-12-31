@@ -321,6 +321,7 @@ export const useLocation = defineStore('app.location', () => {
     }
     raw.visualizedIon = data.match.visualized.ion?.target_ion_id ?? null
     raw.isotope = data.match.visualized.isotopeSelected?.target_isotope_id ?? null
+    raw.window = ui.scope.active
     raw.tab = ui.tab.active
     raw.destination = ui.destination.active
     return normalizeLocation(raw)
@@ -328,9 +329,11 @@ export const useLocation = defineStore('app.location', () => {
 
   /**
    * Drive the stores to converge on a target location: the sidebar's
-   * destination, the chain, then the visualization, then the active tab. The
-   * destination is set at once: it needs nothing loaded, and a link to Raw
-   * files opens on it while the chain behind it converges.
+   * destination and the window, the chain, then the visualization, then the
+   * active tab. The destination is set at once: it needs nothing loaded, and a
+   * link to Raw files opens on it while the chain behind it converges. So is
+   * the window, held with the batch the location names, so it is the scope as
+   * soon as that batch is open.
    */
   const apply = (input) => {
     const loc = normalizeLocation(input)
@@ -338,6 +341,7 @@ export const useLocation = defineStore('app.location', () => {
     logger.debug('applying location', { data: { loc } })
     holdUntilSettled(loc)
     ui.destination.go(loc.destination)
+    ui.scope.apply(loc.window, loc.batch)
 
     for (const level of LOCATION_LEVELS) {
       const store = resolveStore(data, level.path)

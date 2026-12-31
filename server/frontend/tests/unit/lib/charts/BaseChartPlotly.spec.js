@@ -437,3 +437,30 @@ describe('BaseChartPlotly container', () => {
     expect(wrapper.find('.plot').element).toBe(before)
   })
 })
+
+// A batch chart scoped to a window resets to the window, not to the whole data
+// (lib/scope/useWindowRange.js).
+describe('BaseChartPlotly resetZoom', () => {
+  it('autoranges both axes', async () => {
+    const wrapper = await mountChart([signal()])
+
+    wrapper.vm.resetZoom()
+
+    expect(Plotly.relayout).toHaveBeenLastCalledWith(expect.anything(), {
+      'xaxis.autorange': true,
+      'yaxis.autorange': true
+    })
+  })
+
+  it('sets the x axis to the range it is given, and autoranges y', async () => {
+    const wrapper = await mountChart([signal()])
+
+    wrapper.vm.resetZoom({ xRange: ['2026-01-01 12:00:00', '2026-01-01 12:30:00'] })
+
+    expect(Plotly.relayout).toHaveBeenLastCalledWith(expect.anything(), {
+      'xaxis.range': ['2026-01-01 12:00:00', '2026-01-01 12:30:00'],
+      'xaxis.autorange': false,
+      'yaxis.autorange': true
+    })
+  })
+})

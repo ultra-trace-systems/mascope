@@ -210,7 +210,12 @@ const rootParentId = (row, index) => {
 // heights and a TOF's areas cannot share a trace. The table, the tier strip
 // and the chart show one at a time; the picker offers the other only when the
 // batch has one. The store holds the choice, so the chart reads the same one.
-const shown = computed(() => ledger.value.list.filter((bp) => ledger.value.inPartition(bp)))
+// A window brushed on the scope strip narrows it further, to the batch peaks
+// seen in the window's samples (stores/data/modules/batchPeak/window.js).
+const inWindow = computed(() => app.data.batchPeakWindow)
+const shown = computed(() =>
+  ledger.value.list.filter((bp) => ledger.value.inPartition(bp) && inWindow.value.holds(bp))
+)
 const instrumentOptions = computed(() =>
   ledger.value.instrumentTypes.map((type) => ({ label: INSTRUMENT_TYPE_LABELS[type], value: type }))
 )
@@ -473,6 +478,8 @@ const decorated = computed(() => {
     const shownLevel = shownLevelOf(batchPeak)
     return {
       ...batchPeak,
+      // In a window, the window's samples the species is seen in.
+      ...(inWindow.value.active ? { n_present: inWindow.value.countOf(batchPeak) } : {}),
       tierRank: bucketRank(batchPeak.consensus_tier, batchPeak.consensus_role),
       // The consensus bucket, and the engine's, which the chips read in the
       // engine-tier view.
@@ -1095,7 +1102,8 @@ const HEADER_TOOLTIPS = {
   samples:
     'Samples: n/N, how many samples this species is seen in, out of N, the samples folded ' +
     'into its ionization mode and instrument type. A sample of another mode or type, or ' +
-    'added since the last fold, is not in N',
+    'added since the last fold, is not in N. With a window set on the scope strip, both ' +
+    "count the window's samples only",
   across:
     "Across the batch: what the batch's own steps read of this species - a series, " +
     'co-variation, isotope lines, ratio stability, the batch facts, a blend, a flat ' +
@@ -1130,8 +1138,12 @@ const foldedSamples = computed(
       ])
     )
 )
+// In a window, N is the window's samples folded into the partition.
 const foldedSamplesOf = (row) =>
-  foldedSamples.value.get(partitionKey(row.ionization_mode_id, row.intensity_variable)) ?? null
+  inWindow.value.active
+    ? inWindow.value.partitionSamplesOf(row.ionization_mode_id, row.intensity_variable)
+    : (foldedSamples.value.get(partitionKey(row.ionization_mode_id, row.intensity_variable)) ??
+      null)
 const samplesLabel = (row) => {
   if (row.n_present == null) return ''
   const folded = foldedSamplesOf(row)

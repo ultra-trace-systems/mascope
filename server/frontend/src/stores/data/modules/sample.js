@@ -1,3 +1,4 @@
+import { computed } from 'vue'
 import { defineStore } from 'pinia'
 
 import { api } from '@/api'
@@ -6,8 +7,10 @@ import { getApiErrorMessage } from '@/api/utils'
 
 import { genId } from '@/lib/utils'
 import { useData } from '@/lib/store'
+import { samplesInWindow } from '@/lib/scope/window'
 
 import { useUi } from '../../ui'
+import { useScope } from '../../ui/scope'
 
 import { useBatch } from './batch'
 
@@ -46,8 +49,14 @@ export const useSample = defineStore('app.data.sample', () => {
     }
   )
 
+  // The samples of the scope: those inside the window when the batch view is
+  // narrowed to one (stores/ui/scope.js), else every sample. `list` stays
+  // whole: the batch charts index their points by it.
+  const inScope = computed(() => samplesInWindow(data.list.value, useScope().active))
+
   return {
     ...data,
+    inScope,
     // api
     create: (sample) =>
       api.http.post(`/sample/items`, sample, {

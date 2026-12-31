@@ -182,7 +182,8 @@ function makeApp({
   samples = [{}],
   peaks = [],
   verdicts = {},
-  ledger = {}
+  ledger = {},
+  window = null
 } = {}) {
   return reactive({
     auth: { user: { role_id: 200, is_superuser: false } },
@@ -202,6 +203,15 @@ function makeApp({
         inPartition: () => true,
         showInstrument: vi.fn(),
         ...ledger
+      },
+      // The window of the scope strip (stores/data/modules/batchPeak/window.js):
+      // none by default, every row held and counted over the whole batch.
+      batchPeakWindow: window ?? {
+        active: false,
+        error: null,
+        holds: () => true,
+        countOf: () => 0,
+        partitionSamplesOf: () => 0
       },
       // Batch-level verdicts by anchor id; stale when the record's formula is
       // not the row's, as the real store decides.
@@ -4354,6 +4364,43 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     await wrapper.vm.$nextTick()
     expect(cells['bp-dim'].find('[data-testid="samples"]').text()).toBe('9')
     expect(wrapper.vm.samplesLabel({ n_present: 2 })).toBe('2')
+  })
+
+  // A window brushed on the scope strip narrows the ledger to the batch peaks
+  // seen in its samples, and n/N counts its samples alone
+  // (stores/data/modules/batchPeak/window.js).
+  const WINDOW_COUNTS = () => ({
+    active: true,
+    error: null,
+    holds: (bp) => bp.batch_peak_id !== 'bp-other',
+    countOf: (bp) => ({ 'bp-dim': 3, 'bp-unserved': 1 })[bp.batch_peak_id] ?? 0,
+    partitionSamplesOf: (mode, unit) =>
+      ({ 'mode-pos|sum_peak_heights': 4, 'mode-neg|sum_peak_heights': 2 })[`${mode}|${unit}`] ?? 0
+  })
+
+  it("keeps the batch peaks seen in the window, and counts the window's samples", async () => {
+    wrapper = await mountPane({ peaks: PARTITIONED(), window: WINDOW_COUNTS() })
+    app.data.batchPeak.partitionSamples = SERVED
+    await wrapper.vm.$nextTick()
+
+    const rows = new Map(wrapper.vm.rows.map((row) => [row.batch_peak_id, row]))
+    expect([...rows.keys()].sort()).toEqual(['bp-dim', 'bp-unserved'])
+    expect(wrapper.vm.samplesLabel(rows.get('bp-dim'))).toBe('3/4')
+    expect(wrapper.vm.samplesLabel(rows.get('bp-unserved'))).toBe('1/2')
+    expect(wrapper.vm.HEADER_TOOLTIPS.samples).toMatch(/window's samples only/)
+  })
+
+  it('counts the whole batch until the counts of the window are in', async () => {
+    wrapper = await mountPane({
+      peaks: PARTITIONED(),
+      window: { ...WINDOW_COUNTS(), active: false, holds: () => true }
+    })
+    app.data.batchPeak.partitionSamples = SERVED
+    await wrapper.vm.$nextTick()
+
+    const rows = new Map(wrapper.vm.rows.map((row) => [row.batch_peak_id, row]))
+    expect(rows.size).toBe(3)
+    expect(wrapper.vm.samplesLabel(rows.get('bp-dim'))).toBe('9/10')
   })
 
   // The m/z opens the batch peak's card, an isotope line's included.
