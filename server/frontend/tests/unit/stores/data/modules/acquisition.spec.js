@@ -703,3 +703,180 @@ describe('acquisition store: all instruments', () => {
     expect(api.http.get).toHaveBeenCalled()
   })
 })
+
+// The filename search is the server's, as the status filter is: it spans
+// every page, the paginator counts its matches, and a search that shrinks the
+// list starts it from the first page, so no page past its end is asked for.
+// The request waits for typing to pause.
+describe('acquisition store: the filename search', () => {
+  const SEARCH_WAIT_MS = 300
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  const typed = async (store, text) => {
+    store.search = text
+    await nextTick()
+  }
+
+  it('asks the server once typing pauses, from the first page', async () => {
+    const store = useAcquisition()
+    store.first = 200
+    store.selected = [row('sf-1', 'done')]
+    api.http.get.mockClear()
+
+    await typed(store, 'spr')
+    await typed(store, 'spring')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS - 1)
+    await nextTick()
+    expect(api.http.get).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1)
+    await nextTick()
+
+    expect(api.http.get).toHaveBeenCalledTimes(1)
+    const [url, config] = lastRequest()
+    expect(url).toBe('/sample/files/recent')
+    expect(config.params.filename_contains).toBe('spring')
+    expect(config.params.page).toBe(0)
+    expect(store.first).toBe(0)
+    expect(store.selected).toEqual([])
+  })
+
+  it('counts the matches the server counted', async () => {
+    const store = useAcquisition()
+    api.http.get.mockResolvedValue({ data: { data: [row('sf-1', 'done')], results: 342 } })
+
+    await typed(store, 'blank')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await vi.runAllTimersAsync()
+
+    expect(store.total).toBe(342)
+  })
+
+  it('searches a date range and all time too', async () => {
+    const store = useAcquisition()
+    store.time.range.min = new Date('2026-09-01T00:00:00Z')
+    await nextTick()
+
+    await typed(store, 'blank')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+
+    const [url, config] = lastRequest()
+    expect(url).toBe('/sample/files')
+    expect(config.params.filename_contains).toBe('blank')
+  })
+
+  it('keeps the search on a page change, a sort and a background refresh', async () => {
+    const store = useAcquisition()
+    await typed(store, 'blank')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+
+    store.setPage({ first: 100, rows: 100 })
+    expect(lastRequest()[1].params).toMatchObject({ filename_contains: 'blank', page: 1 })
+
+    store.setSort({ sortField: 'filename', sortOrder: 1 })
+    expect(lastRequest()[1].params.filename_contains).toBe('blank')
+
+    api.http.get.mockClear()
+    handler('acquisition_created')({ record: { instrument: 'Orbi-1', filename: 'BLANK_7.raw' } })
+    vi.advanceTimersByTime(RELOAD_WAIT_AND_SOME_MS)
+    expect(api.http.get).toHaveBeenCalledTimes(1)
+    expect(lastRequest()[1].params.filename_contains).toBe('blank')
+  })
+
+  it('leaves the list alone for a new file the search does not find', async () => {
+    const store = useAcquisition()
+    await typed(store, 'blank')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+    api.http.get.mockClear()
+
+    handler('acquisition_created')({ record: { instrument: 'Orbi-1', filename: 'run_7.raw' } })
+    vi.advanceTimersByTime(RELOAD_WAIT_AND_SOME_MS)
+
+    expect(api.http.get).not.toHaveBeenCalled()
+  })
+
+  it('reloads for a status update only when the search finds the file', async () => {
+    const store = useAcquisition()
+    store.processingStatus = ['failed']
+    await typed(store, 'blank')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+    api.http.get.mockClear()
+
+    const failed = (id, filename) => ({ ...row(id, 'failed'), filename })
+    handler('acquisition_updated')({ record_id: 'sf-8', record: failed('sf-8', 'run_8.raw') })
+    vi.advanceTimersByTime(RELOAD_WAIT_AND_SOME_MS)
+    expect(api.http.get).not.toHaveBeenCalled()
+
+    handler('acquisition_updated')({ record_id: 'sf-9', record: failed('sf-9', 'Blank_9.raw') })
+    vi.advanceTimersByTime(RELOAD_WAIT_AND_SOME_MS)
+    expect(api.http.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends no search for an empty or blank box, and asks at once when it is emptied', async () => {
+    const store = useAcquisition()
+    await typed(store, 'blank')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+    api.http.get.mockClear()
+
+    await typed(store, '   ')
+    await nextTick()
+
+    expect(api.http.get).toHaveBeenCalledTimes(1)
+    expect(lastRequest()[1].params.filename_contains).toBeUndefined()
+  })
+
+  it('sends the text without the spaces around it', async () => {
+    const store = useAcquisition()
+    await typed(store, '  blank run ')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+
+    expect(lastRequest()[1].params.filename_contains).toBe('blank run')
+  })
+
+  // Clear filters changes the search, the time and the status in one go: one
+  // request, and no search typed just before it arriving after it.
+  it('is cleared with the other filters in one request, the wait included', async () => {
+    const store = useAcquisition()
+    store.processingStatus = ['failed']
+    await typed(store, 'blank')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+    await typed(store, 'blanks')
+    api.http.get.mockClear()
+
+    store.resetFilters()
+    await nextTick()
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+
+    expect(api.http.get).toHaveBeenCalledTimes(1)
+    expect(store.searchQuery).toBe('')
+    expect(lastRequest()[1].params.filename_contains).toBeUndefined()
+  })
+
+  it('is cleared when a notification opens its files, the wait included', async () => {
+    const store = useAcquisition()
+    await typed(store, 'blank')
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+    await typed(store, 'blanks')
+    api.http.get.mockClear()
+
+    store.showFiles({ instrument: 'Orbi-1', status: 'failed', since: null })
+    await nextTick()
+    vi.advanceTimersByTime(SEARCH_WAIT_MS)
+    await nextTick()
+
+    expect(store.search).toBe('')
+    expect(api.http.get).toHaveBeenCalledTimes(1)
+    expect(lastRequest()[1].params.filename_contains).toBeUndefined()
+  })
+})

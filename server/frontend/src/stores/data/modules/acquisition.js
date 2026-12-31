@@ -76,10 +76,42 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
     time.mode = mode
   }
 
-  // --- page filters: narrow the loaded page on the client (filename search
-  // and polarity). Kept here rather than in the pane, so that opening files
-  // from elsewhere can clear them.
+  // --- filename search: the text in the box (`search`) and the text the
+  // list was asked for (`searchQuery`). The server searches, so a file on any
+  // page is found; the request waits until typing pauses, and clearing the box
+  // asks at once. Kept here rather than in the pane, so that opening files
+  // from elsewhere can clear it.
+  const SEARCH_WAIT_MS = 300
   const search = ref('')
+  const searchQuery = ref('')
+  let searchTimer = null
+  watch(search, (text) => {
+    clearTimeout(searchTimer)
+    searchTimer = null
+    const query = text.trim()
+    if (!query) {
+      searchQuery.value = ''
+      return
+    }
+    searchTimer = setTimeout(() => {
+      searchTimer = null
+      searchQuery.value = query
+    }, SEARCH_WAIT_MS)
+  })
+  /** Empty the box and the request at once, with no wait left pending. */
+  const clearSearch = () => {
+    clearTimeout(searchTimer)
+    searchTimer = null
+    search.value = ''
+    searchQuery.value = ''
+  }
+  // Whether a file belongs in the searched list, as the server matches: a
+  // new file outside the search changes nothing on screen.
+  const keepsSearch = (record) =>
+    !searchQuery.value ||
+    (record.filename ?? '').toLowerCase().includes(searchQuery.value.toLowerCase())
+
+  // --- page filter: narrows the loaded page on the client (polarity).
   const polarity = ref('')
 
   // --- processing status filter: the statuses to keep, or null for any.
@@ -90,11 +122,12 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
   const keepsStatus = (record) =>
     !processingStatus.value || processingStatus.value.includes(record.processing_status)
 
-  // Single watcher for both filters: reset paginator + selection, then
-  // reload, once however many of them changed in the same tick (Clear
-  // filters changes both). Ordering matters - the reload must see first=0 to
-  // fetch page 0.
-  watch([time, processingStatus], async () => {
+  // Single watcher for the server-side filters: reset paginator + selection,
+  // then reload, once however many of them changed in the same tick (Clear
+  // filters changes them all). Ordering matters - the reload must see first=0
+  // to fetch page 0, so a search that shrinks the list never asks for a page
+  // past its end.
+  watch([time, processingStatus, searchQuery], async () => {
     unfocus()
     first.value = 0
     await load()
@@ -224,6 +257,7 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
           days: daysCount,
           recent_by: processingStatus.value ? 'processing' : undefined,
           processing_status: processingStatus.value ?? undefined,
+          filename_contains: searchQuery.value || undefined,
           page: Math.floor(first.value / rows.value),
           limit: rows.value
         },
@@ -250,6 +284,7 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
           sort: SORT_FIELD_MAP[sortField.value] ?? sortField.value,
           order: sortOrder.value === 1 ? 'asc' : 'desc',
           processing_status: processingStatus.value ?? undefined,
+          filename_contains: searchQuery.value || undefined,
           page: Math.floor(first.value / rows.value),
           limit: rows.value
         },
@@ -315,7 +350,7 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
 
   api.socket.on('acquisition_created', (payload) => {
     const { record } = payload
-    if (listsInstrument(record.instrument)) {
+    if (listsInstrument(record.instrument) && keepsSearch(record)) {
       reload()
     }
   })
@@ -336,6 +371,7 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
     } else if (
       processingStatus.value &&
       keepsStatus(record) &&
+      keepsSearch(record) &&
       listsInstrument(record.instrument)
     ) {
       reloadForStatus()
@@ -362,14 +398,14 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
     time.mode = initTime(logger).mode
     time.range = initTime(logger).range
     processingStatus.value = null
-    search.value = ''
+    clearSearch()
     polarity.value = ''
   }
 
   /**
    * Show the files of an instrument that ended in one status, acquired since
-   * a time: what a kept notification names. The page filters are cleared, so
-   * none of them hides what was asked for.
+   * a time: what a kept notification names. The search and the polarity
+   * filter are cleared, so neither hides what was asked for.
    *
    * @param {object} files
    * @param {string} files.instrument The instrument.
@@ -378,7 +414,7 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
    */
   function showFiles({ instrument: name, status, since }) {
     instrument.focus({ instrument: name })
-    search.value = ''
+    clearSearch()
     polarity.value = ''
     processingStatus.value = status ? [status] : null
     if (since) {
@@ -398,6 +434,8 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
     time,
     processingStatus,
     search,
+    searchQuery,
+    clearSearch,
     polarity,
     first,
     rows,

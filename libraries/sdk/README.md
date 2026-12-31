@@ -1247,9 +1247,9 @@ for scan, masses in zip(kept["scan"], kept["masses"]):
 | `get_scans(sample_file_id, fields=, first_scan=, last_scan=, ...)`  | A file's scan table: one row per scan, no centroids   | `pd.DataFrame│None` |
 | `download_raw(sample_file_id, path)`                                | The file's source `.raw` / `.h5`, streamed to disk    | `Path`              |
 | `get_axis_fingerprint(sample_file_id)`                              | A raw Orbitrap file's axis fingerprint                | `dict`              |
-| `list(datetime_min=, datetime_max=, instrument=, page=, limit=)`   | The files acquired in a time range, in a batch or not | `pd.DataFrame`      |
+| `list(datetime_min=, datetime_max=, instrument=, filename_contains=, page=, limit=)` | The files acquired in a time range, in a batch or not | `pd.DataFrame` |
 
-`list` pages through the whole range unless `page` is given (pages count from 0, `limit` files each, 1000 by default), oldest file first. `datetime_utc` is the acquisition's start in tz-aware UTC; `datetime` is the same moment in the instrument's local time, and `acquisition_timezone` names that zone where it is known. A time given without a zone is taken as UTC.
+`list` pages through the whole range unless `page` is given (pages count from 0, `limit` files each, 1000 by default), oldest file first. `instrument` is an exact name; `filename_contains` keeps the files whose name contains the text, in any case, as the **Search filenames** box on the **Raw files** tab finds them (`%` and `_` match themselves). `datetime_utc` is the acquisition's start in tz-aware UTC; `datetime` is the same moment in the instrument's local time, and `acquisition_timezone` names that zone where it is known. A time given without a zone is taken as UTC.
 
 A sample names the file it was cut from in `sample_file_id` (`mascope.samples.get(sample_id)["sample_file_id"]`). `get_scans` returns one row per scan of that file with the scan's statistics (`ScanNumber`, `StartTime` in minutes, `TIC`, `ScanType`, `MsType`) and its trailer under the instrument's own labels, colon included (`"FT Resolution:"`, `"Conversion Parameter B:"`). Scans of every MS order are in it and none is left out; filter on `MsType` for the MS1 scans alone. No peak is read for it, so it stays under a megabyte for a file whose centroids run to hundreds.
 

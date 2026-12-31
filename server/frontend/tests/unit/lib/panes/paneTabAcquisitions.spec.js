@@ -128,6 +128,7 @@ function makeApp() {
         focused: null,
         multiselected: false,
         search: '',
+        searchQuery: '',
         polarity: '',
         first: 0,
         rows: 100,
@@ -144,6 +145,11 @@ function makeApp() {
         setPage: vi.fn(),
         setTimeMode: vi.fn(),
         resetFilters: vi.fn(),
+        // The store's: the box and the request emptied at once.
+        clearSearch: vi.fn(function () {
+          this.search = ''
+          this.searchQuery = ''
+        }),
         unfocus: vi.fn(),
         setWatching: vi.fn()
       },
@@ -533,17 +539,67 @@ describe('PaneTabAcquisitions', () => {
       expect(guideLink(wrapper)).toBeUndefined()
     })
 
-    // The page filters narrow only the page on screen: files were found, and
-    // the match may be on another page. So the table stays up, paginator
+    // The polarity filter narrows only the page on screen: files were found,
+    // and the match may be on another page. So the table stays up, paginator
     // included, with the message in its body, and nothing is said about the
     // range, which is not what hid them.
-    it('keeps the table up when the page filters are what emptied it', () => {
-      mocks.app.data.acquisition.search = 'nothing-is-called-this'
+    it('keeps the table up when the polarity filter is what emptied it', () => {
+      mocks.app.data.acquisition.polarity = '+'
       const wrapper = mountPane()
 
       expect(tableHidden(wrapper)).toBe(false)
-      expect(wrapper.text()).toContain('No raw files on this page match the filters')
+      expect(wrapper.text()).toContain('No raw files on this page have the chosen polarity')
+      expect(wrapper.text()).toContain('0 of 2 shown (filtered)')
       expect(wrapper.find('.empty-list').exists()).toBe(false)
+      expect(labels(wrapper)).toEqual(['Clear filters'])
+    })
+
+    // The search is the server's: the page it answers holds only matches, and
+    // the pane filters none of them out again.
+    it('lists the page the search answered as it is, with no page hint', () => {
+      mocks.app.data.acquisition.search = 'nothing-is-called-this'
+      mocks.app.data.acquisition.searchQuery = 'nothing-is-called-this'
+      const wrapper = mountPane()
+
+      const table = wrapper.findComponent({ name: 'DataTable' })
+      expect(table.props('value').map((row) => row.sample_file_id)).toEqual(['a', 'b'])
+      expect(wrapper.find('.filter-hint').classes()).toContain('hidden')
+    })
+
+    // An empty answer to a search is about the whole range, as an empty range
+    // is: the range named, the wider ones and the way back a click away.
+    it('names the search and the range when the search found nothing', () => {
+      mocks.app.data.acquisition.list = []
+      mocks.app.data.acquisition.search = 'spring'
+      mocks.app.data.acquisition.searchQuery = 'spring'
+      const wrapper = mountPane()
+
+      expect(tableHidden(wrapper)).toBe(true)
+      expect(explanation(wrapper)).toContain('No raw files match "spring" in the last 24 hours')
+      expect(labels(wrapper)).toEqual(['Show last 7 days', 'Show all time', 'Clear filters'])
+    })
+
+    it('names the status filter beside the search', () => {
+      mocks.app.data.acquisition.list = []
+      mocks.app.data.acquisition.searchQuery = 'spring'
+      mocks.app.data.acquisition.processingStatus = ['failed']
+      const wrapper = mountPane()
+
+      expect(explanation(wrapper)).toContain(
+        'No raw files with the chosen status match "spring" in the last 24 hours'
+      )
+    })
+
+    // Under all time a search that finds nothing is not a server with no
+    // files: clearing it is the way out, not importing.
+    it('does not link the import guide while a search narrows all time', () => {
+      mocks.app.data.acquisition.list = []
+      mocks.app.data.acquisition.time.mode = 'All time'
+      mocks.app.data.acquisition.searchQuery = 'spring'
+      const wrapper = mountPane()
+
+      expect(explanation(wrapper)).toContain('No raw files match "spring"')
+      expect(guideLink(wrapper)).toBeUndefined()
       expect(labels(wrapper)).toEqual(['Clear filters'])
     })
 
@@ -618,13 +674,16 @@ describe('PaneTabAcquisitions', () => {
       mocks.app.data.acquisition.list = []
       mocks.app.data.acquisition.time.mode = 'All time'
       mocks.app.data.acquisition.search = 'x'
+      mocks.app.data.acquisition.searchQuery = 'x'
       mocks.app.data.acquisition.polarity = '+'
       mocks.app.data.acquisition.processingStatus = ['failed']
       const wrapper = mountPane()
 
       await button(wrapper, 'Clear filters').vm.$emit('click')
 
+      expect(mocks.app.data.acquisition.clearSearch).toHaveBeenCalled()
       expect(mocks.app.data.acquisition.search).toBe('')
+      expect(mocks.app.data.acquisition.searchQuery).toBe('')
       expect(mocks.app.data.acquisition.polarity).toBe('')
       expect(mocks.app.data.acquisition.processingStatus).toBeNull()
       expect(mocks.app.data.acquisition.time.mode).toBe('All time')

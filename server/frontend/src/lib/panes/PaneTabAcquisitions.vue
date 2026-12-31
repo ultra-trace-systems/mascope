@@ -296,44 +296,50 @@ const contextMenuRow = ref(null)
 // Kept in the store, so opening files from elsewhere can clear them.
 const { search, polarity: polarityDropdown } = storeToRefs(app.data.acquisition)
 
-// Client-side filters narrow the current page. Cross-page search/polarity
-// requires server-side filter push-down - tracked as a follow-up to #1354.
+// The filename search is the server's, so the page holds only matches. The
+// polarity filter narrows the page on screen alone.
 const acquisitions = computed(
   () =>
     app.data.acquisition.list?.filter(
-      ({ filename, polarity }) =>
-        filename.toLowerCase().includes(search.value.toLowerCase()) &&
-        (polarityDropdown.value === '' ||
-          polarityDropdown.value === '+-' ||
-          polarity === polarityDropdown.value ||
-          polarity === '+-')
+      ({ polarity }) =>
+        polarityDropdown.value === '' ||
+        polarityDropdown.value === '+-' ||
+        polarity === polarityDropdown.value ||
+        polarity === '+-'
     ) ?? []
 )
 
-// Client-side filter narrows only the visible page - when filtering actually trims
-// something display a hint to user so  that an empty search result
-// is not mistaken for "no matches anywhere".
-const filterActive = computed(
-  () => search.value !== '' || !['', '+-'].includes(polarityDropdown.value)
-)
+// The polarity filter narrows only the visible page - while it is on, a hint
+// says how much of the page it shows, so that an empty page is not mistaken
+// for "no matches anywhere".
+const filterActive = computed(() => !['', '+-'].includes(polarityDropdown.value))
 const filteredCount = computed(() => acquisitions.value.length)
 const pageCount = computed(() => app.data.acquisition.list?.length ?? 0)
 
-// --- an empty list says what emptied it and offers the way out. The page
-// filters above narrow only the page on screen, so when they are what emptied
-// it the table stays up, paginator included, with the message in its body: the
-// match may be on another page. The time range and the status filter narrow
-// the query itself, so an empty answer is explained under the table, with the
-// range named and the next one up, or all time, a click away. Before the first
-// answer, or after a failed one, there is nothing to explain yet.
+// --- an empty list says what emptied it and offers the way out. The polarity
+// filter narrows only the page on screen, so when it is what emptied it the
+// table stays up, paginator included, with the message in its body: the match
+// may be on another page. The time range, the status filter and the filename
+// search narrow the query itself, so an empty answer is explained under the
+// table, with the range named and the next one up, or all time, a click away.
+// Before the first answer, or after a failed one, there is nothing to explain
+// yet.
 const timeMode = computed(() => app.data.acquisition.time.mode)
 const widerMode = computed(() => widerTimeMode(timeMode.value))
 // All time is offered on its own unless it is the next range up anyway, or
 // the range in force.
 const allTimeOffered = computed(() => timeMode.value !== ALL_TIME && widerMode.value !== ALL_TIME)
 const statusFiltered = computed(() => Boolean(app.data.acquisition.processingStatus))
+// The search the answer is for, not the text still being typed.
+const searched = computed(() => app.data.acquisition.searchQuery)
 const emptyMessage = computed(() => {
   const range = describeTimeMode(timeMode.value)
+  if (searched.value) {
+    const what = statusFiltered.value
+      ? `No raw files with the chosen status match "${searched.value}"`
+      : `No raw files match "${searched.value}"`
+    return range ? `${what} ${range}` : what
+  }
   if (statusFiltered.value) {
     return range
       ? `No raw files with the chosen status ${range}`
@@ -346,11 +352,13 @@ const emptyMessage = computed(() => {
 // server has no files, or none from the chosen instrument. Then the way out is
 // getting files in, so the import guide is a click away.
 const IMPORT_GUIDE_URL = docUrl('guides/import-files/#get-the-raw-files-in')
-const importGuideOffered = computed(() => timeMode.value === ALL_TIME && !statusFiltered.value)
+const importGuideOffered = computed(
+  () => timeMode.value === ALL_TIME && !statusFiltered.value && !searched.value
+)
 // Only what narrowed the list, unlike the toolbar's clear, which also puts the
 // time range back: a range the user just widened to is kept.
 const clearNarrowingFilters = () => {
-  search.value = ''
+  app.data.acquisition.clearSearch()
   polarityDropdown.value = ''
   app.data.acquisition.processingStatus = null
 }
@@ -619,14 +627,15 @@ const currentPageReportTemplate =
                   {{ app.data.acquisition.selected.length }} files selected
                 </strong>
               </template>
-              <!-- The page filters emptied the page on screen; the paginator
-                   above stays, since the match may be on another page. -->
+              <!-- The polarity filter emptied the page on screen; the
+                   paginator above stays, since the match may be on another
+                   page. -->
               <template #empty>
                 <div class="center" style="padding: 1rem">
                   <div class="col" style="gap: 0.75rem">
                     <i class="info-line">
                       <span class="pi pi-filter" /><span
-                        >No raw files on this page match the filters</span
+                        >No raw files on this page have the chosen polarity</span
                       >
                     </i>
                     <Button
@@ -694,7 +703,7 @@ const currentPageReportTemplate =
                     @click="app.data.acquisition.setTimeMode(ALL_TIME)"
                   />
                   <Button
-                    v-if="statusFiltered"
+                    v-if="statusFiltered || searched"
                     label="Clear filters"
                     icon="pi pi-filter-slash"
                     size="small"
