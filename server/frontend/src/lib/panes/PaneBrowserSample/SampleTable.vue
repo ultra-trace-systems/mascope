@@ -61,10 +61,19 @@ function onColumnReorder({ dragIndex, dropIndex }) {
 }
 
 const batch = computed(() => app.data.batch.focused)
+// The open batch's samples inside the scope: a window brushed on the scope
+// strip hides the samples outside it (stores/ui/scope.js).
 const samples = computed(
   () =>
-    app.data.sample.list?.filter((sample) => sample.sample_batch_id == app.data.batch.focusedId) ??
-    []
+    app.data.sample.inScope?.filter(
+      (sample) => sample.sample_batch_id == app.data.batch.focusedId
+    ) ?? []
+)
+
+// A window with no sample starting inside it, on a batch that has samples.
+const emptyWindow = computed(
+  () =>
+    Boolean(app.ui.scope.active) && samples.value.length === 0 && app.data.sample.list.length > 0
 )
 
 const filters = ref({
@@ -354,8 +363,12 @@ const openCalibration = (sample) => {
         </Column>
       </template>
     </DataTable>
-    <i v-else style="padding-left: 3em; margin-top: 1rem; line-height: 2rem">
-      Empty - no sample items
+    <i
+      v-else
+      style="padding-left: 3em; margin-top: 1rem; line-height: 2rem"
+      :data-testid="emptyWindow ? 'no-samples-in-window' : undefined"
+    >
+      {{ emptyWindow ? 'No samples start inside the window' : 'Empty - no sample items' }}
     </i>
     <!-- modals etc. -->
     <DialogSampleOp v-model:action="contextMenu.dialog.op" :item="contextMenu.row" />

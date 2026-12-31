@@ -148,6 +148,8 @@ beforeEach(async () => {
     },
     ui: {
       tab: { active: 'batch', hydrate: vi.fn(), endHydrate: vi.fn() },
+      // The scope's window (stores/ui/scope.js): none, the whole batch.
+      scope: { active: null, apply: vi.fn() },
       // The sidebar's destination store, as stores/ui/destination.js has it.
       destination: {
         active: null,

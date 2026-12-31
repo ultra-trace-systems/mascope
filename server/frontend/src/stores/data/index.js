@@ -4,7 +4,8 @@ import {
   useBatchPeakLedger,
   useBatchPeakRun,
   useBatchPeakSampleStatus,
-  useBatchPeakVerification
+  useBatchPeakVerification,
+  useBatchPeakWindow
 } from './modules/batchPeak'
 import { useEnvironment } from './modules/environment'
 import { useInstrument } from './modules/instrument'
@@ -48,6 +49,7 @@ export const useData = () => ({
   batchPeakVerification: useBatchPeakVerification(),
   batchPeakRun: useBatchPeakRun(),
   batchPeakSampleStatus: useBatchPeakSampleStatus(),
+  batchPeakWindow: useBatchPeakWindow(),
   sample: useSample(),
   peak: usePeak(),
   peakAssignment: {
