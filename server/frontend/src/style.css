@@ -122,6 +122,20 @@
     --role-reagent: #a08cf2;
   }
 
+  /* A chart's plot area: the chip ground, surface 100 on light and 800 on
+     dark (charts/colors.js, chartGrounds), at 30 % over the content
+     (BaseChartPlotly.vue, `.bg`). Its own token rather than
+     --p-chip-background: PrimeVue defines that one only once a chip has
+     mounted, and with no chip on the page the plot area came out black at
+     30 %. */
+  :root {
+    --chart-plot-ground: var(--p-surface-100);
+  }
+
+  :root.darkmode {
+    --chart-plot-ground: var(--p-surface-800);
+  }
+
   * {
     --p-listbox-background: var(--p-panel-background);
     /* form input */
