@@ -48,7 +48,7 @@ async def get_match_compounds(
     show_target_compound: bool = False,
     sort: str | None = None,
     order: str | None = None,
-    page: int = 0,
+    page: int | None = None,
     limit: int | None = None,
 ) -> dict:
     """
@@ -83,13 +83,17 @@ async def get_match_compounds(
     :type sort: str | None, optional
     :param order: Order of sorting, 'asc' for ascending or 'desc' for descending, defaults to None.
     :type order: str | None, optional
-    :param page: Page number for pagination, starts from 0, defaults to 0.
-    :type page: int, optional
+    :param page: Page number for pagination, starts from 0, defaults to None (no paging).
+    :type page: int | None, optional
     :param limit: Maximum number of results per page, defaults to None (return all).
-    :type limit: int, optional
+    :type limit: int | None, optional
     :return: A dictionary containing total results count and the paginated list of match compounds.
     :rtype: dict
     """
+    if (page is None) != (limit is None):
+        raise ValueError(
+            "Both 'page' and 'limit' must be provided together or both omitted."
+        )
     async with async_session() as session:
         # Step 1: Define the main query for match compounds
         query = select(MatchCompound)

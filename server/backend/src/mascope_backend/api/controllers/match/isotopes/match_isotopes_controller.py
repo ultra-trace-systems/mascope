@@ -35,7 +35,7 @@ async def get_match_isotopes(
     show_target_isotope: bool = False,
     sort: str | None = None,
     order: str | None = None,
-    page: int = 0,
+    page: int | None = None,
     limit: int | None = None,
 ) -> dict:
     """
@@ -63,13 +63,17 @@ async def get_match_isotopes(
     :type sort: str, optional
     :param order: Sorting order, 'asc' for ascending or 'desc', defaults to None.
     :type order: str, optional
-    :param page: Page number for pagination, defaults to 0.
-    :type page: int, optional
+    :param page: Page number for pagination, defaults to None (no paging).
+    :type page: int | None, optional
     :param limit: Number of items per page, defaults to None (return all).
-    :type limit: int, optional
+    :type limit: int | None, optional
     :return: A dictionary with the total count and a list of matched isotopes.
     :rtype: dict
     """
+    if (page is None) != (limit is None):
+        raise ValueError(
+            "Both 'page' and 'limit' must be provided together or both omitted."
+        )
     async with async_session() as session:
         # Step 1: Construct a SQLAlchemy query to select all matched isotopes
         stmt = select(MatchIsotope)
