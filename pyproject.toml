@@ -29,7 +29,9 @@ dependencies = [
     "mascope_tofwerk",
     "mascope_thermo",
     "mascope_tools",
-    "mascope_viz",
+    # The renderers too: the notebooks, the digests and the command line
+    # draw; the backend takes mascope_viz without them.
+    "mascope_viz[render]",
 ]
 
 [project.scripts]
