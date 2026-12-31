@@ -8,7 +8,10 @@ import {
   monthLabel,
   nodeState,
   sortBatches,
-  sortDatasets
+  sortDatasets,
+  tabStop,
+  treeKey,
+  visibleNodes
 } from '@/lib/sidebar/outline'
 
 const batch = (id, name, first = null, created = '2026-01-01T00:00:00Z') => ({
@@ -138,5 +141,86 @@ describe('the focused chain', () => {
 
     expect(nodeState('dataset', null, focus)).toBeNull()
     expect(nodeState('batch', null, focus)).toBeNull()
+  })
+})
+
+// The keys know the nodes as a list, not as datasets, months and batches: a
+// tree of four levels, any of them open or closed, walks the same.
+describe('the tree keys', () => {
+  const leaf = (key, state = null) => ({ key, state })
+  const branch = (key, expanded, children, state = null) => ({ key, expanded, children, state })
+  const TREE = [
+    branch(
+      'a',
+      true,
+      [
+        branch('a1', true, [branch('a1x', true, [leaf('a1x-i'), leaf('a1x-ii', 'current')])]),
+        branch('a2', false, [leaf('a2-i')])
+      ],
+      'chain'
+    ),
+    branch('b', false, [leaf('b-i')]),
+    branch('c', true, [])
+  ]
+  const visible = visibleNodes(TREE)
+  const press = (key, pressed) => treeKey(visible, key, pressed)
+
+  it('lists the nodes on screen top to bottom, with their parents and levels', () => {
+    expect(
+      visible.map(({ node, parent, level }) => [node.key, parent?.key ?? null, level])
+    ).toEqual([
+      ['a', null, 1],
+      ['a1', 'a', 2],
+      ['a1x', 'a1', 3],
+      ['a1x-i', 'a1x', 4],
+      ['a1x-ii', 'a1x', 4],
+      ['a2', 'a', 2],
+      ['b', null, 1],
+      ['c', null, 1]
+    ])
+  })
+
+  it('steps with Up and Down, and goes to the ends with Home and End', () => {
+    expect(press('a1x-ii', 'ArrowDown')).toEqual({ focus: 'a2' })
+    expect(press('a2', 'ArrowUp')).toEqual({ focus: 'a1x-ii' })
+    expect(press('c', 'ArrowDown')).toBeNull()
+    expect(press('a', 'ArrowUp')).toBeNull()
+    expect(press('a1x', 'Home')).toEqual({ focus: 'a' })
+    expect(press('a1x', 'End')).toEqual({ focus: 'c' })
+  })
+
+  it('opens with Right, then steps to the first child; none for a leaf or an empty node', () => {
+    expect(press('a2', 'ArrowRight')).toEqual({ toggle: TREE[0].children[1] })
+    expect(press('a1', 'ArrowRight')).toEqual({ focus: 'a1x' })
+    expect(press('a1x-i', 'ArrowRight')).toBeNull()
+    expect(press('c', 'ArrowRight')).toBeNull()
+  })
+
+  it('closes with Left, then steps to the parent; none at the top', () => {
+    expect(press('a1x', 'ArrowLeft')).toEqual({ toggle: TREE[0].children[0].children[0] })
+    expect(press('a1x-ii', 'ArrowLeft')).toEqual({ focus: 'a1x' })
+    expect(press('a2', 'ArrowLeft')).toEqual({ focus: 'a' })
+    expect(press('b', 'ArrowLeft')).toBeNull()
+  })
+
+  it('selects with Enter and Space, and does nothing for another key or a node gone', () => {
+    expect(press('b', 'Enter')).toEqual({ select: TREE[1] })
+    expect(press('a1x-i', ' ')).toEqual({ select: visible[3].node })
+    expect(press('b', 'a')).toBeNull()
+    expect(press('b-i', 'ArrowDown')).toBeNull()
+  })
+
+  it('puts the tab stop on the last focused node, else the current, the chain, the first', () => {
+    expect(tabStop(visible, 'a2')).toBe('a2')
+    expect(tabStop(visible, 'b-i')).toBe('a1x-ii')
+    expect(tabStop(visible, null)).toBe('a1x-ii')
+    // The open batch out of sight in its closed dataset: the dataset.
+    const noCurrent = visibleNodes([
+      leaf('z'),
+      branch('a', false, [leaf('a-i', 'current')], 'chain')
+    ])
+    expect(tabStop(noCurrent, null)).toBe('a')
+    expect(tabStop(visibleNodes([leaf('x'), leaf('y')]), null)).toBe('x')
+    expect(tabStop([], 'x')).toBeNull()
   })
 })

@@ -1,4 +1,4 @@
-import { test, expect, openWorkspace, openDataset as openInOutline } from './fixtures'
+import { test, expect, openWorkspace, openDataset as openInOutline, outlineName } from './fixtures'
 
 /** Open the scratch dataset in the sidebar's outline, which lists its batches. */
 async function openDataset(page, scratch) {
@@ -22,7 +22,7 @@ test.describe('batch ops', () => {
     await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
     await dialog.getByRole('button', { name: /Create|Save/ }).click()
 
-    await expect(nav.getByRole('button', { name, exact: true })).toBeVisible()
+    await expect(outlineName(nav, name)).toBeVisible()
   })
 
   test('rename batch', async ({ page, scratch }) => {
@@ -30,9 +30,7 @@ test.describe('batch ops', () => {
     const renamed = `e2e-renamed-batch-${scratch.id}`
     const nav = await openDataset(page, scratch)
 
-    await nav
-      .getByRole('button', { name: batch.sample_batch_name, exact: true })
-      .click({ button: 'right' })
+    await outlineName(nav, batch.sample_batch_name).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Edit batch', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: /Edit.*batch/i })
     await dialog.getByRole('textbox', { name: 'Name' }).fill(renamed)
@@ -41,14 +39,14 @@ test.describe('batch ops', () => {
     // dispatch the click event directly instead.
     await dialog.getByRole('button', { name: 'Save' }).dispatchEvent('click')
 
-    await expect(nav.getByRole('button', { name: renamed, exact: true })).toBeVisible()
+    await expect(outlineName(nav, renamed)).toBeVisible()
   })
 
   test('delete batch', async ({ page, scratch }) => {
     const batch = await scratch.createBatch(`e2e-batch-${scratch.id}`)
     const nav = await openDataset(page, scratch)
 
-    const row = nav.getByRole('button', { name: batch.sample_batch_name, exact: true })
+    const row = outlineName(nav, batch.sample_batch_name)
     await row.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Delete batch' }).click()
     // The confirmation renders as an alertdialog, unlike the edit dialogs.
