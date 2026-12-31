@@ -108,6 +108,24 @@ right-click on that **+** pastes a copied or cut batch, or samples, into the
 dataset. A right-click on the empty space under the datasets pastes a cut
 dataset.
 
+From the keyboard the outline is one stop of `Tab`. It lands on the node you
+were on last, else on the batch you have open, else on the first dataset.
+Then:
+
+| Key | What it does |
+|---|---|
+| `Down` and `Up` arrows | Move to the next or the previous node you can see. |
+| `Right` arrow | Open a closed dataset or month; on an open one, move to its first batch or month. |
+| `Left` arrow | Close an open dataset or month; elsewhere, move up to the dataset or month it is in. |
+| `Home` and `End` | Move to the first or the last node you can see. |
+| `Enter` or `Space` | Do what a click does: open the batch, open the dataset, open or close the month. |
+| `+` | On a dataset, create a batch in it, as its **+** does. |
+| The menu key or `Shift`+`F10` | Open the node's menu, as a right-click does. |
+
+A batch's status icon is not a stop of its own: to refresh its matches or
+recalibrate it from the keyboard, open the batch's menu and pick **Process**.
+The outline over the rail, below, takes the same keys.
+
 On a window narrower than about 1400 pixels the sidebar folds to a narrow rail
 of icons, so the batch keeps its width. Hover over the rail's **Outline** icon,
 or click it, to open the outline over the main area; it closes when you pick a

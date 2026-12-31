@@ -1,4 +1,4 @@
-import { test, expect, openWorkspace, outline } from './fixtures'
+import { test, expect, openWorkspace, outline, outlineName } from './fixtures'
 
 test.describe('dataset ops', () => {
   test('create dataset', async ({ page, scratch }) => {
@@ -21,27 +21,20 @@ test.describe('dataset ops', () => {
     await openWorkspace(page, scratch.workspace.workspace_name)
     const nav = await outline(page)
 
-    await nav
-      .getByRole('button', { name: scratch.dataset.dataset_name, exact: true })
-      .click({ button: 'right' })
+    await outlineName(nav, scratch.dataset.dataset_name).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Edit dataset' }).click()
     const dialog = page.getByRole('dialog', { name: /Edit dataset/ })
     await dialog.getByRole('textbox', { name: 'Name' }).fill(renamed)
     await dialog.getByRole('button', { name: 'Save' }).click()
 
-    await expect(nav.getByRole('button', { name: renamed, exact: true })).toBeVisible()
-    await expect(
-      nav.getByRole('button', { name: scratch.dataset.dataset_name, exact: true })
-    ).toHaveCount(0)
+    await expect(outlineName(nav, renamed)).toBeVisible()
+    await expect(outlineName(nav, scratch.dataset.dataset_name)).toHaveCount(0)
   })
 
   test('delete dataset', async ({ page, scratch }) => {
     await openWorkspace(page, scratch.workspace.workspace_name)
 
-    const row = (await outline(page)).getByRole('button', {
-      name: scratch.dataset.dataset_name,
-      exact: true
-    })
+    const row = outlineName(await outline(page), scratch.dataset.dataset_name)
     await row.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Delete dataset' }).click()
     const dialog = page.getByRole('dialog', { name: /Delete dataset/ })
