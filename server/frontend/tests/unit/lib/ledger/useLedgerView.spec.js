@@ -48,6 +48,7 @@ describe('useLedgerViewStore', () => {
     batch.blends = true
     batch.badge = 'series'
     batch.verdict = 'rejected'
+    batch.targets = true
     useLedgerListing().full = true
     await nextTick()
 
@@ -60,6 +61,8 @@ describe('useLedgerViewStore', () => {
     expect(view.batch.blends).toBe(true)
     expect(view.batch.badge).toBe('series')
     expect(view.batch.verdict).toBe('rejected')
+    expect(view.batch.targets).toBe(true)
+    expect(view.sample.targets).toBe(false)
     expect(useLedgerListing().full).toBe(true)
     // One scope's choice is not the other's.
     expect(view.batch.search).toBe('')
@@ -150,6 +153,16 @@ describe('restoreLedgerView', () => {
 
   it('refuses a tier list with a key twice', () => {
     expect(restoreLedgerView('sample', { tiers: ['assigned', 'assigned'] }).tiers).toEqual([])
+  })
+
+  // The Targets chip (MAS-713), off by default and kept per scope.
+  it('reads the Targets chip as off unless a boolean says on', () => {
+    for (const scope of ['sample', 'batch']) {
+      expect(defaultLedgerView(scope).targets).toBe(false)
+      expect(restoreLedgerView(scope, { targets: true }).targets).toBe(true)
+      expect(restoreLedgerView(scope, { targets: 'yes' }).targets).toBe(false)
+      expect(restoreLedgerView(scope, { targets: 1 }).targets).toBe(false)
+    }
   })
 
   it('keeps a cleared sort as one', () => {

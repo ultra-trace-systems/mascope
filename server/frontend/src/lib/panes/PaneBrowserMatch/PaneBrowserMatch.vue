@@ -1,10 +1,11 @@
 <script setup>
-import { watch } from 'vue'
+import { computed, useId, watch } from 'vue'
 
 import SelectButton from 'primevue/selectbutton'
 
 import { useApp } from '@/stores'
 import { peakAssignmentEnabled } from '@/lib/features'
+import { SCOPE_BATCH, SCOPE_LABELS, SCOPE_SAMPLE, scopeOf } from '@/lib/ledger/scope.js'
 
 import AssignmentRunBar from './AssignmentRunBar.vue'
 import BatchAssignControl from './BatchAssignControl.vue'
@@ -12,25 +13,59 @@ import MatchCollectionTable from './MatchCollectionTable.vue'
 import MatchIonTable from './MatchIonTable.vue'
 import PaneBrowserAssignment from './PaneBrowserAssignment.vue'
 import PaneBrowserBatchPeaks from './PaneBrowserBatchPeaks.vue'
+import { useBatchLedgerReturn } from './stores/batchLedgerReturn.js'
 
 const app = useApp()
 
-// Coexistence switch: the legacy targeted view vs. the peak-centric assignment
-// ledger. Targeted is on a retire path (docs/dev/peak_assignment_frontend.md).
-// This bar is the app's only Targets/Assignments control -- the choice lives in
-// `app.ui.matchMode` (persisted, and pinned to targets with the flag off), so
-// the batch overview chart plots the same paradigm the browser is showing.
+// Two layouts share this pane. With peak-centric assignment off it is the
+// targeted browser: the target collections, then a collection's ions, as it
+// always was. With it on it is the ledger column of the chemistry-first main
+// area (MAS-713, docs/dev/ux_review_2026_10.md, M8): the assignment ledger,
+// the first thing the main area shows, in one of two scopes.
 //
-// The bar also carries the action that fills whichever assignment ledger is
-// showing: the run selector and Assign sample for a focused sample
-// (AssignmentRunBar), Assign batch and where the batch stands for the batch
-// (BatchAssignControl).
-// Both apply to the assignment paradigm as a whole rather than to a row of the
-// table below, and both were being squeezed out of a ledger header. They render
-// INSIDE this bar rather than as a row beside it, so the feature-flag gate above
-// and the column's height arithmetic below keep covering them without a second
-// rule each. Exactly one of the two is on screen, because they are gated on the
-// same `sample.focused` that swaps the ledger itself.
+// The scope switch, This sample or Whole batch, is the ledger's header: the
+// focused sample's own assignments, or the batch's batch peaks. The targets
+// are a chip in the ledger's tier strip (the Targets chip), not a mode of
+// their own, since a target match is a ledger row (the fold,
+// docs/dev/peak_assignment_paradigm.md, section 5.4). The scope is the tab
+// store's `active` (lib/ledger/scope.js), so the location keeps it and the tab
+// store's rules move it: a batch opens on Whole batch, and a sample unfocused
+// leaves This sample.
+//
+// The bar also carries the action that fills whichever ledger is showing: the
+// run selector and Assign sample on This sample (AssignmentRunBar), Assign
+// batch and where the batch stands on Whole batch (BatchAssignControl). Both
+// apply to the scope as a whole rather than to a row of the table below. They
+// render inside this bar rather than as a row beside it, so the column's height
+// arithmetic below keeps covering them.
+// The way between the two ledgers as steps of the browser's history, made only
+// where the ledgers are drawn: it listens to the browser's Back and Forward.
+const ledgerReturn = peakAssignmentEnabled ? useBatchLedgerReturn() : null
+const scope = computed(() => scopeOf(app.ui.tab.active))
+
+// This sample needs a sample: without one it is disabled and says what
+// enables it, in a tooltip on the switch and as its accessible description.
+const noSample = computed(() => !app.data.sample.focused)
+const NO_SAMPLE_REASON = 'This sample needs a sample: select one in the sample strip'
+const reasonId = useId()
+const scopeOptions = computed(() => [
+  { label: SCOPE_LABELS[SCOPE_SAMPLE], value: SCOPE_SAMPLE, disabled: noSample.value },
+  { label: SCOPE_LABELS[SCOPE_BATCH], value: SCOPE_BATCH, disabled: false }
+])
+
+// A switch of scope is a step of the browser's history, as opening a sample
+// from a batch row is (stores/batchLedgerReturn.js): Back returns to the
+// scope left, with its row.
+function setScope(next) {
+  if (!next || next === scope.value) return
+  if (next === SCOPE_SAMPLE) {
+    ledgerReturn.showSample()
+  } else if (ledgerReturn.available) {
+    ledgerReturn.back()
+  } else {
+    app.ui.tab.active = SCOPE_BATCH
+  }
+}
 
 /**
  * Utility function to allow scrolling to matches in the watchers below
@@ -108,42 +143,56 @@ watch(
 
 <template>
   <div class="browser-switch">
-    <div
-      v-if="peakAssignmentEnabled"
-      class="switch-bar"
-      v-help.bottom="{
-        message: `
-          <h1>Targets / Assignments</h1>
-          <p>
-          <b>Targets</b> browses matches against your target collections &mdash;
-          the targeted workflow. <b>Assignments</b> browses the peak-centric
-          ledgers: the batch peaks of the whole batch, and every peak's
-          assignment once a sample is focused.
-          </p>`,
-        doc: app.ui.help.docUrl('how-it-works/peak-assignment/')
-      }"
-    >
-      <SelectButton
-        v-model="app.ui.matchMode.mode"
-        :options="app.ui.matchMode.options"
-        optionLabel="label"
-        optionValue="value"
-        :allowEmpty="false"
-        size="small"
-        aria-label="Targets or assignments"
-        v-tooltip.bottom="'Switch between target matches and peak assignments'"
-      />
-      <template v-if="app.ui.matchMode.mode === 'assignments' && app.data.batch.focused">
-        <BatchAssignControl v-if="!app.data.sample.focused" />
-        <AssignmentRunBar v-else />
+    <template v-if="peakAssignmentEnabled">
+      <div
+        class="switch-bar"
+        v-help.bottom="{
+          message: `
+            <h1>The ledger</h1>
+            <p>
+            The assignment ledger, in one of two scopes. <b>This sample</b>
+            lists every peak of the focused sample with its assignment.
+            <b>Whole batch</b> lists the batch's batch peaks: each species
+            seen across its samples, with the formula they agree on.
+            </p>
+            <p>
+            The tier chips narrow the rows to a confidence, the
+            <b>Targets</b> chip to the rows a target compound names, and
+            <b>Show</b> chooses what the rows show. Each scope keeps its own
+            choices. The bar's right end holds the scope's action:
+            <b>Assign sample</b> and the run it shows, or <b>Assign batch</b>.
+            </p>`,
+          doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-assignment-ledger')
+        }"
+      >
+        <span
+          v-tooltip.bottom="noSample ? NO_SAMPLE_REASON : null"
+          :aria-describedby="noSample ? reasonId : undefined"
+          class="scope-switch-wrap"
+        >
+          <SelectButton
+            :modelValue="scope"
+            :options="scopeOptions"
+            optionLabel="label"
+            optionValue="value"
+            optionDisabled="disabled"
+            :allowEmpty="false"
+            size="small"
+            aria-label="Ledger scope"
+            data-testid="scope-switch"
+            @update:modelValue="setScope"
+          />
+        </span>
+        <span v-if="noSample" :id="reasonId" hidden>{{ NO_SAMPLE_REASON }}</span>
+        <template v-if="app.data.batch.focused">
+          <BatchAssignControl v-if="scope === SCOPE_BATCH" />
+          <AssignmentRunBar v-else />
+        </template>
+      </div>
+      <template v-if="app.data.batch.focused">
+        <PaneBrowserBatchPeaks v-if="scope === SCOPE_BATCH" />
+        <PaneBrowserAssignment v-else />
       </template>
-    </div>
-    <template v-if="app.ui.matchMode.mode === 'assignments' && app.data.batch.focused">
-      <!-- Batch-level batch-peak ledger (selects what the Assignments chart plots)
-           at batch level; the per-sample assignments ledger once a sample is
-           focused - mirroring how targets swap collection -> ion by focus. -->
-      <PaneBrowserBatchPeaks v-if="!app.data.sample.focused" />
-      <PaneBrowserAssignment v-else />
     </template>
     <template v-else>
       <MatchIonTable v-if="app.data.match.collection.focused" />
@@ -162,13 +211,12 @@ watch(
   height: 100%;
   min-height: 0;
 }
-/* One row: the paradigm switch on the left, then the ledger's own action - the
+/* One row: the scope switch on the left, then the ledger's own action - the
    run selector and Assign sample, or Assign batch - pushed to the right by
    its own `flex: 1`. Left rather than centred, so the switch keeps its place
-   when the bar beside it is empty (the targets paradigm) instead of drifting to
-   the middle of the row. It wraps rather than overflows - the browser column is
-   user-resizable, and a header that clips its own last control is the thing this
-   row exists to replace. */
+   whatever the action beside it. It wraps rather than overflows - the ledger
+   column is user-resizable, and a header that clips its own last control is
+   the thing this row exists to replace. */
 .switch-bar {
   display: flex;
   flex-flow: row wrap;
@@ -176,6 +224,9 @@ watch(
   justify-content: flex-start;
   gap: 0.5rem;
   padding: 0.35rem;
+}
+.scope-switch-wrap {
+  display: inline-flex;
 }
 .browser-switch > :not(.switch-bar) {
   flex: 1 1 auto;

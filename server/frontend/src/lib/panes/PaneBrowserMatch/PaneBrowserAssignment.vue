@@ -83,7 +83,6 @@ import { useApp } from '@/stores'
 
 import { assignHoldReason, assignRefusalReason, useAssignmentLauncher } from './stores'
 import { useBatchChartSelection } from './stores/batchChartSelection.js'
-import { useBatchLedgerReturn } from './stores/batchLedgerReturn.js'
 
 /**
  * The sample scope of the assignment ledger (lib/ledger/AssignmentLedger.vue):
@@ -96,8 +95,6 @@ import { useBatchLedgerReturn } from './stores/batchLedgerReturn.js'
  */
 const app = useApp()
 const launcher = useAssignmentLauncher()
-// The way back to the batch's Batch peaks ledger, in the header line.
-const ledgerReturn = useBatchLedgerReturn()
 
 // Every choice of the filter bar and its Show menu, held outside the pane and
 // persisted (lib/ledger/useLedgerView.js), so it survives the switch to the
@@ -146,14 +143,33 @@ function engineTierHistogram(records) {
   }
   return counts
 }
+// With the Targets chip on, the chips count the target rows alone, so they
+// say how the targets read, and a tier chip turned on beside it says what it
+// will leave.
+const tierCounts = computed(() => {
+  if (readsEngineTiers.value) {
+    const records = assignments.value.list
+    return engineTierHistogram(targetsOn.value ? records.filter(hasTarget) : records)
+  }
+  return targetsOn.value ? assignments.value.targetTierCounts : assignments.value.tierCounts
+})
 const tierChips = computed(() =>
-  ledgerTierChips(
-    readsEngineTiers.value
-      ? engineTierHistogram(assignments.value.list)
-      : assignments.value.tierCounts,
-    { engineView: readsEngineTiers.value, roles: view.roles, active: activeTiers.value }
-  )
+  ledgerTierChips(tierCounts.value, {
+    engineView: readsEngineTiers.value,
+    roles: view.roles,
+    active: activeTiers.value
+  })
 )
+
+// The Targets chip (MAS-713): the rows a target compound names, the targeted
+// workflow's matches read as ledger rows (docs/dev/peak_assignment_paradigm.md,
+// section 5.4). Counted over the rows that stand on their own, as the table
+// lists them at top level, whatever the other filters keep.
+const hasTarget = (row) => row.target_compound_id != null
+const targetsChip = computed(() => ({
+  count: decoratedRows.value.filter(hasTarget).length,
+  active: targetsOn.value
+}))
 
 // What a reader may state of each row, in the scale peaky and this server share
 // (lib/levels.js), shown in a column of its own beside the tier and never in
@@ -433,7 +449,8 @@ async function launch() {
 // --- Focus a peak from the ledger -------------------------------------------
 
 // Clicking an assignment focuses the matching peak (join by peak_id ===
-// sample_peak_id) and brings the Sample tab (spectrum + inspector) forward.
+// sample_peak_id), which the spectrum and the inspector in the detail column
+// follow, and keeps the ledger on This sample.
 // The ledger's rows can show before the sample's peak list does: a click then
 // waits as pending and is carried out once the list lands for the same sample
 // (lib/ledger/usePendingRowFocus.js), rather than doing nothing (#3588).
@@ -452,8 +469,8 @@ function focusPeak(assignment, then = null) {
 }
 
 // The row's action: curate it, in the formula search for its peak, where a
-// person picks another formula or confirms this one. The search opens beside
-// the inspector on the Sample tab, which the focus brings forward.
+// person picks another formula or confirms this one. The search opens under
+// the spectrum in the detail column, in place of the time series.
 const peakSearch = usePeakSearch()
 function curate(row) {
   focusPeak(row, () => (peakSearch.open = true))
@@ -522,19 +539,29 @@ const searchMzs = (row) => [
 ]
 const searchWindow = computed(() => runSearchWindow(runs.value.focused))
 
-const { activeTiers, toggleTier, filters, verdictFilter, searchQuery, passes, hiddenBy } =
-  useLedgerFilters({
-    bucketOf,
-    state: view,
-    menus: { level: FilterMatchMode.EQUALS },
-    // The menu filters on the level the column draws, a claim's included.
-    valueOf: { level: (row) => row.shownLevel?.level ?? null },
-    menuShown: { level: hasLevels },
-    view: readsEngineTiers,
-    verdictOf: effectiveVerdictFor,
-    search: { texts: searchTexts, mzs: searchMzs },
-    tolerancePpm: searchWindow
-  })
+const {
+  activeTiers,
+  toggleTier,
+  targetsOn,
+  toggleTargets,
+  filters,
+  verdictFilter,
+  searchQuery,
+  passes,
+  hiddenBy
+} = useLedgerFilters({
+  bucketOf,
+  state: view,
+  hasTarget,
+  menus: { level: FilterMatchMode.EQUALS },
+  // The menu filters on the level the column draws, a claim's included.
+  valueOf: { level: (row) => row.shownLevel?.level ?? null },
+  menuShown: { level: hasLevels },
+  view: readsEngineTiers,
+  verdictOf: effectiveVerdictFor,
+  search: { texts: searchTexts, mzs: searchMzs },
+  tolerancePpm: searchWindow
+})
 const searchTooltip = computed(() => {
   const { ppm, centrePpm } = searchWindow.value
   return (
@@ -1126,6 +1153,7 @@ function hidingFilter(head) {
     const names = labels.map((chip) => chip.label).join(', ')
     return `the tier chip${labels.length === 1 ? '' : 's'} on (${names})`
   }
+  if (filter === 'targets') return 'the Targets chip'
   if (filter === 'search') return `the search "${searchQuery.value}"`
   if (filter === 'verdict') {
     const choice = VERDICT_FILTERS.find((entry) => entry.value === verdictFilter.value)
@@ -1252,8 +1280,9 @@ const HEADERS = {
         run gives one, its identification level from 5 (a measured mass) to 1
         (a confirmed structure). Click a row to focus the peak in the spectrum
         and inspector. The search box, the tier chips and <b>Show</b> narrow
-        the rows, the <b>to verify</b> chip lists the assignments most worth
-        checking, and <b>Assign sample</b>, in the bar above, starts a new run.
+        the rows, the <b>Targets</b> chip keeps those a target compound names,
+        the <b>to verify</b> chip lists the assignments most worth checking,
+        and <b>Assign sample</b>, in the bar above, starts a new run.
         </p>`,
         { doc: app.ui.help.docUrl('how-it-works/peak-assignment/') }
       )
@@ -1276,6 +1305,7 @@ const HEADERS = {
     :searchTooltip="searchTooltip"
     :chips="tierChips"
     :activeTiers="activeTiers"
+    :targets="targetsChip"
     :engineView="readsEngineTiers"
     engineViewTooltip="The chips count and filter by the tier from the engine that produced this run. The Tier column and the sort still use Mascope's tier."
     viewMenuTooltip="Show: isotopologue lines, roles, engine readings, the verdict filter, Group by"
@@ -1317,26 +1347,13 @@ const HEADERS = {
     :rowClass="rowClass"
     :lens="lens"
     @toggle-tier="toggleTier"
+    @toggle-targets="toggleTargets"
     @open-verdict="openVerdict"
     @open-mz="focusPeak"
     @toggle-family="toggleFamily"
     @toggle-group="toggleGroupLine"
     @close-lens="closeLens"
   >
-    <!-- Back to the batch's ledger, named as its pane is. Only where the batch
-         has one: with no batch peaks yet there is nothing to go back to. -->
-    <template v-if="ledgerReturn.available" #header-end>
-      <Button
-        label="Batch peaks"
-        icon="pi pi-arrow-left"
-        size="small"
-        text
-        data-testid="back-to-batch-peaks"
-        aria-label="Back to Batch peaks"
-        v-tooltip.top="'Back to the batch\'s Batch peaks ledger, as you left it'"
-        @click="ledgerReturn.back()"
-      />
-    </template>
     <template #notices>
       <Message
         v-if="launchError"

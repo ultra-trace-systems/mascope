@@ -10,7 +10,7 @@ import { useTab } from './tab'
 import { useHelp } from './help'
 import { useNotification } from './notification'
 import { useInbox } from './inbox'
-import { useMatchMode } from './matchMode'
+import { useSampleStrip } from './sampleStrip'
 import { useAssignmentStages } from './assignmentStages'
 
 export const useUi = () => ({
@@ -26,6 +26,6 @@ export const useUi = () => ({
   help: useHelp(),
   notification: useNotification(),
   inbox: useInbox(),
-  matchMode: useMatchMode(),
+  sampleStrip: useSampleStrip(),
   assignmentStages: useAssignmentStages()
 })

@@ -83,11 +83,11 @@ describe('useBatchChartSelection', () => {
     expect(app.ui.notification.push).toHaveBeenCalledWith(
       expect.objectContaining({ status: 'warning', message: expect.stringContaining('not loaded') })
     )
-    // It points at where the batch ledger is - the sample ledger's header -
-    // not at a tab that does not exist.
+    // It points at where the batch ledger is - the scope switch above the
+    // sample's ledger - not at a tab that does not exist.
     const { message } = app.ui.notification.push.mock.calls.at(-1)[0]
     expect(message).toContain('Batch peaks ledger')
-    expect(message).toContain("click Batch peaks in this ledger's header")
+    expect(message).toContain('click Whole batch in the bar above this ledger')
     expect(message).not.toContain('tab')
   })
 

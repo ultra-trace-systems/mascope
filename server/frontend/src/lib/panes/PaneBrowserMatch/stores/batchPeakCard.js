@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
+import { SCOPE_BATCH } from '@/lib/ledger/scope.js'
 import { useApp } from '@/stores'
 
 import { useBatchLedgerReturn } from './batchLedgerReturn.js'
@@ -11,9 +12,10 @@ import { useBatchLedgerReturn } from './batchLedgerReturn.js'
  * (docs/dev/assignment_ledger_and_card.md, section 4.4, option C).
  *
  * The ledger's m/z and a sample card's *Open the batch peak* open it. Where it
- * is drawn is the layout's: `open` brings forward the tab that holds it, and
- * the card itself knows nothing of the tab. An opened batch peak counts only
- * while its batch is the focused one.
+ * is drawn is the layout's: the detail column of the chemistry-first main
+ * area (MAS-713) shows it on Whole batch, so `open` switches the ledger's
+ * scope there (lib/ledger/scope.js), and the card itself knows nothing of the
+ * scope. An opened batch peak counts only while its batch is the focused one.
  */
 export const useBatchPeakCard = defineStore('browser.match.batchPeakCard', () => {
   const app = useApp()
@@ -56,15 +58,13 @@ export const useBatchPeakCard = defineStore('browser.match.batchPeakCard', () =>
     if (!batchId || !batchPeakId) return
     opened.value = { sample_batch_id: batchId, batch_peak_id: batchPeakId }
     focusHeading.value = true
-    app.ui.matchMode.mode = 'assignments'
-    app.ui.tab.active = 'batch'
+    app.ui.tab.active = SCOPE_BATCH
   }
 
   /**
    * The location's restore (`@/lib/location`): show the card an address
-   * names, or close it for one that names none. As `open` does, the
-   * assignment ledgers come forward with a card, but the keyboard focus stays
-   * where it is and the tab is the address's own.
+   * names, or close it for one that names none. Unlike `open`, the keyboard
+   * focus stays where it is and the scope is the address's own.
    *
    * @param {string | null} batchPeakId
    */
@@ -76,7 +76,6 @@ export const useBatchPeakCard = defineStore('browser.match.batchPeakCard', () =>
       return
     }
     opened.value = { sample_batch_id: batchId, batch_peak_id: batchPeakId }
-    app.ui.matchMode.mode = 'assignments'
   }
 
   // The card `openFromSample` opened, while the browser's Back it takes is on
@@ -87,16 +86,18 @@ export const useBatchPeakCard = defineStore('browser.match.batchPeakCard', () =>
   /**
    * A sample card's way up: the batch peak's card, with the batch's ledger
    * back beside it, by the ledger's own way back (a step of the browser's
-   * history).
+   * history). The way back first: it is offered only while the sample's
+   * ledger is on screen, which opening the card ends.
    *
    * @param {string} batchPeakId
    */
   function openFromSample(batchPeakId) {
+    if (ledgerReturn.available) {
+      // Set before the Back: a browser may fire its popstate within the call.
+      carried = batchPeakId
+      if (ledgerReturn.back() !== 'history') carried = null
+    }
     open(batchPeakId)
-    if (!ledgerReturn.available) return
-    // Set before the Back: a browser may fire its popstate within the call.
-    carried = openId.value
-    if (ledgerReturn.back() !== 'history') carried = null
   }
 
   /**

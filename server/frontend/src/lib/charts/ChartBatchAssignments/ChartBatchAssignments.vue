@@ -106,6 +106,33 @@ const windowRange = useWindowRange(() => data.xField?.field, {
 const resetView = () =>
   plot.value?.resetZoom(windowRange.value ? { xRange: windowRange.value } : {})
 
+// The cursor: a line at the focused sample, where the traces draw it. The
+// traces carry one point per sample of the list, on one x axis, so its x is
+// the first trace's at the sample's place. None while no sample is focused,
+// or the focused one is not in the list (its place -1, which holds no x).
+const cursorX = computed(() => {
+  const focusedId = app.data.sample.focusedId
+  const index = app.data.sample.list.findIndex((sample) => sample.sample_item_id === focusedId)
+  return data.traces[0]?.x?.[index] ?? null
+})
+const cursorShapes = computed(() =>
+  cursorX.value == null
+    ? []
+    : [
+        {
+          type: 'line',
+          xref: 'x',
+          yref: 'paper',
+          x0: cursorX.value,
+          x1: cursorX.value,
+          y0: 0,
+          y1: 1,
+          line: { color: ink.value.focusedPeak, width: 1.5, dash: 'dot' },
+          layer: 'below'
+        }
+      ]
+)
+
 const layout = computed(() => {
   const scaleRangeY =
     scale.value.max && scale.value.max > 0
@@ -152,17 +179,18 @@ const layout = computed(() => {
     margin: { l: 50, r: 50, t: 50, b: 50 },
     showlegend: true,
     autosize: true,
-    dragmode: dragmode.value
+    dragmode: dragmode.value,
+    shapes: cursorShapes.value
   }
 })
 
 /**
  * Click a point -> focus its sample, then the sample peak the point was folded
- * from, and bring the Sample tab (spectrum + inspector) forward -- the same
- * click-through the batch ledger offers on a row, the sample ledger offers on
- * an assignment and the overview chart offers for a matched ion; the shared
- * `focusSamplePeak` is where the wait for the peak store and the string
- * comparison of ids live. A click on the TIC trace, or on a sample where this
+ * from: the spectrum above shows it, and the cursor moves to it. The ledger
+ * stays on Whole batch, where this chart is drawn (PaneDetail.vue), so the
+ * chart stays too (`show: false`); This sample is one click away in the
+ * ledger's header. The shared `focusSamplePeak` is where the wait for the peak
+ * store and the string comparison of ids live. A click on the TIC trace, or on a sample where this
  * batch peak was never observed, focuses the sample and stops there -- this
  * handler writes no peak focus in that case. What the peak focus then does is
  * the general rule for any sample switch: it follows the peak that was already
@@ -177,7 +205,9 @@ async function onClick({ pointIndex, curveNumber }) {
     app.data.sample.unfocus()
     return
   }
-  await focusSamplePeak(app, sample, data.samplePeakIdAt(curveNumber, pointIndex))
+  await focusSamplePeak(app, sample, data.samplePeakIdAt(curveNumber, pointIndex), {
+    show: false
+  })
 }
 
 /** Box/lasso select -> update sample selection. */
@@ -248,10 +278,10 @@ onUnmounted(() => {
         consensus tier &mdash; filled squares assigned, open squares
         candidate, open diamonds below assignability, open circles unassigned
         &mdash; and an open x marks a reagent or artifact peak. The neutral
-        open-diamond trace is the total ion current (TIC) reference. Click a
-        point to open it in the Sample tab: its sample is focused and so is the
-        peak the point was measured from. Drag with the select tool to select
-        samples instead.
+        open-diamond trace is the total ion current (TIC) reference. The
+        dotted line marks the focused sample. Click a point to focus its
+        sample and the peak the point was measured from, which the spectrum
+        above then shows. Drag with the select tool to select samples instead.
         </p>`,
       doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks')
     }"

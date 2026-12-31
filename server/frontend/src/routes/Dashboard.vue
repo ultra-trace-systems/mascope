@@ -16,11 +16,13 @@ import {
   PaneProgress,
   PaneBrowserSample,
   PaneBrowserMatch,
+  PaneDetail,
   PaneTabMatch,
   PaneTabAcquisitions,
   PaneRecent,
   PaneTabSample,
-  PaneTabBatch
+  PaneTabBatch,
+  SampleStrip
 } from '@/lib/panes'
 import { AppSidebar, MainAreaEmpty } from '@/lib/sidebar'
 import { ScopeStrip } from '@/lib/scope'
@@ -31,9 +33,15 @@ import { useApp } from '@/stores'
 const app = useApp()
 
 // What the main area shows: a destination of the sidebar (Raw files, Recent),
-// or the open batch, the sample table beside the chart tabs. Raw files stays
-// mounted while hidden, as it did as a tab: its list and its upload keep their
-// state, and it is told when it is on screen.
+// or the open batch. Raw files stays mounted while hidden, as it did as a tab:
+// its list and its upload keep their state, and it is told when it is on
+// screen.
+//
+// The open batch is one of two layouts. With peak assignment on it is the
+// chemistry-first main area (MAS-713, docs/dev/ux_review_2026_10.md, M8),
+// three columns with no tabs: the sample strip, the ledger, the detail. With
+// it off it is the targeted layout as it always was, frozen by decision D2:
+// the sample table over the target browser, beside the chart tabs.
 const destination = computed(() => app.ui.destination.active)
 const batchView = computed(() => !destination.value && Boolean(app.data.batch.focused))
 
@@ -81,11 +89,7 @@ const tabs = computed(() => [
         dragging instead. Chart tools are available at top-right. Double click to reset zoom.
       </p>  
 
-      ${
-        peakAssignmentEnabled
-          ? '<p>The <b>Targets</b> / <b>Assignments</b> switch above the browser decides what this chart plots: target matches, or the batch peaks you select in the ledger.</p>'
-          : '<p>Click on a data point to visualize the corresponding Match.</p>'
-      }
+      <p>Click on a data point to visualize the corresponding Match.</p>
 
       <p>
         Chart settings (top-left) allow you to select the x-axis dimension, y-axis scaling etc.
@@ -97,30 +101,19 @@ const tabs = computed(() => [
     icon: 'pi pi-chart-bar',
     disabled: !app.data.sample.focused,
     reason: 'Select a sample',
-    doc: app.ui.help.docUrl(
-      peakAssignmentEnabled ? 'how-it-works/peak-assignment/' : 'how-it-works/peak-detection/'
-    ),
+    doc: app.ui.help.docUrl('how-it-works/peak-detection/'),
     help: `
       <h1>Sample View</h1>
 
       <p>Visualize the selected sample's spectrum and peaks.</p>
 
-      ${
-        peakAssignmentEnabled
-          ? "<p>Inspect each peak's committed assignment, verify it, and re-search compositions on demand.</p>"
-          : '<p>Assign elemental composition to detected peaks and add them to a target collection.</p>'
-      }
+      <p>Assign elemental composition to detected peaks and add them to a target collection.</p>
     `
   },
-  // The Match tab renders whatever the peak_assignment flag says: the two
-  // paradigms coexist rather than one replacing the other, so turning
-  // assignment on must not take the targeted workflow's per-ion view away with
-  // it. It is the only home of the match-parameter drawer and the Rate Match
-  // action, which the Sample view does not carry - retiring it would have
-  // removed both from every deployment (it previously did; see
+  // The Match tab: the targeted workflow's per-ion view, the only home of the
+  // match-parameter drawer and the Rate Match action (see
   // docs/dev/peak_assignment_frontend.md, F6 / issue #1736). The tab stays
-  // enabled only once an ion is visualized, so it costs an assignment-first
-  // user nothing.
+  // enabled only once an ion is visualized.
   {
     label: 'Match',
     // Internal tab value stays 'match' to match the TabPanel value and
@@ -155,7 +148,31 @@ const tabs = computed(() => [
       <!-- The scope of the batch view: the whole batch, or a window brushed
            on its coverage strip (lib/scope). -->
       <ScopeStrip v-if="batchView" class="scope" />
+      <!-- The chemistry-first main area: the sample strip on the left edge,
+           then the ledger beside the detail, in a splitter of their own. -->
+      <div v-if="peakAssignmentEnabled" v-show="batchView" class="chemistry-main">
+        <SampleStrip />
+        <Splitter
+          class="ledger-detail"
+          stateStorage="local"
+          stateKey="mascope-main-split"
+          @resize="
+            ({ sizes }) => {
+              app.ui.split.ledger = sizes[0]
+              app.ui.split.detail = sizes[1]
+            }
+          "
+        >
+          <SplitterPanel :size="app.ui.split.ledger" :minSize="20" data-testid="ledger-column">
+            <PaneBrowserMatch />
+          </SplitterPanel>
+          <SplitterPanel :size="app.ui.split.detail" :minSize="25">
+            <PaneDetail />
+          </SplitterPanel>
+        </Splitter>
+      </div>
       <Splitter
+        v-else
         v-show="batchView"
         style="height: 100%"
         stateStorage="local"
@@ -303,6 +320,20 @@ article {
 }
 #charts {
   border: none;
+  height: 100%;
+}
+/* The chemistry-first main area: the strip at its natural width (or the
+   table's share, open), the ledger and the detail splitting the rest. */
+.chemistry-main {
+  display: flex;
+  flex-direction: row;
+  gap: var(--space-2);
+  min-height: 0;
+  min-width: 0;
+}
+.ledger-detail {
+  flex: 1 1 0;
+  min-width: 0;
   height: 100%;
 }
 

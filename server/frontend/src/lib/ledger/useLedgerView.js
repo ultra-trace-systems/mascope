@@ -5,10 +5,11 @@ import { ENGINE_UNSTATED, ROLE_BUCKETS, TIERS } from '@/lib/tiers'
 
 /**
  * How each ledger scope is viewed: its sort, its search, its tier chips and
- * every choice of its Show menu, and the one choice both scopes share, whether
- * the listed names are written in full. Held outside the two panes, because
- * PaneBrowserMatch swaps them on whether a sample is focused and a choice held
- * in a pane's own state was lost on every switch; and persisted, so it
+ * its Targets chip, every choice of its Show menu, and the one choice both
+ * scopes share, whether the listed names are written in full. Held outside the
+ * two panes, because PaneBrowserMatch swaps them on the scope switch (This
+ * sample, Whole batch) and a choice held in a pane's own state was lost on
+ * every switch; and persisted, so it
  * survives a reload too (docs/dev/assignment_ledger_and_card.md, section 3.4).
  *
  * Every stored value is read back through its key's check: a value the code no
@@ -112,6 +113,8 @@ const COMMON = {
   order: { default: 1, check: oneOf([1, -1]) },
   search: { default: '', check: isString },
   tiers: { default: () => [], check: isTierList },
+  // The Targets chip: only the rows a target compound names.
+  targets: { default: false, check: isBoolean },
   isotopologues: { default: false, check: isBoolean },
   roles: { default: true, check: isBoolean },
   engineView: { default: false, check: isBoolean },

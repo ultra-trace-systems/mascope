@@ -173,7 +173,6 @@
     "lib/panes/PanePeakAssign/card/CardWhy.vue": 24,
     "lib/panes/PaneSettingsCalibration.vue": 5,
     "lib/panes/PaneTabAcquisitions.vue": 15,
-    "lib/panes/PaneTabBatch.vue": 1,
     "lib/panes/PaneTabMatch/MatchIsotopeTable.vue": 1,
     "lib/panes/PaneTabMatch/PaneTabMatch.vue": 4,
     "lib/panes/PaneTabMatch/SidebarMatchParams.vue": 4,
