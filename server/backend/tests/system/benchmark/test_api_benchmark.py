@@ -16,6 +16,23 @@ kinds of budget:
   guards against a payload-shape regression (e.g. metadata duplicated per row)
   regardless of runner speed.
 
+Beside each group's slowest request and largest body, two readings with no
+budget: the largest **encode** and **render** seconds among its answers. The
+server encodes and renders a route's JSON answer on the event loop of the
+worker serving it (``_json_response`` in ``api/lib/api_features.py``:
+``jsonable_encoder``, then ``NanSafeJSONResponse``), holding up its other
+requests meanwhile. Each answer read is run through those two steps in this
+process, ``MASCOPE_BENCH_ENCODE_REPEATS`` times each (default 5), and the
+medians kept. The encoder is handed the decoded body, plain JSON types, the
+cheapest input it can get: where a route's controller hands it models or rows,
+the encode reading is a lower bound.
+
+The groups: the sample list, a collection's batch-level ion aggregate, the
+chart series of every collection ion in chunks, and the calibration trend of
+the stack's largest TOF instrument and polarity, per file over every file it
+has (the scaling clones samples, not files, so the trend reads the dataset's
+own; it skips on a stack with no TOF calibration record).
+
 Every measurement is also written to ``$GITHUB_STEP_SUMMARY`` as a table so the
 nightly job shows a trend, not just pass/fail.
 
@@ -62,6 +79,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -144,9 +162,20 @@ class Measurement:
         self.max_body_mb = 0.0
         self.total_body_mb = 0.0
         self.rows = 0
+        self.max_encode_s = 0.0
+        self.max_render_s = 0.0
 
-    def record(self, elapsed_s: float, body_bytes: int, rows: int) -> None:
+    def record(
+        self,
+        elapsed_s: float,
+        body_bytes: int,
+        rows: int,
+        encode_s: float = 0.0,
+        render_s: float = 0.0,
+    ) -> None:
         self.n_requests += 1
+        self.max_encode_s = max(self.max_encode_s, encode_s)
+        self.max_render_s = max(self.max_render_s, render_s)
         self.total_s += elapsed_s
         self.max_request_s = max(self.max_request_s, elapsed_s)
         body_mb = body_bytes / 1e6
@@ -167,6 +196,59 @@ class Measurement:
 
 # Shared across the ordered test functions and drained by the summary fixture.
 MEASUREMENTS: list[Measurement] = []
+
+
+#: How many times each of the server's two steps is run on one answer; the
+#: median is the reading.
+ENCODE_REPEATS = int(os.environ.get("MASCOPE_BENCH_ENCODE_REPEATS", "5"))
+
+
+def encode_render_seconds(
+    body: Any, repeats: int = ENCODE_REPEATS
+) -> tuple[float, float, int]:
+    """What the server's own two steps cost on one answer, in this process.
+
+    ``_json_response`` (``mascope_backend.api.lib.api_features``) runs
+    ``jsonable_encoder`` on a route's answer and renders the result with
+    ``NanSafeJSONResponse``, both on the event loop of the worker serving it.
+    Both are taken from that module and run here on ``body``, each
+    ``repeats`` times, the encoder's result handed to the render as the
+    server hands it.
+
+    ``body`` is the decoded response, plain JSON types: the cheapest thing the
+    encoder can be handed. Where a route's controller hands it models or rows,
+    the server's encode costs more than this reads, so the encode reading is a
+    lower bound there.
+
+    :param body: A decoded response body.
+    :param repeats: Runs of each step; at least one.
+    :returns: The median seconds of the encode and of the render, and the
+        size in bytes of the body the render made.
+    """
+    import statistics
+
+    from mascope_backend.api.lib.api_features import (
+        NanSafeJSONResponse,
+        jsonable_encoder,
+    )
+
+    encode, render = [], []
+    size = 0
+    for _ in range(max(1, repeats)):
+        start = time.perf_counter()
+        encoded = jsonable_encoder(body)
+        middle = time.perf_counter()
+        size = len(NanSafeJSONResponse(content=encoded, route="benchmark").body)
+        end = time.perf_counter()
+        encode.append(middle - start)
+        render.append(end - middle)
+    return statistics.median(encode), statistics.median(render), size
+
+
+def _record(m: Measurement, resp, elapsed_s: float, rows: int) -> None:
+    """Record one response in ``m``, with the server's encode and render of it."""
+    encode_s, render_s, _ = encode_render_seconds(resp.json())
+    m.record(elapsed_s, len(resp.content), rows, encode_s, render_s)
 
 
 def _timed(session, method: str, path: str, **kwargs):
@@ -256,13 +338,15 @@ def _write_summary():
     lines = [
         f"### API benchmark ({SAMPLE_MULT}x samples, {ION_MULT}x ions)",
         "",
-        "| endpoint | requests | total s | slowest req s | max body MB | rows |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        "| endpoint | requests | total s | slowest req s | max body MB "
+        "| max encode s | max render s | rows |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for m in MEASUREMENTS:
         lines.append(
             f"| {m.name} | {m.n_requests} | {m.total_s:.1f} | "
-            f"{m.max_request_s:.2f} | {m.max_body_mb:.2f} | {m.rows} |"
+            f"{m.max_request_s:.2f} | {m.max_body_mb:.2f} | "
+            f"{m.max_encode_s:.3f} | {m.max_render_s:.3f} | {m.rows} |"
         )
     table = "\n".join(lines) + "\n"
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -297,7 +381,7 @@ def test_samples_list(bench_stack):
     )
     payload = resp.json()
     rows = len(payload.get("data") or payload.get("samples") or [])
-    m.record(elapsed, len(resp.content), rows)
+    _record(m, resp, elapsed, rows)
     m.assert_budgets()
 
 
@@ -315,7 +399,7 @@ def test_collection_focus_ion_aggregate(bench_stack):
             "target_collection_id": bench_stack["collection_id"],
         },
     )
-    m.record(elapsed, len(resp.content), resp.json().get("results", 0))
+    _record(m, resp, elapsed, resp.json().get("results", 0))
     m.assert_budgets()
 
 
@@ -339,7 +423,49 @@ def test_chart_series_full_load(bench_stack):
         points = sum(
             len(r["match_series"]["sample_item_ids"]) for r in resp.json()["data"]
         )
-        m.record(elapsed, len(resp.content), points)
+        _record(m, resp, elapsed, points)
+    m.assert_budgets()
+
+
+@requires_bench_stack
+def test_calibration_trend_per_file(bench_stack):
+    """The calibration trend of the TOF instrument and polarity with the most
+    files on it, one by one, over every file it has.
+
+    The scaling clones samples, not files, so the trend reads the dataset's
+    own files whatever the scale: its answer size is the dataset's, and the
+    group's ``rows`` is the files it lists.
+    """
+    on_trend = (
+        "(json_typeof(mz_calibration -> 'quality') = 'object'"
+        " OR mz_calibration ->> 'status' = 'failed')"
+    )
+    found = _psql_read(
+        "SELECT instrument, polarity, min(datetime_utc), max(datetime_utc)"
+        " FROM sample_file"
+        f" WHERE instrument_type = 'tof' AND {on_trend}"
+        " GROUP BY instrument, polarity ORDER BY count(*) DESC, instrument, polarity"
+        " LIMIT 1"
+    )
+    if not found:
+        pytest.skip("no TOF file on this stack has a calibration record to trend")
+    instrument, polarity, earliest, latest = found[0]
+    m = Measurement("GET /calibration/trend (per file)")
+    MEASUREMENTS.append(m)
+    resp, elapsed = _timed(
+        bench_stack["session"],
+        "GET",
+        "/api/calibration/trend",
+        params={
+            "instrument": instrument,
+            "polarity": polarity,
+            "datetime_min": earliest,
+            "datetime_max": latest,
+        },
+    )
+    trend = resp.json()["data"]
+    assert not trend["binned"], "the trend binned the files; it was asked per file"
+    _record(m, resp, elapsed, len(trend["files"]))
     m.assert_budgets()
 
 
@@ -564,6 +690,38 @@ def test_growth_reading_counts():
     assert growth_reading(anchors, 12, "sum_peak_heights")["instrument_type"] == (
         "orbitrap"
     )
+
+
+def test_encode_render_seconds_of_a_small_body():
+    """The timing helper reads two non-negative figures on a small body, and
+    the size of the body the server's render makes of it; a measurement keeps
+    the largest of each figure.
+
+    Hermetic, so it runs with the backend suite and not only on a bench stack.
+    """
+    body = {"data": [{"id": "a", "value": 1.5, "ok": True, "tags": ["x"]}]}
+    encode_s, render_s, size = encode_render_seconds(body, repeats=3)
+    assert encode_s >= 0.0
+    assert render_s >= 0.0
+    assert size == len(b'{"data":[{"id":"a","value":1.5,"ok":true,"tags":["x"]}]}')
+
+    m = Measurement("small")
+    m.record(0.1, size, 1, 0.002, 0.001)
+    m.record(0.1, size, 1, 0.001, 0.003)
+    assert (m.max_encode_s, m.max_render_s) == (0.002, 0.003)
+
+    # A response goes through both steps on its way into a measurement.
+    class Response:
+        content = b'{"data":[1,2,3]}'
+
+        def json(self):
+            return {"data": [1, 2, 3]}
+
+    read = Measurement("read")
+    _record(read, Response(), 0.1, 3)
+    assert read.max_encode_s > 0.0
+    assert read.max_render_s > 0.0
+    assert read.max_body_mb == len(Response.content) / 1e6
 
 
 LEDGER_READINGS: list[dict] = []
@@ -894,7 +1052,7 @@ def test_batch_peak_series(fold_batch):
                     # is the grown batch's, not its seed's.
                     assert points == size, f"{points} points over {size} samples"
                     assert records[0]["n_present"] == points
-                m.record(elapsed, len(resp.content), points)
+                _record(m, resp, elapsed, points)
             MEASUREMENTS.append(m)
             SERIES_MEASUREMENTS.append((p, size, m))
     finally:
