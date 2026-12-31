@@ -85,11 +85,15 @@ class Species:
 
     def to_dict(self) -> dict[str, Any]:
         """The species as a summary gives it: ``key``, ``name``,
-        ``formula`` and ``polarity``."""
+        ``formula``, ``mechanism`` and ``polarity``. The mechanism is the
+        adduct a compound's series is read under: the facet a renderer
+        overlays, splits or filters a compound's series by (decision 3 of
+        ``docs/dev/time_scopes.md``), so nothing reads it out of a key."""
         return {
             "key": self.key,
             "name": self.name,
             "formula": self.formula,
+            "mechanism": self.mechanism,
             "polarity": self.polarity,
         }
 

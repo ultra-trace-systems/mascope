@@ -417,6 +417,7 @@ KIND = registry.register(
         ),
         summary=(
             "species",
+            "species[].mechanism",
             "species[].polarity",
             "species[].hour_max",
             "species[].hour_min",

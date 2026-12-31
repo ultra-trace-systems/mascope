@@ -624,7 +624,8 @@ What every chart kind does the same way:
   species have no value. A normaliser missing from part of the window
   divides the rest, as the partial-sum note says.
 - **Summaries are JSON**: times as ISO 8601 with the display zone's offset,
-  NaN as null, a species as `{key, name, formula}`. Every summary has
+  NaN as null, a species as `{key, name, formula}` (a species chart's adds
+  its `mechanism` and `polarity`). Every summary has
   `normalise`, `normalise_name`, `cadence`, `tz`, `start`, `end`,
   `mixed_runs` and `run_changes`; `registry.get(id).summary` lists the rest.
 
@@ -787,7 +788,9 @@ Besides what every chart kind does the same way (above), the three:
   panel.
 - **Say when their species are of both polarities.** A species is read in
   the polarity its mechanism's charge names (`[M+I]-`), else its ion
-  formula's. Each species in the summary gives its `polarity`, and when
+  formula's. Each species in the summary gives its `mechanism` (the
+  adduct, the facet the app's renderer lays a compound's series out by)
+  and its `polarity`, and when
   the species drawn are of both, a note names each polarity's: a positive
   and a negative ion are two chemistries' readings, not one scale. The
   window's samples can be of both while the species drawn are not.
