@@ -1475,7 +1475,7 @@ def test_describe_gives_the_parameters_series_and_summary():
     assert by_name["tz"]["option"] == "--tz"
     shown = text("describe", "species_series")
     assert "--species..." in shown and "panels|overlay" in shown
-    assert "summary: species, species[].polarity" in shown
+    assert "summary: species, species[].mechanism, species[].polarity" in shown
 
 
 def test_every_parameter_is_one_the_command_line_can_pass():
