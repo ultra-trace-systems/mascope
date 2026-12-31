@@ -10,15 +10,19 @@ short sample, and the run window (MAS-1697).
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 
+from mascope_backend.api.new.peak_assignments import batch_window
 from mascope_backend.api.new.peak_assignments.calibrated_window import (
     CAL_MIN_N,
     CAL_SIGMA_FLOOR_PPM,
     CALIBRATED_WINDOW,
     batch_windows,
+    batch_windows_by_mode,
     peak_window,
     pool_core,
     position,
@@ -321,6 +325,158 @@ def test_the_pool_takes_carbon_bearing_ions_once_each_the_tallest():
     assert pool["candidate_ions"] == 16
     # B's rows are the taller.
     assert {ion["error_ppm"] for ion in pool["ions"]} == {-0.1}
+
+
+# --- per ionization mode -----------------------------------------------------------
+
+
+def test_each_mode_states_its_run_window_over_its_own_samples():
+    # The positive files sit at +1 ppm, the negative ones at -2 ppm.
+    pos = {f"P{k}": sample(spread(25, 1.0 + 0.1 * k, step=0.03)) for k in range(3)}
+    neg = {f"N{k}": sample(spread(25, -2.0 - 0.1 * k, step=0.03)) for k in range(2)}
+    mode_of = {**dict.fromkeys(pos, "pos"), **dict.fromkeys(neg, "neg")}
+
+    by_mode = batch_windows_by_mode({**pos, **neg}, mode_of)
+
+    # In the order of their first samples.
+    assert list(by_mode) == ["pos", "neg"]
+    for mode, group in (("pos", pos), ("neg", neg)):
+        found = by_mode[mode]
+        assert found["ionization_mode_id"] == mode
+        assert set(found["windows"]) == set(group)
+        assert found["run_window"]["mu_ppm"] == pytest.approx(
+            float(np.median([record["mu_ppm"] for record in group.values()])),
+            abs=1e-4,
+        )
+        assert found["run_window"]["samples"] == len(group)
+    # Not the median of the batch's five files, between the two.
+    assert (
+        by_mode["neg"]["run_window"]["mu_ppm"]
+        < -2.0
+        < 1.0
+        < (by_mode["pos"]["run_window"]["mu_ppm"])
+    )
+
+
+def test_a_short_sample_is_lent_nothing_of_the_other_modes():
+    alone = sample(spread(25, 1.0, step=0.03))
+    # Two negative files short of 20, each its own ions: no pool, nobody alone.
+    short = sample([-2.0] * 3, first=50)
+    other = sample([-2.0] * 3, first=60)
+    mode_of = {"P": "pos", "N1": "neg", "N2": "neg"}
+
+    by_mode = batch_windows_by_mode({"P": alone, "N1": short, "N2": other}, mode_of)
+
+    assert by_mode["neg"]["no_window"] is True
+    assert by_mode["neg"]["windows"] == {} and by_mode["neg"]["run_window"] is None
+    assert by_mode["pos"]["windows"]["P"]["source"] == "own"
+    # One batch of all three lent the positive file's sigma and centre.
+    assert batch_windows({"P": alone, "N1": short, "N2": other})["windows"]["N1"][
+        "source"
+    ] == ("run")
+
+
+def test_the_pool_holds_one_modes_anchors_alone():
+    # The same 16 ions anchor once in each mode: two samples of the batch,
+    # one of each mode.
+    a = sample(spread(16, 0.5))
+    b = sample(spread(16, -0.5))
+    assert batch_windows({"A": a, "B": b})["pool"]["calibrates"] is True
+
+    by_mode = batch_windows_by_mode({"A": a, "B": b}, {"A": "pos", "B": "neg"})
+
+    for found in by_mode.values():
+        assert (found["pool"]["calibrates"], found["pool"]["ions"]) == (False, [])
+        assert found["no_window"] is True
+
+
+def test_a_batch_of_one_mode_states_what_the_batch_did():
+    samples = {
+        "A": sample(spread(16, 0.5)),
+        "B": sample(spread(16, -0.5)),
+        "C": sample([0.9] * 14),
+        "Z": sample(spread(25, 0.2, step=0.03)),
+    }
+    # Every sample its run recorded none for is left out, a mode of none too.
+    by_mode = batch_windows_by_mode(samples, {**dict.fromkeys(samples, "m"), "E": None})
+    assert by_mode == {"m": {"ionization_mode_id": "m", **batch_windows(samples)}}
+
+
+def _anchor(peak_id: str, mode: str, ion: str, formula: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        batch_peak_id=peak_id,
+        consensus_ion_formula=ion,
+        consensus_formula=formula,
+        consensus_role=None,
+        isotopologue_of=None,
+        ionization_mode_id=mode,
+        ionization_mechanism_id=f"m-{mode}",
+        provenance={},
+    )
+
+
+def _two_mode_peaks(pos_mu: float):
+    """A negative and a positive batch peak, each read in one file of its
+    mode, and the windows per mode with the positive centre at ``pos_mu``."""
+    neg_exact, pos_exact = ion_mz("C6H5O-"), ion_mz("C6H7O+")
+    anchors = [
+        _anchor("bp-neg", "neg", "C6H5O-", "C6H6O"),
+        _anchor("bp-pos", "pos", "C6H7O+", "C6H6O"),
+    ]
+    member_mz = {
+        "bp-neg": {"N": neg_exact * (1 - 2.0e-6)},
+        "bp-pos": {"P": pos_exact * (1 + 1.0e-6)},
+    }
+    windows = {
+        "neg": {
+            "run_window": {"mu_ppm": -2.0, "sigma_ppm": 0.25},
+            "windows": {"N": {"mu_ppm": -2.0, "sigma_ppm": 0.25}},
+        },
+        "pos": {
+            "run_window": {"mu_ppm": pos_mu, "sigma_ppm": 0.5},
+            "windows": {"P": {"mu_ppm": pos_mu, "sigma_ppm": 0.5}},
+        },
+    }
+    return anchors, member_mz, windows
+
+
+def test_a_batch_peak_reads_its_own_modes_windows():
+    anchors, member_mz, windows = _two_mode_peaks(1.0)
+    records = batch_window.peak_records(anchors, member_mz, windows, "run")
+
+    assert (records["bp-neg"]["z"], records["bp-pos"]["z"]) == (0.0, 0.0)
+    assert set(records["bp-neg"]["members"]) == {"N"}
+    # The positive files' centre moves: the negative peak's z does not.
+    anchors, member_mz, windows = _two_mode_peaks(-3.0)
+    moved = batch_window.peak_records(anchors, member_mz, windows, "run")
+    assert moved["bp-neg"] == records["bp-neg"]
+    assert moved["bp-pos"]["z"] == 8.0
+    # A mode with no windows: a pooled m/z and no position.
+    del windows["neg"]
+    bare = batch_window.peak_records(anchors, member_mz, windows, "run")["bp-neg"]
+    assert "z" not in bare and bare["members"] == {}
+
+
+def test_competitors_and_chains_read_each_modes_own_windows():
+    anchors, member_mz, windows = _two_mode_peaks(1.0)
+    probed, sigmas = {}, {}
+
+    def competitors(peaks, batch, *_):
+        probed[peaks[0]["batch_peak_id"]] = batch
+        return {}
+
+    def chains(held, records, channels, sigma_ppm):
+        sigmas[held[0].batch_peak_id] = sigma_ppm
+        return {}
+
+    with (
+        patch.object(batch_window, "batch_peak_competitors", side_effect=competitors),
+        patch.object(batch_window, "batch_series_records", side_effect=chains),
+    ):
+        batch_window.peak_records(anchors, member_mz, windows, "run")
+
+    assert probed == {"bp-neg": windows["neg"], "bp-pos": windows["pos"]}
+    assert sigmas == {"bp-neg": 0.25, "bp-pos": 0.5}
 
 
 # --- a batch peak's position -------------------------------------------------------

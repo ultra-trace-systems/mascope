@@ -43,6 +43,11 @@ what each sample's run recorded:
 - **A short sample of a batch whose pool falls short** takes the median of its
   own anchors, else the run centre, and the run sigma.
 - **No window** where no sample calibrated alone and the pool fell short too.
+- **Per ionization mode** (:func:`batch_windows_by_mode`): an analysis batch
+  holds both polarities, and its batch peaks are kept apart per mode. Each
+  mode's windows are stated over its own samples alone, as a batch of that
+  mode alone would state them: its pool, its run window and what it lends
+  are none of the other mode's.
 
 **Positions** (:func:`position`): an error's z in a window, ``(error - mu) /
 sigma``, and whether it sits inside ``K_SIGMA``. A committed row records its
@@ -449,6 +454,31 @@ def batch_windows(samples: Mapping[str, dict]) -> dict:
     }
 
 
+def batch_windows_by_mode(
+    samples: Mapping[str, dict], mode_of: Mapping[str, Optional[str]]
+) -> dict[Optional[str], dict]:
+    """The batch's windows per ionization mode: :func:`batch_windows` over
+    each mode's samples alone, as ``level_competitors.batch_level_spaces``
+    states the level space.
+
+    :param samples: Each sample's window record, by id; a sample its run
+        recorded none for is left out by the caller.
+    :param mode_of: Each sample's ionization mode, as its batch peaks name it
+        (the first version of the setup); None for a sample of none.
+    :return: Per mode, its windows with the mode's id, in the order its first
+        sample comes in ``mode_of``; a mode none of whose samples recorded a
+        window is left out.
+    """
+    by_mode: dict[Optional[str], dict[str, dict]] = {}
+    for sample_id in mode_of:
+        if sample_id in samples:
+            by_mode.setdefault(mode_of[sample_id], {})[sample_id] = samples[sample_id]
+    return {
+        mode: {"ionization_mode_id": mode, **batch_windows(group)}
+        for mode, group in by_mode.items()
+    }
+
+
 # --- a batch peak's position ------------------------------------------------------
 
 #: Radical marks an ion formula may end in after its sign (``'C7H8+.'``).
@@ -568,6 +598,7 @@ __all__ = [
     "POOL_MIN_SAMPLES",
     "POOL_MIN_SPAN_FRAC",
     "batch_windows",
+    "batch_windows_by_mode",
     "calibrated_window_record_of",
     "committed_range",
     "is_anchor",
