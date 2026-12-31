@@ -331,6 +331,7 @@ class SampleFilesResource(BaseResource):
         datetime_min: "str | datetime | pd.Timestamp | None" = None,
         datetime_max: "str | datetime | pd.Timestamp | None" = None,
         instrument: str | None = None,
+        filename_contains: str | None = None,
         page: int | None = None,
         limit: int | None = None,
     ) -> pd.DataFrame:
@@ -351,6 +352,10 @@ class SampleFilesResource(BaseResource):
         :param instrument: Only the files of this instrument, by its exact
             name.
         :type instrument: str, optional
+        :param filename_contains: Only the files whose name contains this
+            text, in any case, as the Raw files search finds them. ``%`` and
+            ``_`` match themselves.
+        :type filename_contains: str, optional
         :param page: Only this page of the listing, counted from 0.
         :type page: int, optional
         :param limit: Files per page, at least 1. Defaults to 1000.
@@ -385,6 +390,8 @@ class SampleFilesResource(BaseResource):
                 params[name] = moment.isoformat()
         if instrument is not None:
             params["instrument"] = instrument
+        if filename_contains is not None:
+            params["filename_contains"] = filename_contains
 
         rows: list[dict[str, Any]] = []
         number = page or 0
