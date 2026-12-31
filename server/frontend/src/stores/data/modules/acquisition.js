@@ -359,12 +359,23 @@ export const useAcquisition = defineStore('app.data.acquisition', () => {
   // only a reload can place on the right page.
   const reloadForStatus = reload
 
+  // A row's `sample_item_count` is the list route's, scoped to the person
+  // reading it; an update is the bare file as broadcast to the instrument's
+  // room, with no count. So the row keeps the count it had, and a change of
+  // status - binding makes a file's samples, re-processing deletes them -
+  // reloads the page for the new one (docs/dev/raw_file_sample_links.md,
+  // section 4.5).
   function applyUpdate(recordId, record) {
     const index = list.value.findIndex((f) => f.sample_file_id === recordId)
     if (index >= 0) {
       if (keepsStatus(record)) {
-        list.value[index] = record
+        const previous = list.value[index]
+        list.value[index] =
+          record.sample_item_count === undefined && previous.sample_item_count !== undefined
+            ? { ...record, sample_item_count: previous.sample_item_count }
+            : record
         logger.log(`updated ${record.filename}`)
+        if (record.processing_status !== previous.processing_status) reload()
       } else {
         reloadForStatus()
       }

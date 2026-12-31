@@ -38,6 +38,14 @@ const TAB_SETTLE_TIMEOUT_MS = 20000
 // a run of clicks, or a chain converging level by level, writes once.
 const MIRROR_DEBOUNCE_MS = 300
 
+// What a shared link that does not resolve says, by the level it broke at.
+const SHARED_LINK_MESSAGE = (label) =>
+  `Could not open the shared ${label}; you may not have access to it.`
+
+// What a location opened from inside the app (open) says when it does not
+// resolve: it was listed a moment ago, so the likely reason is that it went.
+export const OPEN_MESSAGE = 'Could not open the sample; it may have been deleted or re-processed'
+
 // Friendly singular labels for the warning message, keyed by location field.
 const LEVEL_LABELS = {
   workspace: 'workspace',
@@ -386,24 +394,31 @@ export const useLocation = defineStore('app.location', () => {
   }
 
   /**
-   * Confirm a shared location actually resolved, and warn only if it genuinely
-   * could not - typically because the viewer lacks access to a workspace/dataset
-   * or the record was deleted. The chain converges asynchronously, so we poll
-   * until it settles (no warning) instead of snapshotting once. A level is
-   * reported as soon as it is provably inaccessible (its records have loaded yet
-   * still lack the target), or, failing that, after the overall timeout; only
-   * the shallowest unresolved level - the chain-break point - is named.
+   * Confirm an applied location actually resolved, and warn only if it
+   * genuinely could not - typically because the viewer lacks access to a
+   * workspace/dataset or the record was deleted. The chain converges
+   * asynchronously, so we poll until it settles (no warning) instead of
+   * snapshotting once. A level is reported as soon as it is provably
+   * inaccessible (its records have loaded yet still lack the target), or,
+   * failing that, after the overall timeout.
+   *
+   * The warning is a shared link's unless the caller words it: `message` is
+   * the text, or a function of the shallowest unresolved level's label (the
+   * chain-break point), and `type` the notification type it is filed under.
    */
-  const verifyApplied = (requested) => {
+  const verifyApplied = (
+    requested,
+    { message = SHARED_LINK_MESSAGE, type = 'shared_link' } = {}
+  ) => {
     const deadline = Date.now() + VERIFY_TIMEOUT_MS
 
     const warn = (level) => {
       const label = LEVEL_LABELS[level.field] ?? level.field
-      logger.warn('shared location unresolved', { data: { level: level.field } })
+      logger.warn('applied location unresolved', { data: { level: level.field, type } })
       useApp().ui.notification.push({
-        type: 'shared_link',
+        type,
         status: 'warning',
-        message: `Could not open the shared ${label}; you may not have access to it.`
+        message: typeof message === 'function' ? message(label) : message
       })
     }
 
@@ -501,6 +516,19 @@ export const useLocation = defineStore('app.location', () => {
     apply(loc)
     verifyApplied(loc)
     return true
+  }
+
+  /**
+   * Go to a location from inside the app - a raw file's samples, say - as a
+   * shared link goes there, and say so in the app's own words if it cannot
+   * be reached: the sample was deleted or re-processed since it was listed.
+   *
+   * @param {object} input The location.
+   */
+  const open = (input) => {
+    const loc = normalizeLocation(input)
+    apply(loc)
+    verifyApplied(loc, { message: OPEN_MESSAGE, type: 'open_samples' })
   }
 
   // --- The address bar follows the location ---------------------------------
@@ -642,6 +670,7 @@ export const useLocation = defineStore('app.location', () => {
     hydrating,
     read,
     apply,
+    open,
     shareUrl,
     currentUrl,
     copyShareLink,

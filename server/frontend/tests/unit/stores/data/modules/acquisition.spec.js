@@ -482,6 +482,66 @@ describe('acquisition store: loading and live updates', () => {
   })
 })
 
+// Each row of the list carries the samples the reader can open of the file,
+// counted for them by the list route. An update is the bare file broadcast to
+// the instrument's room, with no count (docs/dev/raw_file_sample_links.md,
+// section 4.5).
+describe("acquisition store: a row's sample count across live updates", () => {
+  const counted = (id, status, count) => ({ ...row(id, status), sample_item_count: count })
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('keeps the count, and reloads nothing, when the status stays', async () => {
+    const store = useAcquisition()
+    await vi.runAllTimersAsync()
+    store.list = [counted('sf-1', 'calibrated', 2)]
+    api.http.get.mockClear()
+
+    handler('acquisition_updated')({
+      record_id: 'sf-1',
+      record: { ...row('sf-1', 'calibrated'), processing_detail: 'more' }
+    })
+    vi.advanceTimersByTime(RELOAD_WAIT_AND_SOME_MS)
+
+    expect(store.list[0].processing_detail).toBe('more')
+    expect(store.list[0].sample_item_count).toBe(2)
+    expect(api.http.get).not.toHaveBeenCalled()
+  })
+
+  // Binding makes a file's samples and re-processing deletes them, and both
+  // change its status: the page is reloaded in the background for the new
+  // count, which the reload's answer brings.
+  it('keeps the count until a reload brings the new one, when the status changes', async () => {
+    const store = useAcquisition()
+    await vi.runAllTimersAsync()
+    store.list = [counted('sf-1', 'converted', 0)]
+    api.http.get.mockClear()
+    api.http.get.mockResolvedValue(answer(counted('sf-1', 'bound', 2)))
+
+    handler('acquisition_updated')({ record_id: 'sf-1', record: row('sf-1', 'bound') })
+
+    expect(store.list[0].processing_status).toBe('bound')
+    expect(store.list[0].sample_item_count).toBe(0)
+    expect(store.pending).toBe(false)
+    await vi.advanceTimersByTimeAsync(RELOAD_WAIT_AND_SOME_MS)
+
+    expect(api.http.get).toHaveBeenCalledTimes(1)
+    expect(store.pending).toBe(false)
+    expect(store.list[0].sample_item_count).toBe(2)
+  })
+
+  it('takes a count the update does carry', async () => {
+    const store = useAcquisition()
+    await vi.runAllTimersAsync()
+    store.list = [counted('sf-1', 'done', 2)]
+
+    handler('acquisition_updated')({ record_id: 'sf-1', record: counted('sf-1', 'done', 3) })
+
+    expect(store.list[0].sample_item_count).toBe(3)
+  })
+})
+
 describe('acquisition store: opening the files a notification names', () => {
   it('shows one status of one instrument since a time, with the page filters cleared', async () => {
     const store = useAcquisition()

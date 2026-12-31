@@ -249,3 +249,25 @@ describe('DialogSampleOp sample type options', () => {
     expect(typeValues(wrapper)).toEqual(WITH_FILTER)
   })
 })
+
+// Process selected creates the sample in the open batch, and opening a raw
+// file's samples from Raw files moves which batch that is: the title names
+// it, as the import dialog's does.
+describe('DialogSampleOp title', () => {
+  beforeEach(() => {
+    app.data.ionization.mode.list = MODES
+  })
+
+  it('names the batch a new sample goes into', async () => {
+    app.data.batch.focused = { sample_batch_id: 'b1', sample_batch_name: 'Spring run' }
+    try {
+      const wrapper = await openDialog(acquisition())
+
+      expect(wrapper.findComponent({ name: 'Dialog' }).attributes('header')).toBe(
+        'Create a new sample item in "Spring run" batch'
+      )
+    } finally {
+      app.data.batch.focused = { sample_batch_id: 'b1', sample_batch_name: 'Batch' }
+    }
+  })
+})
