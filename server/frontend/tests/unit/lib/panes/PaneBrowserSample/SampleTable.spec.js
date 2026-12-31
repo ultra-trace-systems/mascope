@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { reactive, provide, inject, h } from 'vue'
+import { nextTick, reactive, provide, inject, h } from 'vue'
 
 // The sample table marks the row of a sample whose file holds MS2 groups,
 // beside its name, and its header says how many of the batch's samples do.
@@ -41,11 +41,12 @@ function makeApp(list) {
   return reactive({
     data: {
       batch: { focused: { sample_batch_id: 'b-1', sample_batch_name: 'B' }, focusedId: 'b-1' },
-      sample: { list, selected: [], pending: false, error: null },
+      sample: { list, inScope: list, selected: [], pending: false, error: null },
       batchPeakSampleStatus: null
     },
     ui: {
       density: { rowHeight: vi.fn((px) => px) },
+      scope: { active: null },
       split: { top: 50 },
       help: { right: () => ({}), docUrl: () => '' }
     }
@@ -174,5 +175,30 @@ describe('the help card', () => {
     const card = renderedHelp(right)
     expect(card.textContent).toContain(`(${MARKUP_NAME})`)
     expect(card.querySelector('b, img')).toBeNull()
+  })
+})
+
+// A window brushed on the scope strip hides the samples outside it: the table
+// lists the sample store's samples of the scope (stores/ui/scope.js).
+describe('the window of the scope strip', () => {
+  const WINDOW = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
+
+  it('lists the samples inside it alone', async () => {
+    const wrapper = mountTable()
+    mocks.app.ui.scope.active = WINDOW
+    mocks.app.data.sample.inScope = [SAMPLES[1]]
+    await nextTick()
+
+    expect(wrapper.findAll('.table .row').map((row) => row.attributes('id'))).toEqual(['s-2'])
+  })
+
+  it('says so when no sample starts inside it', async () => {
+    const wrapper = mountTable()
+    mocks.app.ui.scope.active = WINDOW
+    mocks.app.data.sample.inScope = []
+    await nextTick()
+
+    expect(wrapper.find('.table').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="no-samples-in-window"]').exists()).toBe(true)
   })
 })

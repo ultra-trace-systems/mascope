@@ -6,6 +6,7 @@ import FloatLabel from 'primevue/floatlabel'
 import ProgressSpinner from 'primevue/progressspinner'
 
 import { useApp } from '@/stores'
+import { useWindowRange } from '@/lib/scope/useWindowRange'
 import { ToolbarDrawMode, ToolbarIntensityScale } from '@/lib/toolbars'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
@@ -114,6 +115,19 @@ const zoom = {
   rangeY: null
 }
 
+// The window of the scope strip, on this chart's x axis (lib/scope): the x
+// range the chart is drawn at in place of an autorange, kept as its data
+// reloads. A new window drops the user's own x zoom so it shows.
+const windowRange = useWindowRange(() => data.xField?.field, {
+  onChange: () => {
+    zoom.rangeX = null
+  }
+})
+
+// Back to the whole view: the window, or the whole data with none.
+const resetView = () =>
+  plot.value?.resetZoom(windowRange.value ? { xRange: windowRange.value } : {})
+
 const layout = computed(() => {
   const scaleRangeY =
     scale.value.max && scale.value.max > 0
@@ -126,7 +140,14 @@ const layout = computed(() => {
     : zoom.rangeY
       ? { ...zoom.rangeY, autorange: false }
       : autorange
-  const xRange = zoom.rangeX ? { ...zoom.rangeX, autorange: false } : autorange
+  // Read first, whatever the zoom: a new window has to rebuild the layout
+  // even while the user's zoom stands, so that the zoom it drops goes too.
+  const brushed = windowRange.value
+  const xRange = zoom.rangeX
+    ? { ...zoom.rangeX, autorange: false }
+    : brushed
+      ? { range: brushed, autorange: false }
+      : autorange
 
   return {
     xaxis: {
@@ -214,7 +235,7 @@ watch(
       zoom.rangeX = null
       zoom.rangeY = null
       // Reset chart zoom to autorange
-      plot.value.resetZoom()
+      resetView()
     }
   }
 )
@@ -245,7 +266,7 @@ watch(
     // Clear y-axis zoom when switching to log scale
     if (next) {
       scale.value.max = null
-      plot.value.resetZoom()
+      resetView()
     }
   }
 )

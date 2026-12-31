@@ -66,6 +66,8 @@ export const loadedPart = (loc, depth) => {
   const cut = normalizeLocation(loc)
   if (depth >= LOCATION_LEVELS.length) return cut
   for (const level of LOCATION_LEVELS.slice(depth)) cut[level.field] = level.multi ? [] : null
+  // The window is a span of the batch: it goes when the batch is still loading.
+  if (!cut.batch) cut.window = null
   cut.visualizedIon = null
   cut.isotope = null
   return cut
