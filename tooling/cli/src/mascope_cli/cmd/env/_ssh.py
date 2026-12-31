@@ -83,7 +83,12 @@ def get_identity_args() -> list[str]:
     cygwin_key = cygwin_result.stdout.strip()
     if cygwin_key:
         exists_result = subprocess.run(
-            [cygwin_bin("bash"), "-l", "-c", f"test -f {cygwin_key} && echo yes"],
+            [
+                cygwin_bin("bash"),
+                "-l",
+                "-c",
+                f"test -f {shlex.quote(cygwin_key)} && echo yes",
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -132,6 +137,26 @@ def ssh_bash_args(
     )
 
 
+def _control_path_option(socket: str) -> str:
+    """
+    Write the `ControlPath` value of an ssh `-o` option, quoted for ssh.
+
+    ssh parses the value of `-o` as a line of its config file and splits it
+    on whitespace (ssh_config(5)): `ControlPath=/tmp/a b/x` is refused as
+    "extra arguments at end of line", so a temp directory with a space
+    would keep the ControlMaster from opening. The value goes in double
+    quotes, with a backslash or `"` in it escaped by a backslash, which ssh's
+    own splitter reads back. rsync's `-e` keeps the quotes (`_sync._rsh_word`).
+
+    :param socket: Path of the control socket.
+    :type socket: str
+    :return: `ControlPath="<socket>"`.
+    :rtype: str
+    """
+    escaped = socket.replace("\\", "\\\\").replace('"', '\\"')
+    return f'ControlPath="{escaped}"'
+
+
 class SshMux:
     """
     Context manager that opens an SSH ControlMaster connection for a remote
@@ -168,7 +193,7 @@ class SshMux:
         On Windows/Cygwin, ControlMaster is not supported — returns `[]`
         immediately without attempting a connection.
 
-        :return: `["-o", "ControlMaster=auto", "-o", "ControlPath=<socket>"]`
+        :return: `["-o", "ControlMaster=auto", "-o", 'ControlPath="<socket>"']`
                  on success, `[]` if ControlMaster is not active or not
                  supported (Windows/Cygwin).
         :rtype: list[str]
@@ -205,7 +230,7 @@ class SshMux:
                 "-o",
                 "ControlMaster=yes",
                 "-o",
-                f"ControlPath={self._socket}",
+                _control_path_option(self._socket),
                 "-o",
                 "ControlPersist=600",
                 "-o",
@@ -236,7 +261,7 @@ class SshMux:
                 "-O",
                 "exit",
                 "-o",
-                f"ControlPath={self._socket}",
+                _control_path_option(self._socket),
                 self._remote,
             ],
             check=False,
@@ -248,7 +273,7 @@ class SshMux:
         """
         Return the SSH `-o` flags for multiplexing.
 
-        :return: `["-o", "ControlMaster=auto", "-o", "ControlPath=<socket>"]`
+        :return: `["-o", "ControlMaster=auto", "-o", 'ControlPath="<socket>"']`
                  or `[]` if the ControlMaster is not active.
         :rtype: list[str]
         """
@@ -258,5 +283,5 @@ class SshMux:
             "-o",
             "ControlMaster=auto",
             "-o",
-            f"ControlPath={self._socket}",
+            _control_path_option(self._socket),
         ]

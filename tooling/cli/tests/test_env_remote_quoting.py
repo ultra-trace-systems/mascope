@@ -439,7 +439,8 @@ def test_a_real_rsync_hands_ssh_its_spaced_words_whole(
     # as it was written. The quotes case has no space: its quotes alone
     # would otherwise be read as quoting.
     identity = str(tmp_path / key_path)
-    control = ["-o", f"ControlPath={tmp_path}/temp dir/mascope_mux_user@host"]
+    socket = f"{tmp_path}/temp dir/mascope_mux_user@host"
+    control = ["-o", _ssh._control_path_option(socket)]
     monkeypatch.setattr(_sync, "get_identity_args", lambda: ["-i", identity])
     (local_env / _SAMPLE).parent.mkdir(parents=True)
     (local_env / _SAMPLE).write_text("data")
@@ -475,3 +476,80 @@ def test_a_cygwin_ssh_on_a_spaced_path_is_one_word_of_the_rsh(rsync_calls, monke
     (argv,) = rsync_calls
     rsh = argv[argv.index("-e") + 1]
     assert rsh.startswith(f"'{ssh_bin}' -o ServerAliveInterval=30 ")
+
+
+def _ssh_reads(option: str, keyword: str) -> str:
+    """
+    The value the real ssh reads for `keyword` from one `-o` option.
+
+    `ssh -G` parses its options and prints its configuration without
+    connecting; `-F /dev/null` keeps the box's own config out.
+    """
+    result = _REAL_RUN(
+        ["ssh", "-G", "-F", "/dev/null", "-o", option, "user@host"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    prefix = f"{keyword} "
+    (line,) = [ln for ln in result.stdout.splitlines() if ln.startswith(prefix)]
+    return line[len(prefix) :]
+
+
+@pytest.mark.skipif(shutil.which("ssh") is None, reason="needs OpenSSH's ssh")
+@pytest.mark.parametrize(
+    "temp_name", ["temp dir", 'a"b\\c d'], ids=["space", "quote-backslash"]
+)
+def test_ssh_reads_the_whole_control_path_of_a_spaced_temp_dir(
+    monkeypatch, tmp_path, temp_name
+):
+    # ssh splits the value of `-o` on whitespace itself: an unquoted
+    # ControlPath under a spaced temp dir is refused, and the ControlMaster
+    # never opens. Every `-o ControlPath` SshMux writes - the master, the
+    # control args of each later call and the exit - must read back whole.
+    temp_dir = tmp_path / temp_name
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(_ssh.tempfile, "gettempdir", lambda: str(temp_dir))
+    monkeypatch.setattr(_ssh.subprocess, "run", fake_run)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
+    socket = f"{temp_dir}/mascope_mux_user_host"
+
+    with _ssh.SshMux("user@host") as control:
+        pass
+
+    master, exit_call = calls
+    for args in (master, control, exit_call):
+        options = [args[i + 1] for i, a in enumerate(args) if a == "-o"]
+        (path_option,) = [o for o in options if o.startswith("ControlPath=")]
+        assert _ssh_reads(path_option, "controlpath") == socket
+
+
+def test_the_cygwin_key_check_finds_a_key_under_a_spaced_home(monkeypatch, tmp_path):
+    # On Windows the key's existence is asked of Cygwin's bash, which reads
+    # the command as a shell line: a home with a space split the path, `test`
+    # failed and the dedicated key was skipped. Here a local bash stands in
+    # for Cygwin's, the key under a home whose path holds a space.
+    key = tmp_path / "home" / "John Doe" / ".ssh" / "mascope_sync"
+    key.parent.mkdir(parents=True)
+    key.write_text("key")
+    real_bash = shutil.which("bash")
+
+    def fake_run(args, **kwargs):
+        script = args[-1]
+        if script == "echo ~/.ssh/mascope_sync":
+            return subprocess.CompletedProcess(args, 0, stdout=f"{key}\n")
+        return _REAL_RUN([real_bash, "-c", script], **kwargs)
+
+    monkeypatch.setattr(_ssh, "os", SimpleNamespace(name="nt", path=os.path))
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh.subprocess, "run", fake_run)
+    # No Windows copy of the key to fall back on.
+    monkeypatch.setenv("HOME", str(tmp_path / "windows home"))
+
+    assert _ssh.get_identity_args() == ["-i", str(key)]
