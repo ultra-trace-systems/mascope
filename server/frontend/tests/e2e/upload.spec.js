@@ -258,11 +258,13 @@ test.describe('sample file upload', () => {
     expect(sampleFile.polarity).toBeTruthy()
 
     // --- Browse: the file is findable in the Raw files tab ---
-    // The upload keeps its source's acquisition time, which can be long past.
-    // The filename search narrows only the page on screen (100 rows, newest
-    // first), so narrow the list on the server to the file's own time first:
-    // filling the date pickers switches the pane to range mode, and the range
-    // goes to the API. Then filter the page by our unique token.
+    // The upload keeps its source's acquisition time, which can be long past,
+    // so the default time range (the last few days) may leave it out. Narrow
+    // the list to the file's own time first: filling the date pickers
+    // switches the pane to range mode, and the range goes to the API. Since
+    // MAS-804 the spec keeps this narrowing so it does not rest on the search
+    // alone. Then search for our unique token, which the server matches
+    // within that range.
     await page.reload()
     await page.locator('#instrument-selector').waitFor({ state: 'attached' })
     await openRawFilesTab(page)
