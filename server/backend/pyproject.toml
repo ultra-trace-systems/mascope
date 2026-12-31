@@ -19,6 +19,10 @@ dependencies = [
     "mascope_reference",
     # The acquisition record's schema, shared with whatever wrote one.
     "mascope_sdk",
+    # The figure route's chart kinds and the Figure spec they return
+    # (docs/dev/time_scopes.md, section 4.4): mascope_viz.data and .charts,
+    # pandas only. Not its [render] extra: the server never draws.
+    "mascope_viz",
     # external
     "colorcet~=3.1",
     # Fernet, for encrypting TOTP seeds at rest (api/new/auth/mfa/crypto.py).
