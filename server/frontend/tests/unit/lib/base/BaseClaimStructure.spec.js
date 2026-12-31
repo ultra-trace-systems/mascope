@@ -56,8 +56,8 @@ describe('BaseClaimStructure', () => {
       ready: true,
       problem: null
     })
-    // No independent line beside the standard: 2b (claims mapping version 2).
-    expect(wrapper.text()).toContain('Level 2b')
+    // No independent line beside the standard: 3c (claims mapping version 3).
+    expect(wrapper.text()).toContain('Level 3c')
   })
 
   it('says level 1 for a standard with an independent line', () => {
@@ -105,7 +105,7 @@ describe('BaseClaimStructure', () => {
 
   it('says the split of a pattern, open unless it is pinned', async () => {
     const wrapper = mountPicker({ evidence: 'pattern' })
-    expect(wrapper.text()).toContain('Level 4b: a statement about the formula')
+    expect(wrapper.text()).toContain('Level 4c: a statement about the formula')
     await wrapper.setProps({ detail: 'split_pinned' })
     expect(wrapper.text()).toContain('Level 4a: a statement about the formula')
   })

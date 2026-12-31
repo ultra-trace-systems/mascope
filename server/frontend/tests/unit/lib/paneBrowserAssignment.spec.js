@@ -13,7 +13,7 @@ import { useAssignmentLauncher } from '@/lib/panes/PaneBrowserMatch/stores'
 import { usePeakAssignParams } from '@/lib/peakAssignParams'
 import { isIsotopeLine } from '@/lib/isotopeLines'
 import { TIERING_PROVISIONAL, tierRank } from '@/lib/tiers'
-import { LEVELS } from '@/lib/levels'
+import { BUCKETS, LEVELS } from '@/lib/levels'
 import { SORT_FIELDS } from '@/lib/ledger/useLedgerView.js'
 import { BATCH_PEAK_LEVEL, LEVEL_ROW_CASES } from './levelRowCases.js'
 
@@ -3756,7 +3756,7 @@ describe('PaneBrowserAssignment identification level column', () => {
     const wrapper = await renderedTable()
     const select = levelColumn(wrapper).findComponent({ name: 'Select' })
 
-    expect(select.props('options').map((option) => option.label)).toEqual(LEVELS)
+    expect(select.props('options').map((option) => option.label)).toEqual([...LEVELS, ...BUCKETS])
     expect(select.props('optionValue')).toBe('value')
   })
 
@@ -4054,7 +4054,7 @@ describe('PaneBrowserAssignment identification level column', () => {
         .findComponent({ name: 'Select' })
         .props('options')
         .map((option) => option.value)
-      expect(options).toEqual([...LEVELS.slice(0, 3), '3', ...LEVELS.slice(3)])
+      expect(options).toEqual([...LEVELS.slice(0, 4), '3', ...LEVELS.slice(4), ...BUCKETS])
     })
 
     it("reads the M0's claim on an isotopologue line", async () => {

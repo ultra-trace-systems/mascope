@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
 import { TIERING_PROVISIONAL } from '@/lib/tiers'
-import { LEVELS } from '@/lib/levels'
+import { BUCKETS, LEVELS } from '@/lib/levels'
 import { SORT_FIELDS, useLedgerViewStore } from '@/lib/ledger/useLedgerView.js'
 import { listingName } from '@/lib/referenceListings'
 import { runLabel } from '@/stores/data/modules/batchPeak/run.js'
@@ -3713,7 +3713,7 @@ describe('PaneBrowserBatchPeaks identification level', () => {
         .findComponent({ name: 'AssignmentLedger' })
         .props('levelOptions')
         .map((option) => option.value)
-      expect(options).toEqual([...LEVELS.slice(0, 3), '3', ...LEVELS.slice(3)])
+      expect(options).toEqual([...LEVELS.slice(0, 4), '3', ...LEVELS.slice(4), ...BUCKETS])
     })
 
     // A stale verdict is about a formula the consensus has left.
