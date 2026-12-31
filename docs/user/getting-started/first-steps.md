@@ -64,7 +64,9 @@ screen:
   right are chips for the active filters of the open batch that the
   breadcrumb does not name, such as the target ions selected for the Batch
   chart; **clear all** clears them and the samples you opened.
-- **Main area** — the open batch: on the left the *Samples* pane, and under it
+- **Main area** — the open batch: across its top the *scope strip* (see
+  [A window inside the batch](#a-window-inside-the-batch)), on the left the
+  *Samples* pane, and under it
   the *match browser* with the batch's target collections and their matched
   ions; on the right the working views, as tabs: **Batch**, **Sample** and
   **Match**. Tabs enable as their subject exists — **Batch** needs a batch with
@@ -188,7 +190,64 @@ neither is picking the first peak in a sample. After browsing many peaks, the
 breadcrumb still goes up a level in one click. To show a colleague exactly what
 you see, use **Copy link to this view** in the top bar and send them the link,
 or copy the address. A link taken while **Raw files** is open opens on **Raw
-files**.
+files**, and one taken with a window set opens on the same window.
+
+### A window inside the batch
+
+A chamber run or a long acquisition often asks about part of a batch: the last
+thirty minutes, or the hour after an event. The *scope strip* across the top of
+the open batch narrows the batch view to such a window without building a batch
+for it.
+
+From left to right the strip shows:
+
+- **Chips** naming the batch's instrument and its ionization modes.
+- **Batch** and **Window**, the scope in force. **Batch** is the whole batch;
+  **Window** lights up once a window is set, and its tooltip gives the window's
+  start, end and length.
+- **30 min**, **24 h**, **7 d**, **30 d**, **6 mo**, **Custom** and **Now**,
+  ranges across batches. They are greyed out: they will open the coming
+  *Explore* view, with the batch's instrument and modes.
+- The **coverage strip**: one mark for each sample of the batch, placed at the
+  middle of the time the sample covers, so the gaps between samples show. Its
+  two ends are labelled with the batch's first and last time.
+- How many samples are in the scope, such as `12 of 40 samples`, the time zone
+  of the instrument's clock, and **Clear**.
+
+To set a window, drag across the coverage strip. The marks of the samples
+inside the window turn orange, and three things follow it:
+
+- The *Samples* pane lists only the samples inside the window. Samples you had
+  selected outside it are deselected.
+- The batch ledger, under **Assignments**, lists only the batch peaks seen in
+  the window's samples. Its **Samples** column counts those samples alone:
+  `3/8` is seen in 3 of the window's 8 samples of that mode and instrument
+  type.
+- The **Batch** tab's chart, on its **Datetime** or **Time of day** axis,
+  zooms to the window, and stays there as its data reloads. Double-click the
+  chart to see the whole batch again; the window itself stays.
+
+A sample is inside the window when its start falls inside it: the start of its
+file, plus where the sample begins in that file. All times are on the
+instrument's own clock, as its files record them; the strip names the zone,
+such as `UTC+02:00`.
+
+**Clear** or **Batch** returns to the whole batch. Opening another batch leaves
+the window behind. The window is part of the address, so a reload, a bookmark
+and a shared link keep it. Setting or clearing a window is not a step of its
+own for the browser's **Back** button.
+
+The time series under the spectrum on the **Sample** tab counts seconds from
+the start of the sample's file, and does not follow the window.
+
+```mermaid
+flowchart LR
+  D["Drag across the<br/>coverage strip"] --> W["Window set"]
+  W --> L["Samples pane:<br/>samples inside it"]
+  W --> G["Batch ledger:<br/>peaks seen in it"]
+  W --> C["Batch chart:<br/>zoomed to it"]
+  W -- "Clear or Batch" --> B["The whole batch"]
+```
 
 ## Pick or create a workspace
 

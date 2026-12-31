@@ -61,6 +61,8 @@ const makeApp = () =>
     },
     ui: {
       tab: { active: 'batch', hydrate: vi.fn(), endHydrate: vi.fn() },
+      // The scope's window (stores/ui/scope.js): none, the whole batch.
+      scope: { active: null, apply: vi.fn() },
       // The sidebar's destination store, as stores/ui/destination.js has it.
       destination: {
         active: null,
@@ -147,7 +149,7 @@ describe('the address bar follows the location', () => {
     expect(query().get('b')).toBe('b2')
     expect(window.history.state).toMatchObject({
       position: 2,
-      back: '/?w=w1&d=d1&b=b1&tab=batch&v=1',
+      back: '/?w=w1&d=d1&b=b1&tab=batch&v=2',
       current: `/?${query()}`
     })
   })
@@ -606,11 +608,11 @@ describe('a restore holds the mirror', () => {
   })
 
   it('keeps a shared link in the address bar', async () => {
-    const link = '/?w=w1&d=d1&b=b1&s=s1&tab=sample&v=1'
+    const link = '/?w=w1&d=d1&b=b1&s=s1&tab=sample&v=2'
     openOn(link)
     app.current.data.sample.list = [{ sample_item_id: 's1' }]
     start()
-    expect(window.location.search).toBe('?w=w1&d=d1&b=b1&s=s1&tab=sample&v=1')
+    expect(window.location.search).toBe('?w=w1&d=d1&b=b1&s=s1&tab=sample&v=2')
 
     app.current.data.sample.selectedIds = ['s1']
     app.current.ui.tab.active = 'sample'
@@ -926,7 +928,7 @@ describe('Back onto the Batch peaks ledger', () => {
 describe('Share link', () => {
   it('copies the address bar when it carries the location', async () => {
     start()
-    window.history.replaceState(window.history.state, '', '/?w=w1&d=d1&b=b1&tab=batch&v=1#x')
+    window.history.replaceState(window.history.state, '', '/?w=w1&d=d1&b=b1&tab=batch&v=2#x')
 
     const url = await store.copyShareLink()
 
@@ -960,6 +962,12 @@ describe('isNewPlace', () => {
     expect(isNewPlace(batch, { ...batch, batch: null })).toBe(true)
     expect(isNewPlace(batch, { ...batch, samples: ['s1'] })).toBe(true)
     expect(isNewPlace({ ...batch, samples: ['s1'] }, batch)).toBe(true)
+  })
+
+  it('is no new place for a window brushed, moved or cleared on the batch', () => {
+    const window = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
+    expect(isNewPlace(batch, { ...batch, window })).toBe(false)
+    expect(isNewPlace({ ...batch, window }, batch)).toBe(false)
   })
 
   it('is a new place for another workspace or dataset', () => {
@@ -1093,6 +1101,14 @@ describe('loadedPart', () => {
 
   it('keeps the whole location when nothing loads', () => {
     expect(loadedPart(full, 7)).toMatchObject(full)
+  })
+
+  // The window is a span of the batch: written with it, left out while the
+  // batch is the level still loading, as it belongs to the place being left.
+  it('keeps the window with its batch, and cuts it with the batch', () => {
+    const window = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
+    expect(loadedPart({ ...full, window }, 3).window).toEqual(window)
+    expect(loadedPart({ ...full, window }, 2).window).toBeNull()
   })
 })
 

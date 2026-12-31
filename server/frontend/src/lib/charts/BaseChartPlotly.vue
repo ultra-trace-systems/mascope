@@ -154,11 +154,14 @@ function drawSelection() {
   Plotly.update(plot.value, { selectedpoints: [selection()] }, { selections: [] })
 }
 
-// reset chart zoom to autorange
-const resetZoom = () => {
+// Reset the chart's zoom: both axes to their autorange, or the x axis to a
+// range the chart is scoped to (a batch chart's window, lib/scope).
+const resetZoom = ({ xRange = null } = {}) => {
   if (plot.value) {
     Plotly.relayout(plot.value, {
-      'xaxis.autorange': true,
+      ...(xRange
+        ? { 'xaxis.range': [...xRange], 'xaxis.autorange': false }
+        : { 'xaxis.autorange': true }),
       'yaxis.autorange': true
     })
   }

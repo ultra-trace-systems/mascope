@@ -35,6 +35,7 @@ vi.mock('@/lib/sidebar', () => ({
   AppSidebar: stub('AppSidebar'),
   MainAreaEmpty: stub('MainAreaEmpty')
 }))
+vi.mock('@/lib/scope', () => ({ ScopeStrip: stub('ScopeStrip') }))
 vi.mock('@/lib/help', () => ({
   HelpPopover: stub('HelpPopover')
 }))
@@ -342,5 +343,23 @@ describe('the main area', () => {
     wrapper = mountDashboard()
 
     expect(wrapper.find('.AppSidebar').exists()).toBe(true)
+  })
+
+  // The scope strip sits over the open batch, and goes with it.
+  it('draws the scope strip over the open batch alone', async () => {
+    mocks.app = makeApp({ batch: BATCH, samples: [SAMPLE] })
+    wrapper = mountDashboard()
+    expect(wrapper.find('.ScopeStrip').exists()).toBe(true)
+
+    mocks.app.ui.destination.active = 'raw-files'
+    await nextTick()
+    expect(wrapper.find('.ScopeStrip').exists()).toBe(false)
+  })
+
+  it('draws no scope strip with no batch open', () => {
+    mocks.app = makeApp()
+    wrapper = mountDashboard()
+
+    expect(wrapper.find('.ScopeStrip').exists()).toBe(false)
   })
 })
