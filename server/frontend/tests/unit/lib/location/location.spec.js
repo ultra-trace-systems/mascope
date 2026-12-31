@@ -19,7 +19,7 @@ vi.mock('@/lib/features', () => ({
   }
 }))
 
-import { useLocation } from '@/lib/location'
+import { OPEN_MESSAGE, useLocation } from '@/lib/location'
 
 const makeStore = (overrides = {}) => ({
   focusedId: null,
@@ -353,6 +353,98 @@ describe('useLocation.apply: tab restore while the chain settles', () => {
     vi.advanceTimersByTime(SETTLE_TIMEOUT_MS)
     expect(ui.tab.endHydrate).toHaveBeenCalledTimes(1)
     expect(ui.tab.active).toBe('batch')
+  })
+})
+
+// Opening a place from inside the app - a raw file's samples - goes there as a
+// shared link does, and has its own words for a place that is not there: it
+// was listed a moment ago, so it was deleted or re-processed since, rather
+// than out of the reader's reach.
+describe('useLocation.open', () => {
+  const POLL_MS = 700
+  const TARGET = {
+    workspace: 'w1',
+    dataset: 'd1',
+    batch: 'b1',
+    samples: ['s1'],
+    tab: 'sample',
+    destination: null
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers()
+    app.current = makeApp()
+    app.current.ui.notification = { push: vi.fn() }
+    app.current.ui.destination.active = 'raw-files'
+  })
+  afterEach(() => vi.useRealTimers())
+
+  // The chain down to the batch has arrived; the batch's samples have loaded.
+  const arriveAt = (data, samples) => {
+    data.workspace.focusedId = 'w1'
+    data.dataset.focusedId = 'd1'
+    data.batch.focusedId = 'b1'
+    data.sample.list = samples.map((id) => ({ sample_item_id: id }))
+  }
+
+  it('applies the location: the chain, the tab, and the batch in place of Raw files', () => {
+    const { data, ui } = app.current
+
+    useLocation().open(TARGET)
+
+    expect(ui.destination.active).toBe(null)
+    expect(data.batch.lazyFocus).toHaveBeenCalledWith({ sample_batch_id: 'b1' })
+    expect(data.sample.lazySelect).toHaveBeenCalledWith(['s1'])
+    expect(ui.tab.hydrate).toHaveBeenCalledWith('sample')
+  })
+
+  it('warns in its own words when the sample never arrives', () => {
+    const { data, ui } = app.current
+    useLocation().open(TARGET)
+
+    // The batch loads, without the sample: deleted or re-processed since.
+    arriveAt(data, ['other'])
+    vi.advanceTimersByTime(POLL_MS)
+
+    expect(ui.notification.push).toHaveBeenCalledTimes(1)
+    expect(ui.notification.push).toHaveBeenCalledWith({
+      type: 'open_samples',
+      status: 'warning',
+      message: OPEN_MESSAGE
+    })
+    expect(OPEN_MESSAGE).toBe('Could not open the sample; it may have been deleted or re-processed')
+  })
+
+  it('says nothing once the sample is there', () => {
+    const { data, ui } = app.current
+    useLocation().open(TARGET)
+
+    arriveAt(data, ['s1'])
+    data.sample.selectedIds = ['s1']
+    vi.advanceTimersByTime(POLL_MS * 30)
+
+    expect(ui.notification.push).not.toHaveBeenCalled()
+  })
+
+  // The check that words the warning is the shared link's own: a link that
+  // does not resolve still says so as it did.
+  it("leaves a shared link's warning as it was", () => {
+    const { data, ui } = app.current
+    window.history.replaceState(null, '', '/?w=w1&d=d1&b=b1&s=s1')
+    try {
+      useLocation().importFromUrl()
+      arriveAt(data, ['other'])
+      vi.advanceTimersByTime(POLL_MS)
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+
+    expect(ui.notification.push).toHaveBeenCalledWith({
+      type: 'shared_link',
+      status: 'warning',
+      message: 'Could not open the shared sample; you may not have access to it.'
+    })
   })
 })
 

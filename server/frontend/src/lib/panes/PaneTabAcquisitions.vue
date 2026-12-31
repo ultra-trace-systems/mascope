@@ -29,7 +29,8 @@ import {
   DialogCalibrationTrend,
   DialogChooseChemistry,
   DialogFileUpload,
-  DialogIonizationOp
+  DialogIonizationOp,
+  DialogOpenSamples
 } from '@/lib/dialogs'
 import { InstrumentSelector } from '@/lib/toolbars'
 
@@ -43,9 +44,13 @@ import {
   processingStatus
 } from '@/lib/processingStatus'
 import { peakAssignmentEnabled } from '@/lib/features'
+import { useSampleLinks } from '@/lib/sampleLinks'
 import { useApp } from '@/stores'
 
+import SampleCountCell from './SampleCountCell.vue'
+
 const app = useApp()
+const sampleLinks = useSampleLinks()
 const uppy = app.uppy.get()
 const confirm = useConfirm()
 
@@ -619,6 +624,13 @@ const currentPageReportTemplate =
                   />
                 </template>
               </Column>
+              <!-- Not sortable: the count is an aggregate the server adds to
+                   each page, outside the query that sorts and pages. -->
+              <Column header="Samples" field="sample_item_count" style="width: 80px">
+                <template #body="{ data }">
+                  <SampleCountCell :file="data" />
+                </template>
+              </Column>
               <Column header="Polarity" field="polarity" sortable style="width: 90px" />
               <Column header="Datetime" field="datetime" sortable style="width: 180px" />
               <template #paginatorstart>
@@ -776,6 +788,13 @@ const currentPageReportTemplate =
         :resume="chemistryResumed"
         @configure="configureChemistry"
         @submit="app.data.acquisition.unfocus()"
+      />
+      <DialogOpenSamples
+        :visible="Boolean(sampleLinks.picker)"
+        @update:visible="(shown) => shown || sampleLinks.closePicker()"
+        :groups="sampleLinks.picker?.groups ?? []"
+        :filename="sampleLinks.picker?.file.filename ?? ''"
+        @open="sampleLinks.open"
       />
       <ContextMenu :model="contextMenuItems" ref="contextMenuRef" />
     </div>

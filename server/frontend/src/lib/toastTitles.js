@@ -16,6 +16,7 @@ import { beautifySnakeCase, messageSeverity } from '@/lib/utils'
 /** Headings by notification type, for the events a user meets every day. */
 export const TOAST_TITLES = {
   shared_link: 'Share link',
+  open_samples: 'Open samples',
   match_compositions_by_mz: 'Composition search',
   match_compositions_result: 'Composition search',
   calibration_mz_fit: 'Calibration fit',
