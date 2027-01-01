@@ -1734,6 +1734,294 @@ def test_a_mechanism_in_the_old_spelling_maps_to_the_servers(tmp_path):
     assert api.modes[0]["ionization_mechanism_ids"] == ["srv-br", "srv-h"]
 
 
+# ------------------------------------------- the swap-adduct arm's mechanisms
+
+
+def _chloride_rows(api):
+    return [
+        (m["ionization_mechanism"], m["ionization_mechanism_polarity"])
+        for m in api.mechanisms
+        if "Cl" in m["ionization_mechanism"]
+    ]
+
+
+def test_the_swap_arms_chloride_row_is_created_once(tmp_path):
+    api = FakeApi(FakeInstance(tmp_path))
+    seeded = {"modes": {}, "collections": {}, "reference_lists": []}
+
+    assert bench.seed_decoy_mechanisms(api, seeded) == []
+
+    assert api.calls == [
+        (
+            "/api/ionization_mechanisms",
+            {"ionization_mechanism": "[M+Cl]-", "ionization_mechanism_polarity": "-"},
+        )
+    ]
+    assert seeded["mechanisms"] == {"[M+Cl]-": "srv-m1"}
+    # Negative only: no positive row is made beside it.
+    assert bench.DECOY_MECHANISMS == (("[M+Cl]-", "-"),)
+
+    assert bench.seed_decoy_mechanisms(api, seeded) == []
+    assert len(api.calls) == 1 and _chloride_rows(api) == [("[M+Cl]-", "-")]
+
+
+@pytest.mark.parametrize("spelling", ["[M+Cl]-", "+Cl-"])
+def test_a_chloride_row_the_instance_holds_is_recorded_not_made(tmp_path, spelling):
+    api = FakeApi(FakeInstance(tmp_path))
+    api.mechanisms.append(
+        {
+            "ionization_mechanism_id": "srv-cl",
+            "ionization_mechanism": spelling,
+            "ionization_mechanism_polarity": "-",
+        }
+    )
+    seeded = {"modes": {}, "collections": {}, "reference_lists": []}
+
+    assert bench.seed_decoy_mechanisms(api, seeded) == []
+
+    assert api.calls == []
+    assert seeded["mechanisms"] == {"[M+Cl]-": "srv-cl"}
+
+
+def test_a_chloride_row_of_the_other_polarity_is_no_row_of_the_arms(tmp_path):
+    api = FakeApi(FakeInstance(tmp_path))
+    api.mechanisms.append(
+        {
+            "ionization_mechanism_id": "srv-cl-pos",
+            "ionization_mechanism": "[M+Cl]-",
+            "ionization_mechanism_polarity": "+",
+        }
+    )
+    seeded = {"modes": {}, "collections": {}, "reference_lists": []}
+
+    assert bench.seed_decoy_mechanisms(api, seeded) == []
+
+    assert seeded["mechanisms"] == {"[M+Cl]-": "srv-m2"}
+    assert _chloride_rows(api) == [("[M+Cl]-", "+"), ("[M+Cl]-", "-")]
+
+
+def test_a_chloride_row_the_server_refuses_is_a_problem_left_unrecorded(tmp_path):
+    api = FakeApi(FakeInstance(tmp_path))
+    api.post = lambda path, payload: None
+    seeded = {"modes": {}, "collections": {}, "reference_lists": []}
+
+    assert bench.seed_decoy_mechanisms(api, seeded) == [
+        "mechanism [M+Cl]- could not be created"
+    ]
+    assert seeded["mechanisms"] == {}
+
+
+def test_a_first_init_seeds_the_chloride_row_after_the_seeds(rig, tmp_path):
+    b, instance, api, home = rig
+
+    assert b.init(_two_sets(tmp_path)) == 0
+
+    assert _chloride_rows(api) == [("[M+Cl]-", "-")]
+    paths = [path for path, _ in api.calls]
+    assert paths.index("/api/ionization/modes") < len(paths) - paths[::-1].index(
+        "/api/ionization_mechanisms"
+    )
+    state = json.loads(home.state.read_text())
+    chloride = next(
+        m["ionization_mechanism_id"]
+        for m in api.mechanisms
+        if m["ionization_mechanism"] == "[M+Cl]-"
+    )
+    assert state["seeded"]["mechanisms"] == {"[M+Cl]-": chloride}
+
+
+def _built_before(rig, tmp_path):
+    """A bench built before the bench seeded the arm's rows: its state has no
+    ``mechanisms`` and its instance no chloride row."""
+    b, instance, api, home = rig
+    path = _two_sets(tmp_path)
+    b.init(path)
+    state = json.loads(home.state.read_text())
+    del state["seeded"]["mechanisms"]
+    home.state.write_text(json.dumps(state))
+    api.mechanisms[:] = [
+        m for m in api.mechanisms if m["ionization_mechanism"] != "[M+Cl]-"
+    ]
+    api.calls.clear()
+    api.uploads.clear()
+    instance.calls.clear()
+    return path
+
+
+def test_a_bench_built_before_gets_the_chloride_row_at_its_next_init(rig, tmp_path):
+    b, instance, api, home = rig
+    path = _built_before(rig, tmp_path)
+
+    assert b.init(path) == 0
+
+    assert _chloride_rows(api) == [("[M+Cl]-", "-")]
+    assert api.uploads == []
+    assert [p for p, _ in api.calls] == ["/api/ionization_mechanisms"]
+    assert "start" in instance.calls and instance.calls[-1] == "stop"
+    state = json.loads(home.state.read_text())
+    assert list(state["seeded"]["mechanisms"]) == ["[M+Cl]-"]
+
+    # Once: the init after it has nothing to do.
+    instance.calls.clear()
+    assert b.init(path) == 0
+    assert instance.calls == [] and len(api.calls) == 1
+
+
+class _SignedApi(FakeApi):
+    """:class:`FakeApi` as ``bench._main``'s ``connect`` signs it in."""
+
+    def sign_in(self, owner_secret):
+        pass
+
+    def write_env_file(self):
+        pass
+
+
+def _run_command(rig, tmp_path, monkeypatch):
+    """``bench.py run`` over the rig's home, its runner connecting once."""
+    b, instance, api, home = rig
+    signed = _SignedApi(instance)
+    signed.mechanisms = api.mechanisms
+    signed.calls = api.calls
+    connected = []
+
+    class Runner:
+        def __init__(self, **kwargs):
+            self.connect = kwargs["connect"]
+
+        def reuse(self, *args, **kwargs):
+            return None
+
+        def run(self, *args, **kwargs):
+            connected.append(self.connect("http://localhost:8093"))
+            return 0
+
+    monkeypatch.setattr(bench.bench_run, "BenchRun", Runner)
+    monkeypatch.setattr(bench, "DevInstance", lambda home, env: instance)
+    monkeypatch.setattr(bench, "HttpApi", lambda base, home: signed)
+    code = bench.main(["--home", str(home.root), "run", "topic", "--decoys"])
+    return code, connected, signed
+
+
+def test_a_bench_built_before_gets_the_chloride_row_at_its_next_run(
+    rig, tmp_path, monkeypatch
+):
+    b, instance, api, home = rig
+    _built_before(rig, tmp_path)
+
+    code, connected, signed = _run_command(rig, tmp_path, monkeypatch)
+
+    assert code == 0 and connected == [signed]
+    assert _chloride_rows(api) == [("[M+Cl]-", "-")]
+    state = json.loads(home.state.read_text())
+    assert list(state["seeded"]["mechanisms"]) == ["[M+Cl]-"]
+    # The rest of what init seeded is left as it was.
+    assert state["seeded"]["modes"] == {
+        "Bromide": "bundle:9.9.9",
+        "Uronium": "bundle:9.9.9",
+    }
+
+    posts = len(api.calls)
+    assert _run_command(rig, tmp_path, monkeypatch)[0] == 0
+    assert len(api.calls) == posts
+
+
+def test_a_run_whose_chloride_row_the_server_refuses_stops(
+    rig, tmp_path, monkeypatch, capsys
+):
+    b, instance, api, home = rig
+    _built_before(rig, tmp_path)
+    monkeypatch.setattr(_SignedApi, "post", lambda self, path, payload: None)
+
+    code, connected, _ = _run_command(rig, tmp_path, monkeypatch)
+
+    assert code == 2 and connected == []
+    assert "mechanism [M+Cl]- could not be created" in capsys.readouterr().err
+    state = json.loads(home.state.read_text())
+    assert state["seeded"]["mechanisms"] == {}
+
+    # Refused once already, the state reads the same after a second refusal:
+    # the run must stop all the same, not go on with iodide and bromide.
+    code, connected, _ = _run_command(rig, tmp_path, monkeypatch)
+
+    assert code == 2 and connected == []
+    assert "mechanism [M+Cl]- could not be created" in capsys.readouterr().err
+    assert json.loads(home.state.read_text())["seeded"]["mechanisms"] == {}
+
+
+def _drop_chloride(api):
+    """What the cleanup's restore of ``migrate``'s dump does to a row made
+    after it: the server loses it, the state keeps its id."""
+    api.mechanisms[:] = [
+        m for m in api.mechanisms if m["ionization_mechanism"] != "[M+Cl]-"
+    ]
+
+
+def _record_chloride(home, row):
+    state = json.loads(home.state.read_text())
+    state["seeded"]["mechanisms"]["[M+Cl]-"] = row
+    home.state.write_text(json.dumps(state))
+
+
+def test_a_chloride_row_a_restore_dropped_is_made_again_at_the_next_run(
+    rig, tmp_path, monkeypatch, capsys
+):
+    b, instance, api, home = rig
+    _built_before(rig, tmp_path)
+    assert _run_command(rig, tmp_path, monkeypatch)[0] == 0
+    assert "seeded the swap-adduct arm's mechanism(s): [M+Cl]-" in (
+        capsys.readouterr().out
+    )
+    _drop_chloride(api)
+    # The dropped row's id, told apart from the one the fake hands out next.
+    _record_chloride(home, "srv-restored-away")
+    api.calls.clear()
+
+    code, connected, signed = _run_command(rig, tmp_path, monkeypatch)
+
+    assert code == 0 and connected == [signed]
+    assert _chloride_rows(api) == [("[M+Cl]-", "-")]
+    assert [p for p, _ in api.calls] == ["/api/ionization_mechanisms"]
+    again = json.loads(home.state.read_text())["seeded"]["mechanisms"]["[M+Cl]-"]
+    chloride = next(
+        m["ionization_mechanism_id"]
+        for m in api.mechanisms
+        if m["ionization_mechanism"] == "[M+Cl]-"
+    )
+    assert again == chloride != "srv-restored-away"
+    assert "seeded the swap-adduct arm's mechanism(s): [M+Cl]-" in (
+        capsys.readouterr().out
+    )
+
+    # A run that finds the row where the state says says nothing of it.
+    assert _run_command(rig, tmp_path, monkeypatch)[0] == 0
+    assert "swap-adduct arm's mechanism" not in capsys.readouterr().out
+    assert len(api.calls) == 1
+
+
+def test_a_recorded_chloride_row_the_server_lacks_is_made_again(tmp_path):
+    api = FakeApi(FakeInstance(tmp_path))
+    seeded = {"mechanisms": {"[M+Cl]-": "srv-gone"}}
+
+    assert bench.seed_decoy_mechanisms(api, seeded) == []
+
+    assert _chloride_rows(api) == [("[M+Cl]-", "-")]
+    assert seeded["mechanisms"] == {"[M+Cl]-": "srv-m1"}
+
+
+def test_a_recorded_chloride_row_the_server_lacks_and_refuses_is_unrecorded(
+    tmp_path,
+):
+    api = FakeApi(FakeInstance(tmp_path))
+    api.post = lambda path, payload: None
+    seeded = {"mechanisms": {"[M+Cl]-": "srv-gone"}}
+
+    assert bench.seed_decoy_mechanisms(api, seeded) == [
+        "mechanism [M+Cl]- could not be created"
+    ]
+    assert seeded["mechanisms"] == {}
+
+
 # ---------------------------------------------------------- the dev instance
 
 

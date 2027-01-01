@@ -112,6 +112,18 @@ UPLOAD_ATTEMPTS = 20
 UPLOAD_PAUSE_S = 15.0
 
 
+#: The mechanism rows the bench creates for the swap-adduct decoy arm, beside
+#: what the seeds hold, as ``(notation, polarity)``. The arm searches a
+#: channel through the first wrong adducts of ``decoy.DECOY_ADDUCTS`` the
+#: deployment holds a row for, and no shipped mode has chloride: without its
+#: row a nitrate set's two channels are searched through iodide and bromide,
+#: which differ by 47.9861 Da, 1.4 mDa from O3, so two ions of one oxidation
+#: series read as one wrong neutral seen in two channels (mascope#3865). With
+#: it they are searched through chloride and iodide, the pair the arm names
+#: first. Negative only: a positive row would move the positive sets.
+DECOY_MECHANISMS: tuple[tuple[str, str], ...] = (("[M+Cl]-", "-"),)
+
+
 #: Seconds between two looks of a command waiting for the bench's lock.
 LOCK_POLL_S = 2.0
 
@@ -504,6 +516,7 @@ class Plan:
     modes: list[str] = field(default_factory=list)
     collections: list[str] = field(default_factory=list)
     reference_lists: list[str] = field(default_factory=list)
+    mechanisms: list[str] = field(default_factory=list)
     uploads: list[str] = field(default_factory=list)
     recheck: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)
@@ -514,6 +527,7 @@ class Plan:
             self.modes
             or self.collections
             or self.reference_lists
+            or self.mechanisms
             or self.uploads
             or self.recheck
         )
@@ -551,6 +565,7 @@ def plan(m: Manifest, state: dict) -> Plan:
     p.reference_lists = [
         n for n in reference_lists_of(m) if n not in seeded["reference_lists"]
     ]
+    p.mechanisms = missing_decoy_mechanisms(seeded)
 
     wanted = {ref.key: name for name, ref in m.files()}
     for set_name, held in state["sets"].items():
@@ -864,6 +879,103 @@ def load_seed(api: "Api", seed: dict, source: str, seeded: dict) -> list[str]:
             problems.append(f"mode {name!r} could not be created")
             continue
         seeded["modes"][name] = source
+    return problems
+
+
+def seeding_connect(
+    connect: Callable[[str], "Api"], home: "Home", env: str
+) -> Callable[[str], "Api"]:
+    """``connect`` for ``bench run``: it also makes sure the server holds the
+    swap-adduct arm's rows (:data:`DECOY_MECHANISMS`), so a bench built before
+    the bench seeded them gets them at its next run, as at its next ``init``.
+
+    It asks the server on every connect, whatever the state records. ``run``
+    connects after ``migrate``, whose restore point, restored at the run's
+    cleanup, rolls back a row made in between while the state keeps its id:
+    the next run would trust the record and search other adducts. What it
+    finds or makes is recorded in the state's ``seeded``, as ``init`` records
+    it.
+
+    :raises BenchError: A row the server would not create: the arm would
+        search other adducts than the card says.
+    """
+
+    def connected(base: str) -> "Api":
+        api = connect(base)
+        state = load_state(home, env)
+        before = state["seeded"].get("mechanisms")
+        before = None if before is None else dict(before)
+        problems = seed_decoy_mechanisms(api, state["seeded"])
+        if state["seeded"]["mechanisms"] != before:
+            made = sorted(
+                notation
+                for notation, row in state["seeded"]["mechanisms"].items()
+                if (before or {}).get(notation) != row
+            )
+            if made:
+                log(f"seeded the swap-adduct arm's mechanism(s): {', '.join(made)}")
+            update_state(home, env, state, ("seeded",))
+        if problems:
+            raise BenchError("; ".join(problems))
+        return api
+
+    return connected
+
+
+def missing_decoy_mechanisms(seeded: dict) -> list[str]:
+    """The notations of :data:`DECOY_MECHANISMS` the state records no row for.
+
+    A state written before the bench seeded them has no ``mechanisms`` key:
+    every one is missing there.
+    """
+    recorded = seeded.get("mechanisms") or {}
+    return [notation for notation, _ in DECOY_MECHANISMS if notation not in recorded]
+
+
+def seed_decoy_mechanisms(api: "Api", seeded: dict) -> list[str]:
+    """Create the rows of :data:`DECOY_MECHANISMS` the instance lacks.
+
+    It reads the server, not the record: a row the instance already holds
+    under the notation (in either spelling, as ``decoy.swap_channels``
+    compares them) and polarity is recorded and not created again, and a
+    recorded row the instance no longer holds (a restored dump dropped it)
+    is created again. ``seeded["mechanisms"]`` maps each notation to the
+    row's id as it lands, so a second call posts nothing.
+
+    :return: The problems, empty when every row is there.
+    """
+    recorded = seeded.setdefault("mechanisms", {})
+    try:
+        from mascope_tools.composition.mechanism_notation import mechanism_key
+    except ImportError:  # pragma: no cover - the workspace always has it
+
+        def mechanism_key(text: str) -> str:
+            return text.strip()
+
+    have: dict[tuple[str, str], str] = {}
+    for row in api.get_list("/api/ionization_mechanisms"):
+        key = (
+            mechanism_key(row["ionization_mechanism"]),
+            row["ionization_mechanism_polarity"],
+        )
+        have.setdefault(key, row["ionization_mechanism_id"])
+    problems: list[str] = []
+    for notation, polarity in DECOY_MECHANISMS:
+        found = have.get((mechanism_key(notation), polarity))
+        if found is None:
+            created = api.post(
+                "/api/ionization_mechanisms",
+                {
+                    "ionization_mechanism": notation,
+                    "ionization_mechanism_polarity": polarity,
+                },
+            )
+            found = (created or {}).get("ionization_mechanism_id")
+        if found is None:
+            recorded.pop(notation, None)
+            problems.append(f"mechanism {notation} could not be created")
+        else:
+            recorded[notation] = found
     return problems
 
 
@@ -2110,6 +2222,14 @@ class Bench:
             )
             problems += load_seed(api, chosen, key, state["seeded"])
             self._save(state)
+        if todo.mechanisms:
+            # After the seeds: a row a seed already made is recorded, not
+            # made twice.
+            log(
+                f"seeding the swap-adduct arm's mechanism(s): {', '.join(todo.mechanisms)}"
+            )
+            problems += seed_decoy_mechanisms(api, state["seeded"])
+            self._save(state)
         if todo.reference_lists:
             log(f"seeding reference lists: {', '.join(todo.reference_lists)}")
             self.instance.reference_seed(todo.reference_lists)
@@ -2702,7 +2822,7 @@ def _main(args) -> int:
             runner = bench_run.BenchRun(
                 home=home,
                 instance=instance,
-                connect=connect,
+                connect=seeding_connect(connect, home, instance.env),
                 load_state=lambda: load_state(home, instance.env),
                 save_state=lambda state: save_state(home, state),
                 jobs=getattr(args, "jobs", bench_run.JOBS),
