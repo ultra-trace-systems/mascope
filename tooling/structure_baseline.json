@@ -95,7 +95,7 @@
         "composition_search.py:find_compositions": 103,
         "envelope_tolerance.py:fit_response_curve": 109,
         "finder.py:assign_compositions": 271,
-        "grid.py:_enumerate": 169,
+        "grid.py:_enumerate": 163,
         "heuristic_filter.py:match_isotopic_pattern": 142,
         "heuristic_filter.py:score_ion_envelope": 180,
         "heuristic_filter.py:score_ion_envelopes": 161,
