@@ -98,24 +98,17 @@ function closeMatch() {
         message: `
           <h1>Detail</h1>
           <p>
-          What the ledger's focused row is. On top, the inspector card: on
-          <b>This sample</b>, the focused peak's assignment, to verify or to
-          search again; on <b>Whole batch</b>, the card of the batch peak whose
-          m/z you clicked. Under it, the focused sample's spectrum, zoomed to
-          the peak, and the peak's time series over the acquisition.
-          </p>
-          <p>
-          On <b>Whole batch</b>, once rows of the ledger are plotted, the
-          bottom chart is the batch chart: one trace per plotted species, one
-          point per sample, the focused sample marked by a line. Click a point
-          to focus its sample. Drag to zoom; the chart's tools are at its top
-          right, its settings at its top left.
-          </p>
-          <p>
-          <b>Open match</b>, on a target row's menu or its card, shows the
-          target's match here instead: its isotopes, the match parameters and
-          <b>Rate Match</b>. <b>Back to the assignment</b> returns to the card,
-          and so does a click on an m/z in the ledger.
+          What the ledger's focused row is. On top, its card: on
+          <b>This sample</b> the focused peak's assignment, on
+          <b>Whole batch</b> the batch peak whose m/z you clicked. Under it,
+          the focused sample's spectrum, zoomed to the peak, and the peak's
+          time series. On <b>Whole batch</b>, once rows are plotted, the batch
+          chart takes the time series' place: one trace per species, one point
+          per sample, a dotted line at the focused sample. Click a point to
+          focus its sample. <b>Open match</b>, on a target row's menu or its
+          card, shows the target's match here instead. <b>Back to the
+          assignment</b>, or a click on an m/z in the ledger, returns to the
+          card.
           </p>`,
         doc: app.ui.help.docUrl('how-it-works/peak-assignment/')
       }"
