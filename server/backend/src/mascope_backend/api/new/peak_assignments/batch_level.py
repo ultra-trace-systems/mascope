@@ -116,6 +116,7 @@ from mascope_backend.api.new.peak_assignments.level_rules import (
     PartnerFacts,
     Veto,
     decide_source,
+    pin,
     with_partner,
 )
 from mascope_backend.api.new.peak_assignments.peak_facts import PEAK_FACTS
@@ -742,14 +743,18 @@ def _route(record: Optional[dict]) -> str:
     )
 
 
-def _two_routes(record: Optional[dict]) -> bool:
-    """Whether two of the reagent's own routes see the reading, with no
-    alias excluding them: an anchor's route tag (§5.4)."""
-    if not isinstance(record, dict) or not record.get("two_routes"):
-        return False
-    return not any(
-        isinstance(e, dict) and e.get("kind") == "formate_alias"
-        for e in record.get("exclusions") or []
+def _two_routes(record: Optional[dict], members: frozenset[str]) -> bool:
+    """Whether two of the reagent's own routes see the reading: an anchor's
+    route tag (§5.4). The other route's ion is one the pass does not reject
+    (``members``): a refuted or ceiling-held pair makes no route. A formate
+    alias takes the route fact away (:func:`_route`), not this tag: the
+    contract's alias list for it is empty while the side channels are locked.
+    """
+    return any(
+        isinstance(route, dict)
+        and route.get("two_routes")
+        and route.get("partner_id") in members
+        for route in (record or {}).get("routes") or []
     )
 
 
@@ -916,7 +921,8 @@ MIN_ANCHORS = 2
 def _chain_members(chain: dict, members: frozenset[str]) -> list[dict]:
     """A chain's members a pass can read: walked out from the pair at k 1
     and -1, each side stopping at its first member the pass rejected (a 5b,
-    a reagent, nothing to enumerate), which a chain does not run over."""
+    a ceiling, a reagent, nothing to enumerate), which a chain does not run
+    over."""
     by_k = {m.get("k"): m for m in chain.get("members") or [] if isinstance(m, dict)}
     kept = []
     for sign in (1, -1):
@@ -939,10 +945,10 @@ def series_out(
 
     The anchors are the chain members seen through two routes at their
     spacing that the pass levels as anchors (a member at 5a anchors
-    nothing); the best chain is ranked by those anchors, then members seen
-    through two routes, then members, then CH2 first; a competitor is out
-    where that chain holds two anchors or more and the competitor's shift
-    is a committed, unrejected ion at none of their k.
+    nothing); the best chain is ranked by those anchors, then the anchors at
+    any spacing, then members, then CH2 first; a competitor is out where
+    that chain holds two anchors or more and the competitor's shift is a
+    committed, unrejected ion at none of their k.
 
     :param chains: The pair's ``series_chains`` record.
     :param names: Its competitors' names by ion.
@@ -963,7 +969,7 @@ def series_out(
         unit = chain.get("unit")
         rank = (
             len(ks),
-            sum(1 for m in kept if m.get("two_routes")),
+            sum(1 for m in kept if m.get("pair_id") in anchors),
             len(kept),
             -_UNITS.index(unit) if unit in _UNITS else -9,
         )
@@ -1085,6 +1091,29 @@ def _traces(
 # --- the levels -------------------------------------------------------------------
 
 
+def _can_anchor(pair: PairFacts) -> bool:
+    """Whether its two routes can make a pair an anchor (§5.4): its committed
+    neutral is plausible in its space, and no element only its own line opened
+    (§7.0) is what pins its split."""
+    own = next((r for r in pair.readings or () if r.committed), None)
+    if own is None or not own.plausible or own.outside:
+        return False
+    return not (pair.own_line and pin(pair).pinned)
+
+
+def _unrejected(ids: Sequence[str], levels: Sequence[Level]) -> frozenset[str]:
+    """The pairs the pass does not reject (§4), by id. A pair under a 5a
+    ceiling is not established: it is no member of a series, no route of
+    another pair and no ion a competitor's shift can land on. One at 5a by
+    its competitors alone still is, and anchors nothing."""
+    rejected = {scale.LEVEL_5B, scale.REAGENT, scale.NOT_ASSESSED, None}
+    return frozenset(
+        i
+        for i, level in zip(ids, levels)
+        if level.level not in rejected and not level.ceilings
+    )
+
+
 def read_levels(
     anchors: Sequence[Any],
     members: Mapping[str, Sequence[MemberLevel]],
@@ -1108,11 +1137,7 @@ def read_levels(
     names = [found for _, found in built]
     routes = [standing_route_fact_record(by_id[i]) for i in ids]
     windows = [standing_calibrated_window_record(by_id[i]) or {} for i in ids]
-    first, _ = decide_source(pairs, options=options)
-    rejected = {scale.LEVEL_5B, scale.REAGENT, scale.NOT_ASSESSED, None}
-    member_ids = frozenset(
-        i for i, level in zip(ids, first) if level.level not in rejected
-    )
+    member_ids = _unrejected(ids, decide_source(pairs, options=options)[0])
     held_ions = frozenset(str(by_id[i].consensus_ion_formula) for i in member_ids)
 
     def series(anchor_indexes: frozenset[int]) -> dict[int, frozenset[str]]:
@@ -1128,14 +1153,13 @@ def read_levels(
             for k in range(len(ids))
         }
 
-    plausible = [
-        any(r.committed and r.plausible for r in (pair.readings or ()))
-        for pair in pairs
-    ]
     levels, passes = decide_source(
         pairs,
         options=options,
-        two_routes=[_two_routes(r) and ok for r, ok in zip(routes, plausible)],
+        two_routes=[
+            _two_routes(route, member_ids) and _can_anchor(pair)
+            for route, pair in zip(routes, pairs)
+        ],
         series=series,
     )
     series_by = {int(k): frozenset(v) for k, v in passes["series_out"].items()}

@@ -589,36 +589,270 @@ def test_an_untested_competitor_is_never_put_out():
 # --- the source: the fixed point and the partner overlay --------------------------------
 
 
-ROUTES = {"fact": False, "two_routes": True, "routes": [], "exclusions": []}
+COMPETITOR = {
+    "ion": "C9H12NO8-",
+    "sources": ["window"],
+    "readings": [{"formula": "C9H12O5", "mechanism": "[M+NO3]-"}],
+}
+
+
+def seen_through(partner_id, **changes) -> dict:
+    """A route record: the reading seen through a second of the reagent's own
+    routes, the batch peak ``partner_id``."""
+    route = {"partner_id": partner_id, "two_routes": True, **changes}
+    return {"fact": False, "two_routes": True, "routes": [route], "exclusions": []}
+
+
+def own_split(formula, channel="[M+NO3]-", **pooled) -> dict:
+    """A record whose split is its committed reading alone."""
+    return record(channel, [reading_entry(formula, channel, committed=True)], **pooled)
+
+
+def a_series(tests=(TESTED,), extra=()):
+    """A batch peak with one competitor, and the two others of its CH2 chain,
+    each seen as its nitrate cluster and deprotonated: the anchors that put
+    the competitor out."""
+    anchors = [
+        anchor(
+            "bp-x",
+            competitors=[COMPETITOR],
+            chains=chains([member(1, "bp-a"), member(2, "bp-b")], list(tests)),
+        )
+    ]
+    records = {"bp-x": record()}
+    for key, formula, ion, deprotonated in (
+        ("bp-a", "C11H18O4", "C11H18NO7-", "C11H17O4-"),
+        ("bp-b", "C12H20O4", "C12H20NO7-", "C12H19O4-"),
+    ):
+        other = f"{key}-h"
+        anchors += [
+            anchor(key, formula=formula, ion=ion, route=seen_through(other)),
+            anchor(other, formula=formula, ion=deprotonated, mechanism="m-h"),
+        ]
+        records[key] = own_split(formula)
+        records[other] = own_split(formula, "[M-H]-")
+    anchors += extra
+    held = {peak.batch_peak_id: members() for peak in anchors}
+    return anchors, held, records
+
+
+def of(anchors, peak_id):
+    return next(peak for peak in anchors if peak.batch_peak_id == peak_id)
 
 
 def test_the_series_exclusion_anchors_read_the_pass_to_a_fixed_point():
-    competitors = [
-        {
-            "ion": "C9H12NO8-",
-            "sources": ["window"],
-            "readings": [{"formula": "C9H12O5", "mechanism": "[M+NO3]-"}],
-        }
-    ]
-    target = anchor(
-        "bp-x",
-        competitors=competitors,
-        chains=chains([member(1, "bp-a"), member(2, "bp-b")], [TESTED]),
-    )
-    a = anchor("bp-a", formula="C11H18O4", ion="C11H18NO7-", route=ROUTES)
-    b = anchor("bp-b", formula="C12H20O4", ion="C12H20NO7-", route=ROUTES)
-    anchors = [target, a, b]
-    held = {peak.batch_peak_id: members() for peak in anchors}
-    records = {peak.batch_peak_id: record() for peak in anchors}
+    anchors, held, records = a_series()
     summary = read_levels(anchors, held, records, ORBITRAP)
     assert records["bp-x"]["level"] == scale.LEVEL_4B
     assert summary["series_anchors"] == 2
     # Without the anchors' route tag the competitor stands.
-    for peak in (a, b):
-        peak.provenance["route_fact"]["two_routes"] = False
-    records = {peak.batch_peak_id: record() for peak in anchors}
+    anchors, held, records = a_series()
+    for key in ("bp-a", "bp-b"):
+        of(anchors, key).provenance["route_fact"].update(
+            seen_through(f"{key}-h", two_routes=False)
+        )
     read_levels(anchors, held, records, ORBITRAP)
     assert records["bp-x"]["level"] == scale.LEVEL_5A
+
+
+def test_a_partner_the_pass_does_not_hold_makes_no_route():
+    # The other route's ion refuted by its mass (5b), held under a ceiling,
+    # or not levelled at all: one anchor short, the competitor stands.
+    for changes in ({"mass_z": 7.0}, {"evidence": 0.5}):
+        anchors, held, records = a_series()
+        held["bp-a-h"] = members(**changes)
+        read_levels(anchors, held, records, ORBITRAP)
+        assert records["bp-x"]["level"] == scale.LEVEL_5A, changes
+    anchors, held, records = a_series()
+    del records["bp-a-h"]
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+    # A partner at 5a by a competitor of its own is a seen ion all the same.
+    anchors, held, records = a_series()
+    window = of(anchors, "bp-a-h").provenance["calibrated_window"]
+    window["competitors"]["competitors"] = [COMPETITOR]
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-a-h"]["level"] == scale.LEVEL_5A
+    assert records["bp-x"]["level"] == scale.LEVEL_4B
+
+
+def test_a_formate_alias_takes_the_fact_and_leaves_the_anchor():
+    anchors, held, records = a_series()
+    for key in ("bp-a", "bp-b"):
+        route = of(anchors, key).provenance["route_fact"]
+        route["exclusions"] = [{"kind": "formate_alias"}]
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_4B
+    assert records["bp-a"]["fact_kind"] == ""
+
+
+def test_a_chain_stops_at_a_member_under_a_ceiling():
+    # The anchors sit at k 2 and 3, past a member no sample grades Good.
+    def three():
+        anchors, held, records = a_series()
+        near = anchor("bp-n", formula="C13H22O4", ion="C13H22NO7-")
+        target = of(anchors, "bp-x")
+        target.provenance["calibrated_window"]["series_chains"] = chains(
+            [
+                member(1, "bp-n", anchor_by=None, two_routes=False),
+                member(2, "bp-a"),
+                member(3, "bp-b"),
+            ],
+            [TESTED],
+        )
+        records["bp-n"] = own_split("C13H22O4")
+        held["bp-n"] = members()
+        return [*anchors, near], held, records
+
+    anchors, held, records = three()
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_4B
+    anchors, held, records = three()
+    held["bp-n"] = members(evidence=0.5)
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-n"]["ceilings"] == ["low_confidence"]
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+
+
+def test_a_shift_committed_under_a_ceiling_does_not_hold():
+    # The competitor's own next homologue is committed at the anchor's step:
+    # it holds where the pair that commits it stands, not under a ceiling.
+    shifted = {**TESTED, "committed_at": {"CH2": [{"k": 1, "ion": "C10H14NO8-"}]}}
+    homologue = anchor("bp-s", formula="C10H14O5", ion="C10H14NO8-")
+    anchors, held, records = a_series((shifted,), [homologue])
+    records["bp-s"] = own_split("C10H14O5")
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+    anchors, held, records = a_series((shifted,), [homologue])
+    records["bp-s"] = own_split("C10H14O5")
+    held["bp-s"] = members(evidence=0.5)
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_4B
+
+
+def test_a_tie_of_anchors_goes_to_the_ch2_chain():
+    # Two chains of three members and two anchors each. The CF2 chain's third
+    # member is seen through two routes and is no anchor: it ranks nothing.
+    held_on_ch2 = {
+        **TESTED,
+        "committed_at": {"CH2": [{"k": 1, "ion": "C10H14NO8-"}], "CF2": []},
+    }
+    tied = {
+        "chains": [
+            {
+                "unit": "CF2",
+                "members": [
+                    member(1, "a"),
+                    member(2, "b"),
+                    member(3, "c", anchor_by=None),
+                ],
+            },
+            {
+                "unit": "CH2",
+                "members": [
+                    member(1, "a"),
+                    member(2, "b"),
+                    member(3, "d", anchor_by=None, two_routes=False),
+                ],
+            },
+        ],
+        "competitors": [held_on_ch2],
+    }
+    every = frozenset({"a", "b", "c", "d"})
+    out = series_out(
+        tied, NAMES, frozenset({"a", "b"}), every, frozenset({"C10H14NO8-"})
+    )
+    assert out == set()
+    # As an anchor at no clean spacing it counts, and the CF2 chain is best.
+    out = series_out(
+        tied, NAMES, frozenset({"a", "b", "c"}), every, frozenset({"C10H14NO8-"})
+    )
+    assert out == {"C9H12O5 [M+NO3]-"}
+
+
+def test_a_pair_its_own_space_does_not_hold_anchors_nothing():
+    # The anchors' neutral outside the context's windows.
+    def wide(space):
+        anchors, held, records = a_series()
+        target = of(anchors, "bp-x")
+        target.provenance["calibrated_window"]["series_chains"] = chains(
+            [member(1, "bp-w"), member(2, "bp-b")], [TESTED]
+        )
+        anchors += [
+            anchor(
+                "bp-w",
+                formula="C8H6O4",
+                ion="C8H6NO7-",
+                route=seen_through("bp-w-h"),
+            ),
+            anchor("bp-w-h", formula="C8H6O4", ion="C8H5O4-", mechanism="m-h"),
+        ]
+        records["bp-w"] = own_split("C8H6O4")
+        records["bp-w-h"] = own_split("C8H6O4", "[M-H]-")
+        held |= {"bp-w": members(), "bp-w-h": members()}
+        read_levels(anchors, held, records, space)
+        return records
+
+    records = wide(ctx_of())
+    assert records["bp-w"]["level"] == scale.LEVEL_4C
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+    listed = wide(ctx_of(curated_formulas=["C8H6O4"]))
+    assert listed["bp-w"]["level"] == scale.LEVEL_4B
+    assert listed["bp-x"]["level"] == scale.LEVEL_4B
+
+
+def test_a_pair_with_no_plausible_neutral_or_no_split_anchors_nothing():
+    for split in (
+        {
+            "readings": [
+                reading_entry(
+                    "C11H18O4",
+                    "[M+NO3]-",
+                    committed=True,
+                    plausible=False,
+                    fails="senior_cap",
+                )
+            ]
+        },
+        {"unread": True},
+    ):
+        anchors, held, records = a_series()
+        records["bp-a"]["split_facts"].update(split)
+        read_levels(anchors, held, records, ORBITRAP)
+        assert records["bp-x"]["level"] == scale.LEVEL_5A, split
+
+
+def test_a_pair_only_its_own_line_pins_anchors_nothing():
+    # Two chlorinated homologues, each seen protonated and as its urea
+    # cluster. Their 37Cl lines open chlorine for each alone and pin it: a 4a
+    # of its own, and no anchor of another reading's series.
+    def homologues(**space):
+        target = anchor(
+            "bp-x",
+            competitors=[COMPETITOR],
+            chains=chains([member(1, "bp-a"), member(2, "bp-b")], [TESTED]),
+        )
+        anchors, records = [target], {"bp-x": own_split("C10H16O4")}
+        for key, formula in (("bp-a", "C11H17ClO4"), ("bp-b", "C12H19ClO4")):
+            other = f"{key}-u"
+            anchors += [
+                anchor(key, formula=formula, ion=key, route=seen_through(other)),
+                anchor(other, formula=formula, ion=other, mechanism="m-u"),
+            ]
+            records[key] = chloro([("37Cl", 5)], ["37Cl"], formula=formula)
+            records[other] = own_split(formula, "[M+CH4N2O+H]+")
+        held = {peak.batch_peak_id: members() for peak in anchors}
+        read_levels(anchors, held, records, ctx_of(context="uronium", **space))
+        return records
+
+    records = homologues()
+    assert records["bp-a"]["level"] == scale.LEVEL_4A
+    assert "opened by its own line" in records["bp-a"]["split"]["how"]
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+    # Listed, both are in the space as they are, and anchor it.
+    listed = homologues(curated_formulas=["C11H17ClO4", "C12H19ClO4"])
+    assert listed["bp-a"]["level"] == scale.LEVEL_4A
+    assert listed["bp-x"]["level"] == scale.LEVEL_4B
 
 
 def test_the_record_carries_the_level_beside_the_members_own():
