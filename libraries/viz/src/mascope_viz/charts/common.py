@@ -331,9 +331,16 @@ def pooled_note(attrs: Mapping[str, Any], what: str) -> list[str]:
 #: window (:func:`absent_notes`).
 PRESENT = "normalise_present"
 
+#: What a normaliser with no value in the window leaves of a chart that
+#: divides everything it draws by it.
+NOTHING_DRAWN = "nothing is divided, so nothing is drawn"
+
 
 def absent_notes(
-    attrs: Mapping[str, Any], windows: Mapping[str, Any] | None = None
+    attrs: Mapping[str, Any],
+    windows: Mapping[str, Any] | None = None,
+    *,
+    left: str = NOTHING_DRAWN,
 ) -> list[str]:
     """A note per window in which the normaliser has no value at all, so
     that nothing is divided and nothing is drawn there.
@@ -342,6 +349,8 @@ def absent_notes(
         that says the share of its samples in which the normaliser has a
         value (``period_normalise_present``); None for the view's one
         window, ``start`` to ``end``, by :data:`PRESENT`.
+    :param left: What that leaves of the chart, for one that also draws
+        something the normaliser does not divide.
     """
     if windows is None:
         windows = {PRESENT: [attrs.get("start"), attrs.get("end")]}
@@ -349,20 +358,23 @@ def absent_notes(
     return [
         f"{name} has no value "
         f"{window_phrase(window, attrs.get('tz'), whole='in any sample')}: "
-        "nothing is divided, so nothing is drawn."
+        f"{left}."
         for attr, window in windows.items()
         if attrs.get(attr) == 0
     ]
 
 
 def normalise_notes(
-    attrs: Mapping[str, Any], windows: Mapping[str, Any] | None = None
+    attrs: Mapping[str, Any],
+    windows: Mapping[str, Any] | None = None,
+    *,
+    left: str = NOTHING_DRAWN,
 ) -> list[str]:
     """A note per window in which the normaliser has no value
-    (:func:`absent_notes`, of *windows*), then one when the denominator was
-    not whole in every sample (:func:`partial_notes`); a chart whose every
-    window lacks the normaliser says only that."""
-    absent = absent_notes(attrs, windows)
+    (:func:`absent_notes`, of *windows* and *left*), then one when the
+    denominator was not whole in every sample (:func:`partial_notes`); a
+    chart whose every window lacks the normaliser says only that."""
+    absent = absent_notes(attrs, windows, left=left)
     if len(absent) == len(windows or [PRESENT]):
         return absent
     return absent + partial_notes(attrs)

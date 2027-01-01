@@ -604,10 +604,12 @@ What every chart kind does the same way:
 - **A normaliser missing from the window is said.** Every chart that
   normalises notes a normaliser with no value in its window, by name, and
   its summary gives `normalise_present` beside `normalise_complete`: 0
-  then, 1 for a normaliser in every sample. A species chart that has
-  nothing to draw for that reason says so when it refuses, rather than
-  that the species have no value. A normaliser missing from part of the
-  window divides the rest, as the partial-sum note says.
+  then, 1 for a normaliser in every sample. An `instrument_signal` of two
+  or more reagent ions still draws their shares, which divide by the
+  ions' own sum, and its note says so. A species chart that has nothing
+  to draw for that reason says so when it refuses, rather than that the
+  species have no value. A normaliser missing from part of the window
+  divides the rest, as the partial-sum note says.
 - **Summaries are JSON**: times as ISO 8601 with the display zone's offset,
   NaN as null, a species as `{key, name, formula}`. Every summary has
   `normalise`, `normalise_name`, `cadence`, `tz`, `start`, `end`,

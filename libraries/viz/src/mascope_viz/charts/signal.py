@@ -22,11 +22,14 @@ from . import registry
 from .common import (
     BELOW_DETECTION,
     NORMALISE_PARAM,
+    NORMALISER_FIELDS,
+    NOTHING_DRAWN,
     TIC_LABEL,
     WINDOW_PARAMS,
     duration_text,
     face,
     normalise_notes,
+    normaliser_fields,
     normaliser_name,
     polarities,
     pooled_note,
@@ -318,6 +321,7 @@ def instrument_signal(
             last = last + width.median()
     summary = {
         **face(attrs, zone, start=times.min() if len(times) else None, end=last),
+        **normaliser_fields(attrs),
         "stat": attrs.get("stat"),
         "band": attrs.get("band"),
         "step_window": duration_text(window),
@@ -343,7 +347,19 @@ def instrument_signal(
         "the TIC pools them: a bin's median and its p10-p90 band mix the two "
         "polarities' TICs, so the band can be the gap between them",
     )
-    notes += [*normalise_notes(attrs), *run_notes(attrs, zone), BELOW_DETECTION]
+    # The shares divide by the reagent ions' own sum, so they are drawn
+    # without the normaliser
+    left = NOTHING_DRAWN
+    if shares is not None and shares["value"].notna().any():
+        left = (
+            "the TIC and the reagent ions are not divided, so only the "
+            "reagent ions' shares of their own sum are drawn"
+        )
+    notes += [
+        *normalise_notes(attrs, left=left),
+        *run_notes(attrs, zone),
+        BELOW_DETECTION,
+    ]
     return Figure(
         "instrument_signal",
         "Instrument signal",
@@ -393,6 +409,7 @@ KIND = registry.register(
             "polarities",
             "normalise",
             "normalise_name",
+            *NORMALISER_FIELDS,
             "cadence",
             "tz",
             "start",
