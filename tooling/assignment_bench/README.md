@@ -444,8 +444,9 @@ box in the caller's own session, one run at a time. In order:
    reference's level, which the pinned reference states only in each row's
    provenance, is read through that route once per row and kept in the
    home's `reference-levels/`, so only the first card after a new reference
-   reads it (`tooling/assignment_compare/README.md`, "The reference's
-   level"). It has no budget, since its time grows with the rows it reads; it writes a
+   reads it. Only a read that answered with a level is kept: a row that
+   answered with none is asked again by every card
+   (`tooling/assignment_compare/README.md`, "The reference's level"). It has no budget, since its time grows with the rows it reads; it writes a
    line per sample, and one that writes nothing for 30 minutes is taken for
    hung and stopped. A set whose manifest names an authors' list (`truth`,
    "The manifest") is read against it too: its column gains the list's
@@ -1225,7 +1226,7 @@ before it is written or posted ("The scrub", above).
 | `state.lock` | held around each write of `state.json`. A reuse records its card without the bench's lock, so every command reads the state again under this one and writes only its own keys: `init` the build, the seeds and the sets, `reference` the pin's record, a run the cards and the baseline |
 | `backend.pid` | the pid of the backend a command started, while it runs; how an earlier run's backend is told from a stranger on the port |
 | `cards/<ref>/<timestamp>/` | one run's card, diff, summary, run log and inputs |
-| `reference-levels/<run id>.json` | the reference's levels read through the detail route, by assignment id, one file per reference run; each card adds the rows it read, never one whose read failed ("The card", above). A run's rows do not change, so the file holds for as long as the run does |
+| `reference-levels/<run id>.json` | the reference's levels read through the detail route, by assignment id, one file per reference run; each card adds the rows it read with a level, never one whose read failed or answered with no level ("The card", above). A run's rows do not change, so the file holds for as long as the run does |
 | `reviews/<timestamp>.csv` | a review sheet: the engines' top disagreements, and the verdicts given on them |
 | `reference/peaky/` | the clone of peaky the pins are installed from |
 | `reference/src/<pin>/`, `reference/tools/`, `reference/bin/` | the exported tag and its tool environment |
