@@ -449,6 +449,11 @@ regardless of the checkout, pin it in `/etc/environment`
 hand at every update. A `.env` file in the checkout has no effect: the CLI
 resolves `MASCOPE_VERSION` itself and passes it to compose.
 
+The pin holds a server on v1.17.0 or later only. An older release pinned under
+a newer checkout starts a backend that never reads healthy, so the file
+converter and the frontend do not start. To hold a server on one of those,
+check its tag out instead, as [Manual update](#manual-update) shows.
+
 A stop (`systemctl stop`, a reboot, a shutdown) runs `mascope prod down`,
 which lets the work in flight finish first. The file converter finishes the
 file it is converting, then the backend finishes the processing it has
@@ -486,8 +491,8 @@ Outcome (also the exit code): `up-to-date` (0), `fast-update` (10),
 ### Manual update
 
 ```sh
-mascope prod update                  # follow the rolling `latest` (master) build
-mascope prod update --version v1.3.0 # deploy a specific pinned release
+mascope prod update                   # follow the rolling `latest` (master) build
+mascope prod update --version v1.18.3 # deploy a specific pinned release
 ```
 
 `mascope prod update` on its own follows the rolling **`latest`** master build,
@@ -497,18 +502,25 @@ deploys only the release its CLI was cut with, and refuses any other
 `--version`, `latest` included, naming the CLI to install for it. To run a pinned
 release, pass `--version vX.Y.Z` - a successful update then also moves the
 deployment checkout to that tag, so the server keeps tracking (and
-reporting) that release across restarts and future updates. Checking the
-tag out first is equivalent:
+reporting) that release across restarts and future updates.
+
+You can also check the tag out first, and **a release older than v1.17.0 needs
+that**. Its backend never reads healthy under a newer checkout's compose file,
+so on a checkout `--version` alone refuses it before pulling anything and leaves
+the running stack as it was. Check the tag out, reinstall the CLI from it, then
+update:
 
 ```sh
-git fetch --tags && git checkout v1.3.0
+git fetch --tags && git checkout v1.18.3
 
 # CLI before stack: the checkout just swapped in that release's
 # docker-compose.yaml, and a release that adds a compose secret has it created
 # only by the matching CLI.
 CFLAGS="-std=c17" uv tool install --force --reinstall --python 3.12 .   --with-executables-from mascope-cli
 
-mascope prod update          # deploys v1.3.0; the UI then shows v1.3.0
+# By name: a MASCOPE_VERSION pin in /etc/environment would otherwise win over
+# the checked-out tag.
+mascope prod update --version v1.18.3   # the UI then shows v1.18.3
 ```
 
 This pulls the target images and does a rolling restart. Database migrations run
@@ -4673,12 +4685,11 @@ disk; `--skip-backup` leaves it out ([Restoring](#restoring)). Then redeploy
 the previous release with
 `mascope prod update --version v<previous>`. A release older than v1.17.0 is
 the exception: check its tag out and reinstall the CLI from it first, as
-[Manual update](#manual-update) shows, then run `mascope prod update`.
-`--version` alone starts the old images under the current checkout's compose
-file, whose backend healthcheck asks `GET /ready`. Releases before v1.17.0 do
-not have that route, so their backend never reads healthy and the update
-fails. A wheel install meets none of this: it deploys only its own release.
-The timer will not apply the
+[Manual update](#manual-update) shows, then run that same command. Before
+those two steps it is refused: the current checkout's compose file asks the
+backend for `GET /ready`, a route releases before v1.17.0 do not have, so their
+backend would never read healthy. A wheel install meets none of this: it
+deploys only its own release. The timer will not apply the
 failed release again: `--auto` records the failure and holds that release, and
 `mascope prod doctor` reports it as failed. Each timer run exits 2 until you
 act: `mascope prod update --snooze <days>` quiets it while you wait for a
