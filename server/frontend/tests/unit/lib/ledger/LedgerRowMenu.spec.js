@@ -128,6 +128,45 @@ describe('the ledger row menu', () => {
     expect(wrapper.vm.row).toBeNull()
   })
 
+  // The row's "..." was on screen and was pressed: it opens the menu with the
+  // entry off and the reason, where the right-click leaves the row alone.
+  it('opens from the button for such a row too, the entry off with the reason', async () => {
+    holding = []
+    mountMenu()
+    const event = new MouseEvent('contextmenu', { cancelable: true })
+    await wrapper.vm.openFromButton(TARGET, event)
+
+    expect(show).toHaveBeenCalledWith(event)
+    expect(entries()[0].attributes('data-disabled')).toBe('true')
+    expect(wrapper.text()).toContain('no target collection of this batch holds')
+
+    // And the right-click after it is the right-click's.
+    show.mockClear()
+    await rightClick(TARGET)
+    expect(show).not.toHaveBeenCalled()
+  })
+
+  it('opens the same entry from the button as from a right-click', async () => {
+    mountMenu()
+    await rightClick(TARGET)
+    const [clicked] = wrapper.findComponent(ContextMenuStub).props('model')
+    await wrapper.vm.openFromButton(TARGET, new MouseEvent('contextmenu'))
+    const [pressed] = wrapper.findComponent(ContextMenuStub).props('model')
+    expect({ ...pressed, command: null }).toEqual({ ...clicked, command: null })
+  })
+
+  it('opens under the row on the menu key, which the browser sends to the row', async () => {
+    mountMenu()
+    const row = document.createElement('tr')
+    row.getBoundingClientRect = () => ({ left: 10, bottom: 80 })
+    const originalEvent = new MouseEvent('contextmenu', { cancelable: true, clientY: 900 })
+    row.dispatchEvent(originalEvent)
+    await wrapper.vm.open({ originalEvent, data: TARGET })
+
+    expect(originalEvent.defaultPrevented).toBe(true)
+    expect(show.mock.calls[0][0].clientY).toBe(80)
+  })
+
   // The menu holds the row it is open on, which the table marks.
   it('holds the row it is open on until it hides', async () => {
     mountMenu()

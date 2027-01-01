@@ -6,6 +6,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { ledgerTierChips } from '@/lib/ledger/useLedgerFilters.js'
 import { ledgerListing } from '@/lib/referenceListings'
 
+import { keysReachingRow } from '../menuKeys'
+
 // The one ledger component, mounted as each scope configures it: the shared
 // columns in sentence case, the scope's own columns where its slots put them,
 // the tier strip, and the states that stand where the table would.
@@ -608,6 +610,26 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(seen).not.toHaveBeenCalled()
     await mz.trigger('keydown', { key: 'Tab' })
     expect(seen).toHaveBeenCalledWith('Tab')
+  })
+
+  it('keeps the menu keys from the row, which would cancel them', () => {
+    const table = mountLedger(scope).findComponent(DataTable).element
+    expect(keysReachingRow(table)).toEqual(['F10', 'ArrowDown'])
+  })
+
+  // The last column, which style.css holds at the right edge by its class.
+  it("ends the row in the scope's menu button, but for a quiet row", () => {
+    const rows = [
+      { ...row(scope), id: 'a' },
+      { ...row(scope), id: 'b', isChild: true }
+    ]
+    const wrapper = mountLedger(scope, {
+      props: { rows },
+      slots: { menu: ({ data }) => h('button', { class: 'menu' }, data.id) }
+    })
+    const last = wrapper.findAll('.column').at(-1)
+    expect(last.classes()).toContain('actions-column')
+    expect(last.findAll('.menu').map((button) => button.text())).toEqual(['a'])
   })
 
   it("puts the focus on a drawn row's m/z, and says when it is not drawn", () => {

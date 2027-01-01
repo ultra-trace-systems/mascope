@@ -7,14 +7,21 @@ import { nextTick, reactive, provide, inject, h } from 'vue'
 // The MS2 column itself is a field of the listing, named in the customizer
 // and left out of the default columns (SampleTableCustomizer.spec.js).
 
-const mocks = vi.hoisted(() => ({ app: null, customizer: null }))
+const mocks = vi.hoisted(() => ({
+  app: null,
+  customizer: null,
+  sampleMenu: null,
+  downloads: null
+}))
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
 vi.mock('@/lib/runtime', () => ({ runtime: { config: {}, meta: {} } }))
 vi.mock('@/lib/features', () => ({ peakAssignmentEnabled: false }))
 vi.mock('@/lib/dialogs', () => ({ DialogSampleOp: true, DialogCalibration: true }))
 vi.mock('@/lib/base', () => ({
   BaseTabbedPanel: {
-    props: ['label'],
+    name: 'BaseTabbedPanel',
+    props: ['label', 'actions'],
+    data: () => ({ actionsButton: 'the-button' }),
     template:
       '<div class="panel"><h2 class="label">{{ label }}</h2><slot name="menu" /><slot /></div>'
   },
@@ -22,15 +29,17 @@ vi.mock('@/lib/base', () => ({
   BaseCopyableField: { props: ['field'], template: '<span class="value">{{ field }}</span>' }
 }))
 vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
+  useBatchContextMenu: () => ({ downloadEntries: mocks.downloads }),
   useBatchStatus: () => ({ config: {} }),
   useCustomizerPopover: () => mocks.customizer,
-  useSampleContextMenu: () => ({ dialog: { op: null, calibration: false }, row: null }),
+  useSampleContextMenu: () => mocks.sampleMenu,
   useSampleScroller: () => ({ bind: vi.fn() }),
   useAcquisitionMetadata: () => ({ canWrite: () => false, write: vi.fn() })
 }))
 
 import SampleTable from '@/lib/panes/PaneBrowserSample/SampleTable.vue'
 import { MARKUP_NAME, renderedHelp } from './helpCard.js'
+import { keysReachingRow } from '../../menuKeys'
 
 const SAMPLES = [
   { sample_item_id: 's-1', sample_batch_id: 'b-1', sample_item_name: 'Blank', ms2_group_count: 0 },
@@ -77,7 +86,8 @@ const ColumnStub = {
 
 const DataTableStub = {
   props: ['value'],
-  emits: ['filter'],
+  data: () => ({ processedData: null }),
+  emits: ['filter', 'rowContextmenu'],
   components: { Row },
   template:
     '<div class="table"><Row v-for="r in value" :key="r.sample_item_id" :row="r"><slot /></Row></div>'
@@ -96,7 +106,10 @@ function mountTable(
   mocks.app = makeApp(list)
   mocks.app.data.metadataField = { list: fields }
   edit(mocks.app)
+  mocks.sampleMenu = { dialog: { op: null, calibration: false }, row: null, onClick: vi.fn() }
+  mocks.downloads = vi.fn((batch) => [{ label: 'Raw files', batch }])
   mocks.customizer = reactive({
+    show: vi.fn(),
     config: {
       columns: columns.map((column) =>
         typeof column === 'string' ? { field: column, kind: 'standard', label: column } : column
@@ -280,5 +293,109 @@ describe('a shared acquisition metadata column', () => {
   it('keeps the stored label for a field the registry no longer has', () => {
     const head = cell(mountTable(list, [column]), 's-1').find('.head')
     expect(head.text()).toBe('Depth (old label)')
+  })
+})
+
+// A row's menu: a right-click, the menu key or Shift+F10 on the row, and the
+// "..." at its end all hand the same sample to the same menu store.
+describe("a row's menu", () => {
+  const button = (wrapper, id) => wrapper.get(`#${id} [data-key="actions"] button`)
+
+  it('opens from the "..." at the end of the row, as from a right-click', async () => {
+    const wrapper = mountTable()
+    expect(button(wrapper, 's-2').attributes('aria-label')).toBe('Actions for sample Run')
+    expect(button(wrapper, 's-2').attributes('tabindex')).toBe('-1')
+
+    await button(wrapper, 's-2').trigger('click')
+    const originalEvent = new MouseEvent('contextmenu', { cancelable: true })
+    await wrapper
+      .findComponent(DataTableStub)
+      .vm.$emit('rowContextmenu', { data: SAMPLES[1], originalEvent })
+
+    const [[pressed], [clicked]] = mocks.sampleMenu.onClick.mock.calls
+    expect(pressed.data).toEqual(SAMPLES[1])
+    expect(pressed.originalEvent.type).toBe('contextmenu')
+    expect(clicked).toEqual({ data: SAMPLES[1], originalEvent })
+    expect(originalEvent.defaultPrevented).toBe(true)
+  })
+
+  // A table wider than its pane scrolls its columns under the button, and the
+  // column menu neither moves it nor lists it.
+  it('has its button held at the right edge, out of the column order', () => {
+    const cell = mountTable().get('#s-2 .cell:last-child')
+    expect(cell.attributes('data-key')).toBe('actions')
+    expect(cell.attributes()).toMatchObject({
+      frozen: '',
+      alignfrozen: 'right',
+      reorderablecolumn: 'false'
+    })
+  })
+
+  it('opens under the row on the menu key', async () => {
+    const wrapper = mountTable()
+    const row = document.createElement('tr')
+    row.getBoundingClientRect = () => ({ left: 10, bottom: 80 })
+    const originalEvent = new MouseEvent('contextmenu', { clientY: 900 })
+    row.dispatchEvent(originalEvent)
+    await wrapper
+      .findComponent(DataTableStub)
+      .vm.$emit('rowContextmenu', { data: SAMPLES[0], originalEvent })
+
+    expect(mocks.sampleMenu.onClick.mock.calls[0][0].originalEvent.clientY).toBe(80)
+  })
+
+  it('keeps the menu keys from the row, which would cancel them', () => {
+    const table = mountTable().findComponent(DataTableStub).element
+    expect(keysReachingRow(table)).toEqual(['F10', 'ArrowDown'])
+  })
+
+  it('is off with the reason while the batch is processed', () => {
+    const wrapper = mountTable(SAMPLES, ['sample_item_name'], {
+      edit: (app) => {
+        app.data.batch.focused.status = 'processing'
+      }
+    })
+    expect(button(wrapper, 's-2').element.disabled).toBe(true)
+  })
+})
+
+describe("the table's own actions", () => {
+  const actionsOf = (wrapper) => wrapper.findComponent({ name: 'BaseTabbedPanel' }).props('actions')
+  const action = (wrapper, name) => actionsOf(wrapper).entries.find(({ label }) => label === name)
+
+  it('select every sample the search leaves', async () => {
+    const wrapper = mountTable()
+    wrapper.findComponent(DataTableStub).vm.processedData = [SAMPLES[1]]
+    action(wrapper, 'Select all samples').command()
+    expect(mocks.app.data.sample.selected).toEqual([SAMPLES[1]])
+
+    expect(action(wrapper, 'Select all samples').disabled).toBe(false)
+    await wrapper.findComponent(DataTableStub).vm.$emit('filter', { filteredValue: [] })
+    expect(action(wrapper, 'Select all samples').disabled).toBe(true)
+  })
+
+  it('open the column list at the "...", on a click it does not take as one outside', () => {
+    const originalEvent = { stopPropagation: vi.fn() }
+    action(mountTable(), 'Choose columns').command({ originalEvent })
+    expect(originalEvent.stopPropagation).toHaveBeenCalled()
+    expect(mocks.customizer.show).toHaveBeenCalledWith({ currentTarget: 'the-button' })
+  })
+
+  it("download the open batch, by the batch menu's own entries", () => {
+    const wrapper = mountTable()
+    const download = action(wrapper, 'Download batch')
+    expect(download.items).toEqual([{ label: 'Raw files', batch: mocks.app.data.batch.focused }])
+    expect(download.disabled).toBe(false)
+  })
+
+  it('say why they download nothing while the batch is processed', () => {
+    const wrapper = mountTable(SAMPLES, ['sample_item_name'], {
+      edit: (app) => {
+        app.data.batch.focused.status = 'processing'
+      }
+    })
+    const download = action(wrapper, 'Download batch')
+    expect(download.disabled).toBe(true)
+    expect(download.disabledReason).toMatch(/being processed/)
   })
 })

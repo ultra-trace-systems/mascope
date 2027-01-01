@@ -212,7 +212,7 @@ watch(
         </p>
         <p>
           Then the outline of the workspace: its datasets, and under each its batches. Click a
-          batch to open it; right-click a dataset or a batch for its actions.
+          batch to open it; the … after a name, or a right-click, opens its actions.
         </p>
         <p>
           At the foot, Notifications, Help (help mode and the user guide), Settings, and your
@@ -326,12 +326,13 @@ watch(
   width: var(--sidebar-width, 236px);
   height: 100%;
   min-height: 0;
-  background: var(--p-surface-100);
+  --sidebar-ground: var(--p-surface-100);
+  background: var(--sidebar-ground);
   border-right: 1px solid var(--p-content-border-color);
   border-radius: 6px 0 0 6px;
 }
 :root.darkmode .sidebar {
-  background: var(--p-surface-800);
+  --sidebar-ground: var(--p-surface-800);
 }
 
 .sidebar.rail {
@@ -458,13 +459,14 @@ watch(
   display: flex;
   flex-direction: column;
   width: var(--sidebar-width, 236px);
-  background: var(--p-surface-100);
+  --sidebar-ground: var(--p-surface-100);
+  background: var(--sidebar-ground);
   border: 1px solid var(--p-content-border-color);
   border-radius: 0 6px 6px 0;
   box-shadow: 4px 0 12px rgb(0 0 0 / 0.15);
 }
 :root.darkmode .flyout {
-  background: var(--p-surface-800);
+  --sidebar-ground: var(--p-surface-800);
 }
 
 .flyout-head {

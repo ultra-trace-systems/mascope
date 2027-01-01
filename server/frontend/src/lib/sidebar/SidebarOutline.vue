@@ -6,9 +6,10 @@
 // decision D1).
 //
 // A click on a batch focuses it; one on a dataset opens it, and focuses it
-// unless a batch of another dataset is open (useOutline). A right-click opens
-// the level's own context menu, as the dataset and batch tables did; the
-// section's "+" creates a dataset, and a dataset's own "+" a batch in it.
+// unless a batch of another dataset is open (useOutline). A right-click, or the
+// "..." at the end of the name, opens the level's own context menu, as the
+// dataset and batch tables did; the section's "+" creates a dataset, and a
+// dataset's own "+" a batch in it.
 //
 // The keyboard walks it as a WAI-ARIA tree (outline.js, `treeKey`): one tab
 // stop, the arrow keys, Home and End over the nodes on screen, Enter or Space
@@ -26,6 +27,7 @@ import {
   useBatchStatus,
   useDatasetContextMenu
 } from '@/lib/panes/PaneBrowserSample/stores'
+import { menuBlockedBy } from '@/lib/processActions'
 import { useApp } from '@/stores'
 import { isAcquisitionWorkspace } from '@/stores/data/modules/workspace'
 
@@ -233,6 +235,7 @@ const onKeydown = (event) => {
         :label="node.dataset.dataset_name"
         :tip="node.dataset.dataset_description || null"
         :state="node.state"
+        :menuSubject="`dataset ${node.dataset.dataset_name}`"
         expandable
         :expanded="node.expanded"
         @select="node.select"
@@ -304,6 +307,8 @@ const onKeydown = (event) => {
               :tip="item.batch.sample_batch_description || null"
               endYields
               :state="item.state"
+              :menuSubject="`batch ${item.batch.sample_batch_name}`"
+              :menuBlocked="menuBlockedBy(item.batch)"
               @select="item.select"
               @menu="(event) => batchMenu.onClick({ data: item.batch, originalEvent: event })"
             >
@@ -330,6 +335,8 @@ const onKeydown = (event) => {
             :tip="item.batch.sample_batch_description || null"
             endYields
             :state="item.state"
+            :menuSubject="`batch ${item.batch.sample_batch_name}`"
+            :menuBlocked="menuBlockedBy(item.batch)"
             @select="item.select"
             @menu="(event) => batchMenu.onClick({ data: item.batch, originalEvent: event })"
           >

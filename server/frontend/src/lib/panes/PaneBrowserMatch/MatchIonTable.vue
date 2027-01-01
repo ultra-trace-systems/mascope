@@ -13,6 +13,7 @@ import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField } from '@/lib/base'
 import { PopoverTargetCompoundAdd } from '@/lib/dialogs'
 import { num } from '@/lib/formatters'
 import { unitOfSample, withUnit } from '@/lib/intensityUnits'
+import { passMenuKey, rowMenuEvent } from '@/lib/menuEvent'
 import { isAlarmCollectionType } from '@/lib/constants'
 
 import { useApp } from '@/stores'
@@ -163,6 +164,10 @@ const onRowEnter = (event) => {
   event.preventDefault()
   event.stopPropagation()
   ionContextMenu.openMatch(ion)
+}
+const onRowKey = (event) => {
+  onRowEnter(event)
+  passMenuKey(event)
 }
 
 // --- Watchers ---
@@ -328,11 +333,14 @@ watch(
         async (event) => {
           event.originalEvent.stopPropagation()
           event.originalEvent.preventDefault()
-          await ionContextMenu.onClick(event)
+          await ionContextMenu.onClick({
+            ...event,
+            originalEvent: rowMenuEvent(event.originalEvent)
+          })
         }
       "
       @keydown="onKeyDown"
-      @keydown.capture="onRowEnter"
+      @keydown.capture="onRowKey"
       :expandedRowIcon="expanderIcon"
       :collapsedRowIcon="expanderIcon"
       filterDisplay="menu"

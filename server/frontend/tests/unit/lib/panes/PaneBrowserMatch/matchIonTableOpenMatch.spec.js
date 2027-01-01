@@ -39,6 +39,8 @@ vi.mock('@/lib/panes/PaneBrowserMatch/MatchIonTableCustomizer.vue', () => ({
   default: { template: '<div />' }
 }))
 
+import { keysReachingRow } from '../../menuKeys'
+
 const { default: MatchIonTable } = await import('@/lib/panes/PaneBrowserMatch/MatchIonTable.vue')
 
 // The ion list as stored, and in the order the table shows it (sorted by
@@ -66,7 +68,7 @@ const SHOWN = [IONS[1], IONS[0]]
 const DataTableStub = {
   name: 'DataTable',
   props: ['value'],
-  emits: ['update:selection'],
+  emits: ['update:selection', 'rowContextmenu'],
   setup(props, { slots, emit }) {
     provide('rows', SHOWN)
     const rowKeydown = (row) => (event) => {
@@ -223,6 +225,31 @@ describe('Enter on a focused ion row', () => {
 
     expect(mocks.menu.openMatch).not.toHaveBeenCalled()
     expect(selections()).toEqual([[[IONS[1]]]])
+  })
+})
+
+// The menu key and Shift+F10 send a contextmenu event to the focused row
+// itself; a right-click lands on a cell, and its menu opens at the pointer.
+describe("a row's menu from the keyboard", () => {
+  it('keeps the menu keys from the row, which would cancel them', () => {
+    mountTable()
+    const table = wrapper.findComponent(DataTableStub).element
+    expect(keysReachingRow(table)).toEqual(['F10', 'ArrowDown'])
+  })
+
+  it('opens under the row', async () => {
+    mountTable()
+    const [row] = rows()
+    row.getBoundingClientRect = () => ({ left: 10, bottom: 80 })
+    const originalEvent = new MouseEvent('contextmenu', { clientY: 900, cancelable: true })
+    row.dispatchEvent(originalEvent)
+    await wrapper
+      .findComponent(DataTableStub)
+      .vm.$emit('rowContextmenu', { data: IONS[1], originalEvent })
+
+    const [[opened]] = mocks.menu.onClick.mock.calls
+    expect(opened.data).toEqual(IONS[1])
+    expect(opened.originalEvent.clientY).toBe(80)
   })
 })
 

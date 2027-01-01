@@ -293,6 +293,43 @@
     width: 5ch;
   }
 
+  /* The row-end "..." of the sample table and the ledger: over the columns
+     that scroll under it, on the row's own ground, and out of sight until the
+     row is hovered or holds the focus. */
+  .browser .actions-column {
+    width: 36px;
+    padding-inline: 0;
+    text-align: center;
+  }
+  .browser .actions-column .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .browser .row-menu {
+    --menu-button-size: 22px;
+  }
+  .browser .actions-column .row-menu {
+    visibility: hidden;
+  }
+  .browser tr:hover > .actions-column .row-menu,
+  .browser tr:focus > .actions-column .row-menu,
+  .browser tr:focus-within > .actions-column .row-menu {
+    visibility: visible;
+  }
+  /* The ledger's narrow widths leave the level at the very edge, so there the
+     column takes the button's width alone, and leaves its place at the row's
+     end only on the row whose button shows. */
+  .browser .ledger .actions-column {
+    width: var(--space-4);
+  }
+  .browser .ledger .actions-column:not(:has(.row-menu)),
+  .browser .ledger tr:not(:hover, :focus, :focus-within) > .actions-column {
+    position: static;
+  }
+
   /* Assignment badge: green = a run of the sample's own, primary = served from
      the batch ledger without one, faint = nothing assigned, fainter = the
      status has not loaded. */

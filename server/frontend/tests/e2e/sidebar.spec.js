@@ -35,6 +35,12 @@ const link = (found, extra = {}) =>
     ...extra
   })}`
 
+// A menu's own entries in order, without the submenus PrimeVue draws closed.
+const menuEntries = (page) =>
+  page
+    .locator('.p-contextmenu > ul > li > .p-contextmenu-item-content .p-contextmenu-item-label')
+    .allInnerTexts()
+
 const address = (page) => page.evaluate(() => window.location.search)
 const param = async (page, key) => new URLSearchParams(await address(page)).get(key)
 
@@ -43,7 +49,8 @@ const param = async (page, key) => new URLSearchParams(await address(page)).get(
 // dayLabel): the name a screen reader reads and a locator finds.
 
 /** The batch named in the top bar's breadcrumb. */
-const crumb = (page, name) => page.locator('menu.breadcrum').getByRole('button', { name })
+const crumb = (page, name) =>
+  page.locator('menu.breadcrum').getByRole('button', { name, exact: true })
 
 test.describe('the navigation sidebar at 1920px', () => {
   test.use({ viewport: { width: 1920, height: 1080 } })
@@ -162,6 +169,115 @@ test.describe('the navigation sidebar at 1280px', () => {
     // Escape folds it away again.
     await page.keyboard.press('Escape')
     await expect(nav).toHaveCount(0)
+  })
+})
+
+// The same menu from a right-click, a "..." and the keyboard (MAS-157).
+test.describe('the "..." beside the context menus', () => {
+  const openMenu = (page) => page.locator('.p-contextmenu')
+  // Open and with the focus, which PrimeVue gives it once it has faded in: an
+  // Escape before that goes to what had the focus.
+  const expectMenu = (page) =>
+    expect(openMenu(page).locator('.p-contextmenu-root-list')).toBeFocused()
+
+  test.describe('at 1920px', () => {
+    test.use({ viewport: { width: 1920, height: 1080 } })
+
+    test('shows on a hovered tree node, with the entries of its right-click', async ({
+      page,
+      api
+    }) => {
+      const found = await demoBatches(api)
+      test.skip(!found, 'The demo data has no batch with samples')
+      await page.goto(link(found))
+      const nav = await outline(page)
+      const name = outlineName(nav, found.batch.sample_batch_name)
+      await expect(name).toBeVisible({ timeout: 30_000 })
+
+      const more = outlineNode(nav, found.batch.sample_batch_name).getByRole('button', {
+        name: /^Actions for/
+      })
+      await expect(more).toBeHidden()
+
+      await name.click({ button: 'right' })
+      await expectMenu(page)
+      const clicked = await menuEntries(page)
+      expect(clicked.length).toBeGreaterThan(3)
+      await page.keyboard.press('Escape')
+      await expect(openMenu(page)).toHaveCount(0)
+
+      await name.hover()
+      await expect(more).toBeVisible()
+      await more.click()
+      await expectMenu(page)
+      expect(await menuEntries(page)).toEqual(clicked)
+
+      // A Process entry says what it does, in its name and under it.
+      await openMenu(page).getByText('Process', { exact: true }).hover()
+      await expect(page.getByRole('menuitem', { name: /^Refresh matches/ })).toBeVisible()
+      await expect(page.getByRole('menuitem', { name: /^Rematch from scratch/ })).toBeVisible()
+      await page.keyboard.press('Escape')
+    })
+  })
+
+  test.describe('at 1280px', () => {
+    test.use({ viewport: { width: 1280, height: 720 } })
+
+    test('opens the batch menu from the top bar with the sidebar a rail', async ({ page, api }) => {
+      const found = await demoBatches(api)
+      test.skip(!found, 'The demo data has no batch with samples')
+      await page.goto(link(found))
+      await expect(page.locator('aside.sidebar.rail')).toBeVisible()
+      await expect(page.getByRole('navigation', { name: 'Outline' })).toHaveCount(0)
+
+      await page.getByTestId('batch-crumb-menu').click({ timeout: 30_000 })
+      await expectMenu(page)
+      const fromBar = await menuEntries(page)
+      await page.keyboard.press('Escape')
+      await expect(openMenu(page)).toHaveCount(0)
+
+      const nav = await outline(page)
+      await outlineName(nav, found.batch.sample_batch_name).click({ button: 'right' })
+      await expectMenu(page)
+      expect(await menuEntries(page)).toEqual(fromBar)
+    })
+  })
+
+  // PrimeVue's table cancels the keys of a focused row, so only a browser
+  // shows that the menu key gets through it.
+  test('opens the sample menu from the end of a row, and with Shift+F10', async ({ page, api }) => {
+    const found = await demoBatches(api)
+    test.skip(!found, 'The demo data has no batch with samples')
+    await page.goto(link(found))
+    // In the chemistry-first layout the table is folded to the sample strip.
+    const strip = page.getByTestId('sample-strip-tab')
+    await expect(crumb(page, found.batch.sample_batch_name)).toBeVisible({ timeout: 30_000 })
+    await expect(
+      strip.or(page.locator('.p-datatable-tbody > tr')).filter({ visible: true }).first()
+    ).toBeVisible({ timeout: 30_000 })
+    if ((await strip.count()) && (await strip.getAttribute('aria-expanded')) === 'false') {
+      await strip.click()
+    }
+    const row = page
+      .locator('.p-datatable-tbody > tr')
+      .filter({
+        has: page.getByRole('button', { name: /^Actions for sample/, includeHidden: true })
+      })
+      .first()
+    await expect(row).toBeVisible({ timeout: 30_000 })
+
+    await row.hover()
+    await row.getByRole('button', { name: /^Actions for sample/ }).click()
+    await expectMenu(page)
+    const pressed = await menuEntries(page)
+    expect(pressed).toContain('Process')
+    await page.keyboard.press('Escape')
+    await expect(openMenu(page)).toHaveCount(0)
+
+    await row.focus()
+    await page.keyboard.press('Shift+F10')
+    await expectMenu(page)
+    expect(await menuEntries(page)).toEqual(pressed)
   })
 })
 

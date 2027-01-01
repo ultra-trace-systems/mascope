@@ -1,11 +1,11 @@
 <script setup>
-import { computed, ref, useId } from 'vue'
+import { computed, ref } from 'vue'
 
-import ContextMenu from 'primevue/contextmenu'
-
+import BaseContextMenu from '@/lib/base/BaseContextMenu.vue'
+import { rowMenuEvent } from '@/lib/menuEvent'
 import { useOpenMatch } from '@/lib/panes/PaneBrowserMatch/stores/openMatch.js'
 
-import { OPEN_MATCH_ICON, OPEN_MATCH_LABEL } from './openMatch.js'
+import { OPEN_MATCH_ICON, OPEN_MATCH_LABEL, OPEN_MATCH_WHY } from './openMatch.js'
 
 /**
  * A ledger row's context menu, in either scope. It holds one entry today,
@@ -14,10 +14,13 @@ import { OPEN_MATCH_ICON, OPEN_MATCH_LABEL } from './openMatch.js'
  * assignment layout (MAS-1114). A row it has nothing for opens no menu, and
  * the browser's own is left alone.
  *
- * The scope's pane binds the table's `row-contextmenu` to `open`. The look up
+ * The scope's pane binds the table's `row-contextmenu` to `open`, and the "..."
+ * at the end of a target row to `openFromButton`. The look up
  * the entry needs (the collections that hold the row's ion) runs before the
  * menu shows, so the entry the menu opens with is the one it offers: on, off
- * with the reason, or none at all for an ion in no collection of the batch.
+ * with the reason, or none at all for an ion in no collection of the batch. The
+ * button was on screen and was pressed, so it always opens something: for such
+ * an ion the entry, off, with the reason.
  */
 const props = defineProps({
   /** The ledger's scope, `sample` or `batch` (./scope.js). */
@@ -30,10 +33,13 @@ const openMatch = useOpenMatch()
 const menu = ref(null)
 // The row the menu is open on, or being opened on.
 const row = ref(null)
+const fromButton = ref(false)
 
 const entries = computed(() => {
   if (!row.value) return []
-  const entry = openMatch.entryFor(row.value, props.scope, props.hasTarget(row.value))
+  const entry =
+    openMatch.entryFor(row.value, props.scope, props.hasTarget(row.value)) ??
+    (fromButton.value ? { disabled: true, why: OPEN_MATCH_WHY.noCollection } : null)
   if (!entry) return []
   return [
     {
@@ -56,14 +62,17 @@ let opening = 0
  *
  * @param {{originalEvent: MouseEvent, data: Object}} event the table's
  *   `row-contextmenu` event
+ * @param {boolean} [button] whether the row's "..." asks
  */
-async function open(event) {
+async function open(event, button = false) {
   const data = event?.data
   if (!data || !props.hasTarget(data)) return
   // Now, before the look up: the browser's own menu opens on the event.
   event.originalEvent?.preventDefault()
+  const at = rowMenuEvent(event.originalEvent)
   const ticket = ++opening
   row.value = data
+  fromButton.value = button
   await openMatch.request(data, props.scope, true)
   // Another right-click took the menu meanwhile.
   if (ticket !== opening) return
@@ -71,55 +80,15 @@ async function open(event) {
     row.value = null
     return
   }
-  menu.value?.show(event.originalEvent)
+  menu.value?.show(at)
 }
 
-// A disabled entry that says why: a tooltip for the pointer, and a description
-// for a reader the tooltip never reaches (as SampleContextMenu.vue does).
-const idPrefix = useId()
-const reasonId = (entry) => `${idPrefix}-${entry.label.toLowerCase().replace(/\W+/g, '-')}`
-const reasonOf = (entry) => (entry.disabled && entry.disabledReason) || null
-const explained = computed(() => entries.value.filter(reasonOf))
-const pt = {
-  item: ({ context }) =>
-    reasonOf(context.item) ? { 'aria-describedby': reasonId(context.item) } : {}
-}
+/** Open it from the row's "...", with the event the button hands over. */
+const openFromButton = (data, originalEvent) => open({ data, originalEvent }, true)
 
-defineExpose({ open, row })
+defineExpose({ open, openFromButton, row })
 </script>
 
 <template>
-  <ContextMenu
-    ref="menu"
-    :model="entries"
-    :pt="pt"
-    data-testid="ledger-row-menu"
-    @hide="row = null"
-  >
-    <template #itemicon="{ item, class: iconClass }">
-      <span v-if="item.icon" :class="[iconClass, item.icon]" />
-      <span
-        v-if="reasonOf(item)"
-        v-tooltip="reasonOf(item)"
-        class="reason-target"
-        data-testid="disabled-reason"
-        @click.stop
-      />
-    </template>
-  </ContextMenu>
-  <span v-for="entry in explained" :key="entry.label" :id="reasonId(entry)" hidden>{{
-    reasonOf(entry)
-  }}</span>
+  <BaseContextMenu ref="menu" :model="entries" data-testid="ledger-row-menu" @hide="row = null" />
 </template>
-
-<style scoped>
-/* PrimeVue turns pointer events off on everything in a disabled entry, which
-   would keep the tooltip from opening. The click this lets through is stopped
-   on the element. */
-.reason-target {
-  position: absolute;
-  inset: 0;
-  pointer-events: auto;
-  cursor: not-allowed;
-}
-</style>

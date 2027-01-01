@@ -23,7 +23,8 @@ export const OPEN_MATCH_WHY = Object.freeze({
   noSample: 'Pick a sample in the strip first: a match is read in one sample',
   noIon: 'The focused sample has no row of this target: pick a sample that has one',
   pending: 'Looking for the target collection that holds the ion',
-  failed: 'Could not look up which target collection holds the ion: try again'
+  failed: 'Could not look up which target collection holds the ion: try again',
+  noCollection: "No match to open: no target collection of this batch holds the row's ion"
 })
 
 /**

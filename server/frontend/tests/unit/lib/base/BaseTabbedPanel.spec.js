@@ -5,7 +5,7 @@ import PrimeVue from 'primevue/config'
 
 import BaseTabbedPanel from '@/lib/base/BaseTabbedPanel.vue'
 
-// The barrel pulls in the runtime config; the panel needs only these three.
+// The barrel pulls in the runtime config; the panel needs only these two of it.
 vi.mock('@/lib/base', () => ({
   BaseStatusIcon: { template: '<span />' },
   BaseLoadError: { template: '<div class="load-error">failed</div>' }
@@ -236,5 +236,63 @@ describe('the header', () => {
     wrapper = mountPanel()
 
     expect(header().find('button.back-button').exists()).toBe(false)
+  })
+})
+
+// What applies to the whole pane, behind a "..." in its header.
+describe('the pane actions', () => {
+  const show = vi.fn()
+  const Menu = { name: 'Menu', props: ['model'], methods: { show }, template: '<div />' }
+  const mountWith = (props) =>
+    mount(BaseTabbedPanel, {
+      props: { label: 'Samples', ...props },
+      global: {
+        plugins: [PrimeVue],
+        directives: { tooltip: {} },
+        stubs: { BaseContextMenu: Menu }
+      }
+    })
+
+  it('open the menu of the entries the pane gives', async () => {
+    const entries = [{ label: 'Select all' }]
+    const wrapper = mountWith({ actions: { subject: 'the sample table', entries } })
+    const button = wrapper.get('[data-testid="pane-actions"] button')
+    expect(button.attributes('aria-label')).toBe('Actions for the sample table')
+    expect(wrapper.findComponent(Menu).props('model')).toEqual(entries)
+
+    await button.trigger('click')
+    expect(show).toHaveBeenCalledOnce()
+    expect(show.mock.calls[0][0].type).toBe('contextmenu')
+    wrapper.unmount()
+  })
+
+  // What a popover that an entry opens is anchored to, as the pane reads it:
+  // a wrapper's own vm would show what the component does not expose, too.
+  it('give the pane the element of their button', () => {
+    const wrapper = mount(
+      {
+        components: { BaseTabbedPanel },
+        template:
+          '<BaseTabbedPanel ref="panel" label="Samples" :actions="{ subject: \'it\', entries: [] }" />'
+      },
+      {
+        global: {
+          plugins: [PrimeVue],
+          directives: { tooltip: {} },
+          stubs: { BaseContextMenu: Menu }
+        }
+      }
+    )
+    const { actionsButton } = wrapper.vm.$refs.panel
+    expect(actionsButton.contains(wrapper.get('[data-testid="pane-actions"] button').element)).toBe(
+      true
+    )
+    wrapper.unmount()
+  })
+
+  it('are not drawn for a pane that has none', () => {
+    const wrapper = mountWith({})
+    expect(wrapper.find('[data-testid="pane-actions"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

@@ -5224,14 +5224,43 @@ describe('PaneBrowserAssignment rows and their actions', () => {
     await wrapper.vm.$nextTick()
     return wrapper
   }
-  // The last column of the field: the actions, which carry none, come after
-  // the Plot box, which carries none either.
+  // The last column of the field, or of those that carry none (the Plot box,
+  // the actions, the menu button) the actions.
   const cellOf = (wrapper, field, id) =>
     wrapper
       .findAll('.stub-col')
       .filter((col) => col.attributes('data-field') === field)
-      .at(-1)
+      .at(field ? -1 : -2)
       .find(`.stub-cell[data-row="${id}"]`)
+
+  // The row's menu for whoever does not right-click: on a target row alone,
+  // the only one the menu has an entry for.
+  it('opens the row menu from the "..." of a target row', async () => {
+    const target = family({ id: 't', mz: 300.1, intensity: 10, formula: 'C6H6O' })
+    target.parent.target_compound_id = 'tc-1'
+    seed(FAMILY_A, target)
+    const openFromButton = vi.fn()
+    GLOBAL_STUBS.LedgerRowMenu = {
+      data: () => ({ row: null }),
+      methods: { openFromButton },
+      template: '<div />'
+    }
+    try {
+      const wrapper = await renderedRows()
+      const button = (id) =>
+        wrapper.find(`.stub-cell[data-row="${id}"] [aria-label^="Actions for"]`)
+      expect(button('a').exists()).toBe(false)
+      expect(button('t').attributes('aria-label')).toBe('Actions for peak 300.1000')
+
+      await button('t').trigger('click')
+      expect(openFromButton).toHaveBeenCalledOnce()
+      const [row, event] = openFromButton.mock.calls[0]
+      expect(row.peak_assignment_id).toBe('t')
+      expect(event.type).toBe('contextmenu')
+    } finally {
+      delete GLOBAL_STUBS.LedgerRowMenu
+    }
+  })
 
   // Curate: the formula search for the row's peak, beside the inspector.
   it("curates a row in the formula search for its peak, from the row's action", async () => {

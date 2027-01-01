@@ -204,19 +204,7 @@ function createLabel(field) {
 </script>
 
 <template v-if="app.data.batch.list">
-  <Button
-    v-tooltip.top="'Configure column visibility'"
-    icon="pi pi-cog"
-    severity="secondary"
-    text
-    size="small"
-    @click="
-      (event) => {
-        event.stopPropagation()
-        customizer.show(event)
-      }
-    "
-  />
+  <!-- Opened from "Choose columns" in the sample table's "..." menu. -->
   <Popover ref="popoverRef" contentStyle="height: fit-content;">
     <div class="row" style="margin-bottom: 0.5rem">
       <SelectButton v-model="tab" :options="CUSTOMIZER_TABS" :allowEmpty="false" />
