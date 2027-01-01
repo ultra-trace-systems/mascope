@@ -1,0 +1,26 @@
+# Changes to these paths need the repository owner's approving review: they are
+# what builds and publishes a release, and what every production host runs.
+# GitHub requests the review by itself. It blocks a merge only where the
+# branch ruleset has "Require review from Code Owners" on.
+#
+# A leading "/" anchors a pattern at the repository root, and a trailing "/"
+# takes everything below the folder. The last pattern that matches a file wins.
+
+# This file
+/.github/CODEOWNERS                       @kausiala
+
+# Workflows: all of them, since any one can be given a release's permissions
+/.github/workflows/                       @kausiala
+
+# Compose files
+/docker-compose*.yaml                     @kausiala
+
+# systemd units and the unattended updater
+/tooling/systemd/                         @kausiala
+
+# The production commands of the CLI
+/tooling/cli/src/mascope_cli/cmd/prod/    @kausiala
+
+# What the CLI installs on a host: its copies of the compose files, the
+# configuration layers and the systemd units
+/tooling/cli/src/mascope_cli/data/        @kausiala
