@@ -27,7 +27,7 @@ envelope puts a line on the peak (:func:`isotopologue_readings`).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from math import comb
 from math import floor as round_down
@@ -371,6 +371,7 @@ def isotopologue_readings(
     floor: float,
     max_rows: int,
     skip_rows: Sequence[int] = (),
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[Result]:
     """Compositions one of whose ion's lines, other than the monoisotopic one,
     lands on the target.
@@ -391,6 +392,7 @@ def isotopologue_readings(
     :param max_rows: How many readings to keep, the closest in mass first.
     :param skip_rows: Grid rows already read as the monoisotopic line of this
         mechanism's ion; no other line of theirs can be on the target.
+    :param should_stop: See :func:`utils.until_stopped`.
     :return: One :class:`Result` per formula, carrying the m/z of the line it
         is read as, which its mass error is taken against.
     """
@@ -408,7 +410,7 @@ def isotopologue_readings(
                 candidates.setdefault(row, None)
 
     readings: list[tuple[float, Result]] = []
-    for row in candidates:
+    for row in utils.until_stopped(candidates, should_stop):
         neutral_mass = float(grid.mass[row])
         if neutral_mass <= 0.0:
             continue  # the empty neutral: the adduct's own lines, read below

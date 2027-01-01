@@ -7,6 +7,7 @@ same question: the compositions in a mass window, all of them and only them.
 import numpy as np
 import pytest
 
+from mascope_tools.composition.exceptions import CompositionSearchStopped
 from mascope_tools.composition.grid import (
     NeutralGrid,
     admits,
@@ -270,3 +271,28 @@ class TestTheCompositionOfARow:
         )
         assert "N[15]" in grid.pyteomics_composition(labelled)
         assert "[15N]" in grid.composition(labelled)
+
+
+class TestStoppingAWalk:
+    """A caller that lost interest ends a walk, and one that did not is unaffected."""
+
+    CONFIG = CompositionSearchConfig(
+        ionizations="[M+H]+", element_count_ranges="C0-20 H0-40 O0-10 N0-5"
+    )
+
+    def test_a_walk_ends_at_the_node_it_is_stopped_at(self):
+        asked = []
+
+        def after_three() -> bool:
+            asked.append(None)
+            return len(asked) == 3
+
+        with pytest.raises(CompositionSearchStopped):
+            build_neutral_grid(self.CONFIG, 0.0, 300.0, should_stop=after_three)
+        assert len(asked) == 3
+
+    def test_a_walk_never_told_to_stop_holds_the_same_rows(self):
+        plain = build_neutral_grid(self.CONFIG, 150.0, 300.0)
+        asked = build_neutral_grid(self.CONFIG, 150.0, 300.0, should_stop=lambda: False)
+        assert np.array_equal(plain.mass, asked.mass)
+        assert np.array_equal(plain.counts, asked.counts)
