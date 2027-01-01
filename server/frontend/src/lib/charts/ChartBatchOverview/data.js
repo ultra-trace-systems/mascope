@@ -1,4 +1,4 @@
-import { ref, shallowRef, triggerRef, computed, watch, watchEffect, onUnmounted } from 'vue'
+import { ref, shallowRef, triggerRef, computed, watch, onUnmounted } from 'vue'
 import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
@@ -321,9 +321,20 @@ export const useChartData = defineStore('chart.batch.overview', () => {
 
   const xField = ref()
 
-  watchEffect(() => {
-    xField.value = xFields.value.find(({ field }) => field === 'datetime')
-  })
+  // Keep the user's pick when the sample list reloads: re-point it at the
+  // recomputed entry of the same field and kind (its type or label may have
+  // changed), and fall back to Datetime only when that field is gone.
+  watch(
+    xFields,
+    (fields) => {
+      const current = xField.value
+      const kept =
+        current &&
+        fields.find(({ field, kind }) => field === current.field && kind === current.kind)
+      xField.value = kept ?? fields.find(({ field }) => field === 'datetime')
+    },
+    { immediate: true }
+  )
 
   /**
    * Build traces from per-ion series records (one trace per ion).

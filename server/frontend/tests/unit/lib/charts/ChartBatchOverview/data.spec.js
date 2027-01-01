@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { nextTick, reactive } from 'vue'
+import { nextTick, reactive, toRaw } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 // The store talks to the API and the app store at setup; both are stubbed.
@@ -291,5 +291,76 @@ describe('chart.batch.overview data store', () => {
 
     expect(store.traces).toHaveLength(2) // ion-2 emptied out; ion-1 + TIC remain
     expect(store.traces[0].y).toEqual([5, null, null])
+  })
+
+  describe('x-axis pick', () => {
+    const originalSamples = mockApp.data.sample.list
+
+    /** The three samples, each with the given extra fields and annotations. */
+    const reload = (extra = {}, attributes = null) => {
+      mockApp.data.sample.list = originalSamples.map((sample) => ({
+        ...sample,
+        ...extra,
+        ...(attributes ? { sample_item_attributes: { ...attributes } } : {})
+      }))
+    }
+
+    const pick = (field, kind) => {
+      store.xField = store.xFields.find((entry) => entry.field === field && entry.kind === kind)
+      expect(store.xField).toBeDefined()
+    }
+
+    afterEach(() => {
+      mockApp.data.sample.list = originalSamples
+    })
+
+    it('starts on Datetime', () => {
+      expect(store.xField).toMatchObject({ field: 'datetime', kind: 'standard' })
+    })
+
+    it('keeps a picked annotation when the sample list reloads with it', async () => {
+      reload({}, { operator: 'a' })
+      await nextTick()
+      pick('operator', 'custom')
+
+      reload({}, { operator: 'b' })
+      await nextTick()
+
+      expect(store.xField).toMatchObject({ field: 'operator', kind: 'custom' })
+      // re-pointed at the recomputed entry, not left on the stale object
+      expect(store.xFields.map(toRaw)).toContain(toRaw(store.xField))
+    })
+
+    it('re-reads the type of a kept standard field', async () => {
+      pick('length', 'standard')
+      expect(store.xField.type).toBe('number')
+
+      reload({ length: '2 min' })
+      await nextTick()
+
+      expect(store.xField).toMatchObject({ field: 'length', kind: 'standard', type: 'string' })
+    })
+
+    it('falls back to Datetime when the picked field is gone from every sample', async () => {
+      reload({}, { operator: 'a' })
+      await nextTick()
+      pick('operator', 'custom')
+
+      reload()
+      await nextTick()
+
+      expect(store.xField).toMatchObject({ field: 'datetime', kind: 'standard' })
+    })
+
+    it('does not keep a pick whose field name returns under another kind', async () => {
+      reload({ operator: 'x' })
+      await nextTick()
+      pick('operator', 'standard')
+
+      reload({}, { operator: 'a' })
+      await nextTick()
+
+      expect(store.xField).toMatchObject({ field: 'datetime', kind: 'standard' })
+    })
   })
 })
