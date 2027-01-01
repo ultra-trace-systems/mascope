@@ -221,7 +221,10 @@ from mascope_backend.api.new.peak_assignments.environment_records import (
     environments_read,
     stale_folds,
 )
-from mascope_backend.api.new.peak_assignments.kept_measurement import KeptMeasurement
+from mascope_backend.api.new.peak_assignments.kept_measurement import (
+    PASS_KEPT,
+    KeptMeasurement,
+)
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakRun,
@@ -985,6 +988,7 @@ async def _run_stage(
     """
     version, started = begun
     token = STAGE_VERSION.set(version)
+    kept_token = PASS_KEPT.set(call.kept)  # the stage's propagation reads it
     try:
         outcomes = await spec.run(call)
         run_ids = [call.batch_peak_run_id] if call.batch_peak_run_id else []
@@ -1017,6 +1021,7 @@ async def _run_stage(
         await stop_stage(call.sample_batch_id, spec.stage, then=then)
         raise
     finally:
+        PASS_KEPT.reset(kept_token)
         STAGE_VERSION.reset(token)
     entry = {
         "stage": spec.stage.value,

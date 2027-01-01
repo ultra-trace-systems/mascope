@@ -1454,6 +1454,26 @@ async def test_a_pass_keeps_one_measurement_across_its_stages(
     assert judgings["judged"][-1][1] is not judgings["judged"][0][1]
 
 
+async def test_each_stage_runs_with_the_passs_store_set(folded, judgings, stand_ins):
+    """MAS-1363: a stage runs with the pass's store set
+    (``kept_measurement.PASS_KEPT``), the one its judgings are handed, so a
+    propagation the stage runs measures through it; once the stage ends the
+    store is set no more."""
+    from mascope_backend.api.new.peak_assignments.kept_measurement import PASS_KEPT
+
+    seen = []
+
+    async def search(call):
+        seen.append((PASS_KEPT.get(), call.kept))
+
+    stand_ins["hooks"]["search"] = search
+    await _run(folded["batch_id"])
+    [(set_then, handed)] = seen
+    assert set_then is handed
+    assert set_then is judgings["judged"][0][1]
+    assert PASS_KEPT.get() is None
+
+
 async def test_a_refused_pass_whose_close_is_refused_too_answers_its_refusal(
     folded, monkeypatch
 ):

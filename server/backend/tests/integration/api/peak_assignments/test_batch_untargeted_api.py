@@ -913,6 +913,115 @@ async def test_the_propagation_runs_every_stage_of_the_list(
     ]
     assert propagated[0].ran == list(pipeline.STAGES)
     assert propagated[0].path.rules is pipeline.Rules.RUN
+    # Outside a pass of the batch stages it measures through no store.
+    assert propagated[0].kept is None
+
+
+def _judged_readings(ctx) -> list[tuple]:
+    """What a judging gives each row: its tier, level, density, rival set and
+    identification level (but the id of the row a line inherits it from,
+    which each judging makes anew)."""
+    readings = []
+    for row in ctx.judged.rows:
+        provenance = row.get("provenance") or {}
+        level = dict(provenance.get("identification_level") or {})
+        level.pop("inherited_from", None)
+        readings.append(
+            (
+                str(row.get("sample_peak_id")),
+                row.get("role"),
+                row.get("assigned_formula"),
+                row.get("tier"),
+                row.get("level"),
+                provenance.get("candidate_density"),
+                provenance.get("rival_set"),
+                level,
+            )
+        )
+    return sorted(readings, key=repr)
+
+
+async def test_in_a_pass_the_propagation_measures_through_the_passs_store(
+    async_session_factory, folded_batch, stubbed_engine, monkeypatch
+):
+    """MAS-1363: in a pass of the batch stages, which sets its store around
+    each stage (``kept_measurement.PASS_KEPT``), the propagation measures its
+    readings through that store. The judging of the sample after the stage
+    then scores none of them again, and gives every row what a judging that
+    measured them itself gives."""
+    from mascope_backend.api.new.peak_assignments import batch_rejudge
+    from mascope_backend.api.new.peak_assignments.kept_measurement import (
+        PASS_KEPT,
+        KeptMeasurement,
+    )
+
+    batch_id, s2 = folded_batch["batch_id"], folded_batch["samples"]["S2"]
+    # A model a run recorded, which the store keeps a measurement at.
+    await _record_run(async_session_factory, s2, "completed", 30, _scoring(0.0, "none"))
+    passes = []
+    for module in (batch_propagation, batch_rejudge):
+        real = module.run_stages
+
+        async def recording(ctx, real=real):
+            passes.append(ctx)
+            return await real(ctx)
+
+        monkeypatch.setattr(module, "run_stages", recording)
+
+    store = KeptMeasurement()
+    token = PASS_KEPT.set(store)
+    try:
+        await run_batch_untargeted_search(batch_id, PeakAssignmentConfig())
+    finally:
+        PASS_KEPT.reset(token)
+    [propagated] = [ctx for ctx in passes if ctx.path is pipeline.PROPAGATION]
+    assert propagated.kept is store
+    reading = ("S2", {("C6H12O6", "mech-h")})
+    assert stubbed_engine["score"] == [reading]
+
+    shared = await batch_rejudge.rejudge_sample(
+        batch_id, s2, PeakAssignmentConfig(), kept=store
+    )
+    # The propagation's measurement is read again, not scored again.
+    assert stubbed_engine["score"] == [reading]
+    assert (shared["readings_scored"], shared["readings_kept"]) == (0, 1)
+
+    alone = await batch_rejudge.rejudge_sample(
+        batch_id, s2, PeakAssignmentConfig(), kept=KeptMeasurement()
+    )
+    assert stubbed_engine["score"] == [reading, reading]
+    assert (alone["readings_scored"], alone["readings_kept"]) == (1, 0)
+    assert _judged_readings(passes[-2]) == _judged_readings(passes[-1])
+    assert any(row[3] for row in _judged_readings(passes[-1]))
+
+
+async def test_a_judging_counts_what_it_measured_not_a_propagation_before_it(
+    folded_batch, stubbed_engine, monkeypatch
+):
+    """MAS-1363: a propagation in the pass leaves what it scored counted in
+    the store; the judging after it reports its own counts alone, even one
+    whose stage list measured nothing."""
+    from collections import Counter
+
+    from mascope_backend.api.new.peak_assignments import batch_rejudge
+    from mascope_backend.api.new.peak_assignments.kept_measurement import (
+        KeptMeasurement,
+    )
+
+    batch_id, s2 = folded_batch["batch_id"], folded_batch["samples"]["S2"]
+    await run_batch_untargeted_search(batch_id, PeakAssignmentConfig())
+    store = KeptMeasurement()
+    store.counts[s2] = Counter(readings_scored=7, rivals_scored=3)
+
+    async def measures_nothing(ctx):
+        return SimpleNamespace(result=[])
+
+    monkeypatch.setattr(batch_rejudge, "run_stages", measures_nothing)
+    counts = await batch_rejudge.rejudge_sample(
+        batch_id, s2, PeakAssignmentConfig(), kept=store
+    )
+    assert counts["samples_judged"] == 1
+    assert "readings_scored" not in counts and "rivals_scored" not in counts
 
 
 async def test_the_other_sample_is_measured_and_takes_a_fit_of_its_own(

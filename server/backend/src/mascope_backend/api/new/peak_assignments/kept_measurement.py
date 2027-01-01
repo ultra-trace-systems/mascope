@@ -45,13 +45,17 @@ read again before (MAS-1172), all three read only through
 - each ion's predicted envelope at that resolving power
   (``envelope_memo``), predicted once for the whole pass.
 
-The store lives as long as the pass; nothing is written.
+The store lives as long as the pass; nothing is written. The pass sets it
+around each stage (:data:`PASS_KEPT`), so a stage's propagation measures
+through it too, and the judging after the stage reads again what the
+propagation measured (MAS-1363).
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -116,6 +120,14 @@ class KeptMeasurement:
         self.samples.pop(sample_item_id, None)
         if unrecorded:
             self.counts[sample_item_id] = Counter(samples_unrecorded=1)
+
+
+#: The store of the pass of the batch stages a stage runs in, set around the
+#: stage (``batch_stages._run_stage``); None outside a pass. The propagation a
+#: stage runs (``batch_propagation._propagate_to_sample``) measures its given
+#: readings through it, at the same inputs a judging of the sample does, so
+#: the judging after the stage scores only what the propagation did not.
+PASS_KEPT: ContextVar[Optional[KeptMeasurement]] = ContextVar("pass_kept", default=None)
 
 
 def _peaks_key(peaks_df: Optional[pd.DataFrame]) -> Any:
@@ -368,6 +380,7 @@ def _assemble(
 
 __all__ = [
     "KeptMeasurement",
+    "PASS_KEPT",
     "envelopes_of",
     "fingerprint",
     "kept_grid",
