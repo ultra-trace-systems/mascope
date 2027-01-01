@@ -41,29 +41,96 @@ def timestamp_from_filename(filename):
     return dt.as_datetime()
 
 
+class FilestorePathError(ValueError):
+    """A stored file name that does not name a directory of its own instrument.
+
+    A ``ValueError`` so that callers which already treat an unparseable name as
+    "no filestore path" keep doing so.
+    """
+
+
+def validate_item_filename(item_filename: str, instrument: str | None = None) -> None:
+    """Refuse a stored file name that could point outside its instrument's folder.
+
+    A stored name is one path segment - no separator, not ``.`` or ``..`` - and
+    the part before its first ``_`` is a valid instrument name. With
+    ``instrument`` given, that part must also be exactly it: the name and the
+    row's instrument are read apart (access checks read the instrument, data
+    paths the name), so the two must agree.
+
+    :param item_filename: Stored sample file name
+    :type item_filename: str
+    :param instrument: The instrument the name must belong to, if known
+    :type instrument: str | None
+    :raises FilestorePathError: If the name breaks the rule
+    """
+    # An empty name, "." and ".." fail the instrument rule below.
+    if "/" in item_filename or "\\" in item_filename or "\0" in item_filename:
+        raise FilestorePathError(
+            "A sample file name must be a single name, with no path separator."
+        )
+    prefix = item_filename.split("_", 1)[0]
+    if not _INSTRUMENT_RE.match(prefix):
+        raise FilestorePathError(
+            "A sample file name must start with its instrument's name "
+            "(letters, digits and hyphens) followed by '_'."
+        )
+    if instrument is not None and prefix != instrument:
+        raise FilestorePathError(
+            f"The sample file name must start with its instrument's name "
+            f"'{instrument}_'."
+        )
+
+
 def parse_path_from_item_filename(item_filename):
     """Return path (relative to the filestore) of a sample file, based on its name
 
     Path is
         $filestore/<instrument>/yyyy.mm.dd/sample_name
 
+    The name is checked first (``validate_item_filename``), and the joined path
+    must be exactly ``$filestore/<instrument>/<date>/<name>`` once normalised,
+    so it lies inside that instrument's folder and no caller has to check a
+    name it read back from the database before handing it here.
+
     Parameters
     ----------
     sample_name : str
         Sample name (format: instrument_*%Y.%m.%d*%Hh%Mm%Ss*)
+
+    Raises
+    ------
+    FilestorePathError
+        The name is not a single segment starting with a valid instrument
+        name, or its path would leave that instrument's folder.
+    ValueError
+        No acquisition time can be read from the name.
     """
 
     def parse_subdir_from_datetime(datetime):
         date_dir = "%.4d.%.2d.%.2d" % (datetime.year, datetime.month, datetime.day)
         return date_dir
 
+    validate_item_filename(item_filename)
     # Instrument name
     instrument = item_filename.split("_")[0]
     # Parse datetime and convert to date subdirectory name (yyyy.mm.dd)
     item_datetime = timestamp_from_filename(item_filename)
     date_dir = parse_subdir_from_datetime(item_datetime)
     # Join to sample path relative to the filestore
-    return runtime.filestore(instrument, date_dir, item_filename)
+    path = runtime.filestore(instrument, date_dir, item_filename)
+    # Belt and braces behind the name check: the normalised path, read back
+    # relative to the filestore, is exactly the three segments it was built
+    # from. A "." or ".." segment, or a separator, would change that count or
+    # a segment (``./B`` normalises to ``B``).
+    relative = os.path.relpath(
+        os.path.abspath(path), os.path.abspath(runtime.filestore())
+    )
+    if relative.split(os.sep) != [instrument, date_dir, item_filename]:
+        raise FilestorePathError(
+            "A sample file name must resolve to a folder of its own instrument."
+        )
+    return path
 
 
 def get_batch_cache_path(sample_batch_id):

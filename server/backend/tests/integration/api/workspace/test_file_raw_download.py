@@ -334,7 +334,13 @@ async def test_one_file_whose_instrument_part_leaves_the_filestore_is_not_found(
     planted = tmp_path / "2024.01.01" / steered
     planted.mkdir(parents=True)
     (planted / "data.raw").write_bytes(b"not this sample's")
-    assert os.path.isfile(mascope_name.filename_to_datafile_path(steered))
+    # A plain join of the layout would reach the planted file; the path helper
+    # itself refuses the name now, and the download must not offer it either.
+    assert os.path.isfile(
+        os.path.join(str(store), "..", "2024.01.01", steered, "data.raw")
+    )
+    with pytest.raises(mascope_name.FilestorePathError):
+        mascope_name.filename_to_datafile_path(steered)
 
     async with async_session_factory() as session:
         row = await session.get(SampleFile, sample_file)
@@ -376,7 +382,13 @@ async def test_one_file_whose_name_leads_into_another_samples_directory_is_not_f
     planted.mkdir(parents=True)
     (planted / "data.raw").write_bytes(b"another sample's")
     steered = f"./{other}"
-    assert os.path.isfile(mascope_name.filename_to_datafile_path(steered))
+    # A plain join of the layout would reach the other sample's file; the path
+    # helper itself refuses the name now, and the download must not offer it.
+    assert os.path.isfile(
+        os.path.join(str(store), "./instB", "2024.01.01", steered, "data.raw")
+    )
+    with pytest.raises(mascope_name.FilestorePathError):
+        mascope_name.filename_to_datafile_path(steered)
 
     async with async_session_factory() as session:
         row = await session.get(SampleFile, sample_file)

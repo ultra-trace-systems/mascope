@@ -139,10 +139,12 @@ async def test_update_still_accepts_a_valid_instrument_name(
     change would be the worse failure of the two.
     """
     renamed = "patch-orbi-renamed"
+    # The name moves with the instrument: a row's name starts with its
+    # instrument, and an update that left the old name would be refused.
+    body = _body(stored_file, renamed)
+    body["filename"] = stored_file["filename"].replace(INSTRUMENT, renamed, 1)
 
-    resp = await admin_client.patch(
-        f"/api/sample/files/{stored_file['id']}", json=_body(stored_file, renamed)
-    )
+    resp = await admin_client.patch(f"/api/sample/files/{stored_file['id']}", json=body)
 
     assert resp.status_code == 200, resp.text
     assert await _instrument_of(async_session_factory, stored_file["id"]) == renamed

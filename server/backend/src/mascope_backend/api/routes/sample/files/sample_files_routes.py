@@ -90,9 +90,11 @@ from mascope_backend.db.id import gen_id
 from mascope_backend.runtime import runtime
 from mascope_file.name import (
     INSTRUMENT_TYPE_BY_EXTENSION,
+    FilestorePathError,
     get_instrument_name,
     resolve_instrument_type,
     validate_instrument_name,
+    validate_item_filename,
 )
 
 
@@ -222,6 +224,32 @@ async def create_sample_file_route(
     )
 
 
+async def _check_stored_pair(sample_file_id: str, update: SampleFileUpdate) -> None:
+    """Refuse an update that would store a name of another instrument.
+
+    Access checks read a row's ``instrument`` and data paths its ``filename``,
+    so the row as it will be stored must have a name that is one segment
+    starting with ``<instrument>_``. Both fields are required on the body, so
+    the pair sent is the pair stored. A row that already breaks the rule can
+    still have its other fields patched: the rule applies once either of the
+    two changes.
+
+    :param sample_file_id: The row being updated
+    :param update: The update body
+    :raises HTTPException: 422 when the stored pair would break the rule
+    """
+    stored = (await get_sample_file(sample_file_id))["data"]
+    if (update.filename, update.instrument) == (
+        stored["filename"],
+        stored["instrument"],
+    ):
+        return
+    try:
+        validate_item_filename(update.filename, update.instrument)
+    except FilestorePathError as refused:
+        raise HTTPException(status_code=422, detail=str(refused)) from refused
+
+
 @sample_files_router.patch("/{sample_file_id}")
 @api_route()
 async def update_sample_file_route(
@@ -246,6 +274,7 @@ async def update_sample_file_route(
     # instrument sweep validates each stored name, so one such row makes
     # acquisition-dataset creation fail for the whole deployment.
     validate_instrument_name(sample_file.instrument)
+    await _check_stored_pair(sample_file_id, sample_file)
 
     # If the instrument is being changed, also require admin on the target
     if sample_file.instrument:
@@ -290,7 +319,9 @@ async def delete_sample_files_route(
             body.sample_file_ids, user, "admin"
         )
     elif body.filenames:
-        instruments = {get_instrument_name(os.path.basename(f)) for f in body.filenames}
+        # The body refuses a name that is not a bare stored name, so the name
+        # authorised here is the name deleted below.
+        instruments = {get_instrument_name(f) for f in body.filenames}
         for instrument in instruments:
             validate_instrument_name(instrument)
             await check_instrument_workspace_access(instrument, user, "admin")

@@ -138,3 +138,80 @@ def test_a_name_with_no_acquisition_time_still_answers_from_the_name():
     # path must not turn that into an error.
     assert m_name.get_instrument_type("orbitrap") == "orbi"
     assert m_name.get_instrument_type("tof3") == "tof"
+
+
+# --- A stored name stays inside its own instrument's folder -----------------
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        # A leading "." segment: the join normalises it away, into B's folder.
+        "./B_2026.01.01-12h00m00s",
+        # A separator anywhere: the name is a path, not a name.
+        "a/x",
+        "A_2026.01.01-12h00m00s/../../B/2026.01.01/B_2026.01.01-12h00m00s",
+        "A_2026.01.01-12h00m00s\\x",
+        # The first segment is not an instrument name.
+        "x.raw_2026.01.01-12h00m00s",
+        "bad instrument_2026.01.01-12h00m00s",
+        "_2026.01.01-12h00m00s",
+        "..",
+        "",
+    ],
+)
+def test_parse_path_refuses_a_name_that_is_not_one_segment_of_its_instrument(
+    filename,
+):
+    with pytest.raises(m_name.FilestorePathError):
+        m_name.parse_path_from_item_filename(filename)
+
+
+def test_the_refusal_is_still_a_value_error_for_callers_that_fall_back():
+    # Callers that treat an unparseable name as "no path" catch ValueError.
+    assert issubclass(m_name.FilestorePathError, ValueError)
+    assert m_name._data_file_extension("./B_2026.01.01-12h00m00s") is None
+
+
+def test_parse_path_accepts_a_stored_name():
+    path = m_name.parse_path_from_item_filename("Orbi-Lab2_2026.01.01-12h00m00s_x")
+    parts = pathlib.Path(path).parts
+    assert parts[-3:] == (
+        "Orbi-Lab2",
+        "2026.01.01",
+        "Orbi-Lab2_2026.01.01-12h00m00s_x",
+    )
+
+
+def test_parse_path_checks_the_joined_path_even_behind_the_name_rule(monkeypatch):
+    # The containment check stands on its own: with the name rule switched off,
+    # the path "./B" would build still leaves the folder it was built for.
+    monkeypatch.setattr(m_name, "validate_item_filename", lambda *a, **k: None)
+    with pytest.raises(m_name.FilestorePathError, match="own instrument"):
+        m_name.parse_path_from_item_filename("./B_2026.01.01-12h00m00s")
+
+
+@pytest.mark.parametrize(
+    ("filename", "instrument"),
+    [
+        ("./B_2026.01.01-12h00m00s", "A"),
+        ("B_2026.01.01-12h00m00s", "A"),
+        ("A-2_2026.01.01-12h00m00s", "A"),
+        ("A", "B"),
+        # The instrument part is right; the rest carries a path or a NUL.
+        ("A_2026.01.01-12h00m00s/../../B/x", "A"),
+        ("A_2026.01.01-12h00m00s\\x", "A"),
+        ("A_2026.01.01-12h00m00s\0x", "A"),
+    ],
+)
+def test_validate_item_filename_refuses_a_name_of_another_instrument(
+    filename, instrument
+):
+    with pytest.raises(m_name.FilestorePathError):
+        m_name.validate_item_filename(filename, instrument)
+
+
+def test_validate_item_filename_accepts_a_name_of_its_instrument():
+    m_name.validate_item_filename("A_2026.01.01-12h00m00s_x", "A")
+    # No "_" at all: the whole name is the instrument part.
+    m_name.validate_item_filename("A", "A")
