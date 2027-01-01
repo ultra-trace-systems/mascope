@@ -406,6 +406,7 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
   // unload data and switch tab if necessary
   function unload() {
     spectrumData.value = null
+    unit.value = ''
   }
 
   return { traces, shapes, length, unit, loading }
