@@ -119,6 +119,9 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     in_batch_run,
     touch_ledger,
 )
+from mascope_backend.api.new.peak_assignments.batch_shared_readings import (
+    mark_shared_readings,
+)
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.hand_lines import (
     decides_own_peak,
@@ -1660,9 +1663,18 @@ async def _write_chunk(
                 ]
             anchor.provenance = provenance
             anchor.batch_peak_utc_modified = now
-        await touch_ledger(session, sample_batch_id)
+        await _records_written(session, sample_batch_id)
         await session.commit()
     return written
+
+
+async def _records_written(session, sample_batch_id: str) -> None:
+    """After the stage wrote or cleared its records: mark the batch's shared
+    readings again (``batch_shared_readings``), since a twin record makes or
+    breaks a mark and a consensus recompute in the same write read the pairs
+    before the records, then touch the ledger."""
+    await mark_shared_readings(session, [sample_batch_id])
+    await touch_ledger(session, sample_batch_id)
 
 
 async def _clear_stale_records(sample_batch_id: str, kept: set[str]) -> int:
@@ -1694,7 +1706,7 @@ async def _clear_stale_records(sample_batch_id: str, kept: set[str]) -> int:
             anchor.provenance = provenance
             cleared += 1
         if cleared:
-            await touch_ledger(session, sample_batch_id)
+            await _records_written(session, sample_batch_id)
         await session.commit()
     return cleared
 
