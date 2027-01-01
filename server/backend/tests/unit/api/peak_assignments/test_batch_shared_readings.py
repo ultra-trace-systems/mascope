@@ -178,6 +178,30 @@ def test_a_known_species_held_twin_gets_no_mark_but_can_be_the_principal():
     assert principal["b"]["principal"] == "a"
 
 
+def test_the_peak_a_held_twin_names_is_the_principal_whatever_its_members():
+    """``settle_twins`` lets the first that claims win: a claimer with fewer
+    members than the twin it holds is still the principal, and unmarked."""
+    readings = [
+        _reading("a", 200.0, n=4, markable=False, twin_of="b"),
+        _reading("b", _ppm(200.0, 3.0), n=3),
+        _reading("c", _ppm(200.0, 1.0), n=2),
+    ]
+
+    assert principal_of(readings).batch_peak_id == "b"
+    marks = shared_reading_marks(readings)
+    assert set(marks) == {"c"}
+    assert marks["c"]["principal"] == "b"
+
+
+def test_a_twin_of_outside_the_group_leaves_the_members_rule():
+    readings = [
+        _reading("a", 200.0, n=4, markable=False, twin_of="elsewhere"),
+        _reading("b", 200.0, n=3),
+    ]
+
+    assert principal_of(readings).batch_peak_id == "a"
+
+
 def test_half_the_fwhm_is_the_tolerance_less_the_drift_margin():
     assert half_fwhm_ppm(5.0) == pytest.approx(3.0)
     assert half_fwhm_ppm(2.0) is None
@@ -219,8 +243,8 @@ def _anchor(record):
     )
 
 
-def _record(verdict, held=None):
-    return {"verdict": verdict, "reads": {}, "held": held, "twin_of": None}
+def _record(verdict, held=None, twin_of=None):
+    return {"verdict": verdict, "reads": {}, "held": held, "twin_of": twin_of}
 
 
 @pytest.mark.parametrize(
@@ -240,6 +264,18 @@ def test_only_a_twin_the_known_species_stage_holds_is_left_unmarked(record, mark
     reading = batch_shared_readings._reading(_anchor(record), [("x", 0.0)])
 
     assert reading.markable is markable
+
+
+def test_a_held_twin_reads_the_peak_it_is_held_for():
+    held = batch_shared_readings._reading(
+        _anchor(_record("present", held=HELD_TWIN, twin_of="b")), [("x", 0.0)]
+    )
+    other = batch_shared_readings._reading(
+        _anchor(_record("present", twin_of="b")), [("x", 0.0)]
+    )
+
+    assert (held.markable, held.twin_of) == (False, "b")
+    assert (other.markable, other.twin_of) == (True, None)
 
 
 def test_the_held_twin_is_the_one_the_known_species_stage_writes():

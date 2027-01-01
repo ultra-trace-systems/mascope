@@ -2580,3 +2580,39 @@ async def test_a_split_the_stage_holds_no_twin_of_is_marked(
     assert mark["principal"] == known_batch["ids"]["d"]
     assert mark["shared_samples"] == 1
     assert shared_reading_of(siloxane) is None
+
+
+async def test_a_claimer_with_fewer_members_than_its_twin_is_the_principal(
+    async_session_factory, known_batch, monkeypatch
+):
+    """The siloxane's batch peak keeps three members and its split takes
+    four, all reading the listed compound. The split has nothing left to
+    claim, so the siloxane claims and the split, with more members, is held
+    as its twin: the siloxane is the principal, so neither carries a mark."""
+    ids, samples = known_batch["ids"], known_batch["samples"]
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(BatchPeakOccurrence).where(
+                BatchPeakOccurrence.batch_peak_id == ids["d"],
+                BatchPeakOccurrence.sample_item_id.in_(
+                    [samples["S00"], samples["S01"], samples["S02"]]
+                ),
+            )
+        )
+        await session.commit()
+    await recompute_batch_consensus(known_batch["batch_id"], {ids["d"]})
+    twin_id = await _split_the_siloxane(
+        async_session_factory,
+        known_batch,
+        {name: _LISTED for name in ("S00", "S01", "S02", "S03")},
+    )
+    monkeypatch.setattr(batch_known_species, "WRITE_CHUNK", 1)
+    await run_batch_known_species(known_batch["batch_id"])
+
+    siloxane, twin = await _the_pair(async_session_factory, known_batch, twin_id)
+    assert twin.consensus_ion_formula == siloxane.consensus_ion_formula
+    assert _record(twin)["held"] == "twin"
+    assert _record(twin)["twin_of"] == ids["d"]
+    assert _record(siloxane)["verdict"] == "present"
+    assert shared_reading_of(siloxane) is None
+    assert shared_reading_of(twin) is None
