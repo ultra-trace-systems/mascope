@@ -29,6 +29,7 @@ import types
 import pytest
 
 import mascope_runtime.logging as rl
+from mascope_runtime.config import RuntimeConfigLoader
 
 
 # --- fake sentry_sdk -------------------------------------------------------
@@ -981,6 +982,42 @@ def test_the_auth_package_sends_no_frame_variables(real_client):
     assert "vars" not in auth
     # A key named as no credential: kept, where the package keeps variables.
     assert other["vars"]["payload"] == {"response": repr(token)}
+
+
+def test_the_config_loader_sends_no_frame_variables(real_client):
+    """
+    The config loader walks the settings as ``key`` and ``value``, so on an
+    agent's access token the token is the bare string ``value``, which no
+    filter by name can tell: its frames are sent without variables.
+    """
+    import sentry_sdk
+
+    def realpath(path):
+        raise RuntimeError("no such path")
+
+    loader = object.__new__(RuntimeConfigLoader)
+    loader._runtime = types.SimpleNamespace(
+        env=types.SimpleNamespace(realpath=realpath)
+    )
+    # Written as a relative path, the one kind of string the loop hands on to
+    # code that can raise while ``value`` holds it.
+    token = "./" + "-".join(("agent", "token", "value"))
+    try:
+        loader._resolve_paths({"file_agent": {"access_token": token}})
+    except RuntimeError:
+        sentry_sdk.capture_exception()
+    sentry_sdk.flush()
+
+    (event,) = real_client.events
+    frames = [
+        f
+        for f in event["exception"]["values"][-1]["stacktrace"]["frames"]
+        if f["function"] == "_resolve_paths"
+    ]
+    # The root of the config and the agent's section under it.
+    assert [f["module"] for f in frames] == ["mascope_runtime.config"] * 2
+    assert all("vars" not in f for f in frames)
+    assert token not in _sent(real_client.events)
 
 
 def test_the_secret_terms_are_the_sdks():
