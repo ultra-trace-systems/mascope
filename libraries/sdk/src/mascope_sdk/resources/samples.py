@@ -9,7 +9,7 @@ from loguru import logger
 
 from .._concurrent import failure_record, mark_complete, progress_bar, run_concurrent
 from .._resolve import _match_names, _pattern_text, resolve_id
-from ..exceptions import MascopeAPIError
+from ..exceptions import MascopeAPIError, NotFoundError
 from ._base import (
     BaseResource,
     Needs,
@@ -40,6 +40,13 @@ _EMPTY_RANGE_UNEXPLAINED = (
     "(servers up to 1.10.1 leave the warning off an empty answer). Read the "
     "sample without a time range to see whether it has peaks."
 )
+
+
+#: The most peaks one request to compute time series names: the server's
+#: bound (``MAX_PEAK_TIMESERIES_COMPUTE`` in the backend), which it set from
+#: how long one pass over a sample file takes for that many peaks against
+#: this SDK's read timeout. A longer list is refused, so the two move together.
+_COMPUTE_CHUNK = 500
 
 
 def _read_level(data: dict[str, Any]) -> dict[str, Any]:
@@ -800,11 +807,12 @@ class SamplesResource(BaseResource):
         every time stops it at the same place each time; pass ``peak_ids``
         without that peak to compute the rest.
 
-        **It is slow on a sample with many peaks missing.** The API computes
-        one peak per request, and for each the server reads the sample's data
-        file back. A sample that was never matched can take thousands of
-        requests. Give ``peak_ids``, or an m/z range, to compute only what
-        the analysis needs.
+        The peaks are sent in chunks of up to 500, and the server computes
+        each chunk in one pass over the sample's data file. A server that
+        predates that route is asked one peak per request instead, with one
+        pass each, which is much slower on a sample with many peaks missing:
+        give ``peak_ids``, or an m/z range, to compute only what the analysis
+        needs.
 
         :param sample_id: The ID of the sample.
         :type sample_id: str
@@ -823,6 +831,8 @@ class SamplesResource(BaseResource):
         :raises ValueError: If both ``peak_ids`` and an m/z range are given.
         :raises AuthenticationError: If authentication fails.
         :raises NotFoundError: If the sample or one of the peaks is not found.
+            The peaks that were found are computed first, from a server that
+            computes them in chunks.
         :raises MascopeAPIError: If an API request fails. How far it got is
             logged first; calling it again goes on from there.
 
@@ -859,31 +869,121 @@ class SamplesResource(BaseResource):
         with progress_bar(
             len(missing), desc="Computing timeseries", unit="peak"
         ) as pbar:
-            for peak_id in missing:
-                try:
-                    self.get_peak_timeseries(sample_id, peak_id=peak_id)
-                except BaseException:
-                    # WARNING: a long run that stops must say where, or the
-                    # caller cannot tell a finished sample from a tenth of one
-                    logger.warning(
-                        "Stopped at peak {!r} with {} of {} timeseries computed. "
-                        "Call it again to go on: the ones computed are not "
-                        "asked for twice. If it stops at the same peak again, "
-                        "pass peak_ids without that one to compute the rest.",
-                        peak_id,
-                        computed,
-                        len(missing),
-                    )
-                    raise
-                computed += 1
-                pbar.update(1)
+            done, not_found = self._compute_in_chunks(sample_id, missing, pbar)
+            if done is None:
+                # A server without the route: one peak per request
+                done = self._compute_one_by_one(sample_id, missing, pbar)
+            computed = done
 
         logger.info(
             "Computed the timeseries of {} peak(s); {} had one already",
             computed,
             len(wanted) - len(missing),
         )
+        if not_found:
+            shown = ", ".join(repr(peak_id) for peak_id in not_found[:10])
+            more = f" and {len(not_found) - 10} more" if len(not_found) > 10 else ""
+            raise NotFoundError(
+                f"{len(not_found)} peak(s) not found in sample {sample_id!r}: "
+                f"{shown}{more}. The timeseries of the other {computed} peak(s) "
+                "asked for were computed."
+            )
         return computed
+
+    def _compute_in_chunks(
+        self, sample_id: str, missing: Sequence[str], pbar: Any
+    ) -> tuple[int | None, Sequence[str]]:
+        """Compute time series a chunk of peaks per request.
+
+        ``POST /api/samples/{id}/peaks/timeseries/compute`` computes the peaks
+        it is sent in one pass over the sample's file, up to the server's
+        bound, and answers with counts.
+
+        :param sample_id: The ID of the sample.
+        :param missing: The peaks without a time series, in order.
+        :param pbar: The progress bar, advanced by each chunk.
+        :return: The number computed and the ids the server found no peak
+            under; (None, []) from a server that predates the route, which is
+            then not asked again by this client.
+        :raises MascopeAPIError: If a chunk fails. How far it got is logged
+            first.
+        """
+        if not missing or not getattr(self._client, "_server_has_bulk_compute", True):
+            return (None, []) if missing else (0, [])
+        computed = 0
+        not_found: list[str] = []
+        for start in range(0, len(missing), _COMPUTE_CHUNK):
+            chunk = missing[start : start + _COMPUTE_CHUNK]
+            try:
+                data = self._post(
+                    f"samples/{sample_id}/peaks/timeseries/compute",
+                    data={"peak_ids": chunk},
+                )
+            except NotFoundError:
+                if start == 0:
+                    # The sample was found a moment ago, when its peaks were
+                    # listed: what is not found is the route. An older server,
+                    # which will not grow it while this client talks to it.
+                    self._client._server_has_bulk_compute = False
+                    logger.debug(
+                        "The server predates POST /api/samples/{id}/peaks/"
+                        "timeseries/compute; computing one peak per request"
+                    )
+                    return None, []
+                self._stopped_at(chunk[0], computed, len(missing))
+                raise
+            except BaseException:
+                self._stopped_at(chunk[0], computed, len(missing))
+                raise
+            data = data or {}
+            computed += int(data.get("computed", 0))
+            not_found.extend(data.get("not_found") or [])
+            pbar.update(len(chunk))
+        return computed, not_found
+
+    def _compute_one_by_one(
+        self, sample_id: str, missing: Sequence[str], pbar: Any
+    ) -> int:
+        """Compute time series one peak per request, as a server without the
+        chunked route has to be asked.
+
+        :param sample_id: The ID of the sample.
+        :param missing: The peaks without a time series, in order.
+        :param pbar: The progress bar, advanced by each peak.
+        :return: The number computed.
+        :raises MascopeAPIError: If a request fails. How far it got is logged
+            first.
+        """
+        computed = 0
+        for peak_id in missing:
+            try:
+                self.get_peak_timeseries(sample_id, peak_id=peak_id)
+            except BaseException:
+                self._stopped_at(peak_id, computed, len(missing))
+                raise
+            computed += 1
+            pbar.update(1)
+        return computed
+
+    @staticmethod
+    def _stopped_at(peak_id: str, computed: int, total: int) -> None:
+        """Say where a run of :meth:`compute_peak_timeseries` stopped.
+
+        :param peak_id: The first peak of the request that failed.
+        :param computed: How many time series were computed before it.
+        :param total: How many were to be computed.
+        """
+        # WARNING: a long run that stops must say where, or the caller cannot
+        # tell a finished sample from a tenth of one
+        logger.warning(
+            "Stopped at peak {!r} with {} of {} timeseries computed. "
+            "Call it again to go on: the ones computed are not "
+            "asked for twice. If it stops at the same peak again, "
+            "pass peak_ids without that one to compute the rest.",
+            peak_id,
+            computed,
+            total,
+        )
 
     def get_spectrum(
         self,

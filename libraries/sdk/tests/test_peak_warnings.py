@@ -25,7 +25,8 @@ import pytest
 from loguru import logger
 
 from mascope_sdk import MascopeClient, ServerError, _loaders
-from mascope_sdk.exceptions import ValidationError
+from mascope_sdk.exceptions import NotFoundError, ValidationError
+from mascope_sdk.resources import samples as samples_module
 from mascope_sdk.resources._base import _api_warnings
 from mascope_sdk.resources.samples import (
     _COMPUTE_HINT,
@@ -81,6 +82,10 @@ class FakeServer:
     ``before=True`` is a server up to 1.10.1: it folds the warning into the
     message alone, words its advice the old way, and gives no warning with an
     answer that left out every peak.
+
+    ``bulk=False`` is a server without ``POST .../peaks/timeseries/compute``,
+    which computes the time series of many peaks in one request: it answers
+    that path with a 404, as a route it does not have.
     """
 
     def __init__(
@@ -90,6 +95,7 @@ class FakeServer:
         computed_meanwhile=(),
         before: bool = False,
         peaks: dict[str, float] | None = None,
+        bulk: bool = True,
     ):
         self.peaks = PEAKS if peaks is None else peaks
         self.computed = set(computed)
@@ -98,6 +104,10 @@ class FakeServer:
         #: first ranged read - matching, or a user opening them in the app.
         self.computed_meanwhile = set(computed_meanwhile)
         self.before = before
+        self.bulk = bulk
+        #: The most peaks the compute route takes, as the server's body model
+        #: bounds the list; the SDK's chunk size unless a test says otherwise.
+        self.bound = samples_module._COMPUTE_CHUNK
         #: Peaks whose time series request fails, until a test clears it.
         self.failing: set[str] = set()
         self.gets: list[tuple[str, dict]] = []
@@ -172,6 +182,8 @@ class FakeServer:
 
     def http_post(self, url, path, access_token, data, **kwargs):
         self.posts.append((path, dict(data)))
+        if path == f"samples/{SAMPLE_ID}/peaks/timeseries/compute":
+            return self._compute(data)
         if path != f"samples/{SAMPLE_ID}/peaks/timeseries":
             raise AssertionError(f"unexpected POST {path!r}")
         peak_id = data["peak_id"]
@@ -191,10 +203,50 @@ class FakeServer:
             }
         )
 
+    def _compute(self, data):
+        """The compute route: every peak of the request in one pass, or none."""
+        if not self.bulk:
+            raise NotFoundError("[HTTP 404] Not Found", status_code=404)
+        asked = list(dict.fromkeys(data["peak_ids"]))
+        if len(data["peak_ids"]) > self.bound:
+            raise ValidationError(
+                f"[HTTP 422] List should have at most {self.bound} items "
+                "after validation"
+            )
+        if self.failing & set(asked):
+            raise ServerError("The file could not be read", status_code=500)
+        known = [p for p in asked if p in self.peaks]
+        new = [p for p in known if p not in self.computed]
+        self.computed |= set(new)
+        return _Response(
+            {
+                "message": f"Computed the timeseries of {len(new)} peak(s)",
+                "results": len(new),
+                "data": {
+                    "requested": len(asked),
+                    "computed": len(new),
+                    "already_computed": len(known) - len(new),
+                    "not_found": [p for p in asked if p not in self.peaks],
+                },
+            }
+        )
+
     @property
     def asked_for(self) -> list[str]:
-        """The peaks whose time series was requested, in order."""
-        return [data["peak_id"] for _, data in self.posts]
+        """The peaks whose time series was requested, in order, by either
+        route."""
+        asked: list[str] = []
+        for _, data in self.posts:
+            asked.extend(data["peak_ids"] if "peak_ids" in data else [data["peak_id"]])
+        return asked
+
+    @property
+    def requests(self) -> list[list[str]]:
+        """The peaks of each request to compute, in order."""
+        return [
+            data["peak_ids"] if "peak_ids" in data else [data["peak_id"]]
+            for _, data in self.posts
+        ]
 
 
 class _StubClient:
@@ -527,6 +579,162 @@ class TestComputePeakTimeseries:
 
         assert server.posts == []
 
+    def test_the_missing_peaks_go_in_one_request(self, samples, server):
+        """One pass over the file for all of them, not one each."""
+        samples.compute_peak_timeseries(SAMPLE_ID)
+
+        assert server.requests == [["p2", "p3"]]
+
+    def test_many_missing_peaks_go_in_chunks_of_the_servers_bound(
+        self, monkeypatch, stub
+    ):
+        peaks = {f"q{i}": 100.0 + i for i in range(7)}
+        monkeypatch.setattr(samples_module, "_COMPUTE_CHUNK", 3)
+        server = _serve(monkeypatch, FakeServer(computed=(), peaks=peaks))
+
+        assert stub.samples.compute_peak_timeseries(SAMPLE_ID) == 7
+        assert server.requests == [
+            ["q0", "q1", "q2"],
+            ["q3", "q4", "q5"],
+            ["q6"],
+        ]
+
+    def test_a_chunk_larger_than_the_servers_bound_is_never_sent(
+        self, monkeypatch, stub
+    ):
+        """The chunk is the server's bound: a longer list it would refuse."""
+        peaks = {f"q{i}": 100.0 + i for i in range(5)}
+        monkeypatch.setattr(samples_module, "_COMPUTE_CHUNK", 2)
+        server = _serve(monkeypatch, FakeServer(computed=(), peaks=peaks))
+        server.bound = 2
+
+        assert stub.samples.compute_peak_timeseries(SAMPLE_ID) == 5
+        assert max(len(chunk) for chunk in server.requests) == 2
+
+    def test_peaks_the_server_computed_meanwhile_are_not_counted(
+        self, monkeypatch, stub
+    ):
+        """What it returns is what the server computed, not what it sent."""
+        server = _serve(monkeypatch, FakeServer(computed=("p1",)))
+        original = server._compute
+
+        def _someone_else_first(data):
+            server.computed.add("p3")
+            return original(data)
+
+        server._compute = _someone_else_first
+
+        assert stub.samples.compute_peak_timeseries(SAMPLE_ID) == 1
+
+    def test_a_failed_chunk_says_how_far_it_got_and_a_second_call_goes_on(
+        self, monkeypatch, stub, logged
+    ):
+        """Chunk 6 of 7 failing must not cost the five before it: the failure
+        is raised with the progress logged, and what was computed is not asked
+        for again."""
+        peaks = {f"q{i}": 100.0 + i for i in range(7)}
+        monkeypatch.setattr(samples_module, "_COMPUTE_CHUNK", 3)
+        server = _serve(monkeypatch, FakeServer(computed=(), peaks=peaks))
+        server.failing = {"q4"}
+
+        with pytest.raises(ServerError):
+            stub.samples.compute_peak_timeseries(SAMPLE_ID)
+
+        assert server.requests == [["q0", "q1", "q2"], ["q3", "q4", "q5"]]
+        (line,) = logged
+        assert line.startswith("Stopped at peak 'q3' with 3 of 7 timeseries computed")
+        assert "pass peak_ids without that one" in line
+
+        server.failing = set()
+        server.posts.clear()
+
+        assert stub.samples.compute_peak_timeseries(SAMPLE_ID) == 4
+        assert server.requests == [["q3", "q4", "q5"], ["q6"]]
+
+    def test_a_404_after_the_first_chunk_is_a_failure_not_an_older_server(
+        self, monkeypatch, stub, logged
+    ):
+        """The route answered the first chunk, so it is there: a 404 later is
+        the sample going away mid-run, raised as any failure is, and the
+        peaks are not asked for again one at a time."""
+        peaks = {f"q{i}": 100.0 + i for i in range(5)}
+        monkeypatch.setattr(samples_module, "_COMPUTE_CHUNK", 2)
+        server = _serve(monkeypatch, FakeServer(computed=(), peaks=peaks))
+        original = server._compute
+
+        def _gone_after_one(data):
+            if server.computed:
+                raise NotFoundError("[HTTP 404] Sample not found", status_code=404)
+            return original(data)
+
+        server._compute = _gone_after_one
+
+        with pytest.raises(NotFoundError):
+            stub.samples.compute_peak_timeseries(SAMPLE_ID)
+
+        assert server.requests == [["q0", "q1"], ["q2", "q3"]]
+        (line,) = logged
+        assert line.startswith("Stopped at peak 'q2' with 2 of 5 timeseries computed")
+
+    def test_an_unknown_peak_is_raised_after_the_others_are_computed(
+        self, samples, server
+    ):
+        with pytest.raises(NotFoundError, match="'nope'") as raised:
+            samples.compute_peak_timeseries(SAMPLE_ID, ["p2", "nope", "p3"])
+
+        assert "1 peak(s) not found" in str(raised.value)
+        assert server.computed == {"p1", "p2", "p3"}
+
+    def test_a_server_with_the_route_is_never_asked_one_peak_at_a_time(
+        self, samples, server
+    ):
+        samples.compute_peak_timeseries(SAMPLE_ID)
+
+        assert [path for path, _ in server.posts] == [
+            f"samples/{SAMPLE_ID}/peaks/timeseries/compute"
+        ]
+
+    def test_a_ranged_read_made_afterwards_is_whole(self, samples, logged):
+        assert _ranged(samples).attrs["warnings"]
+        logged.clear()
+
+        samples.compute_peak_timeseries(SAMPLE_ID)
+        whole = _ranged(samples)
+
+        assert whole["peak_id"].tolist() == ["p1", "p2", "p3"]
+        assert whole.attrs["warnings"] == []
+        assert logged == []
+
+
+class TestComputeOnAnOlderServer:
+    """A server without the compute route is asked one peak per request, as
+    every server was before it, and goes on where it stopped as it did."""
+
+    @pytest.fixture
+    def server(self, monkeypatch) -> FakeServer:
+        return _serve(monkeypatch, FakeServer(bulk=False))
+
+    def test_it_falls_back_to_one_peak_per_request(self, samples, server):
+        computed = samples.compute_peak_timeseries(SAMPLE_ID)
+
+        assert computed == 2
+        assert [path for path, _ in server.posts] == [
+            f"samples/{SAMPLE_ID}/peaks/timeseries/compute",
+            f"samples/{SAMPLE_ID}/peaks/timeseries",
+            f"samples/{SAMPLE_ID}/peaks/timeseries",
+        ]
+        assert server.requests[1:] == [["p2"], ["p3"]]
+
+    def test_the_route_is_not_asked_for_again_by_the_same_client(self, samples, server):
+        samples.compute_peak_timeseries(SAMPLE_ID, ["p2"])
+        server.posts.clear()
+
+        samples.compute_peak_timeseries(SAMPLE_ID, ["p3"])
+
+        assert [path for path, _ in server.posts] == [
+            f"samples/{SAMPLE_ID}/peaks/timeseries"
+        ]
+
     def test_a_failure_says_how_far_it_got_and_a_second_call_goes_on(
         self, samples, server, logged
     ):
@@ -538,7 +746,7 @@ class TestComputePeakTimeseries:
         with pytest.raises(ServerError):
             samples.compute_peak_timeseries(SAMPLE_ID)
 
-        assert server.asked_for == ["p2", "p3"]
+        assert server.asked_for == ["p2", "p3", "p2", "p3"]
         (line,) = logged
         assert line.startswith("Stopped at peak 'p3' with 1 of 2 timeseries computed")
 
@@ -560,7 +768,7 @@ class TestComputePeakTimeseries:
             with pytest.raises(ServerError):
                 samples.compute_peak_timeseries(SAMPLE_ID)
 
-        assert server.asked_for == ["p2", "p2"]
+        assert server.requests[-1] == ["p2"]
         assert len(logged) == 2
         assert all("pass peak_ids without that one" in line for line in logged)
 
@@ -568,17 +776,6 @@ class TestComputePeakTimeseries:
 
         assert samples.compute_peak_timeseries(SAMPLE_ID, ["p3"]) == 1
         assert server.asked_for == ["p3"]
-
-    def test_a_ranged_read_made_afterwards_is_whole(self, samples, logged):
-        assert _ranged(samples).attrs["warnings"]
-        logged.clear()
-
-        samples.compute_peak_timeseries(SAMPLE_ID)
-        whole = _ranged(samples)
-
-        assert whole["peak_id"].tolist() == ["p1", "p2", "p3"]
-        assert whole.attrs["warnings"] == []
-        assert logged == []
 
 
 class TestTheLoaders:

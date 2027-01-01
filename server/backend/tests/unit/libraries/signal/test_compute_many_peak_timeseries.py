@@ -237,6 +237,14 @@ def test_a_longer_list_is_refused_naming_the_bound():
         ComputeSamplePeakTimeseriesBody(peak_ids=ids)
 
 
+def test_the_sdk_sends_chunks_of_the_bound():
+    """The SDK sends its chunks at the server's bound: a larger chunk would
+    be refused, a smaller one would read the file more often than it must."""
+    from mascope_sdk.resources import samples as sdk_samples
+
+    assert sdk_samples._COMPUTE_CHUNK == MAX_PEAK_TIMESERIES_COMPUTE
+
+
 def test_an_empty_list_is_refused():
     with pytest.raises(ValidationError):
         ComputeSamplePeakTimeseriesBody(peak_ids=[])
