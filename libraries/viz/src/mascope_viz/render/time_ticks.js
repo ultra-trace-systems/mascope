@@ -8,6 +8,9 @@
  * MascopeTimeTicks.ticks(low, high, zone, length) gives the ticks from
  * low to high (milliseconds since 1970 UTC) of an axis length CSS pixels
  * long in zone (an IANA name, "UTC" or "+05:30"): [{at, label}, ...].
+ * MascopeTimeTicks.context(low, high, zone) names the days that range
+ * shows ("Oct 25, 2026", "Oct 24 - 25, 2026"), which follow writes under
+ * an axis' first tick.
  * MascopeTimeTicks.follow(plot) ticks a drawn figure's time axes, named
  * with their zones in layout.meta.mascope_time_axes, and again whenever
  * their range changes.
@@ -165,6 +168,30 @@ var MascopeTimeTicks = (function () {
     return found.map(function (t) { return { at: t, label: label(t + offset(zone, t), unit) }; });
   }
 
+  function dayText(t, year) {
+    var text = MONTHS[t.month - 1] + " " + t.day;
+    return year ? text + ", " + t.year : text;
+  }
+
+  // The days a range from low to high shows on the zone's wall clock
+  // (mascope_viz.render.common.time_context): one day, or the span.
+  function context(low, high, zone) {
+    low = Math.trunc(low);
+    high = Math.trunc(high);
+    if (high < low) { var swap = low; low = high; high = swap; }
+    var a = fields(low + offset(zone, low));
+    var b = fields(high + offset(zone, high));
+    var first = a;
+    var last = b;
+    if (wallOf(b.year, b.month, b.day) < wallOf(a.year, a.month, a.day)) { first = b; last = a; }
+    if (first.year === last.year && first.month === last.month && first.day === last.day) {
+      return dayText(first, true);
+    }
+    if (first.year !== last.year) { return dayText(first, true) + " - " + dayText(last, true); }
+    if (first.month !== last.month) { return dayText(first, false) + " - " + dayText(last, true); }
+    return dayText(first, false) + " - " + last.day + ", " + last.year;
+  }
+
   // A time as plotly.js reads one here: its UTC time, without an offset.
   function iso(ms) {
     var t = fields(ms);
@@ -200,7 +227,10 @@ var MascopeTimeTicks = (function () {
         var found = ticks(low, high, axes[name], axis._length);
         patch[name + ".tickmode"] = "array";
         patch[name + ".tickvals"] = found.map(function (t) { return iso(t.at); });
-        patch[name + ".ticktext"] = found.map(function (t) { return t.label; });
+        var texts = found.map(function (t) { return t.label; });
+        // The days the range shows, under the first tick.
+        if (texts.length) { texts[0] += "<br>" + context(low, high, axes[name]); }
+        patch[name + ".ticktext"] = texts;
         changed = true;
       });
       if (changed) { Plotly.relayout(plot, patch); }
@@ -218,5 +248,5 @@ var MascopeTimeTicks = (function () {
     update();
   }
 
-  return { ticks: ticks, follow: follow, iso: iso, parse: parse };
+  return { ticks: ticks, context: context, follow: follow, iso: iso, parse: parse };
 })();
