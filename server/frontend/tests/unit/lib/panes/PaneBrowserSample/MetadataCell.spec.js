@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { reactive } from 'vue'
+import PrimeVue from 'primevue/config'
 
 // A shared acquisition metadata cell: the sample's effective value of one
 // registry field, typed, and an editor only for someone who may write the
@@ -42,24 +43,13 @@ const InputTextStub = {
     '<input class="editor" :value="modelValue" :placeholder="placeholder" :data-invalid="invalid"' +
     ' @input="$emit(\'update:modelValue\', $event.target.value)" />'
 }
-const SelectStub = {
-  props: ['modelValue', 'options'],
-  emits: ['update:modelValue', 'change'],
-  template: '<div class="select">{{ options.join("|") }}</div>'
-}
-const MultiSelectStub = {
-  props: ['modelValue', 'options'],
-  emits: ['update:modelValue', 'show', 'hide'],
-  template: '<div class="multiselect">{{ options.join("|") }}</div>'
-}
-
 function mountCell(fieldKey, { writable = true, sample = SAMPLE, type } = {}) {
   mocks.metadata.canWrite = vi.fn(() => writable)
   return mount(MetadataCell, {
     props: { sample, fieldKey, ...(type ? { type } : {}) },
     global: {
       directives: { tooltip: () => {} },
-      stubs: { InputText: InputTextStub, Select: SelectStub, MultiSelect: MultiSelectStub }
+      stubs: { InputText: InputTextStub }
     }
   })
 }
@@ -121,10 +111,13 @@ describe('the editor', () => {
     expect(wrapper.find('.editor').exists()).toBe(false)
   })
 
-  it('opens on a double click too', async () => {
+  it('opens on a double click too, ready to type in', async () => {
     const wrapper = mountCell('depth')
+    document.body.appendChild(wrapper.element)
     await wrapper.find('.metadata-cell').trigger('dblclick')
     expect(wrapper.find('.editor').exists()).toBe(true)
+    expect(document.activeElement).toBe(wrapper.find('.editor').element)
+    wrapper.element.remove()
   })
 
   it('stays open and says why when the input is no value', async () => {
@@ -137,6 +130,40 @@ describe('the editor', () => {
     expect(wrapper.find('.editor').exists()).toBe(true)
     expect(wrapper.vm.problem).toBe('Depth takes a number.')
     expect(wrapper.find('.editor').attributes('data-invalid')).toBe('true')
+
+    // Leaving the field keeps both: the input and why it was refused.
+    wrapper.findComponent(InputTextStub).vm.$emit('blur')
+    await flushPromises()
+    expect(wrapper.find('.editor').element.value).toBe('deep')
+    expect(wrapper.vm.problem).toBe('Depth takes a number.')
+  })
+
+  it('stays open when the request fails', async () => {
+    mocks.metadata.write = vi.fn(async () => {
+      throw new Error('offline')
+    })
+    const wrapper = mountCell('site')
+    await wrapper.find('.metadata-edit').trigger('click')
+    await wrapper.find('.editor').setValue('Station 2')
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(wrapper.find('.editor').element.value).toBe('Station 2')
+  })
+
+  it('keeps its keys from the table, where Ctrl+A selects every sample', async () => {
+    const onKeydown = vi.fn()
+    const wrapper = mount(
+      {
+        components: { MetadataCell },
+        template:
+          '<div @keydown="onKeydown"><MetadataCell :sample="sample" fieldKey="site" /></div>',
+        setup: () => ({ onKeydown, sample: SAMPLE })
+      },
+      { global: { directives: { tooltip: () => {} }, stubs: { InputText: InputTextStub } } }
+    )
+    await wrapper.find('.metadata-edit').trigger('click')
+    await wrapper.find('.editor').trigger('keydown', { key: 'a', ctrlKey: true })
+    expect(onKeydown).not.toHaveBeenCalled()
   })
 
   it('closes without writing on Escape', async () => {
@@ -148,28 +175,6 @@ describe('the editor', () => {
     await flushPromises()
     expect(wrapper.find('.editor').exists()).toBe(false)
     expect(mocks.metadata.write).not.toHaveBeenCalled()
-  })
-
-  it('picks one of an enum, and writes on the choice', async () => {
-    const wrapper = mountCell('kind')
-    await wrapper.find('.metadata-edit').trigger('click')
-    expect(wrapper.find('.select').text()).toBe('sample|blank')
-    const select = wrapper.findComponent(SelectStub)
-    await select.vm.$emit('update:modelValue', 'blank')
-    await select.vm.$emit('change')
-    await flushPromises()
-    expect(mocks.metadata.write).toHaveBeenCalledWith(SAMPLE, FIELDS[3], 'blank')
-  })
-
-  it('picks tags of the allowed ones, and writes when the list closes', async () => {
-    const wrapper = mountCell('env')
-    await wrapper.find('.metadata-edit').trigger('click')
-    const picker = wrapper.findComponent(MultiSelectStub)
-    expect(picker.props('modelValue')).toEqual(['forest'])
-    await picker.vm.$emit('update:modelValue', ['forest', 'coast'])
-    await picker.vm.$emit('hide')
-    await flushPromises()
-    expect(mocks.metadata.write).toHaveBeenCalledWith(SAMPLE, FIELDS[4], ['forest', 'coast'])
   })
 
   it('writes nothing when Enter saves what it opened with', async () => {
@@ -205,44 +210,6 @@ describe('the editor', () => {
     expect(mocks.metadata.write).toHaveBeenCalledWith(sample, FIELDS[2], '2026-06-01 12:30')
   })
 
-  it('writes nothing when the tags list closes unchanged', async () => {
-    const wrapper = mountCell('env')
-    await wrapper.find('.metadata-edit').trigger('click')
-    const picker = wrapper.findComponent(MultiSelectStub)
-    await picker.vm.$emit('show')
-    await picker.vm.$emit('hide')
-    await flushPromises()
-    expect(mocks.metadata.write).not.toHaveBeenCalled()
-    expect(wrapper.find('.multiselect').exists()).toBe(false)
-  })
-
-  it('leaves the tags as they were when Escape closes the list', async () => {
-    const wrapper = mountCell('env')
-    await wrapper.find('.metadata-edit').trigger('click')
-    const picker = wrapper.findComponent(MultiSelectStub)
-    await picker.vm.$emit('show')
-    await picker.vm.$emit('update:modelValue', ['forest', 'coast'])
-    // The picker stops Escape where it lands, as PrimeVue's does.
-    const target = document.createElement('input')
-    target.addEventListener('keydown', (event) => event.stopPropagation())
-    document.body.appendChild(target)
-    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    target.remove()
-    await picker.vm.$emit('hide')
-    await flushPromises()
-    expect(mocks.metadata.write).not.toHaveBeenCalled()
-    expect(wrapper.find('.multiselect').exists()).toBe(false)
-
-    // The next time, closing the list on a change writes it.
-    await wrapper.find('.metadata-edit').trigger('click')
-    const again = wrapper.findComponent(MultiSelectStub)
-    await again.vm.$emit('show')
-    await again.vm.$emit('update:modelValue', ['coast'])
-    await again.vm.$emit('hide')
-    await flushPromises()
-    expect(mocks.metadata.write).toHaveBeenCalledWith(SAMPLE, FIELDS[4], ['coast'])
-  })
-
   it('takes a date and time in UTC, as the cell shows it', async () => {
     const wrapper = mountCell('sampled')
     await wrapper.find('.metadata-edit').trigger('click')
@@ -259,5 +226,204 @@ describe('the editor', () => {
     await flushPromises()
     expect(wrapper.find('.editor').exists()).toBe(false)
     expect(mocks.metadata.write).not.toHaveBeenCalled()
+  })
+})
+
+// The pickers are PrimeVue's own here: they stop Escape themselves, and say
+// when their list closes, which a stub would only claim.
+describe('a picker', () => {
+  let wrapper
+  let outside
+
+  beforeEach(() => {
+    outside = document.createElement('button')
+    document.body.appendChild(outside)
+  })
+  afterEach(() => {
+    wrapper?.unmount()
+    document.body.innerHTML = ''
+  })
+
+  const list = () => document.querySelector('[role="listbox"]')
+  const option = (label) =>
+    [...document.querySelectorAll('[role="option"]')].find((el) => el.textContent.trim() === label)
+  // A Select takes an option as the mouse goes down on it.
+  const choose = (label) =>
+    option(label).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+  const editorOpen = () => wrapper.find('[role="combobox"]').exists()
+
+  function mountPicker(fieldKey, sample = SAMPLE) {
+    wrapper = mount(MetadataCell, {
+      attachTo: document.body,
+      props: { sample, fieldKey },
+      global: {
+        plugins: [PrimeVue],
+        directives: { tooltip: () => {} },
+        // The list tells the picker it is open from its transition's hooks.
+        stubs: { transition: false }
+      }
+    })
+  }
+  async function openPicker() {
+    await wrapper.find('.metadata-edit').trigger('click')
+    await vi.waitFor(() => expect(list()).not.toBeNull())
+    // A click elsewhere is heard once the list has opened in full.
+    const picker = wrapper.findComponent({ name: fieldPicker() })
+    await vi.waitFor(() => expect(picker.emitted('show')).toBeTruthy())
+  }
+  const fieldPicker = () => (wrapper.props('fieldKey') === 'env' ? 'MultiSelect' : 'Select')
+  function pressEscape() {
+    const event = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      code: 'Escape',
+      bubbles: true,
+      cancelable: true
+    })
+    document.activeElement.dispatchEvent(event)
+  }
+  // Past the picker's own timeout for closing its list.
+  const settle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await flushPromises()
+  }
+
+  describe.each([
+    ['of one value', 'kind'],
+    ['of tags', 'env']
+  ])('%s', (_, fieldKey) => {
+    it('opens its list with the editor, and takes the focus without scrolling', async () => {
+      const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+      mountPicker(fieldKey)
+      await openPicker()
+      expect(wrapper.element.contains(document.activeElement)).toBe(true)
+      expect(document.activeElement.getAttribute('role')).toBe('combobox')
+      expect(focus.mock.calls[0]).toEqual([{ preventScroll: true }])
+      focus.mockRestore()
+    })
+
+    it('closes without writing on Escape, which goes no further', async () => {
+      const heard = vi.fn()
+      document.body.addEventListener('keydown', heard)
+      mountPicker(fieldKey)
+      await openPicker()
+      pressEscape()
+      await settle()
+      expect(editorOpen()).toBe(false)
+      expect(mocks.metadata.write).not.toHaveBeenCalled()
+      expect(heard).not.toHaveBeenCalled()
+
+      // Closed, it leaves the key to the page again.
+      pressEscape()
+      expect(heard).toHaveBeenCalledTimes(1)
+      document.body.removeEventListener('keydown', heard)
+    })
+
+    it('closes on Escape with the focus elsewhere, and keeps the key', async () => {
+      const heard = vi.fn()
+      document.body.addEventListener('keydown', heard)
+      mountPicker(fieldKey)
+      await openPicker()
+      document.activeElement.blur()
+      pressEscape()
+      await settle()
+      expect(editorOpen()).toBe(false)
+      expect(heard).not.toHaveBeenCalled()
+      document.body.removeEventListener('keydown', heard)
+    })
+
+    it('hears other keys and lets them through', async () => {
+      const heard = vi.fn()
+      mountPicker(fieldKey)
+      await openPicker()
+      document.activeElement.addEventListener('keydown', heard)
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true })
+      )
+      await settle()
+      expect(heard).toHaveBeenCalledTimes(1)
+      expect(editorOpen()).toBe(true)
+    })
+
+    it('closes without writing on a click elsewhere', async () => {
+      mountPicker(fieldKey)
+      await openPicker()
+      outside.click()
+      await settle()
+      expect(editorOpen()).toBe(false)
+      expect(mocks.metadata.write).not.toHaveBeenCalled()
+    })
+
+    it('leaves Escape to the page when its row goes away', async () => {
+      const heard = vi.fn()
+      document.body.addEventListener('keydown', heard)
+      mountPicker(fieldKey)
+      await openPicker()
+      wrapper.unmount()
+      wrapper = null
+      outside.focus()
+      pressEscape()
+      expect(heard).toHaveBeenCalledTimes(1)
+      document.body.removeEventListener('keydown', heard)
+    })
+  })
+
+  it('of one value writes on the choice, and stays until it is written', async () => {
+    let written
+    mocks.metadata.write = vi.fn(() => new Promise((resolve) => (written = resolve)))
+    mountPicker('kind')
+    await openPicker()
+    choose('blank')
+    await settle()
+    expect(mocks.metadata.write).toHaveBeenCalledTimes(1)
+    expect(mocks.metadata.write).toHaveBeenCalledWith(SAMPLE, FIELDS[3], 'blank')
+    expect(editorOpen()).toBe(true)
+    written(null)
+    await flushPromises()
+    expect(editorOpen()).toBe(false)
+  })
+
+  it('of tags writes when its list closes', async () => {
+    mountPicker('env')
+    await openPicker()
+    option('coast').click()
+    await settle()
+    expect(mocks.metadata.write).not.toHaveBeenCalled()
+    outside.click()
+    await settle()
+    expect(mocks.metadata.write).toHaveBeenCalledTimes(1)
+    expect(mocks.metadata.write).toHaveBeenCalledWith(SAMPLE, FIELDS[4], ['forest', 'coast'])
+    expect(editorOpen()).toBe(false)
+  })
+
+  it('of tags leaves them as they were when Escape follows a pick', async () => {
+    mountPicker('env')
+    await openPicker()
+    option('coast').click()
+    await settle()
+    pressEscape()
+    await settle()
+    expect(editorOpen()).toBe(false)
+    expect(mocks.metadata.write).not.toHaveBeenCalled()
+
+    // The next time, it starts from the sample's value.
+    await openPicker()
+    option('coast').click()
+    outside.click()
+    await settle()
+    expect(mocks.metadata.write).toHaveBeenCalledWith(SAMPLE, FIELDS[4], ['forest', 'coast'])
+  })
+
+  it('closes when the request fails, its list being closed by then', async () => {
+    let fail
+    mocks.metadata.write = vi.fn(() => new Promise((_, reject) => (fail = reject)))
+    mountPicker('kind')
+    await openPicker()
+    choose('sample')
+    await settle()
+    expect(editorOpen()).toBe(true)
+    fail(new Error('offline'))
+    await flushPromises()
+    expect(mocks.metadata.write).toHaveBeenCalledTimes(1)
+    expect(editorOpen()).toBe(false)
   })
 })
