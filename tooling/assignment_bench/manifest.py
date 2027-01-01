@@ -48,6 +48,29 @@ them to the card, which reads both engines against them. It is never seeded
 into the instance: the engine reads a batch's own target collections as
 known targets, so a list loaded there would hand it the answers.
 
+A set that holds a truth table is a **truth set** (MAS-1632), and says so with
+three keys, which go together. ``"named_only": true`` keeps it off the default
+card: ``bench run`` reads it only when ``--sets`` names it. ``"own_batch":
+true`` gives its samples one batch of their own, which ``init`` makes, so a
+pass of the batch stages and the reference's batch read the set alone, as one
+run of its owner read one batch. ``"scorer"`` names how it is scored::
+
+    "scorer": {
+      "code": "U40 zero-air",
+      "wrapper": {"path": "truth/score_ab.py", "sha256": "..."},
+      "files": [{"path": "truth/scorers/ab/ab_score.py", "sha256": "..."}],
+      "archived": {"path": "truth/archived/U40z/merged_ledger.csv", "sha256": "..."}
+    }
+
+``wrapper`` is a script in the manifest's folder that runs the set's pinned
+scorer on one run folder (``truth.py`` says what it is given and what it
+answers); ``files`` are the scorer's own files and truth tables, checked by
+their hashes before it runs; ``code`` is the set's name in that scorer;
+``archived``, which a set may leave out, is the merged ledger of the run its
+scorer was pinned against, read in its folder. ``read_scorers`` checks every
+one of them. A scorer, like an authors' list, is never seeded into the
+instance.
+
 This module only reads: it parses a manifest and resolves its files to paths.
 ``bench.py`` builds the instance from it.
 """
@@ -82,7 +105,13 @@ _SET_KEYS = {
     "reference_lists",
     "files",
     "truth",
+    "named_only",
+    "own_batch",
+    "scorer",
 }
+
+#: The keys of a set's scorer, and those it needs.
+_SCORER_KEYS = {"code", "wrapper", "files", "archived"}
 
 
 class ManifestError(ValueError):
@@ -163,6 +192,25 @@ class Truth:
 
 
 @dataclass(frozen=True)
+class Pinned:
+    """A file in the manifest's folder, at a path relative to it, and its hash."""
+
+    path: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Scorer:
+    """How a truth set is scored: its wrapper, the pinned files the wrapper's
+    scorer reads, the set's code in it, and the archived run it reproduces."""
+
+    code: str
+    wrapper: Pinned
+    files: tuple[Pinned, ...] = ()
+    archived: Pinned | None = None
+
+
+@dataclass(frozen=True)
 class Window:
     """The reference engine's mass windows for a set, in ppm."""
 
@@ -188,6 +236,12 @@ class BenchSet:
     reference_window_ppm: Window | None = None
     #: The authors' list the card reads the set against; never seeded.
     truth: Truth | None = None
+    #: Off the default card: read only when ``--sets`` names the set.
+    named_only: bool = False
+    #: Its samples sit in one batch of their own, which ``init`` makes.
+    own_batch: bool = False
+    #: A truth set's scorer; None for every other set.
+    scorer: Scorer | None = None
 
 
 @dataclass(frozen=True)
@@ -331,6 +385,50 @@ def _truth(value, where: str) -> Truth | None:
     )
 
 
+def _pinned(value, where: str) -> Pinned:
+    _need(
+        isinstance(value, dict) and set(value) == {"path", "sha256"},
+        where,
+        "a pinned file is {'path': path, 'sha256': hash}",
+    )
+    return Pinned(
+        _in_folder(value["path"], f"{where}.path"),
+        _sha256(value["sha256"], f"{where}.sha256"),
+    )
+
+
+def _scorer(value, where: str) -> Scorer | None:
+    if value is None:
+        return None
+    _need(isinstance(value, dict), where, "must be an object")
+    unknown = set(value) - _SCORER_KEYS
+    _need(not unknown, where, f"unknown keys {sorted(unknown)}")
+    for key in ("code", "wrapper"):
+        _need(key in value, where, f"needs '{key}'")
+    files = value.get("files", [])
+    _need(isinstance(files, list), f"{where}.files", "must be a list of pinned files")
+    pinned = tuple(_pinned(f, f"{where}.files[{i}]") for i, f in enumerate(files))
+    _need(
+        len({f.path for f in pinned}) == len(pinned),
+        f"{where}.files",
+        "names a file twice",
+    )
+    archived = value.get("archived")
+    return Scorer(
+        code=_string(value["code"], f"{where}.code"),
+        wrapper=_pinned(value["wrapper"], f"{where}.wrapper"),
+        files=pinned,
+        archived=_pinned(archived, f"{where}.archived")
+        if archived is not None
+        else None,
+    )
+
+
+def _flag(value, where: str) -> bool:
+    _need(isinstance(value, bool), where, "must be true or false")
+    return value
+
+
 def _set(name: str, value, where: str) -> BenchSet:
     _need(
         bool(SET_NAME.match(name)),
@@ -352,6 +450,15 @@ def _set(name: str, value, where: str) -> BenchSet:
     _need(
         isinstance(files, list) and files, f"{where}.files", "must list the set's files"
     )
+    scorer = _scorer(value.get("scorer"), f"{where}.scorer")
+    # A truth set runs only when named, and alone in its batch: its pass and
+    # its reference read the batch whole, as its scorer's run did.
+    _need(
+        scorer is None
+        or (value.get("named_only") is True and value.get("own_batch") is True),
+        f"{where}.scorer",
+        "a set with a scorer is named_only and own_batch",
+    )
     lists = value.get("reference_lists", [])
     reference_lists = (
         "default" if lists == "default" else _strings(lists, f"{where}.reference_lists")
@@ -370,6 +477,9 @@ def _set(name: str, value, where: str) -> BenchSet:
             value.get("reference_window_ppm"), f"{where}.reference_window_ppm"
         ),
         truth=_truth(value.get("truth"), f"{where}.truth"),
+        named_only=_flag(value.get("named_only", False), f"{where}.named_only"),
+        own_batch=_flag(value.get("own_batch", False), f"{where}.own_batch"),
+        scorer=scorer,
     )
 
 
@@ -589,6 +699,60 @@ def read_truth(
     if problems:
         raise ManifestError(
             f"{len(problems)} authors' list(s) not read:\n  " + "\n  ".join(problems)
+        )
+    return out
+
+
+def read_scorers(manifest: Manifest) -> dict[str, dict]:
+    """Every truth set's scorer, its files found and checked by their hashes.
+
+    :return: Set name -> ``{"code", "wrapper", "files", "archived"}``: the
+        set's code, the wrapper's absolute path, each pinned file's absolute
+        path with its hash (the wrapper's among them), and the archived run's
+        folder (None where the set names none). The bench keeps it in its
+        state, since its own copy of the manifest does not resolve paths.
+    :raises ManifestError: Listing every file that is missing or whose
+        content is not the one the manifest names.
+    """
+    out: dict[str, dict] = {}
+    problems: list[str] = []
+    for s in manifest.sets.values():
+        if s.scorer is None:
+            continue
+        if manifest.folder is None:
+            raise ManifestError(
+                f"set {s.name} names a scorer in the manifest's folder: "
+                "load the manifest from its file"
+            )
+        pins = [s.scorer.wrapper, *s.scorer.files]
+        if s.scorer.archived is not None:
+            pins.append(s.scorer.archived)
+        files: dict[str, str] = {}
+        for pin in pins:
+            path = manifest.folder / pin.path
+            if not path.is_file():
+                problems.append(f"set {s.name}: {pin.path} is not in {manifest.folder}")
+            elif file_sha256(path) != pin.sha256:
+                problems.append(
+                    f"set {s.name}: {pin.path} hashes to something other than "
+                    "the manifest says"
+                )
+            else:
+                files[str(path.resolve())] = pin.sha256
+        archived = s.scorer.archived
+        out[s.name] = {
+            "code": s.scorer.code,
+            "wrapper": str((manifest.folder / s.scorer.wrapper.path).resolve()),
+            "files": files,
+            "archived": (
+                str((manifest.folder / archived.path).resolve().parent)
+                if archived is not None
+                else None
+            ),
+        }
+    if problems:
+        raise ManifestError(
+            f"{len(problems)} scorer file(s) not read:\n  " + "\n  ".join(problems)
         )
     return out
 

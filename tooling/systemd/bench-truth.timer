@@ -1,0 +1,13 @@
+[Unit]
+Description=Mascope assignment bench: develop's truth card, weekly
+
+[Timer]
+# Once a week, on a Saturday morning after the nightly baseline, when no
+# pull request waits for a card; a run that holds the bench's lock makes this
+# one wait.
+OnCalendar=Sat *-*-* 05:00:00
+# Catch up one run if the box was off at the time.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -66,8 +66,14 @@ def _render(home: Path, sources: units.Sources | None = None) -> dict[str, str]:
 
 
 # The units in tooling/systemd that are not a deployment's: the assignment
-# bench's nightly baseline is a user unit of the box the bench runs on.
-NOT_A_DEPLOYMENT_S = {"bench-baseline.service", "bench-baseline.timer"}
+# bench's nightly baseline and weekly truth card are user units of the box
+# the bench runs on.
+NOT_A_DEPLOYMENT_S = {
+    "bench-baseline.service",
+    "bench-baseline.timer",
+    "bench-truth.service",
+    "bench-truth.timer",
+}
 
 
 @needs_checkout
