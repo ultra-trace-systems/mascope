@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Decoder } from 'socket.io-parser'
+import { createApp, h } from 'vue'
 
 import { initSocket } from '@/api/socket'
 
@@ -141,6 +142,71 @@ describe('initSocket', () => {
     socket.fireManager('reconnect_attempt', 1)
 
     expect(reconnectNotices()).toHaveLength(2)
+  })
+
+  describe('before the first connect', () => {
+    const notice = 'No connection to the server. Retrying...'
+    let container
+
+    beforeEach(() => {
+      container = document.createElement('div')
+      container.id = 'app'
+      document.body.append(container)
+      ioState.socket = makeFakeSocket()
+      ioState.socket.connected = false
+    })
+
+    afterEach(() => {
+      container.remove()
+    })
+
+    it('says so on the page when the server is out of reach, and waits on', async () => {
+      const settled = vi.fn()
+      const pending = initSocket().then((result) => {
+        settled()
+        return result
+      })
+      ioState.socket.fire('connect_error', new Error('unreachable'))
+      await new Promise((resolve) => setTimeout(resolve))
+
+      expect(container.textContent).toBe(notice)
+      expect(settled).not.toHaveBeenCalled()
+
+      ioState.socket.fire('connect')
+      const { socketConnected } = await pending
+      expect(socketConnected.value).toBe(true)
+    })
+
+    it('leaves the mount with nothing to clean up', async () => {
+      const pending = initSocket()
+      ioState.socket.fire('connect_error', new Error('unreachable'))
+      ioState.socket.fire('connect')
+      await pending
+
+      const app = createApp({ render: () => h('main', 'the app') })
+      app.mount(container)
+      expect(container.textContent).toBe('the app')
+      app.unmount()
+    })
+
+    it('writes nothing on a clean first connect', async () => {
+      const pending = initSocket()
+      ioState.socket.fire('connect')
+      await pending
+
+      expect(container.textContent).toBe('')
+    })
+
+    it('leaves the page alone when a later connection fails', async () => {
+      const pending = initSocket()
+      ioState.socket.fire('connect')
+      await pending
+      container.textContent = 'the app'
+      ioState.socket.fire('disconnect', 'transport close')
+      ioState.socket.fire('connect_error', new Error('unreachable'))
+
+      expect(container.textContent).toBe('the app')
+    })
   })
 
   describe('renew', () => {

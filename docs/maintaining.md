@@ -745,7 +745,9 @@ the backend/file-converter socket link, so error monitoring reliably lights up
 for ~30 s per server: `the database system is shutting down`,
 `Name or service not known`, `... not registered in file converter`,
 `/file-converter is not a connected namespace`, and a cluster of socket
-token-validation failures as clients reconnect.
+token-validation failures as clients reconnect. A user who loads the page while
+the backend is down sees "No connection to the server. Retrying..." until it is
+back, and then the app loads by itself.
 
 This is expected and self-healing - the converter retries, and files are
 ingested normally. Auto-processing rides it out too: when the database refuses
