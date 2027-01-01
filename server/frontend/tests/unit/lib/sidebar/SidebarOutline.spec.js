@@ -657,6 +657,36 @@ describe('the context menus and the "+"', () => {
     expect(batchCall.data.sample_batch_id).toBe('b2')
   })
 
+  // The "..." at the end of a name, for whoever does not right-click.
+  const menuButton = (subject) => wrapper.find(`button[aria-label="Actions for ${subject}"]`)
+
+  it('open from the "..." of a dataset and of a batch, as a right-click does', async () => {
+    await setup()
+
+    await menuButton('dataset Alpha').trigger('click')
+    await menuButton('batch Run 2').trigger('click')
+
+    const [datasetCall] = mocks.datasetMenu.onClick.mock.calls[0]
+    expect(datasetCall.data.dataset_id).toBe('d1')
+    expect(datasetCall.originalEvent.type).toBe('contextmenu')
+    const [batchCall] = mocks.batchMenu.onClick.mock.calls[0]
+    expect(batchCall.data.sample_batch_id).toBe('b2')
+    expect(batchCall.originalEvent.type).toBe('contextmenu')
+    // The press neither goes to the node nor is a tab stop of the tree.
+    expect(mocks.app.data.batch.focus).not.toHaveBeenCalled()
+    expect(menuButton('batch Run 2').element.tabIndex).toBe(-1)
+  })
+
+  it('say why a batch being processed has none now', async () => {
+    await setup({
+      batches: [batch('b1', 'Run 1', 'd1', { status: 'processing' }), batch('b2', 'Run 2', 'd1')]
+    })
+
+    expect(menuButton('batch Run 1').element.disabled).toBe(true)
+    expect(menuButton('batch Run 1').element.parentElement.dataset.tip).toMatch(/being processed/)
+    expect(menuButton('batch Run 2').element.disabled).toBe(false)
+  })
+
   it("open the dataset level's empty-space menu under the datasets", async () => {
     await setup()
 
@@ -704,6 +734,28 @@ describe('an acquisition workspace', () => {
     expect(nameOf('09 - Uronium')).toBeTruthy()
     expect(nameOf('20 - Nitrate')).toBeUndefined()
     expect(current()).toEqual(['02 - Bromide'])
+  })
+
+  // A batch under a month has its menu as one under its dataset has; a month
+  // is no record, and has none.
+  it('has a "..." on a batch under its month, and none on the month', async () => {
+    await setup({
+      workspace: ACQ_WS,
+      batches: [{ ...ACQ_BATCHES[0], status: 'processing' }, ...ACQ_BATCHES.slice(1)],
+      batchId: 'b1'
+    })
+    const buttons = wrapper.findAll('button[aria-label^="Actions for"]')
+
+    expect(
+      buttons
+        .map((button) => button.attributes('aria-label'))
+        .filter((name) => !name.startsWith('Actions for dataset'))
+    ).toEqual(['Actions for batch 2026-12-09 Uronium', 'Actions for batch 2026-12-02 Bromide'])
+    const [other, processed] = buttons.filter((button) =>
+      button.attributes('aria-label').startsWith('Actions for batch')
+    )
+    expect(other.element.disabled).toBe(false)
+    expect(processed.element.disabled).toBe(true)
   })
 
   it('opens a month from its name or its caret', async () => {

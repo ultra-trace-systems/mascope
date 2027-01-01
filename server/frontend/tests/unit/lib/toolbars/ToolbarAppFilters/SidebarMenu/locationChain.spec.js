@@ -203,6 +203,38 @@ afterEach(() => {
   disposePinia(pinia)
 })
 
+// The open batch's "...", beside its crumb: the batch's actions with the
+// sidebar collapsed to its rail, and behind a destination.
+describe("the open batch's menu button", () => {
+  const button = () => wrapper.find('[data-testid="batch-crumb-menu"] button')
+
+  it.each([null, 'recent'])(
+    'opens the menu a right-click on the crumb does (%s)',
+    async (destination) => {
+      await mountMenu({ destination })
+      expect(button().attributes('aria-label')).toBe('Actions for batch Batch 1')
+
+      await button().trigger('click')
+      await crumb('batch').trigger('contextmenu')
+
+      const [[pressed], [clicked]] = mocks.menus.batch.onClick.mock.calls
+      expect(pressed.type).toBe('contextmenu')
+      // Neither names a row, which makes it the open batch's.
+      expect(pressed.data).toBeUndefined()
+      expect(clicked.data).toBeUndefined()
+    }
+  )
+
+  it('is off with the reason while the batch is processed', async () => {
+    await mountMenu()
+    mocks.app.data.batch.focused = { ...BATCH, status: 'processing' }
+    await nextTick()
+
+    expect(button().element.disabled).toBe(true)
+    expect(button().element.parentElement.dataset.tip).toMatch(/being processed/)
+  })
+})
+
 describe('the chain below the batch', () => {
   it('goes through the sample to the collection and the open ion', async () => {
     await mountMenu()

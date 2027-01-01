@@ -10,12 +10,15 @@ import InputText from 'primevue/inputtext'
 import { FilterMatchMode } from '@primevue/core/api'
 
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField } from '@/lib/base'
+import BaseOverflowButton from '@/lib/base/BaseOverflowButton.vue'
 import { DialogSampleOp, DialogCalibration } from '@/lib/dialogs'
 import { assignmentStatus } from '@/lib/assignmentStatus'
 import { calibrationStatus } from '@/lib/calibrationStatus'
 import { peakAssignmentEnabled } from '@/lib/features'
 import { num } from '@/lib/formatters'
 import { sampleUnit, withUnit } from '@/lib/intensityUnits'
+import { passMenuKey, rowMenuEvent } from '@/lib/menuEvent'
+import { menuBlockedBy } from '@/lib/processActions'
 import { useApp } from '@/stores'
 import { escapeHtml } from '@/lib/utils'
 
@@ -27,6 +30,7 @@ import SampleContextMenu from './SampleContextMenu.vue'
 import { reorderColumns } from './columnOrder.js'
 import { ms2Marker, samplesPanelLabel } from './ms2.js'
 import {
+  useBatchContextMenu,
   useBatchStatus,
   useCustomizerPopover,
   useSampleContextMenu,
@@ -58,6 +62,7 @@ const scroller = useSampleScroller()
 
 const customizer = useCustomizerPopover()
 const contextMenu = useSampleContextMenu()
+const batchContextMenu = useBatchContextMenu()
 
 // The match and calibration badges stay in front of the configurable columns,
 // so PrimeVue's drag and drop indices, which count every displayed column, run
@@ -159,15 +164,55 @@ onBeforeUnmount(() => {
   )
 })
 
-// Handle Ctrl+A to select all rows (virtual scroller only selects visible rows by default)
+// Every sample the table lists, which its search narrows. The virtual scroller
+// on its own selects only the rows it has drawn.
+const selectAll = () => {
+  // Read processedData imperatively (not reactively) to get filtered rows
+  const filteredRows = sampleTable.value?.processedData ?? samples.value
+  app.data.sample.selected = [...filteredRows]
+}
 const onKeyDown = (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key === 'a') {
     event.preventDefault()
-    // Read processedData imperatively (not reactively) to get filtered rows
-    const filteredRows = sampleTable.value?.processedData ?? samples.value
-    app.data.sample.selected = [...filteredRows]
+    selectAll()
   }
 }
+
+// A row's menu, the same from a right-click, the menu key or Shift+F10 on the
+// row, and the "..." at its end.
+const blocked = computed(() => menuBlockedBy(batch.value))
+const openRowMenu = (data, originalEvent) => contextMenu.onClick({ data, originalEvent })
+
+// What applies to the whole table, behind the "..." in its header.
+const panel = ref(null)
+const paneActions = computed(() => ({
+  subject: 'the sample table',
+  entries: [
+    {
+      label: 'Select all samples',
+      icon: 'pi ph ph-selection-all',
+      disabled: filteredCount.value === 0,
+      command: selectAll
+    },
+    {
+      label: 'Choose columns',
+      icon: 'pi ph ph-columns',
+      command: ({ originalEvent }) => {
+        // The popover closes on a click outside it, and this one is.
+        originalEvent?.stopPropagation()
+        customizer.show({ currentTarget: panel.value?.actionsButton })
+      }
+    },
+    { separator: true },
+    {
+      label: 'Download batch',
+      icon: 'pi pi-file-export',
+      disabled: blocked.value !== null,
+      disabledReason: blocked.value,
+      items: batchContextMenu.downloadEntries(batch.value)
+    }
+  ]
+}))
 
 // Open the calibration dialog for one sample (badge click), reusing the
 // context-menu "Recalibrate" plumbing.
@@ -179,6 +224,8 @@ const openCalibration = (sample) => {
 
 <template>
   <BaseTabbedPanel
+    ref="panel"
+    :actions="paneActions"
     :label="samplesPanelLabel(samples, filters.global?.value ? filteredCount : null)"
     icon="pi pi-tags"
     :error="app.data.sample.error"
@@ -195,7 +242,9 @@ const openCalibration = (sample) => {
 
         <p>Click on a sample to select it. Hold Shift or Ctrl to select multiple samples.</p>
 
-        <p>Right click on selected sample(s) to perform actions such as copy, cut and delete.</p>
+        <p>Right-click a sample, or use the … button at the end of its row, to edit, copy, process
+        or delete the selected samples. The … button above the table selects all samples, chooses
+        the columns and downloads the batch.</p>
       `,
         {
           doc: app.ui.help.docUrl(
@@ -230,10 +279,11 @@ const openCalibration = (sample) => {
         async (event) => {
           event.originalEvent.stopPropagation() // don't trigger batch context menu
           event.originalEvent.preventDefault() // don't open default context menu
-          await contextMenu.onClick(event)
+          await openRowMenu(event.data, rowMenuEvent(event.originalEvent))
         }
       "
       @keydown="onKeyDown"
+      @keydown.capture="passMenuKey"
       reorderableColumns
       resizableColumns
       :sortField="customizer.config.sortField"
@@ -377,7 +427,7 @@ const openCalibration = (sample) => {
         <!-- Which samples have been assigned: solid for a run of the sample's
              own, dimmed for one served from the batch ledger, faint for nothing
              yet. A configurable column like the others - after the sample name
-             by default (columnOrder.js), movable and hideable from the cog -
+             by default (columnOrder.js), movable and hideable under Choose columns -
              and only where peak assignment is on. -->
         <Column
           v-if="kind == 'status' && peakAssignmentEnabled"
@@ -407,6 +457,28 @@ const openCalibration = (sample) => {
           </template>
         </Column>
       </template>
+
+      <!-- The row's menu for whoever does not right-click, out of the way of
+           the columns: it stays at the right edge, and is neither moved nor
+           resized with them. -->
+      <Column
+        columnKey="actions"
+        :reorderableColumn="false"
+        frozen
+        alignFrozen="right"
+        class="actions-column"
+      >
+        <template #header><span class="visually-hidden">Actions</span></template>
+        <template #body="{ data }">
+          <BaseOverflowButton
+            class="row-menu"
+            :subject="`sample ${data.sample_item_name}`"
+            :blocked="blocked"
+            :tabbable="false"
+            @menu="(event) => openRowMenu(data, event)"
+          />
+        </template>
+      </Column>
     </DataTable>
     <i
       v-else

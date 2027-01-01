@@ -358,8 +358,8 @@ In the sample browser, a sample whose file holds fragmentation groups carries
 an **MS2** tag beside its name; hover it to read how many groups it holds.
 The header of the *Samples* pane adds how many of the open batch's samples
 hold MS2, for example **Samples (24, 3 with MS2)**. The group count is also a
-column of its own, **MS2 groups**: it is hidden by default, and the cog above
-the table adds it.
+column of its own, **MS2 groups**: it is hidden by default, and **Choose columns**
+in the **...** menu above the table adds it.
 
 Which sample carries a file's MS2 data depends on whether the file records
 MS1 scans:
@@ -481,8 +481,9 @@ refused after the dataset was created, the dialog stays open, and **Paste**
 again retries the move into that same dataset.
 
 To cherry-pick individual measurements instead, open the acquisition batch,
-select the samples you want (hold `Shift` or `Ctrl` to select several),
-right-click and choose **Copy samples**, then paste them into a batch of your
+select the samples you want (hold `Shift` or `Ctrl` to select several, or take
+**Select all samples** in the **...** menu above the table), right-click and
+choose **Copy samples**, then paste them into a batch of your
 own (right-click the empty space in its *Samples* pane → **Paste samples**).
 
 A copied batch goes into a new dataset the same way. Copied or cut samples

@@ -228,8 +228,8 @@ the file reads it, so an editor of your own batch who has no role in the
 instrument workspace sees the values and cannot change them.
 
 **In the sample table.** The registry fields are columns of the **Samples**
-table. To show one, press the cog above the table and pick the field; with
-peak assignment on, first click the
+table. To show one, choose **Choose columns** in the **...** menu above the
+table and pick the field; with peak assignment on, first click the
 [sample strip](../how-it-works/peak-assignment.md#the-main-area) on the main
 area's left edge to open the table. The picker lists the fields after the
 batch annotations, with the unit of a number. A link mark in a column's header

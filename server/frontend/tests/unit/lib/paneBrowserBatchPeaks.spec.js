@@ -2485,6 +2485,24 @@ describe('PaneBrowserBatchPeaks selection cap', () => {
     expect(notice().exists()).toBe(true)
   })
 
+  it('caps Select all in the overflow menu, which selects what Ctrl+A does', async () => {
+    wrapper = await mountPane({ peaks: many(MAX_SELECTED_BATCH_PEAKS + 50) })
+
+    await wrapper.find('#batch-peak-overflow-menu .select-all-peaks').trigger('click')
+
+    expect(app.data.batchPeak.selected).toHaveLength(MAX_SELECTED_BATCH_PEAKS)
+    expect(notice().exists()).toBe(true)
+  })
+
+  it('has nothing for Select all to select once the filters leave no row', async () => {
+    const button = () => wrapper.find('#batch-peak-overflow-menu .select-all-peaks')
+    wrapper = await mountPane({ peaks: many(2) })
+    expect(button().attributes('disabled')).toBeUndefined()
+
+    await wrapper.find('[data-testid="ledger-search"]').setValue('Xe')
+    expect(button().attributes('disabled')).toBeDefined()
+  })
+
   it('caps a range selection, which the table writes without asking for all', async () => {
     // Shift-clicking a range emits the rows directly rather than going through
     // the select-all handler, so a cap on select-all alone would not see it.
@@ -3152,12 +3170,16 @@ describe('PaneBrowserBatchPeaks batch-level verdicts', () => {
   it('offers a sortable verdict column after Samples, sorting on that rank', async () => {
     wrapper = await mountPane({ peaks: PEAKS, verdicts: VERDICTS })
 
-    // After Samples and Across the batch; the row's actions close the row.
+    // After Samples and Across the batch; the row's actions and its menu
+    // button close the row.
     const columns = wrapper.findAllComponents(ColumnStub).map((column) => column.props('field'))
-    expect(columns.at(-1)).toBeUndefined()
-    expect(columns.at(-2)).toBe('verdictRank')
-    expect(columns.at(-3)).toBe('acrossRank')
-    expect(columns.at(-4)).toBe('n_present')
+    expect(columns.slice(-5)).toEqual([
+      'n_present',
+      'acrossRank',
+      'verdictRank',
+      undefined,
+      undefined
+    ])
     expect(columnFor('verdictRank').props('sortable')).toBe(true)
   })
 
@@ -4625,7 +4647,7 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     const action = wrapper
       .findAll('.column-stub')
       .filter((col) => col.attributes('data-field') === undefined)
-      .at(-1)
+      .at(-2)
       .find('.stub-cell[data-row="bp-bright"] .jump-cell')
     await action.trigger('click')
     expect(spy).toHaveBeenCalledWith(expect.objectContaining({ batch_peak_id: 'bp-bright' }))
@@ -4634,6 +4656,40 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     spy.mockClear()
     wrapper.vm.openBrightest({ ...bright, n_present: 0 })
     expect(spy).not.toHaveBeenCalled()
+  })
+
+  // The row's menu for whoever does not right-click: on a target row alone,
+  // the only one the menu has an entry for.
+  it('opens the row menu from the "..." of a target row', async () => {
+    const openFromButton = vi.fn()
+    GLOBAL_STUBS.LedgerRowMenu = {
+      data: () => ({ row: null }),
+      methods: { openFromButton },
+      template: '<div />'
+    }
+    try {
+      await cellsOf('', [
+        peak('bp-target', 'assigned', 0.9, {
+          reference_listing: {
+            name: null,
+            target: { label: 'target', name: 'glucose', inchikey: null, listed: false }
+          }
+        }),
+        peak('bp-plain', 'assigned', 0.8)
+      ])
+      const button = (id) =>
+        wrapper.find(`.stub-cell[data-row="${id}"] [aria-label^="Actions for"]`)
+      expect(button('bp-plain').exists()).toBe(false)
+      expect(button('bp-target').attributes('aria-label')).toMatch(/^Actions for batch peak \d/)
+
+      await button('bp-target').trigger('click')
+      expect(openFromButton).toHaveBeenCalledOnce()
+      const [row, event] = openFromButton.mock.calls[0]
+      expect(row.batch_peak_id).toBe('bp-target')
+      expect(event.type).toBe('contextmenu')
+    } finally {
+      delete GLOBAL_STUBS.LedgerRowMenu
+    }
   })
 
   // Add to collection: the consensus formula, with the identity its list
@@ -4655,7 +4711,7 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     const actions = wrapper
       .findAll('.column-stub')
       .filter((col) => col.attributes('data-field') === undefined)
-      .at(-1)
+      .at(-2)
     const addOf = (id) => actions.find(`.stub-cell[data-row="${id}"] .collection-add-action`)
 
     // An anchor a source role accounts for names an ion, not a compound.

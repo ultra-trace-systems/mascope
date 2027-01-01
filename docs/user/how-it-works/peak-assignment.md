@@ -2091,8 +2091,9 @@ flowchart LR
 
 - **The sample strip** is a narrow tab on the main area's left edge. It names how many
   samples the batch holds and which one is focused, or how many are selected. Click it to
-  open the sample table in place, with its search, its column settings, its selection
-  (Shift, Ctrl, and Ctrl+A for every filtered row) and its right-click menu. Click the
+  open the sample table in place, with its search, its selection (Shift, Ctrl, and
+  Ctrl+A for every filtered row), a menu on each row, and its columns and downloads in
+  the **...** menu above it. Click the
   strip again to fold the table. The main area comes back the way you left it, open or
   folded, after a reload.
 - **The ledger** lists the assignments, in one of two scopes, chosen with the switch at
@@ -2124,8 +2125,9 @@ flowchart LR
 - **Open match** shows a target's match in the detail column, in place of its three
   rows: the matched isotopes, the **Match parameters** drawer and **Rate Match**, as
   [the Match tab](../guides/target-collections.md#read-the-results) has them without
-  peak assignment. It is on the right-click menu of a row a target compound names, the
-  rows the **Targets** chip keeps, and under the answer on that row's card.
+  peak assignment. It is in the menu of a row a target compound names, the rows the
+  **Targets** chip keeps, which the **...** at the row's end and a right-click
+  open. It is also under the answer on that row's card.
   **Back to the assignment** returns to the card, and so does a click on an m/z in
   the ledger, which opens that m/z's card.
     - The match is read in one sample: on **This sample** the ledger's sample, on
@@ -3379,8 +3381,9 @@ lists only those found and has no note.
 
 --8<-- "_help/assignment-status.md"
 
-The badge sits in a column of its own, after the sample name by default; the
-table-controls cog moves or hides it like any other column.
+The badge sits in a column of its own, after the sample name by default; **Choose
+columns**, in the **...** menu above the table, hides it, and a drag of its header moves
+it, like any other column.
 
 ## Batch peaks
 

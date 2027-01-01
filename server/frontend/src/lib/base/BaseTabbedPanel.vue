@@ -5,6 +5,8 @@ import Button from 'primevue/button'
 import ProgressSpinner from 'primevue/progressspinner'
 
 import { BaseLoadError, BaseStatusIcon } from '@/lib/base'
+import BaseContextMenu from '@/lib/base/BaseContextMenu.vue'
+import BaseOverflowButton from '@/lib/base/BaseOverflowButton.vue'
 
 const props = defineProps({
   label: {
@@ -54,6 +56,13 @@ const props = defineProps({
   contextMenu: {
     type: Object,
     required: false
+  },
+  // What applies to the whole pane, behind a "..." at the header's right:
+  // `{ subject, entries }`, what the actions are for and the menu's model.
+  actions: {
+    type: Object,
+    required: false,
+    default: null
   },
   pt: {
     type: Object,
@@ -118,6 +127,12 @@ const panelPt = computed(() => ({
   }
 }))
 
+// The pane's "...": its menu, and the element a popover that an entry opens
+// is anchored to.
+const actionsMenu = ref(null)
+const actionsButton = ref(null)
+defineExpose({ actionsButton })
+
 // Cleanup timeout on unmount
 onUnmounted(() => {
   if (loadingTimeout) {
@@ -161,7 +176,17 @@ onUnmounted(() => {
       </div>
     </template>
     <template #icons>
-      <slot name="menu"></slot>
+      <slot v-if="!actions" name="menu"></slot>
+      <div v-else class="pane-menu">
+        <slot name="menu"></slot>
+        <span ref="actionsButton" class="pane-actions" data-testid="pane-actions">
+          <BaseOverflowButton
+            :subject="actions.subject"
+            @menu="(event) => actionsMenu?.show(event)"
+          />
+        </span>
+        <BaseContextMenu ref="actionsMenu" :model="actions.entries" />
+      </div>
     </template>
     <div v-if="showSpinner && !overlay" class="spinner">
       <div>
@@ -234,5 +259,14 @@ onUnmounted(() => {
 
 .status-button:hover {
   opacity: 1;
+}
+
+.pane-menu {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.pane-actions {
+  display: inline-flex;
 }
 </style>

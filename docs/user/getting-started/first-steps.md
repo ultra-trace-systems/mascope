@@ -96,11 +96,13 @@ The breadcrumb is the one place that spells out where you are; the panes
 under it name only what they list. Click any crumb to go back up to it: what
 was open below it closes. Right-click a crumb for the same menu its row has,
 such as **Edit batch targets** on the batch or a collection's edit and delete
-entries on the collection. The arrows on either side of the batch step to the
-previous or next batch in the order the sidebar lists them. The arrows on
-either side of the sample step through the batch's samples in the order the
-*Samples* pane shows them, sorted and filtered as you left it, and the
-spectrum follows. When the *Samples* pane's search hides the open sample,
+entries on the collection. The **...** after the batch opens the batch's menu
+too, so its actions stay in reach while the sidebar is folded.
+
+The arrows on either side of the batch step to the previous or next batch in
+the order the sidebar lists them. The arrows on either side of the sample step
+through the batch's samples in the order the *Samples* pane shows them, sorted
+and filtered as you left it, and the spectrum follows. When the *Samples* pane's search hides the open sample,
 the right arrow steps to the first sample the pane shows. An arrow is greyed
 out at either end of its list, or when there is nothing to step to; its
 tooltip says why.
@@ -115,9 +117,22 @@ orange bar and bold type, and its dataset is bold.
 While a batch is open, clicking another dataset only opens it in the outline:
 the batch stays on screen until you click a batch of the other dataset.
 
-To refresh a batch's matches, or to recalibrate a batch that needs it,
-right-click the batch and choose **Process → Refresh matches** or
-**Process → Recalibrate m/z**. A batch also shows its status icon at the end of
+Point at a dataset or a batch and a **...** shows at the end of its name. It
+opens the menu of its actions: edit, cut, copy, delete, process and more. A
+right-click opens the same menu.
+
+**Process** holds what recomputes a batch or a sample, each with a line on
+what it does:
+
+| Entry | What it does |
+|---|---|
+| **Recalibrate m/z** | Opens the calibration dialog, which fits the m/z axis again on the calibrants ([Calibration](../how-it-works/calibration.md)). |
+| **Refresh matches** | Computes the matches that are missing or outdated and keeps the rest. Use it after you changed the targets. A dataset has this entry too, for all its batches. |
+| **Rematch from scratch** | Removes every match and computes them all again. Use it when matches still look stale after a refresh. |
+| **Re-detect peaks** | On a sample: finds the peaks of its file again, then rematches every sample made from that file. |
+
+While a batch is being processed its menu does not open, and its **...** is
+greyed out. A batch also shows its status icon at the end of
 its row when its name leaves room for it; a long name, as most acquisition
 batches have, pushes the icon out of sight. A click on the icon does the
 same: it recalibrates a batch that needs it, else refreshes the matches. The
@@ -131,10 +146,8 @@ day and the rest of the name, such as `11 - Bromide` for `2025-08-11 Bromide`;
 hover it for the whole name. A month that is closed shows how many batches it
 holds, and so does the dataset you are in.
 
-Right-click a dataset or a batch for its actions: edit, cut, copy, delete,
-process and more. The **+** beside **Datasets** creates a
-dataset; the **+** at the end of a dataset's row creates a batch in it, and a
-right-click on that **+** pastes a copied or cut batch, or samples, into the
+The **+** beside **Datasets** creates a dataset; the **+** at the end of a
+dataset's row creates a batch in it, and a right-click on that **+** pastes a copied or cut batch, or samples, into the
 dataset. A right-click on the empty space under the datasets pastes a cut
 dataset.
 
@@ -151,7 +164,7 @@ Then:
 | `Home` and `End` | Move to the first or the last node you can see. |
 | `Enter` or `Space` | Do what a click does: open the batch, open the dataset, open or close the month. |
 | `+` | On a dataset, create a batch in it, as its **+** does. |
-| The menu key or `Shift`+`F10` | Open the node's menu, as a right-click does. |
+| The menu key or `Shift`+`F10` | Open the node's menu, as its **...** does. The two keys do the same on a focused row of any table whose rows have a menu. |
 
 A batch's status icon in the outline is not a stop of its own: to refresh its
 matches or recalibrate it from the keyboard, open the batch's menu and pick
@@ -371,7 +384,13 @@ is organised as workspace → dataset → batch → samples — the
 To open another batch, click it in the sidebar's outline: the batches stay
 listed there while one is open.
 
-The cog above the *Samples* table picks its columns. **All** lists what a
+A sample's actions are in the menu that a right-click on its row opens, or the
+**...** at the row's right end. The **...** above the table holds what applies
+to the whole table: **Select all samples** selects every row the search leaves,
+**Choose columns** picks the columns, and **Download batch** has the downloads
+of the batch's menu.
+
+Under **Choose columns**, **All** lists what a
 sample records, **Selected** the columns shown now, and **Advanced** the
 internal identifiers, such as **Sample file id** or **Filter**, which support
 may ask you for. A column you added from there stays until you remove it.

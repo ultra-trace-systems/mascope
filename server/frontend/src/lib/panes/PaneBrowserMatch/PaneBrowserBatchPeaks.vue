@@ -15,8 +15,10 @@ import {
   BaseLevelTag,
   BaseTierTag
 } from '@/lib/base'
+import BaseOverflowButton from '@/lib/base/BaseOverflowButton.vue'
 import { ledgerListing, listingName, targetName, targetOf } from '@/lib/referenceListings'
 import { TONE_HOLDS_BACK, ledgerMarks, markOf } from '@/lib/evidence/marks'
+import { num } from '@/lib/formatters'
 import { isPredicted, stampParentId, stampTooltip } from '@/lib/batchIsotopologues'
 import {
   strippedLinesCount,
@@ -1514,6 +1516,19 @@ watch(
     </template>
 
     <template #overflow>
+      <!-- What Ctrl+A does: every row the filters leave, up to the cap the
+           chart plots, which the notice above the rows then says. -->
+      <Button
+        class="select-all-peaks"
+        label="Select all"
+        icon="pi ph ph-selection-all"
+        size="small"
+        text
+        severity="secondary"
+        :disabled="!selectableRows().length"
+        v-tooltip.top="'Select every batch peak the filters leave, for the batch chart (Ctrl+A)'"
+        @click="applySelection(selectableRows())"
+      />
       <!-- The whole ledger as a CSV: every batch peak with every sample's
            member, one row per member. A background task; the browser
            downloads the file when it is ready. -->
@@ -1798,6 +1813,15 @@ watch(
           "
         />
       </button>
+    </template>
+
+    <template #menu="{ data }">
+      <BaseOverflowButton
+        v-if="hasTarget(data)"
+        class="row-menu"
+        :subject="`batch peak ${num.mz.format(data.mz)}`"
+        @menu="(event) => rowMenu?.openFromButton(data, event)"
+      />
     </template>
 
     <template #popovers>

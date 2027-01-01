@@ -10,6 +10,7 @@ import TabPanels from 'primevue/tabpanels'
 import TabPanel from 'primevue/tabpanel'
 import ContextMenu from 'primevue/contextmenu'
 
+import BaseOverflowButton from '@/lib/base/BaseOverflowButton.vue'
 import { DialogWorkspaceOp, DialogWorkspaceMembership } from '@/lib/dialogs'
 import {
   BatchContextMenu,
@@ -20,6 +21,7 @@ import {
   useSampleContextMenu
 } from '@/lib/panes'
 
+import { menuBlockedBy } from '@/lib/processActions'
 import { destinationOf } from '@/lib/sidebar/destinations'
 
 import { useCollectionContextMenu } from '@/lib/panes/PaneBrowserMatch/stores/collectionContextMenu.js'
@@ -257,6 +259,17 @@ watchEffect(() => {
             >{{ arrows.next.tip }}</span
           >
         </span>
+        <!-- The open batch's menu, for whoever does not right-click its crumb.
+             The one place its actions stay at hand with the sidebar collapsed
+             to its rail, so it stays behind a destination too. -->
+        <BaseOverflowButton
+          v-if="crumb.level === 'batch'"
+          class="crumb-menu"
+          data-testid="batch-crumb-menu"
+          :subject="`batch ${crumb.label}`"
+          :blocked="menuBlockedBy(crumb.record)"
+          @menu="(event) => onCrumbMenu(crumb, event)"
+        />
       </template>
     </span>
   </menu>

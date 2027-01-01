@@ -9,10 +9,14 @@ Four exports are made from the app:
 
 | Export | Where | Format |
 |---|---|---|
-| **Batch data** | Right-click a batch, *Download > Batch data* | A spreadsheet (`.xlsx`) of up to six sheets, below |
-| **Peak data** | Right-click a batch, *Download > Peak data*; or a sample's own *Download > Peak data* | A CSV, semicolon-separated |
+| **Batch data** | The batch's menu, *Download > Batch data* | A spreadsheet (`.xlsx`) of up to six sheets, below |
+| **Peak data** | The batch's menu, *Download > Peak data*; or a sample's own *Download > Peak data* | A CSV, semicolon-separated |
 | **Batch ledger** | The batch peaks view's **...** menu, at the end of its filter bar, *Export ledger (CSV)* | A CSV, semicolon-separated: one row per member peak, described under [Batch peaks](../how-it-works/peak-assignment.md#batch-peaks). Its `p_correct` column is empty while the calibration curve of the sample's run is provisional, as every curve Mascope ships is today ([Calibrated confidence](../how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct)) |
-| **Deposit package** | Right-click a dataset, *Prepare for publication* | A zip archive of the whole dataset, to upload to a data repository such as Zenodo, [below](#the-deposit-package) |
+| **Deposit package** | The dataset's menu, *Prepare for publication* | A zip archive of the whole dataset, to upload to a data repository such as Zenodo, [below](#the-deposit-package) |
+
+The menu of a dataset, a batch or a sample opens with the **...** at the end of
+its name or row, or with a right-click. The open batch's downloads are also under
+**Download batch** in the **...** menu above the *Samples* table.
 
 Each export made from the app is written in the background, and the browser
 downloads the file when it is ready. The server keeps the file for 24 hours,

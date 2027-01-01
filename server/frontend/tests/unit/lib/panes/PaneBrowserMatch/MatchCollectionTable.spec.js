@@ -41,6 +41,7 @@ vi.mock('@/lib/panes/PaneBrowserMatch/MatchCollectionContextMenu.vue', () => ({
   default: { template: '<div />' }
 }))
 
+import { keysReachingRow } from '../../menuKeys'
 import MatchCollectionTable from '@/lib/panes/PaneBrowserMatch/MatchCollectionTable.vue'
 
 const BATCH = { sample_batch_id: 'sb-1', sample_batch_name: 'Batch 1' }
@@ -86,7 +87,11 @@ const mountTable = () =>
         // The table decides when its #empty slot shows (no rows, or none the
         // search left); the stub always renders it, so what the pane puts
         // in it is what these tests read.
-        DataTable: { template: '<div class="datatable"><slot name="empty" /><slot /></div>' },
+        DataTable: {
+          name: 'DataTable',
+          emits: ['rowContextmenu'],
+          template: '<div class="datatable"><slot name="empty" /><slot /></div>'
+        },
         Column: true
       }
     }
@@ -273,5 +278,29 @@ describe('the match tooltip', () => {
   it('names no unit for a sample served none', () => {
     const wrapper = mountRows([matched('tc-n', 's-n')], [{ sample_item_id: 's-n' }])
     expect(tip(wrapper, 'tc-n')).toMatch(/^Peak intensity: [^ ]+$/)
+  })
+})
+
+describe("a collection row's menu from the keyboard", () => {
+  beforeEach(() => {
+    mocks.app = makeApp({ batch: BATCH, collections: [COLLECTION] })
+  })
+  const table = (wrapper) => wrapper.findComponent({ name: 'DataTable' })
+
+  it('keeps the menu keys from the row, which would cancel them', () => {
+    expect(keysReachingRow(table(mountTable()).element)).toEqual(['F10', 'ArrowDown'])
+  })
+
+  it('opens under the row', async () => {
+    const wrapper = mountTable()
+    const row = document.createElement('tr')
+    row.getBoundingClientRect = () => ({ left: 10, bottom: 80 })
+    const originalEvent = new MouseEvent('contextmenu', { clientY: 900, cancelable: true })
+    row.dispatchEvent(originalEvent)
+    await table(wrapper).vm.$emit('rowContextmenu', { data: COLLECTION, originalEvent })
+
+    const [[opened]] = mocks.menu.onClick.mock.calls
+    expect(opened.data).toEqual(COLLECTION)
+    expect(opened.originalEvent.clientY).toBe(80)
   })
 })

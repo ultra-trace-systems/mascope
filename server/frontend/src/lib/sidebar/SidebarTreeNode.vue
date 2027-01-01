@@ -12,6 +12,9 @@
 // on the name goes to it, and either focuses the node.
 import { ref } from 'vue'
 
+import BaseOverflowButton from '@/lib/base/BaseOverflowButton.vue'
+import { menuEventAt } from '@/lib/menuEvent'
+
 defineProps({
   // The node's key in the outline, which the outline's keys find it by.
   nodeKey: {
@@ -66,6 +69,17 @@ defineProps({
   endYields: {
     type: Boolean,
     default: false
+  },
+  // What the level's menu acts on, "batch Spring", for the name of the "..."
+  // that opens it. A level with no menu (a month) has no button.
+  menuSubject: {
+    type: String,
+    default: null
+  },
+  // Why that menu does not open now, or null.
+  menuBlocked: {
+    type: String,
+    default: null
   }
 })
 
@@ -95,14 +109,7 @@ const menu = (event) => {
     return
   }
   const box = row.value.getBoundingClientRect()
-  emit(
-    'menu',
-    new MouseEvent('contextmenu', {
-      clientX: box.left + 24,
-      clientY: box.bottom,
-      cancelable: true
-    })
-  )
+  emit('menu', menuEventAt(box.left + 24, box.bottom))
 }
 </script>
 
@@ -132,17 +139,31 @@ const menu = (event) => {
         />
       </span>
       <div class="node-main" :class="{ 'end-yields': endYields }">
-        <span
-          ref="name"
-          class="name"
-          v-tooltip.right="{
-            value: tip ? `${fullLabel ?? label}\n${tip}` : (fullLabel ?? label),
-            showDelay: 800
-          }"
-          @click="$emit('select')"
-        >
-          <span :class="['pi', 'ph', icon, 'node-icon']" aria-hidden="true" />
-          <span class="node-label">{{ label }}</span>
+        <span class="name-cell">
+          <span
+            ref="name"
+            class="name"
+            v-tooltip.right="{
+              value: tip ? `${fullLabel ?? label}\n${tip}` : (fullLabel ?? label),
+              showDelay: 800
+            }"
+            @click="$emit('select')"
+          >
+            <span :class="['pi', 'ph', icon, 'node-icon']" aria-hidden="true" />
+            <span class="node-label">{{ label }}</span>
+          </span>
+          <!-- Over the end of the name, not beside it: the row keeps its
+               layout when the button shows, and a batch's status its place.
+               The keys open the menu on the node (the menu key, Shift+F10),
+               so the button is no tab stop of the tree. -->
+          <BaseOverflowButton
+            v-if="menuSubject"
+            class="node-menu"
+            :subject="menuSubject"
+            :blocked="menuBlocked"
+            :tabbable="false"
+            @menu="(event) => $emit('menu', event)"
+          />
         </span>
         <span v-if="$slots.end && endYields" class="node-end"><slot name="end" /></span>
       </div>
@@ -168,6 +189,7 @@ const menu = (event) => {
 
 /* 16px per level, and the row's own 4px. */
 .node-row {
+  --row-ground: var(--sidebar-ground, var(--p-panel-background));
   display: flex;
   align-items: center;
   gap: 0.3rem;
@@ -178,13 +200,15 @@ const menu = (event) => {
 }
 
 .node-row:hover {
-  background: var(--p-content-hover-background);
+  --row-ground: var(--p-content-hover-background);
+  background: var(--row-ground);
 }
 
 /* The deepest focused level: on the first surface, the accent bar inset at
    its left, at weight 700. A focused level above it takes the weight. */
 .is-current > .node-row {
-  background: var(--p-content-background);
+  --row-ground: var(--p-content-background);
+  background: var(--row-ground);
   box-shadow: inset 3px 0 0 var(--p-primary-color);
 }
 .is-current > .node-row .name,
@@ -224,6 +248,13 @@ const menu = (event) => {
   column-gap: 0.3rem;
   height: 28px;
   overflow: clip;
+}
+
+.name-cell {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
 }
 
 .name {
@@ -270,6 +301,23 @@ const menu = (event) => {
 .tree-node:focus > .node-row .node-actions,
 .is-current > .node-row .node-actions,
 .is-chain > .node-row .node-actions {
+  visibility: visible;
+}
+
+/* The "..." shows where the pointer or the focus is, on the row's own ground,
+   so the name ends under it. */
+.node-menu {
+  --menu-button-size: 22px;
+  position: absolute;
+  top: 3px;
+  right: 0;
+  visibility: hidden;
+  border-radius: 4px;
+  background: var(--row-ground);
+}
+.node-row:hover .node-menu,
+.node-row:focus-within .node-menu,
+.tree-node:focus > .node-row .node-menu {
   visibility: visible;
 }
 </style>

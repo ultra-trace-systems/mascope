@@ -19,6 +19,7 @@ import {
   BaseTierTag
 } from '@/lib/base'
 import { num } from '@/lib/formatters'
+import { passMenuKey } from '@/lib/menuEvent'
 import { usePopoverFit } from '@/lib/popoverFit.js'
 import { tierName } from '@/lib/tiers'
 import { LEVEL_FILTER_OPTIONS } from '@/lib/levels'
@@ -55,10 +56,10 @@ import './narrow.css'
  *   scope's Plot column, m/z, Compound (the formula, with what a list or a
  *   target names it under it), Ion, Intensity (a compact number and a
  *   log-scale bar), Tier (a capping reason as a mark on its chip), Level where
- *   any row has one, the scope's own columns, the verdict, and the row's
- *   actions. With Show > Engine readings on, an importing engine's own tier
- *   is a second, outlined chip in the Tier cell. A cell with nothing in it is
- *   blank;
+ *   any row has one, the scope's own columns, the verdict, the row's
+ *   actions and its menu button. With Show > Engine readings on, an importing
+ *   engine's own tier is a second, outlined chip in the Tier cell. A cell with
+ *   nothing in it is blank;
  * - the rows (section 3.3): 40 px each. An isotopologue line is a quiet
  *   sub-row under its family's row, showing its label, its m/z and its
  *   intensity, and nothing it would only repeat: no plot box, ion, tier,
@@ -477,7 +478,11 @@ const engineChipTooltip = (row) =>
             aria-haspopup="dialog"
             :aria-controls="overflowMenuOpen ? OVERFLOW_MENU_IDS[scope] : undefined"
             :aria-expanded="overflowMenuOpen"
-            v-tooltip.top="'More: export, listed names in full'"
+            v-tooltip.top="
+              scope === 'batch'
+                ? 'More: select all, export, listed names in full'
+                : 'More: listed names in full'
+            "
             @click="toggleOverflowMenu"
           />
           <Popover
@@ -569,6 +574,7 @@ const engineChipTooltip = (row) =>
         v-bind="$attrs"
         :value="rows"
         :rowClass="rowClass"
+        @keydown.capture="passMenuKey"
         size="small"
         scrollable
         scrollHeight="flex"
@@ -924,6 +930,18 @@ const engineChipTooltip = (row) =>
             <span v-if="!isQuiet(data)" class="row-actions" data-testid="row-actions"
               ><slot name="actions" :data="data"
             /></span>
+          </template>
+        </Column>
+
+        <!-- The row's menu for whoever does not right-click: a column of its
+             own, which comes to the right edge on the hovered or focused row
+             (style.css), so a ledger too narrow for its columns shows it. -->
+        <Column v-if="$slots.menu" frozen alignFrozen="right" class="actions-column">
+          <template #header>
+            <span class="sr-only">Menu</span>
+          </template>
+          <template #body="{ data }">
+            <slot v-if="!isQuiet(data)" name="menu" :data="data" />
           </template>
         </Column>
       </DataTable>

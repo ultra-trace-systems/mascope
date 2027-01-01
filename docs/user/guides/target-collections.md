@@ -225,12 +225,13 @@ edited while its matching runs is still flagged when the run finishes,
 because the run's matches predate the edit: refresh it again once that run's
 toast has come.
 
-- Right-click the batch in the sidebar's outline and choose **Process →
-  Refresh matches**, or click the status icon. From the keyboard, open the
-  batch's menu in the outline with the menu key or `Shift`+`F10`. (**Process →
-  Rematch from scratch** rebuilds all matches from scratch — use it if results look stale
-  after parameter changes.)
-- To refresh a whole dataset at once, right-click it in the sidebar's outline and
+- Open the batch's menu, with the **...** after its name in the sidebar's
+  outline or the top bar, or with a right-click on it, and choose **Process →
+  Refresh matches**. Or click the status icon. From the keyboard, open the
+  menu in the outline with the menu key or `Shift`+`F10`. (**Process →
+  Rematch from scratch** removes every match and computes them all again: use it
+  if results look stale after parameter changes.)
+- To refresh a whole dataset at once, open its menu in the sidebar's outline and
   choose **Process → Refresh matches**. Unlike the per-batch entry this one asks
   you to confirm first, because the run walks the whole dataset and cannot be
   stopped once it starts. Its batches are refreshed one after another, newest
@@ -304,8 +305,8 @@ up to date.
     Switched on, the assignment ledger takes the main area in place of the
     collection and ion tables and the chart tabs, and the collections are
     matched and scored as before. A target's match is one click away: **Open
-    match**, on the right-click menu of a ledger row a target compound names or
-    on that row's card, shows the Match view described here in the detail
+    match**, in the **...** menu of a ledger row a target compound names or on
+    that row's card, shows the Match view described here in the detail
     column, with the match-parameter drawer and *Rate Match*. **Back to the
     assignment** closes it. The two answer different questions: Match reads one
     *target* ion in one sample, the ledger reads every *peak*.

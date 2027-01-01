@@ -9,6 +9,7 @@ import { matchLegendHtml } from '@/lib/matchCategories'
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField, BaseEmptyState } from '@/lib/base'
 import { num } from '@/lib/formatters'
 import { unitOfSample, withUnit } from '@/lib/intensityUnits'
+import { passMenuKey, rowMenuEvent } from '@/lib/menuEvent'
 import { collectionTypeIcons, isAlarmCollectionType } from '@/lib/constants'
 
 import { useApp } from '@/stores'
@@ -108,9 +109,10 @@ const count = computed(() =>
         async (event) => {
           event.originalEvent.stopPropagation()
           event.originalEvent.preventDefault()
-          await contextMenu.onClick(event)
+          await contextMenu.onClick({ ...event, originalEvent: rowMenuEvent(event.originalEvent) })
         }
       "
+      @keydown.capture="passMenuKey"
       resizableColumns
       size="small"
       scrollable

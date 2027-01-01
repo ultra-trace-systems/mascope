@@ -19,6 +19,7 @@ import {
   BaseLoadError,
   BaseTierTag
 } from '@/lib/base'
+import BaseOverflowButton from '@/lib/base/BaseOverflowButton.vue'
 import { PeakAssignConfigForm, PopoverTargetCompoundAdd } from '@/lib/dialogs'
 import {
   PARAM_KEYS,
@@ -27,6 +28,7 @@ import {
   usePeakAssignParams
 } from '@/lib/peakAssignParams'
 import { formatIsotopeLabel, neutralKey } from '@/lib/chem'
+import { num } from '@/lib/formatters'
 import { isIsotopeLine } from '@/lib/isotopeLines'
 import { handLineMark, handRowMark, isClaimedLine } from '@/lib/evidence/marks'
 import { ledgerListing, listingName, targetName, targetOf } from '@/lib/referenceListings'
@@ -1742,6 +1744,15 @@ const HEADERS = {
         aria-label="Curate: search other formulas for this peak"
         v-tooltip.top="'Curate: search other formulas for this peak, and pick one by hand'"
         @click.stop="curate(data)"
+      />
+    </template>
+
+    <template #menu="{ data }">
+      <BaseOverflowButton
+        v-if="hasTarget(data)"
+        class="row-menu"
+        :subject="`peak ${num.mz.format(data.sample_peak_mz)}`"
+        @menu="(event) => rowMenu?.openFromButton(data, event)"
       />
     </template>
 

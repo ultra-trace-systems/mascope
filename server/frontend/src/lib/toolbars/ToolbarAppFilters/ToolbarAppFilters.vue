@@ -32,11 +32,12 @@ const chipsShown = computed(() => filtering.value && !app.ui.destination.active)
           On the left, the breadcrumb of where you are: workspace, dataset,
           batch and sample, then the target collection and the open ion, or the
           ledger row you picked. Click a crumb to go back up to it, right click
-          it for its menu. The arrows beside the batch and the sample step to
-          the previous or next one. While Raw files, Find samples or Recent is
-          open, its name comes first, and the batch behind it is dimmed: click
-          it to go back. Notifications, help, settings and your account are at
-          the foot of the navigation sidebar.
+          it for its menu; the … after the batch opens the batch's. The arrows
+          beside the batch and the sample step to the previous or next one.
+          While Raw files, Find samples or Recent is open, its name comes first,
+          and the batch behind it is dimmed: click it to go back. Notifications,
+          help, settings and your account are at the foot of the navigation
+          sidebar.
         </p>
         <p>
           On the right, there are filter chips reflecting the open batch's data

@@ -675,8 +675,27 @@ test.describe('the chemistry-first main area', () => {
     await chip.click()
     await expect(chip).toHaveAttribute('aria-pressed', 'true')
 
-    await page.locator('.ledger tbody tr').first().click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Open match' }).click()
+    // The same menu from the "..." at the row's end, Shift+F10 on the row and a
+    // right-click (MAS-157).
+    const row = page.locator('.ledger tbody tr').first()
+    const open = page.getByRole('menuitem', { name: 'Open match' })
+    // The menu takes the keys once it has faded in, so Escape waits for that.
+    const keys = page.locator('.p-contextmenu-root-list')
+    await row.hover()
+    await row.getByRole('button', { name: /^Actions for peak/ }).click()
+    await expect(open).toBeVisible()
+    await expect(keys).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(open).toHaveCount(0)
+    await row.focus()
+    await page.keyboard.press('Shift+F10')
+    await expect(open).toBeVisible()
+    await expect(keys).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(open).toHaveCount(0)
+
+    await row.click({ button: 'right' })
+    await open.click()
 
     const match = page.getByTestId('detail-match')
     await expect(match).toBeVisible({ timeout: 30_000 })
