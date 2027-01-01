@@ -66,6 +66,9 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     complete_run,
     start_run,
 )
+from mascope_backend.api.new.peak_assignments.batch_shared_readings import (
+    shared_reading_of,
+)
 from mascope_backend.api.new.peak_assignments.batch_stages import assign_batch
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.known_species import batch_species_for
@@ -2473,3 +2476,107 @@ async def test_a_sample_whose_run_recorded_no_model_is_measured_whole_each_time(
         assert "readings_kept" not in counts
     assert len(scored) == 2 and scored[0] == scored[1] and scored[0]
     assert sample not in kept.samples
+
+
+# --- a split listed compound and the shared-reading mark (MAS-1732) ----------------
+
+#: What a sample's member of the siloxane's second batch peak reads: the
+#: listed compound, the siloxane as an ordinary analyte, or nothing.
+_LISTED = ("M0", "assigned", D4, "database")
+_D4_ANALYTE = ("M0", "assigned", D4, "untargeted")
+_UNREAD = ("unassigned", "unassigned", None, None)
+
+
+async def _split_the_siloxane(session_factory, batch, readings):
+    """A second batch peak of the siloxane, 3 ppm higher, whose members read
+    it as ``readings`` says; folded into the consensus, so both batch peaks
+    read the siloxane's formula, mechanism and ion. Its id."""
+    samples, ids = batch["samples"], batch["ids"]
+    twin_id = "~" + gen_id(15)
+    async with session_factory() as session:
+        siloxane = await session.get(BatchPeak, ids["d"])
+        twin = BatchPeak(
+            **{
+                column.name: getattr(siloxane, column.name)
+                for column in BatchPeak.__table__.columns
+            }
+        )
+        twin.batch_peak_id = twin_id
+        twin.mz = siloxane.mz * (1 + 3e-6)
+        registry = list(siloxane.candidates or [])
+        session.add(twin)
+        await session.flush()
+        for name, (role, tier, formula, source) in readings.items():
+            session.add(
+                BatchPeakOccurrence(
+                    batch_peak_id=twin_id,
+                    sample_item_id=samples[name],
+                    sample_peak_id="tw",
+                    mz_delta_ppm=0.0,
+                    intensity=1e5,
+                    tier=tier_code(tier),
+                    fit_score=0.9 if role == "M0" else None,
+                    candidate=None
+                    if formula is None
+                    else candidate_index(
+                        registry, formula, D4_ION, MECH, source=source
+                    ),
+                    role=role_code(role),
+                )
+            )
+        twin.candidates = registry
+        await session.commit()
+    await recompute_batch_consensus(batch["batch_id"], {twin_id})
+    return twin_id
+
+
+async def _the_pair(session_factory, batch, twin_id):
+    async with session_factory() as session:
+        return (
+            await session.get(BatchPeak, batch["ids"]["d"]),
+            await session.get(BatchPeak, twin_id),
+        )
+
+
+async def test_a_twin_the_stage_holds_keeps_its_record_and_gets_no_mark(
+    async_session_factory, known_batch, monkeypatch
+):
+    """The siloxane's trace split: its batch peak claims, the second is held
+    as its twin, in the stage's own run. The recompute inside that run read
+    the pair before the twin's record was written; the mark pass after it
+    leaves the twin with its twin record alone."""
+    twin_id = await _split_the_siloxane(
+        async_session_factory,
+        known_batch,
+        {"S03": _LISTED, "S04": _D4_ANALYTE, "S05": _UNREAD},
+    )
+    monkeypatch.setattr(batch_known_species, "WRITE_CHUNK", 1)
+    await run_batch_known_species(known_batch["batch_id"])
+
+    siloxane, twin = await _the_pair(async_session_factory, known_batch, twin_id)
+    assert (twin.consensus_formula, twin.ionization_mechanism_id) == (D4, MECH)
+    assert twin.consensus_ion_formula == siloxane.consensus_ion_formula
+    assert _record(twin)["held"] == "twin"
+    assert _record(twin)["twin_of"] == known_batch["ids"]["d"]
+    assert shared_reading_of(twin) is None
+    assert shared_reading_of(siloxane) is None
+
+
+async def test_a_split_the_stage_holds_no_twin_of_is_marked(
+    async_session_factory, known_batch
+):
+    """A second batch peak of the siloxane in one sample: decided unpooled,
+    with no twin record, so the mark is what says it reads the siloxane's
+    ion a second time."""
+    twin_id = await _split_the_siloxane(
+        async_session_factory, known_batch, {"S03": _LISTED}
+    )
+    await run_batch_known_species(known_batch["batch_id"])
+
+    siloxane, twin = await _the_pair(async_session_factory, known_batch, twin_id)
+    assert _record(twin)["verdict"] == "unpooled"
+    assert _record(twin)["twin_of"] is None
+    mark = shared_reading_of(twin)
+    assert mark["principal"] == known_batch["ids"]["d"]
+    assert mark["shared_samples"] == 1
+    assert shared_reading_of(siloxane) is None

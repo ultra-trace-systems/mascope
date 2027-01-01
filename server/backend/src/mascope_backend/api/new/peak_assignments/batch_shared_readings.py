@@ -19,12 +19,16 @@ what kind the gap is:
 Nothing is joined, and no tier, level, disposition, consensus or stamp reads
 the mark: the batch ledger serves it and the ledger export writes it. A known
 species split over two batch peaks keeps its twin record
-(``batch_known_species``, ``twin_of``) and gets no second mark, and an
+(``batch_known_species``: ``held`` twin, ``twin_of``) and that twin gets no
+second mark; a batch peak the known-species stage decided on otherwise
+(present, absent or unpooled, no twin held) is marked as any other. An
 isotope line is its owner's line, not a reading of its own.
 
 The mark is recomputed with the consensus: each recompute reads every
 batch peak of the batches it touched (:func:`mark_shared_readings`), since a
-vote on one batch peak can make or break another's pair.
+vote on one batch peak can make or break another's pair. The known-species
+stage runs it again after it writes or clears its records, since a twin
+record makes or breaks a mark too.
 """
 
 from __future__ import annotations
@@ -51,6 +55,12 @@ from mascope_backend.db import BatchPeak, BatchPeakOccurrence
 #: The provenance key a batch peak carries its mark under.
 SHARED_READING_KEY = "shared_reading"
 
+#: The ``held`` a known-species record names for a twin held for the batch
+#: peak that claims the species: ``batch_known_species.HELD_TWIN``, which this
+#: module cannot import (that one imports the consensus recompute, which
+#: imports this). A test pins the two equal.
+HELD_TWIN = "twin"
+
 #: The kinds of gap between a marked batch peak and its principal.
 KIND_SAME_LINE = "same_line"
 KIND_RESOLVED = "resolved"
@@ -70,8 +80,9 @@ class Reading:
     :ivar half_fwhm_ppm: Half the FWHM at its m/z, in ppm, or None where its
         anchor was minted with no resolving power.
     :ivar samples: The samples its members are in.
-    :ivar markable: False for a known species: it can be a principal, and is
-        never marked.
+    :ivar markable: False for a known species' twin, held for the batch peak
+        that claims it: it keeps its twin record and gets no second mark. It
+        can still be a principal.
     """
 
     batch_peak_id: str
@@ -136,7 +147,7 @@ def reading_groups(readings: Iterable[Reading]) -> list[list[Reading]]:
 
 def shared_reading_marks(readings: Iterable[Reading]) -> dict[str, dict]:
     """Batch peak id -> its mark (:func:`gap_mark`), for every batch peak of
-    a shared reading but its principal and a known species.
+    a shared reading but its principal and a known species' held twin.
     """
     marks: dict[str, dict] = {}
     for group in reading_groups(readings):
@@ -208,8 +219,16 @@ def _reading(anchor: Any, members: list) -> Reading:
         centre=centre,
         half_fwhm_ppm=half_fwhm_ppm(anchor.mz_tol_ppm),
         samples=frozenset(sample for sample, _ in members),
-        markable=known_species_record_of(anchor) is None,
+        markable=not _held_as_twin(anchor),
     )
+
+
+def _held_as_twin(anchor: Any) -> bool:
+    """Whether the known-species stage holds a batch peak as a twin of the
+    one that claims its species (its record's ``held``): such a twin carries
+    its principal in ``twin_of`` already."""
+    record = known_species_record_of(anchor)
+    return record is not None and record.get("held") == HELD_TWIN
 
 
 async def mark_shared_readings(session, sample_batch_ids: Iterable[str]) -> int:
@@ -221,7 +240,8 @@ async def mark_shared_readings(session, sample_batch_ids: Iterable[str]) -> int:
     only those of a shared reading and those whose mark comes off, with the
     members of the first. Runs on the caller's session, after its consensus
     recompute wrote (it flushes first, so the readings just voted are what
-    it reads).
+    it reads). The known-species stage runs it too, after it writes or
+    clears its records.
 
     :return: How many batch peaks' marks were written.
     """
@@ -306,6 +326,7 @@ async def mark_shared_readings(session, sample_batch_ids: Iterable[str]) -> int:
 
 
 __all__ = [
+    "HELD_TWIN",
     "KIND_RESOLVED",
     "KIND_SAME_LINE",
     "KIND_UNKNOWN_WIDTH",
