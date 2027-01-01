@@ -1,5 +1,17 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 
+from mascope_backend.api.controllers.sample.batches.recipe.schema import (
+    BatchFromFilterBody,
+    BatchRecipeBody,
+    BatchRefreshBody,
+)
+from mascope_backend.api.controllers.sample.batches.recipe.service import (
+    append_from_recipe,
+    check_refresh,
+    create_batch_from_filter,
+    preview_refresh,
+    put_batch_recipe,
+)
 from mascope_backend.api.controllers.sample.batches.sample_batches_controller import (
     copy_sample_batch,
     create_sample_batch,
@@ -126,6 +138,126 @@ async def create_sample_batch_route(
     """
     await check_dataset_access(body.dataset_id, user, "editor")
     return await create_sample_batch(sample_batch=body, independent_transaction=True)
+
+
+@sample_batches_router.post("/from-filter")
+@api_route(status_code=202)
+async def create_sample_batch_from_filter_route(
+    body: BatchFromFilterBody,
+    background_tasks: BackgroundTasks,
+    user=Depends(current_active_user),
+):
+    """Build an analysis batch from a sample filter, and remember the filter.
+
+    The filter is the finder's (``POST /api/samples/search``), run over the
+    acquisition record the caller reads. The batch is made at once in the
+    dataset, with the target collections and the filter as its recipe
+    (``source_filter``), and the samples are copied into it in the
+    background, as a copy of samples is; the copies need matching against
+    the batch's collections, and the batch is flagged for it.
+
+    Above ``confirm_above`` samples (100 unless the body says otherwise)
+    nothing is made: the answer is a 409 whose detail has the code
+    ``confirmation_required`` and the ``count``. Send the same body with
+    ``confirm_above`` at or above the count, or null, to build it.
+
+    :return: ``data``, the new batch; ``count``, the samples the filter
+        selects; ``process_id``, the copy's process.
+    """
+    await check_dataset_access(body.dataset_id, user, "editor")
+    await locked_access(user, Dataset, body.dataset_id)
+    created = await create_batch_from_filter(body=body, user=user)
+    process_id = gen_id(8)
+    background_tasks.add_task(
+        append_from_recipe,
+        sample_batch_id=created["data"]["sample_batch_id"],
+        user_id=user.id,
+        refresh=False,
+        independent_transaction=True,
+        process_id=process_id,
+    )
+    return {**created, "process_id": process_id}
+
+
+@sample_batches_router.get("/{sample_batch_id}/refresh")
+@api_route()
+async def preview_sample_batch_refresh_route(
+    sample_batch_id: str,
+    user=Depends(current_active_user),
+    membership=Depends(require_batch_role("guest")),
+):
+    """Preview a refresh of a batch built from a filter: what it would add.
+
+    The recipe's filter is run again over the acquisition record the caller
+    reads. ``new`` is what a refresh appends: the samples it selects whose
+    origin key the batch neither holds nor has excluded. ``excluded`` is
+    what it selects that the exclusion list keeps out (copies deleted from
+    the batch), each with its ``origin_key``, which the refresh's
+    ``re_include`` takes. Each has its ``count``, the span of the samples'
+    starts and the first 1000 samples. ``changed`` lists the copies whose
+    acquisition sample now reads under another ionization mode, a corrected
+    chemistry, which a refresh leaves as they are.
+
+    A batch without a recipe answers 409 with the code ``no_recipe``.
+    """
+    return await preview_refresh(sample_batch_id=sample_batch_id, user=user)
+
+
+@sample_batches_router.post("/{sample_batch_id}/refresh")
+@api_route(status_code=202)
+async def refresh_sample_batch_route(
+    sample_batch_id: str,
+    body: BatchRefreshBody,
+    background_tasks: BackgroundTasks,
+    user=Depends(current_active_user),
+    membership=Depends(require_batch_role("editor")),
+):
+    """Refresh a batch built from a filter: append what its filter adds.
+
+    In the background, the samples the preview calls ``new`` when it runs,
+    with those of ``re_include`` taken off the exclusion list first, are
+    copied into the batch, which is flagged for matching. A refresh never
+    removes a sample, never copies one the batch holds again, and never
+    changes a copy.
+
+    409 with the code ``no_recipe`` for a batch without a recipe, and with
+    ``append_running`` while samples are being added to it from its filter;
+    422 for a key to re-include that the exclusion list does not hold.
+    """
+    await locked_access(user, SampleBatch, sample_batch_id)
+    await check_refresh(sample_batch_id=sample_batch_id, re_include=body.re_include)
+    process_id = gen_id(8)
+    background_tasks.add_task(
+        append_from_recipe,
+        sample_batch_id=sample_batch_id,
+        user_id=user.id,
+        re_include=body.re_include,
+        independent_transaction=True,
+        process_id=process_id,
+    )
+    return {"message": "Refreshing the batch, please wait.", "process_id": process_id}
+
+
+@sample_batches_router.put("/{sample_batch_id}/recipe")
+@api_route()
+async def put_sample_batch_recipe_route(
+    sample_batch_id: str,
+    body: BatchRecipeBody,
+    user=Depends(current_active_user),
+    membership=Depends(require_batch_role("editor")),
+):
+    """Set the filter a batch is refreshed from.
+
+    An edit changes what the next refresh adds and removes nothing; the
+    exclusion list stays. An analysis batch built by hand gets a recipe, and
+    its first refresh appends what the filter selects and it does not hold.
+
+    :return: ``data``, the recipe as stored.
+    """
+    await locked_access(user, SampleBatch, sample_batch_id)
+    return await put_batch_recipe(
+        sample_batch_id=sample_batch_id, sample_filter=body.filter, user=user
+    )
 
 
 @sample_batches_router.patch("/status")

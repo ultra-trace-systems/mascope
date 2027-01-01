@@ -14,6 +14,9 @@ from sqlalchemy.exc import IntegrityError
 
 import mascope_file.io as m_io
 import mascope_signal.compute as m_compute
+from mascope_backend.api.controllers.sample.batches.recipe.exclusions import (
+    record_exclusions,
+)
 from mascope_backend.api.controllers.sample.batches.status.service import (
     update_sample_batch_status,
 )
@@ -695,7 +698,9 @@ async def delete_sample_items(
     1. Check no duplicate sample item ids were provided
     2. Check sample items to be deleted exist
     3. Retrieve affected batch ids
-    4. Delete samples, reading first which batch peaks lose members
+    4. Record the origin keys of copies deleted from a batch built from a
+       filter on its recipe, then delete the samples, reading first which
+       batch peaks lose members
     5. Recompute those batch peaks
     6. Update modified timestamps for affected batches
 
@@ -723,7 +728,10 @@ async def delete_sample_items(
         _, affected_sample_batch_ids, *_ = await fetch_affected_sample_data(
             sample_item_ids=sample_item_ids
         )
-        # Step 4: Delete the sample items
+        # Step 4: Delete the sample items. A copy deleted from a batch built
+        # from a filter is recorded on its recipe first, in the same
+        # transaction, so a refresh does not bring it back.
+        await record_exclusions(session, sample_items)
         going = SampleItem.sample_item_id.in_(sample_item_ids)
         batch_peaks = await read_members_going(session, going)
         await session.execute(delete(SampleItem).where(going))
