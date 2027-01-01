@@ -133,7 +133,7 @@ def status() -> None:
     settings, and live container status.
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
 
     db_cfg = runtime.full_config.backend.database
 
@@ -294,7 +294,7 @@ def create(
         mascope prod db create --env tof1
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
     if not is_server_ready(_MODE):
         runtime.logger.error("PostgreSQL not running — run 'mascope prod up' first")
         raise typer.Exit(1)
@@ -339,7 +339,7 @@ def drop(
         mascope prod db drop --env tof1 --yes
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
     if not is_server_ready(_MODE):
         runtime.logger.error("PostgreSQL not running — run 'mascope prod up' first")
         raise typer.Exit(1)
@@ -433,7 +433,7 @@ def restore(
         mascope prod db restore --env tof1 --jobs 4 --yes
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
     if not is_server_ready(_MODE):
         runtime.logger.error("PostgreSQL not running — run 'mascope prod up' first")
         raise typer.Exit(1)

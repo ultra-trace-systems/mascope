@@ -149,7 +149,7 @@ def run_script(
         mascope dev db script run sanitize_match_isotope_non_finite
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
 
     scripts = _discover_scripts()
 

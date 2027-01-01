@@ -153,7 +153,7 @@ def status() -> None:
     and Docker container status.
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
 
     db_cfg = runtime.full_config.backend.database
 
@@ -203,7 +203,7 @@ def logs(
     Show PostgreSQL container logs.
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
 
     if not is_container_running(_MODE):
         runtime.logger.warning("Container not running — run 'mascope dev up' to start")
@@ -253,7 +253,7 @@ def cli(
         \\q                          # Quit
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
 
     if not is_container_running(_MODE):
         runtime.logger.warning("Container not running — run 'mascope dev up' to start")
@@ -326,7 +326,7 @@ def create(
         mascope dev db create --env test    # create test env database
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
 
     if not is_server_ready(_MODE):
         runtime.logger.warning("Container not running — run 'mascope dev up' to start")
@@ -386,7 +386,7 @@ def drop(
         mascope dev db drop --env test --yes # skip confirmation
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
     if not is_server_ready(_MODE):
         runtime.logger.error("PostgreSQL not running — run 'mascope dev up' first")
         raise typer.Exit(1)
@@ -474,7 +474,7 @@ def restore(
     target environment.
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
     if not is_server_ready(_MODE):
         runtime.logger.error("PostgreSQL not running — run 'mascope dev up' first")
         raise typer.Exit(1)
@@ -587,7 +587,7 @@ def clone(
         mascope dev db clone test --source orbi2  # clone orbi2 env → test
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
     if not is_server_ready(_MODE):
         runtime.logger.error("PostgreSQL not running — run 'mascope dev up' first")
         raise typer.Exit(1)

@@ -529,7 +529,7 @@ def run_script(
         mascope prod db script run populate_none_instrument_function_ids --yes
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
 
     backend_container = runtime.full_config.backend.get_backend_container_name(_MODE)
 
