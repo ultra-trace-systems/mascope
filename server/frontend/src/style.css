@@ -308,6 +308,11 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
+  /* The last data column has no handle: a drag of it would resize this column.
+     PrimeVue hides the handle of a table's last column alone, now this one. */
+  .browser th:has(+ .actions-column) .p-datatable-column-resizer {
+    visibility: hidden;
+  }
   .browser .row-menu {
     --menu-button-size: 22px;
   }

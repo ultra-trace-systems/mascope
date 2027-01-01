@@ -209,7 +209,9 @@ const paneActions = computed(() => ({
       icon: 'pi pi-file-export',
       disabled: blocked.value !== null,
       disabledReason: blocked.value,
-      items: batchContextMenu.downloadEntries(batch.value)
+      // None while it is off: PrimeVue opens a disabled entry's submenu too,
+      // and the keys run what is in it.
+      items: blocked.value ? undefined : batchContextMenu.downloadEntries(batch.value)
     }
   ]
 }))
