@@ -1378,7 +1378,7 @@ Each API resource uses one of the two authorization layers. The table below docu
 | Target collections                                                     | Workspace ACL | guest / editor | Collection → workspace; global (null) readable by all |
 | Target associations                                                    | Workspace ACL | guest          | Scoped via collection or batch workspace              |
 | Sample files (read)                                                    | Workspace ACL | guest          | Filtered by accessible workspaces via sample items    |
-| Sample files (mutations)                                               | Workspace ACL | editor         | Requires Acquisitions workspace membership            |
+| Sample files (mutations)                                               | Workspace ACL | editor / admin | Requires Acquisitions workspace membership            |
 | File download                                                          | Workspace ACL | guest          | Via sample items in accessible workspaces             |
 | **Global (shared system resources)**                                   |               |                |                                                       |
 | Instruments                                                            | Global RBAC   | guest          | Shared hardware definitions                           |

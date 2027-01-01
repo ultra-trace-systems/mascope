@@ -5,7 +5,7 @@ import { useConfirm } from 'primevue/useconfirm'
 
 import { api } from '@/api'
 import { INGESTED_SAMPLE_TYPE } from '@/lib/constants'
-import { canCalibrateInstrument } from '@/lib/permissions'
+import { canCalibrateInstrument, rawFileBlockedReason } from '@/lib/permissions'
 import { useApp } from '@/stores'
 
 import { useBatchContextMenu } from './batchContextMenu.js'
@@ -46,6 +46,12 @@ export const useSampleContextMenu = defineStore('browser.sample.sampleCtxMenu', 
   // for the pane.
   const canCalibrate = computed(() =>
     canCalibrateInstrument(app.data.workspace.list, app.auth.user, row.value?.instrument)
+  )
+
+  // Detect peaks writes onto the raw file too, so it takes the same role. Null
+  // when the user holds it.
+  const detectBlockedReason = computed(() =>
+    rawFileBlockedReason(app.data.workspace.list, app.auth.user, [row.value?.instrument])
   )
 
   // Why the sample cannot be edited, or null when it can. The type decides,
@@ -266,7 +272,11 @@ export const useSampleContextMenu = defineStore('browser.sample.sampleCtxMenu', 
           {
             label: `Detect peaks`,
             icon: 'pi pi-wave-pulse',
+            disabled: detectBlockedReason.value !== null,
+            disabledReason: detectBlockedReason.value,
             command: async () => {
+              // PrimeVue's Enter key runs a disabled entry the pointer is on.
+              if (detectBlockedReason.value) return
               await app.data.peak.computeAll(row.value)
             },
             visible: !multiselecting

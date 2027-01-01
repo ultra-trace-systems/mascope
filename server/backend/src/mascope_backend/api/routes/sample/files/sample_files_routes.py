@@ -264,7 +264,7 @@ async def update_sample_file_route(
     :param user: Authenticated user with admin access to the file's instrument.
     :return: Updated details of the sample file.
     """
-    await check_sample_file_instrument_access(sample_file_id, user, "admin")
+    await check_sample_file_instrument_access_bulk([sample_file_id], user, "admin")
 
     # Before the workspace check, so a malformed name is answered as the client
     # error it is rather than as "no permission on that workspace". Unconditional
@@ -295,7 +295,7 @@ async def delete_sample_file_route(
     :param user: Authenticated user with admin access to the file's instrument.
     :return: Confirmation message on deletion.
     """
-    await check_sample_file_instrument_access(sample_file_id, user, "admin")
+    await check_sample_file_instrument_access_bulk([sample_file_id], user, "admin")
     await delete_sample_file(sample_file_id)
 
 
@@ -387,7 +387,7 @@ async def compute_sample_file_peaks_route(
     :param user: Authenticated user with admin access to the file's instrument.
     :return: Process initiation message.
     """
-    await check_sample_file_instrument_access(sample_file_id, user, "admin")
+    await check_sample_file_instrument_access_bulk([sample_file_id], user, "admin")
     process_id = gen_id(8)
     access_token = await get_access_token(user=user, service_name="file-converter")
 
@@ -596,10 +596,10 @@ async def process_sample_item_route(
 
     :param body: The data for processing the sample item.
     :param background_tasks: Background tasks for processing the item.
-    :param user: The current authenticated user with editor permissions.
+    :param user: Authenticated user with editor access to the file's instrument.
     :return: A dictionary confirming the processing has started.
     """
-    await check_sample_file_instrument_access(sample_file_id, user, "editor")
+    await check_sample_file_instrument_access_bulk([sample_file_id], user, "editor")
 
     # Verify the existence of sample file
     sample_file = (await get_sample_file(sample_file_id)).get("data")

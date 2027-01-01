@@ -6,7 +6,8 @@ import {
   canCalibrateInstruments,
   canEditWorkspace,
   instrumentWorkspace,
-  myLevel
+  myLevel,
+  rawFileBlockedReason
 } from '@/lib/permissions'
 
 // Shape of a record from GET /api/workspaces: the backend names the instrument
@@ -169,6 +170,50 @@ describe('canCalibrateInstruments', () => {
   it('stays enabled when no instruments are known', () => {
     expect(canCalibrateInstruments(workspaces, editor, [])).toBe(true)
     expect(canCalibrateInstruments(workspaces, editor, undefined)).toBe(true)
+  })
+})
+
+describe('rawFileBlockedReason', () => {
+  const reason = (where) =>
+    `This changes the raw file for every sample made from it, so it needs the admin role in the ${where}.`
+  // A workspace of the user's own, holding a sample of an orbion file.
+  const own = {
+    workspace_id: 'ws-1',
+    workspace_name: 'Project',
+    is_system: false,
+    my_role: 'owner'
+  }
+
+  it('names the instrument workspace to a user who only holds a sample of the file', () => {
+    expect(rawFileBlockedReason([own], editor, ['orbion'])).toBe(
+      reason('workspace Acquisitions orbion')
+    )
+  })
+
+  it('refuses a member below admin, under the name the workspace has', () => {
+    const renamed = { ...acq('orbion', 'editor'), workspace_name: 'Lab 2 intake' }
+    expect(rawFileBlockedReason([renamed], editor, ['orbion'])).toBe(
+      reason('workspace Lab 2 intake')
+    )
+  })
+
+  it('names each missing workspace once, and none the user administers', () => {
+    const workspaces = [acq('orbion', 'admin'), acq('tofwerk', 'guest')]
+    expect(
+      rawFileBlockedReason(workspaces, editor, ['tofwerk', 'orbion', 'tofwerk', 'other'])
+    ).toBe(reason('workspaces Acquisitions tofwerk, Acquisitions other'))
+  })
+
+  it('is null for an instrument admin and for a global admin', () => {
+    expect(rawFileBlockedReason([acq('orbion', 'admin')], editor, ['orbion'])).toBe(null)
+    expect(rawFileBlockedReason([own], admin, ['orbion'])).toBe(null)
+  })
+
+  it('is null while the answer is not known', () => {
+    expect(rawFileBlockedReason([], editor, ['orbion'])).toBe(null)
+    expect(rawFileBlockedReason([own], undefined, ['orbion'])).toBe(null)
+    expect(rawFileBlockedReason([own], editor, [undefined])).toBe(null)
+    expect(rawFileBlockedReason([own], editor, undefined)).toBe(null)
   })
 })
 

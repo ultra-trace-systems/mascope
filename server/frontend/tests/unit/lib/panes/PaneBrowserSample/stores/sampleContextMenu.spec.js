@@ -10,7 +10,8 @@ const app = reactive({
   data: {
     workspace: { list: [] },
     batch: { focusedId: 'b-1', focused: null },
-    sample: { focused: null, selected: [] }
+    sample: { focused: null, selected: [] },
+    peak: { computeAll: vi.fn() }
   }
 })
 
@@ -47,6 +48,9 @@ function open(sample) {
 }
 
 beforeEach(() => {
+  app.auth.user = null
+  app.data.workspace.list = []
+  app.data.peak.computeAll.mockClear()
   setActivePinia(createPinia())
   menu = useSampleContextMenu()
 })
@@ -80,5 +84,46 @@ describe('Edit sample', () => {
 
     edit().command()
     expect(menu.dialog.op).toBe('update')
+  })
+})
+
+// Detecting peaks writes onto the raw file, which a role in a workspace that
+// only holds a sample of it does not allow.
+describe('Detect peaks', () => {
+  const detect = () =>
+    menu.entries
+      .find((entry) => entry.label === 'Process')
+      .items.find((entry) => entry.label === 'Detect peaks')
+  const own = { workspace_name: 'Project', is_system: false, my_role: 'owner' }
+  const acquisitions = (my_role) => ({
+    workspace_name: 'Acquisitions orbion',
+    instrument: 'orbion',
+    is_system: true,
+    my_role
+  })
+  const sample = { sample_item_id: 's-1', sample_item_type: 'SAMPLE', instrument: 'orbion' }
+
+  it('is disabled for a file the user may only read, and says whose role is missing', async () => {
+    app.auth.user = USERS.editor
+    app.data.workspace.list = [own]
+    open(sample)
+
+    expect(detect().disabled).toBe(true)
+    expect(detect().disabledReason).toContain('admin role in the workspace Acquisitions orbion')
+
+    await detect().command()
+    expect(app.data.peak.computeAll).not.toHaveBeenCalled()
+  })
+
+  it('runs for an admin of the instrument', async () => {
+    app.auth.user = USERS.editor
+    app.data.workspace.list = [own, acquisitions('admin')]
+    open(sample)
+
+    expect(detect().disabled).toBe(false)
+    expect(detect().disabledReason).toBe(null)
+
+    await detect().command()
+    expect(app.data.peak.computeAll).toHaveBeenCalledWith(menu.row)
   })
 })

@@ -11,7 +11,7 @@ const menu = vi.hoisted(() => ({ store: null }))
 
 vi.mock('@/lib/panes/PaneBrowserSample/stores', async () => {
   const { reactive } = await import('vue')
-  menu.store = reactive({ entries: [], clear: () => {}, ref: null })
+  menu.store = reactive({ entries: [], clear: vi.fn(), ref: null })
   return { useSampleContextMenu: () => menu.store }
 })
 
@@ -88,5 +88,38 @@ describe('SampleContextMenu', () => {
 
     item('Edit sample').querySelector('a').click()
     expect(edit).toHaveBeenCalledOnce()
+  })
+
+  it('says why an entry of a submenu is disabled', async () => {
+    const detect = vi.fn()
+    await show({ disabled: false })
+    menu.store.entries = [
+      {
+        label: 'Process',
+        items: [{ label: 'Detect peaks', disabled: true, disabledReason: REASON, command: detect }]
+      }
+    ]
+    await nextTick()
+    item('Process').querySelector('a').click()
+    await nextTick()
+
+    expect(tooltip).toHaveBeenCalledWith(target('Detect peaks'), REASON)
+    const description = document.getElementById(
+      item('Detect peaks').getAttribute('aria-describedby')
+    )
+    expect(description.textContent.trim()).toBe(REASON)
+
+    target('Detect peaks').click()
+    expect(detect).not.toHaveBeenCalled()
+  })
+
+  it('closes through the store, which drops its selection', async () => {
+    await show({ disabled: false })
+    menu.store.clear.mockClear()
+
+    menu.store.ref.hide()
+
+    await vi.waitFor(() => expect(item('Edit sample')).toBe(null))
+    expect(menu.store.clear).toHaveBeenCalledOnce()
   })
 })

@@ -24,8 +24,10 @@ acquisition/instrument routes):
 - ``check_sample_access_bulk``: list of sample_item_ids (single query)
 - ``check_workspace_access``:     workspace_id from request body / other source
 - ``check_sample_file_access_bulk``: list of sample_file_ids via items (single query)
-- ``check_sample_file_instrument_access``: sample_file_id via instrument → workspace
+- ``check_sample_file_instrument_access``: sample_file_id via instrument *or* a sample
+  of it, for reads
 - ``check_sample_file_instrument_access_bulk``: list of sample_file_ids via instruments
+  only, for reads and writes
 - ``check_sample_item_file_instrument_access``: sample_item_id → its file's instrument
 - ``check_sample_batch_file_instrument_access``: sample_batch_id → its files' instruments
 - ``check_filename_file_instrument_access``: filename → that file's instrument
@@ -301,6 +303,11 @@ async def check_sample_file_instrument_access(
     3. Item-based: the file is linked to a sample item in a workspace
        the user has access to.
 
+    For reads only. A route that changes or deletes the file takes the strict
+    ``check_sample_file_instrument_access_bulk``: every sample of the file, in
+    any workspace, sees the change, so a role in one workspace that holds a
+    sample does not authorise it.
+
     :raises ForbiddenAccessException: If no path grants access.
     """
     if user.is_superuser or (
@@ -353,7 +360,9 @@ async def check_sample_file_instrument_access_bulk(
 
     Resolves the unique instruments from the given files in a single query,
     then verifies the user has at least *min_role* in each instrument's
-    system workspace.
+    system workspace. This is the strict form, and what every route that
+    changes or deletes a raw file takes, one file or many: holding a sample
+    of the file grants nothing here.
 
     :raises ForbiddenAccessException: If any file's instrument workspace
         denies access, or if any file ID does not exist.

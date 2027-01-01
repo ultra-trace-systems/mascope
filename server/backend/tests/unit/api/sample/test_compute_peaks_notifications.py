@@ -43,7 +43,7 @@ async def _request_peaks(converter_available=AsyncMock()):
     """Call the route, run what it scheduled, and return the packets sent."""
     background_tasks = BackgroundTasks()
     with (
-        patch(f"{_ROUTES}.check_sample_file_instrument_access", AsyncMock()),
+        patch(f"{_ROUTES}.check_sample_file_instrument_access_bulk", AsyncMock()),
         patch(f"{_ROUTES}.get_access_token", AsyncMock(return_value="token")),
         patch(
             f"{_CONTROLLER}.get_sample_file",
