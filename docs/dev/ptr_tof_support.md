@@ -1,9 +1,9 @@
 # Ionicon PTR-TOF support
 
-- **Status:** design
-- **As of:** 2026-12-09
+- **Status:** building
+- **As of:** 2027-01-01
 - **Tracked in:** [Ionicon PTR-TOF support](https://linear.app/ultra-trace/project/ionicon-ptr-tof-support-dc94c3388a32)
-  (Linear, MAS-1595 to MAS-1616 and MAS-1618, filed 2026-12-09: milestones 0 to 5 follow
+  (Linear, MAS-1595 to MAS-1616 and MAS-1618, filed 2026-12-09, and MAS-1894: milestones 0 to 5 follow
   section 6; the untouched IoniTOF files are MAS-1596, the decision on concentrations MAS-1613)
 - **What:** Reading Ionicon PTR-TOF data: IoniTOF's HDF5 layouts, ingest as a TOF with its own file format, PTR calibrants, H3O+ and SRI chemistry, and concentrations.
 
@@ -12,7 +12,8 @@ time-of-flight instruments, a third vendor beside TOFWERK and Thermo. A PTR-TOF 
 m/z axis, peak shape and units are the ones Mascope already handles. What is new is the file,
 written by Ionicon's acquisition software IoniTOF in a layout of its own, and the chemistry:
 H3O+ proton transfer, the SRI reagents, and the concentrations PTR users read their results
-in. Section 2 records the format as it was found on 2026-12-09; section 4 the decisions taken
+in. Section 2 records the format as it was found on 2026-12-09, and the third layout found on
+2027-01-01; section 4 the decisions taken
 that day; section 6 the milestones.*
 
 ## 1. Why
@@ -45,6 +46,20 @@ method, it gets concentrations.
     Its spectra are therefore as IoniTOF wrote them: non-negative, non-integer counts, as file
     A's are. File A records its dead-time correction (`PoissonEnabled`, section 2.4); file B
     carries no such attribute, so what made its counts non-integer is not on record.
+* Thirteen files of Bioconductor's ptairData package (version 1.22.0, GPL-3), read with h5py on
+  2027-01-01 (MAS-1894). They come from an Ionicon PTR-TOF and are in TofDaq's layout, not
+  IoniTOF's (section 2.6). None is as it was acquired:
+  * **Exhaled air:** six files of February 2019. The package's authors cut the m/z axis to
+    20.4-21.6 and 50-150.
+  * **Mycobacteria headspace:** six files of July 2019, cut to 20.4-21.6 and 56.4-90.6.
+  * **Simulated breath:** one file. Its authors put simulated spectra into a file acquired in
+    November 2019, and the rest of that file is still there.
+
+  The twelve measured files have lost every HDF5 attribute. Only the simulated file has kept
+  them, so what this note says of this layout's attributes rests on that one file.
+* ptairMS (version 1.22.0, GPL-3), the Bioconductor package that reads them. It reads two
+  layouts: this one, and IoniTOF's acquisition layout, which its change log of 2022 calls the
+  new version of Ionicon's HDF5 file, from a PTR-TOF 10k. Like PyTRMS it is a reference only.
 * The "sniff" reader the plan first pointed to is gone: the page returns 404, no archive holds
   it and its repository was removed. The `sniff` package on PyPI is unrelated.
 
@@ -111,7 +126,7 @@ and `CALdata/Mapping` lists 5,346.07. File A calibrates on H3¹⁸O+ (21.022), C
 and C6H4I2·H+ (330.848), the last two from Ionicon's PerMaSCal standard. File B's points are
 NH3+ (17.026), C2H4O2·H+ (61.028) and C11H18·H+ (151.148), chosen by its authors.
 
-### 2.6 Two layouts so far
+### 2.6 Two IoniTOF layouts, and TofDaq's
 
 | | Acquisition layout (A) | Reduced layout (B) |
 |---|---|---|
@@ -126,6 +141,57 @@ files. The authors' published code does not remove groups (section 2.1), so the 
 were most likely never written, but a step not in the record could have removed them. The
 reader therefore detects the layout and has one accessor per layout (MAS-1599), and MAS-1618
 checks it on untouched files.
+
+**The third layout is TofDaq's, with Ionicon's PTR groups beside the spectra.** All thirteen
+ptairData files have it (section 2.1). Ionicon's PTR-Manager acquired them through TOFWERK's
+TofDaq: the simulated file names PTR-Manager 3.0.1, TofDaq 1.99 and a Cronologic Ndigo5G
+digitiser. No file gives the instrument's model.
+
+| | TofDaq layout with PTR groups (ptairData) |
+|---|---|
+| Spectra | `FullSpectra/TofData`, writes × 10 × 1 × bins: float32 and 199,488 bins in the simulated file; float64, 46,974 to 46,976 (exhaled air) and 18,909 (mycobacteria) bins in the cut ones. TofDaq's unit, mV |
+| m/z axis | `FullSpectra/MassAxis`, one value per bin |
+| Times | `TimingData/BufTimes`, writes × 10, float64, seconds from the start, 1 s apart; the unwritten tail of an aborted run is zero |
+| Start | `AcquisitionLog/Log` (local time, text); the `AcquisitionTimeZero` attribute of `TimingData` (UTC) |
+| Calibration | `FullSpectra/MassCalibration`, writes × 2, and mode 0 in the group's attributes, on m/z 21.022 and 203.943. The same `(a, b)` on every write of each file |
+| Drift conditions | `AddTraces/PTR-Reaction` and `/PTR-Instrument`, as `TwData` (writes × 10 × n) and `TwInfo` (n). A name carries its unit: `Udrift[V]`, `p-Drift[mbar]`, `T-Drift[°C]`, `E/N[Td]`, `PrimIonIndex[Idx]` |
+| Primary ions, transmission | `PTR-PrimaryIonSettings` and `PTR-Transmission`, as `Data` and `Info` |
+| Ionicon's traces | `PTR-Concentration` (ppb), `PTR-Peaktable`; TofDaq's own are in `PeakData` |
+| Root attributes | `IonMode`, `IC_SoftwareVersion`, `IC_StartTime`, `DAQ Hardware`, `TofDAQ Version`; no `InstrumentType` |
+| Absent | `SPECdata`, `CALdata`, `TRACEdata`, `CalcTraces`, `PTR-PrimaryIons`, `PROCESSED` |
+
+Mascope's TOFWERK reader was run on all thirteen (MAS-1894):
+
+* **The simulated file, with its attributes, reads.** `get_polarity_options` gives `+`,
+  `get_scan_timestamps` 199 scans, and `compute_sum_signal` and `get_tic_per_scan` both answer.
+  So does every property `H5Processor` takes from the file itself. The TIC's size means
+  nothing there: `get_tic_per_scan` scales by `FullSpectra/SumSpectrum`, which does not match
+  the simulated spectra.
+* **The twelve without attributes do not.** `get_scan_timestamps` reads 40 to 54 scans, and
+  `get_polarity_options` returns nothing. `compute_sum_signal` and `get_tic_per_scan` raise a
+  KeyError on `Single Ion Signal`, the first attribute they need to turn mV into ions. With the
+  simulated file's attributes put on a copy of one of them, all four read. So it is the missing
+  attributes that stop the reader, not the layout.
+* **The start comes from `AcquisitionTimeZero`.** It agrees with the log. `IC_StartTimeUTC` is
+  an hour behind it, as if the UTC offset had been taken off twice.
+
+What it means for the two checks and the converter:
+
+* **`is_ionitof` is false** for these files: `FullSpectra` is there, and neither
+  `SPECdata/Intensities` nor an IoniTOF `InstrumentType` is.
+* **`is_ptr` looks for a group named `PTR-*` under `AddTraces`.** Files A and B and all thirteen
+  ptairData files have `AddTraces/PTR-Instrument`. File B has no `PTR-Reaction`, and the
+  primary-ion tables change name between layouts, so neither can be the test. Root attributes
+  cannot either, since a file can lose them.
+* **The converter's third case is real.** These files go to `H5Processor`, which reads their
+  spectra, times, calibration and polarity as they are. Only the vendor and the PTR metadata
+  differ, so a check inside `H5Processor` is enough and a subclass is not needed (MAS-1603). A
+  file without its attributes fails, as a TOFWERK file without them does.
+
+ptairMS also shows two things of IoniTOF's acquisition layout that file A does not. It handles
+an empty `CALdata/Spectrum` by solving `(a, b)` from the first two points of `CALdata/Mapping`,
+and it looks for the drift conditions in `PTR-Instrument` too, under names such as
+`Udrift[Act]` and `Temp: T-Drift[Act]`.
 
 ### 2.7 The m/z axis moves within a file
 
@@ -217,9 +283,8 @@ match on the sample-file type: `compute.py`, the peak detector's factory and the
 raw-axis readers (section 3; MAS-1602, MAS-1603).
 
 `source_format` says which reader converted the file, and nothing more. The vendor is a prop
-of its own, set from the file's content (MAS-1604). A PTR file written through TOFWERK's
-TofDaq, if one turns up (section 7), would be read by the TOFWERK reader and still come from
-Ionicon.
+of its own, set from the file's content (MAS-1604). A PTR file written through TOFWERK's TofDaq
+(section 2.6) is read by the TOFWERK reader and still comes from Ionicon.
 
 Settings that turn out to need PTR-specific values (resolution, tolerances) are tuned with
 evidence in milestones 3 and 4, not by a new class. The class-keyed tables have no PTR key,
@@ -267,9 +332,10 @@ Both layouts carry all four.
 
 ### 4.4 Clean room
 
-PyTRMS is GPL-2.0 and the Zenodo authors' Julia package AGPL-3.0. Neither may be a dependency
-(the licence gate in `tooling/check-licenses.py` would refuse them), and no code is copied from
-either. The reader is written on h5py from the format as section 2 records it.
+PyTRMS is GPL-2.0, the Zenodo authors' Julia package AGPL-3.0, and ptairMS and ptairData GPL-3.
+None may be a dependency (the licence gate in `tooling/check-licenses.py` would refuse them), no
+code is copied from any of them, and no ptairData file is committed. The reader is written on
+h5py from the format as section 2 records it.
 
 ## 5. PTR chemistry in brief
 
@@ -300,6 +366,7 @@ The Linear project's milestones, with their issues:
   * MAS-1596: untouched IoniTOF files (Needs input).
   * MAS-1597: the `mascope_ionicon` library and a synthetic IoniTOF writer.
   * MAS-1598: the trimmed CC-BY fixture.
+  * MAS-1894: the layout of the public ptairData files.
 * **1 · Read an IoniTOF file.**
   * MAS-1599: the reader functions across layouts.
   * MAS-1600: every cycle on a common m/z axis.
@@ -347,16 +414,17 @@ Out of scope here, possible follow-ups:
 
 ## 7. Open questions and risks
 
-* **More layouts.** Two have been seen, and one of them was opened read-write by a
+* **More layouts.** Two of IoniTOF's have been seen, and one of them was opened read-write by a
   third-party tool. MAS-1618 checks the reader on untouched files from MAS-1596; a layout it
   does not know is one more accessor (MAS-1599).
-* **PTR files written through TofDaq.** There may be a third layout. Older PTR-TOF instruments
-  carried a TOFWERK analyser, and the ptairMS reader (Bioconductor) appears to read
-  `FullSpectra/TofData` beside `AddTraces/PTR-Reaction`. That was seen in a search snippet, not
-  confirmed from its source. Such a file would have TofDaq's spectra and Ionicon's PTR groups:
-  `is_ionitof` would say no, and `H5Processor` would record it as TOFWERK without its PTR
-  metadata, or fail on the missing `IonMode`. MAS-1596 asks for one, MAS-1599 adds an `is_ptr`
-  check, and MAS-1603 routes it.
+* **PTR files written through TofDaq exist.** All thirteen files of the public ptairData package
+  have TofDaq's spectra and Ionicon's PTR groups (section 2.6, MAS-1894). The TOFWERK reader
+  reads one that has kept its attributes. Without the third case, `H5Processor` would record it
+  as TOFWERK and drop its PTR metadata: MAS-1599 adds `is_ptr` and MAS-1603 routes on it. Two
+  things are not known. No untouched file has been seen, so the reading of real spectra in ions
+  is unchecked. And the file that kept its settings has TofDaq recalibrating every 60 writes,
+  which none of these short files reaches: a longer one may carry an axis that moves within the
+  file (section 2.7), which `H5Processor` does not follow.
 * **Files open during acquisition.** IoniTOF keeps a file open while acquiring. The
   converter's watcher already holds a file until its size is stable across a poll, so the
   File Agent is where a half-written file could be sent (MAS-1605). The content check must not
@@ -389,6 +457,11 @@ Format and software:
 * Durif, O. et al. (2025). Emissions of Volatile Organic Compounds from Brake Wear and Their
   Role in Ultrafine Particle Nucleation: Data set. Zenodo, CC-BY-4.0.
   https://doi.org/10.5281/zenodo.13869976
+* Roquencourt, C. ptairData: PTR-TOF-MS volatolomics raw datasets from exhaled air and cell
+  culture headspace, version 1.22.0, GPL-3. Bioconductor.
+  https://doi.org/10.18129/B9.bioc.ptairData
+* ptairMS: pre-processing of PTR-TOF-MS data, version 1.22.0, GPL-3. Bioconductor.
+  https://doi.org/10.18129/B9.bioc.ptairMS
 * PSI-MS controlled vocabulary: MS:1003452 Ionicon Analytik instrument model, MS:1003550
   PTR-TOF 8000, MS:1003248 proton transfer reaction.
 
