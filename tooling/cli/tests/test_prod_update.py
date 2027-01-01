@@ -284,15 +284,15 @@ def manual_update(monkeypatch, mascope_home):
 def test_manual_update_settles_the_pending_release(
     manual_update, cli_runner, mascope_home
 ):
-    _record_pending(mascope_home, "v1.12.0")
+    _record_pending(mascope_home, "v1.18.0")
 
-    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.12.0"])
+    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.18.0"])
 
     assert result.exit_code == 0, result.output
     assert au.load_pending(str(mascope_home)) is None
     status_log = au.update_dir(str(mascope_home)) / "status.log"
     last = status_log.read_text(encoding="utf-8").splitlines()[-1]
-    assert "Pending migration update v1.12.0 settled" in last
+    assert "Pending migration update v1.18.0 settled" in last
 
 
 def test_unreadable_pending_record_does_not_fail_the_update(
@@ -305,7 +305,7 @@ def test_unreadable_pending_record_does_not_fail_the_update(
     """
     state = au.update_dir(str(mascope_home)) / "state.json"
     state.parent.mkdir(parents=True, exist_ok=True)
-    state.write_text('{"pending": {"version": "v1.12.0"}}', encoding="utf-8")
+    state.write_text('{"pending": {"version": "v1.18.0"}}', encoding="utf-8")
     aligned = []
     manual_update.setattr(
         prod_main, "_align_checkout", lambda target, path: aligned.append(target)
@@ -315,17 +315,17 @@ def test_unreadable_pending_record_does_not_fail_the_update(
     warnings = []
     manual_update.setattr(prod_main.runtime.logger, "warning", warnings.append)
 
-    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.12.0"])
+    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.18.0"])
 
     assert result.exit_code == 0, result.output
-    assert aligned == ["v1.12.0"]
+    assert aligned == ["v1.18.0"]
     assert any("state.json" in w for w in warnings), warnings
 
 
 def test_failed_manual_update_keeps_the_pending_record(
     manual_update, cli_runner, mascope_home
 ):
-    _record_pending(mascope_home, "v1.12.0")
+    _record_pending(mascope_home, "v1.18.0")
 
     def _compose(args, building=False):
         if args[0] == "up":
@@ -333,17 +333,17 @@ def test_failed_manual_update_keeps_the_pending_record(
 
     manual_update.setattr(prod_main, "_run_compose", _compose)
 
-    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.12.0"])
+    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.18.0"])
 
     assert result.exit_code == 1
-    assert au.load_pending(str(mascope_home)).version == "v1.12.0"
+    assert au.load_pending(str(mascope_home)).version == "v1.18.0"
 
 
 @pytest.mark.parametrize("service", ["backend", "frontend"])
 def test_manual_update_keeps_the_images_of_an_unhealthy_stack(
     manual_update, cli_runner, mascope_home, service
 ):
-    _record_pending(mascope_home, "v1.12.0")
+    _record_pending(mascope_home, "v1.18.0")
     steps, errors = [], []
     manual_update.setattr(
         prod_main, "_run_compose", lambda args, building=False: steps.append(args[0])
@@ -357,18 +357,18 @@ def test_manual_update_keeps_the_images_of_an_unhealthy_stack(
     )
     manual_update.setattr(prod_main.runtime.logger, "error", errors.append)
 
-    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.12.0"])
+    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.18.0"])
 
     assert result.exit_code == 1
     assert steps == ["pull", "up"]
-    assert au.load_pending(str(mascope_home)).version == "v1.12.0"
+    assert au.load_pending(str(mascope_home)).version == "v1.18.0"
     assert any(f"the {service} did not report healthy" in e for e in errors), errors
 
 
 @pytest.mark.parametrize(
     ("target", "retry"),
     [
-        ("v1.12.0", "mascope prod update --version v1.12.0"),
+        ("v1.18.0", "mascope prod update --version v1.18.0"),
         ("latest", "mascope prod update --version latest"),
         # --version refuses it: only the env var deploys such an image tag.
         ("develop-build", "MASCOPE_VERSION=develop-build mascope prod update"),
@@ -406,7 +406,7 @@ def test_manual_update_prunes_once_backend_and_frontend_are_healthy(
     )
     manual_update.setattr(prod_main, "_prune_images", lambda: steps.append("prune"))
 
-    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.12.0"])
+    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.18.0"])
 
     assert result.exit_code == 0, result.output
     assert steps == [
@@ -417,6 +417,95 @@ def test_manual_update_prunes_once_backend_and_frontend_are_healthy(
         "prune",
         "ps",
     ]
+
+
+# --- a checkout refuses a release its compose file cannot start ---
+
+
+@pytest.fixture
+def checkout_update(manual_update):
+    """`prod update` on a checkout at v1.18.0; lists what it did and logged."""
+    steps, errors = [], []
+    manual_update.setattr(
+        prod_main.runtime, "tags_at_head", lambda cwd=None: ["v1.18.0"]
+    )
+    manual_update.setattr(
+        prod_main, "check_data_dirs", lambda mode: steps.append("data dirs")
+    )
+    manual_update.setattr(
+        prod_main, "_run_compose", lambda args, building=False: steps.append(args[0])
+    )
+    manual_update.setattr(
+        prod_main, "_align_checkout", lambda *a: steps.append("align")
+    )
+    manual_update.setattr(prod_main.runtime.logger, "error", errors.append)
+    manual_update.steps = steps
+    manual_update.errors = errors
+    return manual_update
+
+
+_DEPLOYED = ["data dirs", "pull", "up", "ps", "align"]
+
+
+@pytest.mark.parametrize("version", ["v1.16.0", "v1.9.0", "v1.17.0-rc.1"])
+@pytest.mark.parametrize("by_env", [False, True])
+def test_a_checkout_refuses_a_release_without_ready(
+    checkout_update, cli_runner, mascope_home, version, by_env
+):
+    """Before any pull, whether --version or the env var pins it."""
+    args = ["update", "--version", version]
+    if by_env:
+        args = ["update"]
+        checkout_update.setenv("MASCOPE_VERSION", version)
+        checkout_update.setenv("_MASCOPE_VERSION_PINNED", "1")
+
+    result = cli_runner.invoke(prod_main.prod_app, args)
+
+    assert result.exit_code == 1
+    assert checkout_update.steps == []
+    assert len(checkout_update.errors) == 1
+    error = checkout_update.errors[0]
+    assert f"{version} is older than v1.17.0" in error
+    assert f"git checkout {version}" in error
+    assert prod_main.cli_drift.reinstall_command(str(mascope_home)) in error
+    # By name: a bare update would follow a MASCOPE_VERSION pin instead.
+    assert f"mascope prod update --version {version}\n" in error
+
+
+@pytest.mark.parametrize("version", ["v1.17.0", "v1.18.3", "v2.0.0-rc.1", "latest"])
+def test_a_checkout_deploys_a_release_with_ready(checkout_update, cli_runner, version):
+    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", version])
+
+    assert result.exit_code == 0, result.output
+    assert checkout_update.steps == _DEPLOYED
+
+
+def test_an_image_tag_that_names_no_release_is_not_refused(checkout_update, cli_runner):
+    checkout_update.setenv("MASCOPE_VERSION", "develop-build")
+    checkout_update.setenv("_MASCOPE_VERSION_PINNED", "1")
+
+    result = cli_runner.invoke(prod_main.prod_app, ["update"])
+
+    assert result.exit_code == 0, result.output
+    assert checkout_update.steps == _DEPLOYED
+
+
+def test_an_old_release_deploys_from_its_own_tag(
+    checkout_update, cli_runner, mascope_home
+):
+    """What the refusal asks for: the compose file is then that release's."""
+    asked = []
+    checkout_update.setattr(
+        prod_main.runtime,
+        "tags_at_head",
+        lambda cwd=None: asked.append(cwd) or ["v1.16.0"],
+    )
+
+    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.16.0"])
+
+    assert result.exit_code == 0, result.output
+    assert checkout_update.steps == _DEPLOYED
+    assert asked == [str(mascope_home)]
 
 
 # --- a wheel deployment deploys its CLI's release, and keeps a record of it ---

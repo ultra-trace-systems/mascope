@@ -64,6 +64,12 @@ _FRONTEND_IMAGE = "ghcr.io/ultra-trace-systems/mascope/frontend"
 # MASCOPE_UPDATE_REPO for forks/mirrors.
 _DEFAULT_UPDATE_REPO = "ultra-trace-systems/mascope"
 
+# The oldest release a checkout's current compose file can start. Its backend
+# healthcheck passes only on a 200 from `GET /ready`, the route this release
+# shipped: an older backend answers 404 there, so it never reads healthy and
+# the file converter and the frontend, which wait for it, never start.
+_OLDEST_READY_RELEASE = "v1.17.0"
+
 prod_app = typer.Typer()
 prod_app.add_typer(prod_db_app, name="db")
 prod_app.add_typer(mfa_app, name="mfa")
@@ -248,6 +254,43 @@ def _deploy_own_release(target: str, *, exit_code: int = 1) -> None:
         f"Brought {', '.join(refreshed.written)} in '{mascope_path}' to "
         f"{own}'s copies.{kept}"
     )
+
+
+def _refuse_release_without_ready(target: str) -> None:
+    """
+    On a checkout, refuse a release its compose file cannot start.
+
+    A checkout starts the images of ``target`` under the compose file of the
+    commit it is on, and moves to ``target`` only once the update succeeded.
+    So a release older than ``_OLDEST_READY_RELEASE`` needs its own tag checked
+    out first, and is let through once it is. A wheel install is left alone:
+    it deploys only its own release (`_deploy_own_release`).
+
+    :param target: The image tag about to be deployed. One that names no
+        release (``latest``, a local build) cannot be ordered, and passes.
+    :raises typer.Exit: ``target`` is too old for the checkout's compose file.
+    """
+    if not is_release_tag(target) or release_sort_key(target) >= release_sort_key(
+        _OLDEST_READY_RELEASE
+    ):
+        return
+    mascope_path = os.environ["MASCOPE_PATH"]
+    if _is_wheel_install(mascope_path):
+        return
+    if target in runtime.tags_at_head(cwd=mascope_path):
+        return
+    runtime.logger.error(
+        f"{target} is older than {_OLDEST_READY_RELEASE}, so its backend would "
+        "never read healthy under this checkout's compose file, which asks it "
+        "for GET /ready. Nothing was pulled, and the running stack is left as "
+        f"it was. To deploy {target}, check its tag out and reinstall the CLI "
+        "from it first, then update to it by name:\n\n"
+        f'    cd "{mascope_path}" && git fetch --tags && git checkout {target}\n'
+        f"    {cli_drift.reinstall_command(mascope_path)}\n"
+        # By name: a MASCOPE_VERSION pin outranks the checked-out tag.
+        f"    mascope prod update --version {target}\n"
+    )
+    raise typer.Exit(1)
 
 
 def _deploy_version() -> str:
@@ -1848,7 +1891,8 @@ def update(
     the images. Database migrations run automatically on startup — the db_init
     service takes a pre-migration dump into the backups directory first.
     Containers whose image did not change are left running, and a failed
-    pull aborts before the running stack is touched.
+    pull aborts before the running stack is touched. A checkout refuses a
+    release older than v1.17.0 until its tag is checked out.
 
     Pass --check to classify the pending update as up-to-date, a fast update
     (new images, no migration, near-zero downtime), or a migration update (a
@@ -1861,14 +1905,14 @@ def update(
 
     \b
     Examples:
-        mascope prod update                        # latest, or a wheel CLI's release
-        mascope prod update --version v1.2.0       # move to a specific release
-        MASCOPE_VERSION=v1.2.0 mascope prod update # same, via env pin
-        mascope prod update --check                # classify without applying
-        mascope prod update --check --json         # machine-readable preflight
-        mascope prod update --auto                 # unattended (for a timer)
-        mascope prod update --confirm              # approve or retry the pending update
-        mascope prod update --snooze 7             # postpone it 7 days
+        mascope prod update                         # latest, or a wheel CLI's release
+        mascope prod update --version v1.18.3       # move to a specific release
+        MASCOPE_VERSION=v1.18.3 mascope prod update # same, via env pin
+        mascope prod update --check                 # classify without applying
+        mascope prod update --check --json          # machine-readable preflight
+        mascope prod update --auto                  # unattended (for a timer)
+        mascope prod update --confirm               # approve or retry the pending update
+        mascope prod update --snooze 7              # postpone it 7 days
     """
     if confirm or snooze is not None:
         # Standalone management of the recorded pending update.
@@ -1898,6 +1942,7 @@ def update(
         _preflight(target, pull=pull, as_json=as_json, manifest=manifest)
 
     _deploy_own_release(target)
+    _refuse_release_without_ready(target)
     check_data_dirs(_MODE)
     _abort_if_low_disk(auto=False)
     runtime.logger.info(f"Updating the production stack to '{target}'")
