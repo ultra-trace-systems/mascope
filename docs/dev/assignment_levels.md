@@ -157,7 +157,7 @@ So the build treats the rules as something that gets replaced:
 **Built (MAS-1634).** The level is derived by peaky's rules from the facts the
 runs record. The vocabulary is `level_scale` (the 13 codes, the buckets
 `reagent` and `NA`, the claims, the fact kinds and families); the rules are
-`level_rules`, rules version 9, over `PairFacts`, the contract's terms for one
+`level_rules`, rules version 10, over `PairFacts`, the contract's terms for one
 pooled pair; `level_inputs` reads a sample's row and its run's records into
 them, and `batch_level` a batch peak's pooled records. Stored runs are
 re-levelled from their facts by `relevel` (the maintenance script
@@ -293,26 +293,33 @@ otherwise.
 ### The card's targets
 
 Set by the plan owner on 2026-12-20 (decision 44, MAS-1654), from develop's
-card of that night and the reference's own rows, read the same way. A target
-can fail a PR: by a new miss, or by making worse a miss develop already has.
-They are in `tooling/assignment_compare/thresholds.json`.
+card of that night and the reference's own rows, read the same way. The decoy
+row was set again on 2027-01-01, on MAS-1634's rules (decision 45, MAS-1937).
+A target can fail a PR: by a new miss, or by making worse a miss develop
+already has. They are in `tooling/assignment_compare/thresholds.json`.
 
 | reading | sets | target | develop, 2026-12-20 |
 |---|---|---|---|
-| decoy rows at 4 or above, % of the arm's committed rows | Orbitrap, each arm | at most 1 | Db 0, 1, 8.1; Du 0.9, 0.5, 0.2; Nq 2.6, 0.3, 0 (+9 ppm, -9 ppm, swapped adducts) |
+| decoy rows at 4 or above, % of the arm's committed rows | Orbitrap, each arm | no worse than MAS-1634's end card, per set | Db 0, 1, 8.1; Du 0.9, 0.5, 0.2; Nq 2.6, 0.3, 0 (+9 ppm, -9 ppm, swapped adducts) |
 | G6: rows at 4 or above on a peak the reference reads as another compound's isotope line | every set | at most 5 | Db 1, Du 225, Nm 1, Nc 2, Na 2, Nq 34 |
 | G7: rows at 4 or above beyond 3 sigma with no isotope line that tracks them | every set | 0 | Db 149, Du 51, Nm 23, Nc 2, Na 1, Nq 0 |
 | G5: peaks the reference states at 4 or above that Mascope never searched | Orbitrap | 0 | 0 |
 
-- **Decoys, 1 %.** Seven of the nine arm readings meet it. On the worst, Db with
-  swapped adducts, 87 % of the 2,377 rows sit more than 3 sigma off the run's
-  mass model; without such rows it reads 1.1 %, and Nq at +9 ppm 2.3 %. With the
-  search winners' rivals measured (below), the same nine read 11 to 82 %.
+- **Decoys, no worse than MAS-1634's end card.** Decision 44 set at most 1 %, on
+  the rules before peaky's: seven of the nine arm readings met it, and with the
+  search winners' rivals measured (below) the same nine read 11 to 82 %. Peaky's
+  rules state 4b by exclusion, so a wrong formula alone in its window can read 4
+  in the reference's own arms too: on one uronium file, 22 of its 46 rows at
+  -9 ppm. A fixed share would fail the rules the level now follows. Each arm
+  holds what that card reads, set by set, so a later step may not let more decoy
+  rows reach 4.
 - **G6, 5 rows.** Such a row is an error whoever names the compound. On 246 of
   the 261 rows of Du, Nq and Na, Mascope itself states that compound at 4 or
   above in the same sample. On Du most are CHO formulas on a siloxane's 30Si
   line. The other four sets read 1 or 2. MAS-1634's rules count such a line as a
-  competitor.
+  competitor, and its card misses the target all the same. The plan owner
+  accepted the miss in that step alone (decision 45). MAS-1949 finds where it
+  comes from.
 - **G7, 0.** A formula that sits off the run's mass model with no isotope line
   behind it is not known at level 4. The reference gives the same formula on
   none of the 226 rows. At the card's width its own ledgers hold 7 rows beyond 3
@@ -333,10 +340,11 @@ Every other reading on the level is a reading:
   Db, all C11H18O4, under 0.1 % of the intensity.
 - **G12, lone peaks.** One may reach 4 when every rival is excluded (MAS-1635).
 - **G13 and G14.** Both are 0 today, but MAS-1634 replaces the two rules they
-  check. Its own check takes their place: no row at 4 or above that a 5b rule
-  names.
-- **The TOF decoy arms.** 56 rows at 4 or above over 15 samples and both arms; on
-  Nc two rows make 1.3 %. Their value is set from MAS-1634's card.
+  check. Its own check, G15, takes their place: no row at 4 or above that a 5b
+  rule names.
+- **The TOF decoy arms.** 56 rows at 4 or above over 15 samples and both arms on
+  the rules before peaky's. Under peaky's a TOF sample alone reads `NA`, so its
+  arms have no row at 4 or above, and they take no target.
 
 Two things the targets do not see:
 
@@ -345,7 +353,8 @@ Two things the targets do not see:
 - **A step that states less.** Nothing on the daily card fails a PR that puts
   fewer formulas at 4 or above. The truth sets say what is missed (MAS-1632).
 
-The values are read again once, on MAS-1634's card, before the parity gate.
+Decision 44 asked for the values to be read again once, on MAS-1634's card,
+before the parity gate. Decision 45 is that reading.
 
 ### The search winners' rivals, measured
 
@@ -653,7 +662,7 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | The committed reading contradicted by its own lines, tests (a), (b), (c) (§5.3) | an absent line in one sample (`tier_reasons.REASON_ABSENT_LINE`), 5b today, as before. Beside it, tests (a), (b) and (c) of the committed reading and `contradicted`, over its one sample on each row (`peak_facts.isotope_lines.source`) and over a batch peak's samples in its level record (`pair_facts.isotope_lines`): step 1's rows | recorded: MAS-1699 |
 | A `below_assignability` setter of implausible chemistry; a below flag no setter explains | the plausibility floor (`formula_shape.PLAUSIBILITY_FLOOR`), 5b today; the shape rules cap the tier at candidate (`odd_electron`, `oxygen_free_cluster`, `polyhalide_cluster`, `oxygen_lattice`, `carbon_free`, `nox_skeleton`); `below_assignability` comes from the evidence band and the mass gate past z 6 | decision: MAS-1710 |
 | Nothing enumerable: no ion composition, or a neutral outside the enumerable space | a formula that does not parse; a committed neutral no widening of the level space admits records `widened.admitted: false` in its competitors (`level_competitors.space_of_row`), one that fails a count test (a half-integer DBE, Senior's cap, the oxygen cap) | recorded: MAS-1698 |
-| The lowconf ceiling: engine confidence Low or Suspect in every file | MAS-1710 (2A) reads the evidence in its place: a pair under 0.45, the level's own copy of the candidate band, in every sample, and the samples at or above it that lift it (`fluorine_facts.lowconf_fact`), pooled per batch peak on its level record (`pair_facts.lowconf`) | recorded: MAS-1708 |
+| The lowconf ceiling: engine confidence Low or Suspect in every file | MAS-1710 (2A) reads the evidence in its place: a pair under 0.80 in every sample, and the samples at or above it that lift it (`fluorine_facts.lowconf_fact`), pooled per batch peak on its level record (`pair_facts.lowconf`). 0.80 is the score at which peaky's grade turns from Low to Good (`PassConfig.tau_good`), stated once (`fluorine_facts.LOWCONF_EVIDENCE`): the level's own bar, no band of the tier's (MAS-1937; it was 0.45 before). The level reads each sample's evidence against it, never a stored verdict | recorded: MAS-1708; the bar: MAS-1634 |
 | The fluorine ceiling: unconfirmed fluorine, its CF2 ladder, `f_ladder_lift`; a refuted ladder is a setter | each fluorine row's `peak_facts.fluorine` (the count, the 34S, 37Cl or 81Br line of its own that confirms it, `unconfirmed` at F 4 or more without one) and `peak_facts.cf2_ladder` (the members at ±1 to ±3 CF2 and which are committed, what refutes it: its 13C line, gated on an Orbitrap at a predicted S/N of 10, or the 14N twin of its 15N alias; an untested alias; `lifts` and `full`), recorded after the tiering pass (`fluorine_facts`); pooled per batch peak (`pair_facts.fluorine`, with `f_ladder_lift`). Peaky's PFCA exemption is a rule, the level's. On a TOF only a 13C line that reads too few carbons refutes, as no M+1 model is fitted | recorded: MAS-1708 |
 | `ion_only`: an ion-only channel, an acid cluster, a record-made row (§3.2, §8) | the mechanism's notation (an electron transfer adds no reagent unit, `identification_level.reagent_unit`); rows no stage elected (`hand_level`, `known_species.listed_species_row`) | derivable; the acid cluster recorded (MAS-1709) |
 | `lead`, `tied`, O ≥ 11 on a mass-saturated window; `label_untie`, `upair`, `lead_lift` | none | not an input: tags, or facts no step of the scale reads. A lead a list rescued withholds 3c (step 3), and no list rescues one in the final run |
@@ -700,7 +709,7 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | The rescue guard: a lead a list rescued (`reflist_dim`) takes no 3c (§7.3) | a list hit kept against stronger search rivals (`list_election.LIST_PRIOR_WEIGHT`, `grid_rivals.held_against`); a batch's listed species (`batch_known_species`) | not an input in the final run: its list roles are preset `off` with `rescue` false, in the batch's settings and the pool's alike, so no list rescues a lead and the guard withholds no 3c. Mascope's prior keeps a list's reading; it does not rescue a dim one |
 | `series_name_hold` (on): a member of a CH2 series of 4 takes no 3c (§7.0) | `series_chains.ch2_size` on each batch peak's window record: its contiguous CH2 chain on its own channel, itself included, anchored or not (step 1) | recorded: MAS-1705; MAS-1634 drops the rejected pairs from the chain and holds the name at `series_chain.NAME_HOLD_MIN_MEMBERS` (4) |
 | Citable, versioned lists, and the mode and ion-form flag (§7.1, §7.3) | `reference_source.version` and `citations` (a DOI or an ISBN on every shipped list), not copied onto the identity | derivable; the flag is a tag |
-| 2c: one structure by enumeration (§7.2) | each committed monoisotopic row's `peak_facts.formula_structures`: the count under the contract's rules (`mascope_tools.composition.formula_structures`, `ENUM_RULES` 1), with no count and the reason past 6 non-terminal atoms, 50 structures, or an element or a label the rules do not cover. 2b still reads a cited list's one-structure mark (`one_structure_marks`), which no shipped list carries | recorded (MAS-1707) |
+| 2c: one structure by enumeration (§7.2) | each committed monoisotopic row's `peak_facts.formula_structures`: the count under the contract's rules (`mascope_tools.composition.formula_structures`, `ENUM_RULES` 1), with no count and the reason past 6 non-terminal atoms, 50 structures, or an element or a label the rules do not cover. No level reads a cited list's one-structure mark any more | recorded (MAS-1707) |
 | MS2: the arbitration's winner, the reagent's release, a class loss above its mass decoys (§7.4) | `mascope_tools/composition/ms2`: sub-formula readings per parent, no arbitration, no release test, no decoys, nothing on the rows | missing: MAS-942 with MAS-391; it blocks nothing, since a source without MS2 facts levels on MS1 alone |
 | Reviews: a review lifts or lowers the reported level, on the level map's evidence sets (§7.5, §1.0.1) | claims: level 1 by a person (`claims.REVIEW_LEVEL`), on evidence categories, no citations | differs: MAS-1634, task 4 |
 
@@ -1378,4 +1387,18 @@ The numbering goes on from the quality plan, where 1 to 40 stay.
     on an Orbitrap set. Every other reading on the level is a reading. The reasons and the measurements are in
     "The card's targets". It answers decision 31 for the Orbitrap arms. The
     values are read again on MAS-1634's card, which also gives the TOF arms
-    theirs.
+    theirs. Decision 45 sets the decoy arms again.
+45. **The low-confidence bar, the decoy targets and G6** (taken 2027-01-01 by
+    the plan owner, MAS-1937, from MAS-1634's first card). The rules stay
+    peaky's.
+    - **The bar is 0.80.** The lowconf ceiling reads the evidence against the
+      score at which peaky's own grade turns from Low to Good, not against
+      0.45, Mascope's candidate band (amends MAS-1710, 2A). Seven bars from
+      0.45 to 0.90 were read on the control rows where both engines commit the
+      same ion. 0.80 leaves the fewest on the other side of the reference's
+      ceiling on Db (2,307 at 0.45, 1,680 at 0.80) and on Du (11,657 and
+      10,000). On Nq 0.45 agrees better (375 and 580).
+    - **A decoy arm is held at no worse than MAS-1634's end card**, its share of
+      rows at 4 or above on each Orbitrap set, in place of decision 44's 1 %.
+    - **G6 on the level keeps its target of 5.** The miss is accepted in that
+      step and traced in MAS-1949. G5, G7 and G15 on the level stay at 0.

@@ -14,7 +14,7 @@ the run measured:
 - **5a** &mdash; a competitor ion is left: another ion of the run's formula
   space lies inside the calibrated window, mu &plusmn; 3 sigma of the run's
   own mass errors, and no isotope test or series put it out. A ceiling holds a
-  row at 5a too: evidence under 0.45 in every sample, a fluorine count no line
+  row at 5a too: evidence under 0.80 in every sample, a fluorine count no line
   can confirm, and on a TOF a reading off its calibrated window or silicon with
   no siloxane chain.
 - **4c** &mdash; the ion's formula only: the ion is established, but which

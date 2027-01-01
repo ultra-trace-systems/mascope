@@ -3,7 +3,9 @@
   (scale 0.13) from the facts its run records: 5b where a check rejects it, 5a
   where a competitor ion is left in its calibrated window or a ceiling holds
   it, 4c for the ion formula only, 4b for the neutral by exclusion, 4a with a
-  positive fact, 3c for one named compound, 2c for one structure. Two buckets,
+  positive fact, 3c for one named compound, 2c for one structure. One ceiling is
+  low confidence: evidence under 0.80 in every sample, the score at which the
+  reference engine's own grade turns from *Low* to *Good*. Two buckets,
   `reagent` and `NA`, sit beside the levels. Each row and batch peak names why
   a 4c reads the ion only (`ion_only_why`) and the kinds of its facts
   (`fact_kind`, `fact_family`), in the ledgers, the batch export and the SDK.

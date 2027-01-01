@@ -116,7 +116,6 @@ def record(channel="[M+NO3]-", readings=None, **pooled) -> dict:
         "space": {"profile": "NO3"},
     }
     base_pooled = {
-        "lowconf": {"under": 0.45, "every_sample_under": False},
         "isotope_lines": {
             "nmin": 3,
             "a": [],
@@ -140,7 +139,7 @@ def members(n=3, **changes) -> list[MemberLevel]:
             ion_formula="C10H16NO7-",
             intensity=1000.0 * (k + 1),
             facts={"formula_structures": {"count": None}},
-            evidence=0.8,
+            evidence=0.9,
             plausibility=0.9,
             mass_z=0.5,
         )
@@ -201,11 +200,32 @@ def test_any_members_mass_z_past_six_rejects_the_pair():
     assert level(anchor(), record(), held=held).level == scale.LEVEL_5B
 
 
-def test_lowconf_in_every_sample_caps_at_5a():
-    rec = record(lowconf={"under": 0.45, "every_sample_under": True})
-    result = level(anchor(), rec)
+def test_evidence_under_the_bar_in_every_sample_caps_at_5a():
+    result = level(anchor(), record(), held=members(evidence=0.79))
     assert result.level == scale.LEVEL_5A
     assert result.ceilings == ("low_confidence",)
+
+
+def test_one_sample_at_the_bar_lifts_the_pair():
+    held = members(evidence=0.79) + members(1, sample_item_id="s-9", evidence=0.80)
+    assert level(anchor(), record(), held=held).level == scale.LEVEL_4B
+
+
+def test_a_samples_best_member_answers_for_it():
+    # Two members of one sample: the one with the more evidence stands.
+    held = members(1, evidence=0.85) + members(1, evidence=0.3)
+    assert level(anchor(), record(), held=held).level == scale.LEVEL_4B
+
+
+def test_a_lowconf_fact_stored_at_another_bar_is_not_read():
+    # A record made at 0.45 has a pair at 0.6 lifted: the level asks the
+    # members' evidence again, against this build's bar.
+    at_045 = {"under": 0.45, "every_sample_under": False, "lifted_by": ["s-0"]}
+    held = members(evidence=0.6)
+    assert level(anchor(), record(lowconf=at_045), held=held).level == scale.LEVEL_5A
+    at_090 = {"under": 0.90, "every_sample_under": True, "lifted_by": []}
+    held = members(evidence=0.85)
+    assert level(anchor(), record(lowconf=at_090), held=held).level == scale.LEVEL_4B
 
 
 def test_unconfirmed_fluorine_in_a_sample_its_ladder_does_not_lift_caps_at_5a():

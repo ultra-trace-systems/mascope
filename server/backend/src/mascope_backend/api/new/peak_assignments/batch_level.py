@@ -26,7 +26,9 @@ then the urea cluster-partner rule over the converged levels
 **What the pair reads of its members.** A setter of implausible chemistry
 asked of any member (the mass gate's z past 6 of any of them, a ladder any
 refutes); the plausibility, the structures and the name universe of the
-formula, which every member shares; a list naming it on any member. The
+formula, which every member shares; a list naming it on any member; each
+sample's evidence against the lowconf bar, asked again of the members and
+never taken from a stored fact, which names the bar it was made at. The other
 pooled facts are the facts modules' own (``pair_facts``).
 
 The record names the reading it was read for and stands while the consensus
@@ -69,6 +71,7 @@ from mascope_backend.api.new.peak_assignments.calibrated_window import (
 )
 from mascope_backend.api.new.peak_assignments.fluorine_facts import (
     PAIR_FACTS,
+    lowconf_fact,
     pair_facts,
 )
 from mascope_backend.api.new.peak_assignments.identification_level import (
@@ -342,21 +345,31 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
     return found
 
 
-def pooled_facts(members: Sequence[MemberLevel]) -> Optional[dict]:
-    """The facts of a batch peak's reading pooled over its members
-    (``fluorine_facts.pair_facts``), the member of a sample with the most
-    evidence standing for it."""
+def _by_sample(members: Sequence[MemberLevel]) -> dict[str, MemberLevel]:
+    """Each sample's member, the one with the most evidence standing for it."""
     best: dict[str, MemberLevel] = {}
     for member in members:
         held = best.get(member.sample_item_id)
         if held is None or (member.evidence or 0.0) > (held.evidence or 0.0):
             best[member.sample_item_id] = member
+    return best
+
+
+def pooled_facts(members: Sequence[MemberLevel]) -> Optional[dict]:
+    """The facts of a batch peak's reading pooled over its members
+    (``fluorine_facts.pair_facts``), a sample's best member standing for it."""
     return pair_facts(
         {
             sample: {"facts": member.facts, "evidence": member.evidence}
-            for sample, member in best.items()
+            for sample, member in _by_sample(members).items()
         }
     )
+
+
+def _lowconf(members: Sequence[MemberLevel]) -> bool:
+    """Whether every sample's evidence is under the bar of this build."""
+    fact = lowconf_fact({s: m.evidence for s, m in _by_sample(members).items()})
+    return bool((fact or {}).get("every_sample_under"))
 
 
 def fact_records(
@@ -762,7 +775,6 @@ def batch_pair(
     competitors, names = _competitors(window, tests)
     readings, locked = _readings(split)
     label = split.get("label") or {}
-    lowconf = pooled.get("lowconf") or {}
     fluorine = pooled.get("fluorine") or {}
     lifted = set(fluorine.get("ladder_lifts_in") or [])
     unconfirmed = set(fluorine.get("unconfirmed_in") or []) - lifted
@@ -793,7 +805,7 @@ def batch_pair(
         refuted_ladder="refuted" if fluorine.get("ladder_refuted_in") else "",
         exempt=any(m.named for m in members),
         nox_skeleton=bool((split.get("space") or {}).get("nox_skeleton")),
-        lowconf=bool(lowconf.get("every_sample_under")),
+        lowconf=_lowconf(members),
         fluorine_unconfirmed=bool(unconfirmed),
         f_ladder_lift=bool(fluorine.get("f_ladder_lift")),
         tof_off_window=bool(tof_set.get("tof_off_window")),

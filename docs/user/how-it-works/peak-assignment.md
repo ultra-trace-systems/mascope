@@ -1864,10 +1864,14 @@ flowchart TD
   on a batch, by an anchored CH2 or CF2 series whose shift it does not follow. A
   competitor only a family with no evidence proposes is listed, not counted. Any
   competitor left reads 5a.
-- **The ceilings (5a).** A pooled reading under 0.45 evidence in every sample, a fluorine
+- **The ceilings (5a).** A pooled reading under 0.80 evidence in every sample, a fluorine
   count of 4 or more no 34S, 37Cl or 81Br line confirms (or a CF2 ladder that lifts the
   refusal and is not full), and on a TOF a reading outside its axis window or silicon off
-  any siloxane chain, read 5a at most whatever their other facts give.
+  any siloxane chain, read 5a at most whatever their other facts give. The evidence is the
+  number the tier is read off, the fit times the plausibility, and 0.80 is the score at
+  which peaky's own grade turns from *Low* to *Good*. One sample at 0.80 or above lifts
+  that ceiling. It is the level's own bar and no tier's, so a row can hold *assigned* and
+  still read 5a by it.
 - **The split (4c).** The ion's decompositions over the run's channels, each plausible or
   not. The split is pinned where the 15N label pins it, or where one plausible
   decomposition is left: the committed one. A reading outside only the context's windows

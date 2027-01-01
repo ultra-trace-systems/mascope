@@ -567,8 +567,8 @@ def test_the_judging_loop_reads_the_runs_mechanisms():
 # --- a pair over its samples -------------------------------------------------
 
 
-def test_a_pair_under_the_band_in_both_samples_records_the_lowconf_fact():
-    fact = lowconf_fact({"s1": 0.3, "s2": 0.4})
+def test_a_pair_under_the_bar_in_both_samples_records_the_lowconf_fact():
+    fact = lowconf_fact({"s1": 0.3, "s2": 0.79})
     assert fact == {
         "under": LOWCONF_EVIDENCE,
         "samples": 2,
@@ -576,13 +576,20 @@ def test_a_pair_under_the_band_in_both_samples_records_the_lowconf_fact():
         "lifted_by": [],
         "without_evidence": [],
     }
-    lifted = lowconf_fact({"s1": 0.3, "s2": 0.4, "s3": 0.5})
+    lifted = lowconf_fact({"s1": 0.3, "s2": 0.79, "s3": 0.80})
     assert (lifted["every_sample_under"], lifted["lifted_by"]) == (False, ["s3"])
 
 
-def test_the_band_is_the_levels_own_and_a_sample_without_evidence_lifts_nothing():
-    assert LOWCONF_EVIDENCE == 0.45
-    assert lowconf_fact({"s1": 0.45})["lifted_by"] == ["s1"]
+def test_the_bar_is_where_peakys_grade_turns_good():
+    # Peaky's ``PassConfig.tau_good`` at v0.11.0b1 (decision MAS-1937), not the
+    # tier's candidate band: a sample at the bar lifts the pair, one under it
+    # does not.
+    assert LOWCONF_EVIDENCE == 0.80
+    assert lowconf_fact({"s1": 0.80})["lifted_by"] == ["s1"]
+    assert lowconf_fact({"s1": 0.79})["every_sample_under"] is True
+
+
+def test_a_sample_without_evidence_lifts_nothing():
     fact = lowconf_fact({"s1": None, "s2": float("nan")})
     assert fact["every_sample_under"] is True
     assert fact["without_evidence"] == ["s1"]
@@ -600,7 +607,7 @@ def test_a_pair_pools_its_fluorine_over_its_samples():
     pooled = pair_facts(
         {
             "s1": {"facts": member_facts(lifts=True), "evidence": 0.3},
-            "s2": {"facts": member_facts(lifts=True, full=True), "evidence": 0.8},
+            "s2": {"facts": member_facts(lifts=True, full=True), "evidence": 0.9},
             "s3": {"facts": member_facts(refuted={"by": "13c_line"}), "evidence": 0.2},
             "s4": {"facts": None, "evidence": 0.2},
         }
@@ -632,8 +639,8 @@ def test_a_pair_without_fluorine_records_the_lowconf_fact_alone():
 
 def test_a_batch_peak_pools_the_best_member_of_each_sample():
     members = [
-        MemberLevel("s1", "4b", None, PFOA_ION, facts=member_facts(), evidence=0.6),
-        MemberLevel("s1", "5a", None, PFOA_ION, facts=member_facts(), evidence=0.3),
+        MemberLevel("s1", "4b", None, PFOA_ION, facts=member_facts(), evidence=0.85),
+        MemberLevel("s1", "5a", None, PFOA_ION, facts=member_facts(), evidence=0.6),
         MemberLevel("s2", "5a", None, PFOA_ION, facts=None, evidence=0.1),
     ]
     pooled = pooled_facts(members)
