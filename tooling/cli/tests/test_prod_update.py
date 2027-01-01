@@ -339,6 +339,57 @@ def test_failed_manual_update_keeps_the_pending_record(
     assert au.load_pending(str(mascope_home)).version == "v1.12.0"
 
 
+@pytest.mark.parametrize("service", ["backend", "frontend"])
+def test_manual_update_keeps_the_images_of_an_unhealthy_stack(
+    manual_update, cli_runner, mascope_home, service
+):
+    _record_pending(mascope_home, "v1.12.0")
+    steps, errors = [], []
+    manual_update.setattr(
+        prod_main, "_run_compose", lambda args, building=False: steps.append(args[0])
+    )
+    manual_update.setattr(
+        prod_main.auto_update, "wait_healthy", lambda c: c != f"mascope_prod_{service}"
+    )
+    manual_update.setattr(prod_main, "_prune_images", lambda: steps.append("prune"))
+    manual_update.setattr(
+        prod_main, "_align_checkout", lambda *a: steps.append("align")
+    )
+    manual_update.setattr(prod_main.runtime.logger, "error", errors.append)
+
+    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.12.0"])
+
+    assert result.exit_code == 1
+    assert steps == ["pull", "up"]
+    assert au.load_pending(str(mascope_home)).version == "v1.12.0"
+    assert any(f"the {service} did not report healthy" in e for e in errors), errors
+
+
+def test_manual_update_prunes_once_backend_and_frontend_are_healthy(
+    manual_update, cli_runner
+):
+    steps = []
+    manual_update.setattr(
+        prod_main, "_run_compose", lambda args, building=False: steps.append(args[0])
+    )
+    manual_update.setattr(
+        prod_main.auto_update, "wait_healthy", lambda c: steps.append(c) or True
+    )
+    manual_update.setattr(prod_main, "_prune_images", lambda: steps.append("prune"))
+
+    result = cli_runner.invoke(prod_main.prod_app, ["update", "--version", "v1.12.0"])
+
+    assert result.exit_code == 0, result.output
+    assert steps == [
+        "pull",
+        "up",
+        "mascope_prod_backend",
+        "mascope_prod_frontend",
+        "prune",
+        "ps",
+    ]
+
+
 # --- a wheel deployment deploys its CLI's release, and keeps a record of it ---
 
 

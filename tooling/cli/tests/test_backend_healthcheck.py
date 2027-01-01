@@ -13,9 +13,14 @@ does a 404: every release these files deploy since v1.17.0 has the route, so a
 404 means the backend is not the one they expect (#3517). Any other answer, or
 none, fails as well. The compose files tested are the packaged copies,
 which ``test_package_data.py`` holds equal to the repository's.
+
+The frontend's check is pinned at the end, in both copies of the prod file:
+without it an update has nothing to wait for, and took a stack whose web server
+never started for a healthy one (#4242).
 """
 
 import http.server
+import re
 import socket
 import subprocess
 import sys
@@ -28,6 +33,7 @@ import yaml
 import mascope_cli
 
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = Path(mascope_cli.__file__).resolve().parent / "data"
 COMPOSE_FILES = ["docker-compose.yaml", "docker-compose.demo.yaml"]
 
@@ -125,3 +131,26 @@ def test_the_file_converter_still_switches_the_inherited_check_off(name):
     compose = yaml.safe_load((DATA_DIR / name).read_text(encoding="utf-8"))
 
     assert compose["services"]["file_converter"]["healthcheck"] == {}
+
+
+@pytest.mark.parametrize("directory", [REPO_ROOT, DATA_DIR], ids=["repo", "packaged"])
+def test_the_frontend_has_a_healthcheck_on_the_port_both_modes_listen_on(directory):
+    """Port 80 is the one listener nginx.conf and nginx.http.conf share. The
+    probe opens a connection and sends nothing: with TLS on, :80 redirects to
+    the public address, and a request would follow it off the host."""
+    compose = yaml.safe_load(
+        (directory / "docker-compose.yaml").read_text(encoding="utf-8")
+    )
+    services = compose["services"]
+    check = services["frontend"]["healthcheck"]
+
+    assert check["test"] == ["CMD", "nc", "-z", "127.0.0.1", "80"]
+    for timing in ("interval", "timeout", "retries"):
+        assert check[timing] == services["backend"]["healthcheck"][timing]
+
+
+@pytest.mark.parametrize("name", ["nginx.conf", "nginx.http.conf"])
+def test_both_nginx_configs_listen_where_the_frontend_probe_connects(name):
+    config = (REPO_ROOT / "server" / "frontend" / name).read_text(encoding="utf-8")
+
+    assert re.search(r"^\s*listen 80\b", config, re.MULTILINE)

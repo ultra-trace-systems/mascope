@@ -13,6 +13,7 @@ import inspect
 import json
 import os
 import re
+import subprocess
 import urllib.error
 from pathlib import Path
 
@@ -138,6 +139,31 @@ def test_wait_healthy_becomes_healthy(monkeypatch):
     assert au.wait_healthy("backend", timeout=60, interval=1) is True
 
 
+# Before the suite's fixture stands in for it.
+_lacks_healthcheck = au.lacks_healthcheck
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "lacks"),
+    [
+        (0, "no\n", True),
+        (0, "yes\n", False),
+        (1, "", False),  # no such container: one to wait for, and report
+    ],
+)
+def test_lacks_healthcheck(monkeypatch, returncode, stdout, lacks):
+    commands = []
+
+    def _run(cmd, **kwargs):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(au, "_run", _run)
+
+    assert _lacks_healthcheck("mascope_prod_frontend") is lacks
+    assert commands[0][-1] == "mascope_prod_frontend"
+
+
 def _seconds(duration: str) -> int:
     """A compose duration (``"300s"``, ``"1m30s"``) in seconds."""
     parts = re.findall(r"(\d+)([hms])", duration)
@@ -145,15 +171,16 @@ def _seconds(duration: str) -> int:
     return sum(int(n) * {"h": 3600, "m": 60, "s": 1}[unit] for n, unit in parts)
 
 
-def test_the_wait_lasts_as_long_as_the_backend_healthcheck():
+@pytest.mark.parametrize("service", ["backend", "frontend"])
+def test_the_wait_lasts_as_long_as_the_healthcheck(service):
     """The updater must not give up on a start the container still counts as
     starting: a first start that builds ions for a large library is slow, not
     broken, and the stack it waits on is the one the compose file describes."""
     compose = yaml.safe_load(
         (DATA_DIR / "docker-compose.yaml").read_text(encoding="utf-8")
     )
-    check = compose["services"]["backend"]["healthcheck"]
-    window = _seconds(check["start_period"]) + check["retries"] * _seconds(
+    check = compose["services"][service]["healthcheck"]
+    window = _seconds(check.get("start_period", "0s")) + check["retries"] * _seconds(
         check["interval"]
     )
 

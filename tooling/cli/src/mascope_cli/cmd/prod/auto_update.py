@@ -541,13 +541,33 @@ def health_status(container: str) -> Optional[str]:
     return result.stdout.strip() or None
 
 
+def lacks_healthcheck(container: str) -> bool:
+    """
+    Whether ``container`` exists and was created without a healthcheck.
+
+    False when docker cannot inspect it: a container that is not there is one
+    to wait for and report, not one to pass over.
+    """
+    result = _run(
+        [
+            "docker",
+            "inspect",
+            "--format",
+            "{{if .Config.Healthcheck}}yes{{else}}no{{end}}",
+            container,
+        ]
+    )
+    return result.returncode == 0 and result.stdout.strip() == "no"
+
+
 #: How long to wait for the backend to report healthy: as long as its compose
 #: healthcheck lets a start take before calling it unhealthy, the start period
 #: and then five failed probes ten seconds apart. A start seeds what Mascope
 #: ships before the backend listens, and the first start that lacks an
 #: ionization mechanism builds its ions for the whole library, so waiting less
 #: would report a start that is only slow as one needing intervention. Pinned
-#: against the compose file by the tests.
+#: against the compose file by the tests. The frontend, whose own check calls it
+#: unhealthy far sooner, is given the same.
 HEALTHY_TIMEOUT_S = 360
 
 
@@ -558,7 +578,7 @@ def wait_healthy(
     Poll ``container`` until it reports healthy or ``timeout`` seconds elapse.
 
     A container without a healthcheck (status None) is treated as not-healthy
-    here; callers point this at the backend, which defines one.
+    here; callers ask `lacks_healthcheck` first of one that may have none.
     """
     deadline = _now() + datetime.timedelta(seconds=timeout)
     while _now() < deadline:

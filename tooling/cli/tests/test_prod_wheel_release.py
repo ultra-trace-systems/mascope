@@ -676,7 +676,7 @@ def test_the_apply_runs_on_the_refreshed_settings(auto):
 
     assert _run_auto() == au.AUTO_OK
 
-    assert waited == ["mascope_prod_backend"]
+    assert waited == ["mascope_prod_backend", "mascope_prod_frontend"]
     assert seen == ["20g", "20g", "20g"]
 
 
