@@ -398,8 +398,69 @@ def test_top_species_says_when_its_normaliser_has_no_value_in_the_window(cluster
         "is divided, so nothing is drawn."
     ) in fig.notes
     assert fig.data.empty
+    assert fig.summary["normalise_present"] == 0
+    assert fig.summary["normalise_complete"] is None
+    assert fig.summary["normalise_members"] == [renamed]
     assert not raw.data.empty
+    assert raw.summary["normalise_present"] is None
     assert not any("nothing is divided" in note for note in raw.notes)
+
+
+@pytest.mark.parametrize("named", [0, 1, 2])
+def test_instrument_signal_says_what_a_missing_normaliser_leaves_drawn(clusters, named):
+    """Divided by a formula with no value in the window, the TIC and the
+    reagent ions are empty. The shares of two reagent ions divide by their
+    own sum, so they are drawn, and the note says so; with fewer ions
+    nothing is drawn."""
+    campaign, store = clusters
+    _, renamed = campaign.truth.run_change.readings[0]
+    reagents = list(campaign.truth.shares.series_keys)[:named]
+    window = {
+        "start": pd.Timestamp("2026-06-02T10:00", tz=ZONE),
+        "end": pd.Timestamp("2026-06-02T12:00", tz=ZONE),
+    }
+
+    fig = instrument_signal(store, reagents=reagents, normalise=renamed, **window)
+    raw = instrument_signal(store, reagents=reagents, **window)
+
+    drawn = set(fig.data.loc[fig.data["value"].notna(), "panel"])
+    assert drawn == ({"shares"} if named == 2 else set())
+    left = (
+        "the TIC and the reagent ions are not divided, so only the reagent "
+        "ions' shares of their own sum are drawn"
+        if named == 2
+        else "nothing is divided, so nothing is drawn"
+    )
+    assert [note for note in fig.notes if "has no value" in note] == [
+        f"{fig.context.normalise_name} has no value in 2026-06-02 10:00 to "
+        f"2026-06-02 12:00: {left}."
+    ]
+    assert fig.summary["normalise_present"] == 0
+    assert fig.summary["normalise_complete"] is None
+    assert fig.summary["normalise_members"] == [renamed]
+    assert raw.data["value"].notna().any()
+    assert raw.summary["normalise_present"] is None
+    assert not any("has no value" in note for note in raw.notes)
+
+
+def test_instrument_signal_without_any_reagent_value_draws_no_shares(clusters):
+    """Divided by the reagent ions' own sum where neither has a value, the
+    shares are empty as well, and the note says nothing is drawn."""
+    campaign, store = clusters
+    first, second = campaign.truth.run_change.readings[:2]
+    missing = [first[1], second[1]]
+
+    fig = instrument_signal(
+        store,
+        reagents=missing,
+        normalise=missing,
+        start=pd.Timestamp("2026-06-02T10:00", tz=ZONE),
+        end=pd.Timestamp("2026-06-02T12:00", tz=ZONE),
+    )
+
+    assert not fig.data["value"].notna().any()
+    (note,) = [note for note in fig.notes if "has no value" in note]
+    assert note.endswith(": nothing is divided, so nothing is drawn.")
 
 
 def test_instrument_signal_says_where_its_normaliser_was_a_partial_sum(clusters):
