@@ -16,6 +16,7 @@ import pytest
 
 from mascope_backend.api.new.peak_assignments.engine import SampleMassAccuracy
 from mascope_backend.api.new.peak_assignments.envelope_fit import RunEnvelopeFit
+from mascope_backend.api.new.peak_assignments.environments import EnvironmentReading
 from mascope_backend.api.new.peak_assignments.fold_view import fold_run_id
 from mascope_backend.api.new.peak_assignments.profiles import NamedContext
 from mascope_tools.composition.envelope_tolerance import (
@@ -303,14 +304,26 @@ async def test_the_fold_keeps_the_model_it_scored_the_sample_at():
     )
     from mascope_tools.composition.measurement_model import MeasurementModel
 
+    read = EnvironmentReading(
+        sample=("forest",), batch=(("forest", 1),), regimes=("biogenic_soa",)
+    )
     stack, mocks = _patched()
     with stack:
+        stack.enter_context(
+            patch(
+                f"{_RESOLVE}._environments_of",
+                new_callable=AsyncMock,
+                return_value=read,
+            )
+        )
         await fold_sample_peaks_without_run("si-1")
 
     mocks["kept_model"].assert_awaited_once()
     sample_item_id, record = mocks["kept_model"].await_args.args
     assert sample_item_id == "si-1"
-    assert set(record) == {"measurement_model", "envelope_tolerance"}
+    assert set(record) == {"measurement_model", "envelope_tolerance", "environments"}
+    # What the fold read the sample's lists under, against which a retag shows.
+    assert record["environments"] == read.record()
     assert record["envelope_tolerance"] == NO_ENVELOPE_FIT.record()
     model = MeasurementModel.from_run_config(record)
     # Stage A measured nothing here: the class's width stands in, and the

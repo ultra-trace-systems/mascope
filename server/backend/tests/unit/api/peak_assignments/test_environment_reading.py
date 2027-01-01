@@ -87,13 +87,13 @@ class TestTheReading:
     def test_the_record_reads_back(self):
         reading = batch(a=["forest"], b=["chamber"]).reading("a")
         back = EnvironmentReading.from_record(reading.record())
-        assert back.reads_as(reading)
+        assert back.reads_as(("forest",), ("isoprene_ox", "monoterpene_ox"))
         assert back.contexts == reading.contexts
         assert back.batch == reading.batch
 
     @pytest.mark.parametrize("record", [None, "x", {}])
     def test_nothing_recorded_reads_as_untagged(self, record):
-        assert EnvironmentReading.from_record(record).reads_as(UNTAGGED)
+        assert EnvironmentReading.from_record(record).reads_as((), None)
         assert EnvironmentReading.from_record(record).regimes is None
 
 
@@ -114,6 +114,22 @@ class TestStale:
     def test_nothing_changed_reads_fresh_and_a_sample_with_no_run_is_not_stale(self):
         now = batch(a=["forest"], b=["forest"])
         assert stale_samples(now, {"a": now.reading("a")}) == []
+
+    def test_the_batch_s_regimes_are_worked_out_once(self, monkeypatch):
+        # A launcher asks at every change of its chemistry: one walk of the
+        # batch, not one a sample (1.8 s at 2,088 samples).
+        now = batch(a=["forest"], b=["forest"], c=["forest"])
+        recorded = {key: now.reading(key) for key in "abc"}
+        walks = []
+        regimes = BatchEnvironments.regimes
+
+        def counting(self):
+            walks.append(1)
+            return regimes(self)
+
+        monkeypatch.setattr(BatchEnvironments, "regimes", counting)
+        assert stale_samples(now, recorded) == []
+        assert len(walks) == 1
 
     def test_a_run_from_before_environments_reads_as_untagged(self):
         assert stale_samples(batch(a=[]), {"a": UNTAGGED}) == []

@@ -21,6 +21,7 @@ later, after the presets have been revised or a mode's mechanisms edited.
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 
@@ -635,13 +636,17 @@ def preview_resolutions(
     and nothing else: the secondary channels depend on the spectrum, which a
     preview does not read.
 
+    Samples that reach one chemistry by different ways - a tagged one by its
+    environments, an untagged one by the profile's default - are one answer
+    too: the ways are counted on it.
+
     :param config: The run configuration whose profile and context to resolve.
     :param chemistries: The samples, grouped by mode and polarity.
     :param named_context: The context the samples' batch and dataset name; a
         preview reads one batch, or one sample, so they share it.
     :return: One record per distinct resolution, the most samples first.
     """
-    previews: dict[tuple[str, str, str], dict] = {}
+    previews: dict[tuple[str, str, str, float], dict] = {}
     for chemistry in chemistries:
         resolved = resolve_profile(
             config,
@@ -656,8 +661,6 @@ def preview_resolutions(
             resolved.context.name,
             chemistry.polarity or "",
             resolved.mz_precision_ppm,
-            resolved.context_source,
-            chemistry.environments.context_reading,
         )
         preview = previews.get(key)
         if preview is None:
@@ -669,16 +672,25 @@ def preview_resolutions(
                 "context": resolved.context.name,
                 "context_label": resolved.context.label,
                 "requested_context": resolved.requested_context,
-                "context_source": resolved.context_source,
-                # How the samples' environments named a context, whether or
-                # not the run takes it (environments.CONTEXT_*).
-                "environment_context": chemistry.environments.context_reading,
+                # Where the samples took the context from, and how their
+                # environments named one, taken or not
+                # (environments.CONTEXT_*): how many samples each.
+                "context_sources": Counter(),
+                "environment_contexts": Counter(),
                 "element_ranges": resolved.element_ranges,
                 "mz_precision_ppm": resolved.mz_precision_ppm,
                 "polarity": chemistry.polarity,
                 "samples": 0,
             }
         preview["samples"] += chemistry.samples
+        preview["context_sources"][resolved.context_source] += chemistry.samples
+        preview["environment_contexts"][chemistry.environments.context_reading] += (
+            chemistry.samples
+        )
+    for preview in previews.values():
+        sources = preview["context_sources"]
+        # The one most of its samples took, for a reader of one source.
+        preview["context_source"] = min(sources, key=lambda s: (-sources[s], s))
     # Ties broken on the key, so the order does not follow the database's.
     return [
         previews[key]

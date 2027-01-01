@@ -580,19 +580,108 @@ describe('PeakAssignConfigForm chemistry', () => {
       expect(wrapper.find('[data-testid="chemistry-lists"]').exists()).toBe(false)
     })
 
-    it('warns when samples were retagged since their last run', async () => {
+    // Only the batch's regimes may have moved, so no sample is said to have
+    // other environments; and the batch's pass leaves a sample with a run of
+    // its own as that run read it.
+    it.each([
+      [
+        { stale_samples: 3, stale_runs: 0 },
+        "The batch's environments changed since 3 samples were last assigned. " +
+          'Re-assign the batch to read the lists they select now.'
+      ],
+      [
+        { stale_samples: 3, stale_runs: 1 },
+        "The batch's environments changed since 3 samples were last assigned. " +
+          'Re-assign the batch to read the lists they select now. ' +
+          '1 sample has a run of its own: assign it again from the sample.'
+      ],
+      [
+        { stale_samples: 2, stale_runs: 2 },
+        "The batch's environments changed since 2 samples were last assigned. " +
+          '2 samples have a run of their own: assign each again from the sample.'
+      ]
+    ])('warns when the environments changed since the assignment: %o', async (counts, said) => {
       previewAnswer = [resolution({ samples: 65 })]
-      previewEnvironments = environments({ stale: true, stale_samples: 3 })
+      previewEnvironments = environments({ stale: true, ...counts })
       const wrapper = await mountForm({ sampleBatchId: 'sb-1' })
 
+      expect(wrapper.find('[data-testid="chemistry-stale"]').text()).toBe(said)
+    })
+
+    it('warns of one sample in its own words', async () => {
+      previewAnswer = [resolution()]
+      previewEnvironments = environments({ stale: true, stale_samples: 1, stale_runs: 1 })
+      const wrapper = await mountForm({ sampleItemId: 'si-1' })
+
       expect(wrapper.find('[data-testid="chemistry-stale"]').text()).toBe(
-        '3 samples have other environments than at their last run. ' +
-          'Assign again to read the lists they select now.'
+        "The batch's environments changed since this sample was last assigned. " +
+          'Assign it again to read the lists they select now.'
       )
     })
 
+    // A batch of tagged and untagged samples: each record counts where its
+    // samples took the context from.
+    it.each([
+      ['a named profile', 'UR'],
+      ['an auto profile', 'auto']
+    ])('says a mixed batch takes its contexts two ways, under %s', async (_, profile) => {
+      previewAnswer = [
+        resolution({
+          context: 'chamber',
+          context_label: 'Chamber',
+          context_source: 'environment',
+          context_sources: { environment: 2 },
+          environment_contexts: { one: 2 },
+          samples: 2
+        }),
+        resolution({
+          context_source: 'profile',
+          context_sources: { profile: 1 },
+          environment_contexts: { untagged: 1 }
+        })
+      ]
+      const model = reactive({ ...SERVED, profile })
+      const wrapper = await mountForm({ sampleBatchId: 'sb-1', model })
+
+      const text = resolvedText(wrapper).text()
+      expect(text).toContain(
+        "Some samples take the context their environments name, the others their profile's default."
+      )
+      expect(text).not.toContain("The context is the profile's default.")
+      expect(text).not.toContain('name different contexts')
+    })
+
+    it('says it of one answer its samples reach two ways, and of ones that disagree', async () => {
+      previewAnswer = [
+        resolution({
+          context_source: 'environment',
+          context_sources: { environment: 40, profile: 20 },
+          environment_contexts: { one: 40, disagree: 20 },
+          samples: 60
+        })
+      ]
+      const wrapper = await mountForm({ sampleBatchId: 'sb-1' })
+
+      const text = resolvedText(wrapper).text()
+      expect(text).toContain('All 60 samples search as')
+      expect(text).toContain(
+        "the others their profile's default. Some samples' environments name different contexts."
+      )
+    })
+
+    it("says an auto profile's default is used where the environments name no context", async () => {
+      previewAnswer = [
+        resolution({ context_sources: { profile: 1 }, environment_contexts: { none: 1 } })
+      ]
+      const wrapper = await mountForm({ sampleItemId: 'si-1' })
+
+      expect(resolvedText(wrapper).text()).toContain("The context is the profile's default.")
+    })
+
     it('names the environments as where the context came from', async () => {
-      previewAnswer = [resolution({ context_source: 'environment', environment_context: 'one' })]
+      previewAnswer = [
+        resolution({ context_source: 'environment', environment_contexts: { one: 1 } })
+      ]
       const wrapper = await mountForm({ sampleItemId: 'si-1' })
 
       expect(resolvedText(wrapper).text()).toContain(
@@ -602,12 +691,16 @@ describe('PeakAssignConfigForm chemistry', () => {
 
     it("names auto's contexts per sample where environments named them", async () => {
       previewAnswer = [
-        resolution({ context_source: 'environment', environment_context: 'one', samples: 61 }),
+        resolution({
+          context_source: 'environment',
+          environment_contexts: { one: 1 },
+          samples: 61
+        }),
         resolution({
           context: 'chamber',
           context_label: 'Chamber',
           context_source: 'environment',
-          environment_context: 'one',
+          environment_contexts: { one: 1 },
           samples: 20
         })
       ]
@@ -620,7 +713,9 @@ describe('PeakAssignConfigForm chemistry', () => {
     })
 
     it('says so when the environments name different contexts', async () => {
-      previewAnswer = [resolution({ context_source: 'profile', environment_context: 'disagree' })]
+      previewAnswer = [
+        resolution({ context_source: 'profile', environment_contexts: { disagree: 1 } })
+      ]
       const wrapper = await mountForm({ sampleItemId: 'si-1' })
 
       expect(resolvedText(wrapper).text()).toContain(

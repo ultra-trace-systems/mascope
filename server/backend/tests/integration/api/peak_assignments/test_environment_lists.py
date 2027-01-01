@@ -12,19 +12,24 @@ stored tags:
 - one untagged sample in the batch makes it every list again;
 - the run's resolution records the environments, the regimes and the lists
   read, and takes the one context the sample's environments name;
-- the preview shows the mix and the lists, and a sample retagged after its
-  run makes the batch read stale, with no run started.
+- the preview shows the mix and the lists, and a sample retagged after it was
+  assigned makes the batch read stale, with no run started: against its latest
+  run, or against the fold of a batch assigned without runs, whose next pass
+  then folds it again;
+- no list of the other polarity, or outside the deployment's licences, is named
+  as read.
 
 The database is shared by the session: the registry rows, the field's
 allowed values and the reference lists made here are removed afterwards.
 """
 
-from datetime import datetime, timezone
+import dataclasses
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from mascope_backend.api.new.metadata.acquisition_service import (
     write_acquisition_metadata,
@@ -32,8 +37,28 @@ from mascope_backend.api.new.metadata.acquisition_service import (
 from mascope_backend.api.new.metadata.environment_service import (
     sync_environment_field,
 )
-from mascope_backend.api.new.peak_assignments import sample_inputs, stage_resolve
+from mascope_backend.api.new.peak_assignments import (
+    batch_fold,
+    batch_stages,
+    environment_records,
+    sample_inputs,
+    stage_resolve,
+)
+from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
+    fold_sample_into_batch_peaks,
+)
+from mascope_backend.api.new.peak_assignments.batch_stages import (
+    assign_batch,
+    last_pass,
+    needs_fold,
+)
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+from mascope_backend.api.new.peak_assignments.fold_view import (
+    fold_run_id,
+)
+from mascope_backend.api.new.peak_assignments.model_readers import (
+    record_sample_model,
+)
 from mascope_backend.api.new.peak_assignments.profiles import (
     SOURCE_ENVIRONMENT,
     SOURCE_PROFILE,
@@ -44,8 +69,11 @@ from mascope_backend.api.new.peak_assignments.sample_mechanisms import (
 )
 from mascope_backend.db import (
     AcquisitionMetadata,
+    BatchPeak,
+    BatchPeakRun,
     Dataset,
     Environment,
+    InstrumentFunction,
     IonizationMechanism,
     IonizationMode,
     MetadataField,
@@ -81,7 +109,7 @@ _LISTS = {
 
 
 @pytest_asyncio.fixture
-async def world(async_session_factory, test_users):
+async def world(async_session_factory, test_users, pa_sample_view):
     """A batch of three samples on one mode, four lists, two environments."""
     suffix = gen_id(6).lower()
     ids = {
@@ -90,6 +118,7 @@ async def world(async_session_factory, test_users):
         "batch": gen_id(),
         "mode": gen_id(),
         "mechanism": gen_id(),
+        "function": gen_id(),
     }
     files = [gen_id() for _ in range(3)]
     items = [gen_id() for _ in range(3)]
@@ -130,6 +159,13 @@ async def world(async_session_factory, test_users):
                     label="Coast",
                     chemistry_context="water",
                     regimes=[],
+                ),
+                # A sample with none is a blank, which no fold reads.
+                InstrumentFunction(
+                    instrument_function_id=ids["function"],
+                    instrument="test-orbion",
+                    method_file="environment-lists.meth",
+                    datetime_utc=_NOW,
                 ),
                 Workspace(
                     workspace_id=ids["workspace"],
@@ -207,6 +243,7 @@ async def world(async_session_factory, test_users):
                     length=60.0,
                     range=[50.0, 500.0],
                     polarity="+",
+                    instrument_function_id=ids["function"],
                 )
             )
             await session.flush()
@@ -280,8 +317,15 @@ async def world(async_session_factory, test_users):
         for table, column, values in [
             (PeakAssignmentRun, PeakAssignmentRun.sample_item_id, items),
             (AcquisitionMetadata, AcquisitionMetadata.sample_file_id, files),
+            (BatchPeak, BatchPeak.sample_batch_id, [ids["batch"]]),
+            (BatchPeakRun, BatchPeakRun.sample_batch_id, [ids["batch"]]),
             (SampleItem, SampleItem.sample_item_id, items),
             (SampleFile, SampleFile.sample_file_id, files),
+            (
+                InstrumentFunction,
+                InstrumentFunction.instrument_function_id,
+                [ids["function"]],
+            ),
             (SampleBatch, SampleBatch.sample_batch_id, [ids["batch"]]),
             (Dataset, Dataset.dataset_id, [ids["dataset"]]),
             (WorkspaceMember, WorkspaceMember.workspace_id, [ids["workspace"]]),
@@ -445,9 +489,12 @@ async def test_the_preview_shows_the_mix_and_the_lists(guest_client, world):
     assert all(entry["read"] for entry in _ours(world, environments["lists"]).values())
     # A mixed batch is shown, not refused: each part with its own context.
     assert sorted(
-        (row["context_source"], row["environment_context"], row["samples"])
-        for row in body["data"]
-    ) == [("environment", "one", 2), ("profile", "untagged", 1)]
+        (
+            (row["context_sources"], row["environment_contexts"], row["samples"])
+            for row in body["data"]
+        ),
+        key=lambda part: -part[2],
+    ) == [({"environment": 2}, {"one": 2}, 2), ({"profile": 1}, {"untagged": 1}, 1)]
 
     forest = [world.keys["forest"]]
     await _tag(world, forest, forest, forest)
@@ -464,48 +511,300 @@ async def test_the_preview_shows_the_mix_and_the_lists(guest_client, world):
     }
 
 
-async def test_a_sample_retagged_after_its_run_makes_the_batch_stale(
-    guest_client, async_session_factory, world
-):
-    # A run of the first sample, under its batch's environments as they were.
-    resolved = await _resolved(world.samples[0])
+async def _preview(client, world) -> dict:
+    """The environments of the batch's preview."""
+    response = await client.get(
+        f"/api/peak-assignments/batch/{world.ids['batch']}/profile-preview"
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["environments"]
+
+
+async def _add_run(async_session_factory, sample, *, minutes=0, config=None, **values):
+    """A completed run of the sample, under the environments it resolves now."""
+    if config is None:
+        config = {"resolved_profile": (await _resolved(sample)).snapshot()}
     async with async_session_factory() as session:
         session.add(
             PeakAssignmentRun(
                 peak_assignment_run_id=gen_id(),
-                sample_item_id=world.samples[0].sample_item_id,
+                sample_item_id=sample.sample_item_id,
                 engine_version="test",
                 status="completed",
-                config={"resolved_profile": resolved.snapshot()},
-                peak_assignment_run_utc_created=_NOW,
+                config=config,
+                peak_assignment_run_utc_created=_NOW + timedelta(minutes=minutes),
+                **values,
             )
         )
         await session.commit()
 
-    async def preview():
-        response = await guest_client.get(
-            f"/api/peak-assignments/batch/{world.ids['batch']}/profile-preview"
-        )
-        assert response.status_code == 200
-        return response.json()["environments"]
 
-    async def runs():
-        async with async_session_factory() as session:
-            return await session.scalar(
-                select(func.count()).where(
-                    PeakAssignmentRun.sample_item_id.in_(
-                        [sample.sample_item_id for sample in world.samples]
-                    )
+async def _runs(async_session_factory, world) -> int:
+    async with async_session_factory() as session:
+        return await session.scalar(
+            select(func.count()).where(
+                PeakAssignmentRun.sample_item_id.in_(
+                    [sample.sample_item_id for sample in world.samples]
                 )
             )
+        )
 
-    assert (await preview())["stale"] is False
+
+#: The one species the folds of these tests give: the isoprene list's.
+_FOLDED = "C5H10O4"
+
+
+async def _fold(world, sample, *, kept=True, touched=None):
+    """Fold the sample with no run, as ingest and a pass of the batch do: its
+    members, and the environments it is read under now beside them."""
+    row = SimpleNamespace(
+        peak_assignment_id=gen_id(32),
+        peak_assignment_run_id=fold_run_id(sample.sample_item_id),
+        sample_item_id=sample.sample_item_id,
+        sample_peak_id="p1",
+        sample_peak_mz=221.0,
+        sample_peak_tof=None,
+        sample_peak_intensity=9000.0,
+        role="M0",
+        assigned_formula=_FOLDED,
+        ion_formula="C5H10O4Rb+",
+        ionization_mechanism_id=world.ids["mechanism"],
+        target_compound_id=None,
+        target_ion_id=None,
+        source="database",
+        tier="assigned",
+        fit_score=0.9,
+        mz_error_ppm=0.4,
+        owner_peak_assignment_id=None,
+        provenance=None,
+        evidence=None,
+        p_correct=None,
+    )
+    batch = await fold_sample_into_batch_peaks(
+        sample.sample_item_id, rows=[row], persisted=False, defer_consensus_to=touched
+    )
+    if kept:
+        resolved = await _resolved(sample)
+        await record_sample_model(
+            sample.sample_item_id,
+            {environment_records.ENVIRONMENTS_KEY: resolved.environments.record()},
+        )
+    return batch
+
+
+@pytest.fixture
+def passes(monkeypatch, world):
+    """A pass of the batch whose stages do nothing and whose fold of a sample
+    with no run is :func:`_fold`; the samples it folded, by id."""
+    folded = []
+    by_id = {sample.sample_item_id: sample for sample in world.samples}
+
+    async def fold(sample_item_id, *, defer_consensus_to=None):
+        folded.append(sample_item_id)
+        return await _fold(world, by_id[sample_item_id], touched=defer_consensus_to)
+
+    async def nothing(call):
+        return [{"status": "success", "message": "Ran."}]
+
+    monkeypatch.setattr(batch_fold, "fold_sample_peaks_without_run", fold)
+    monkeypatch.setattr(
+        batch_stages,
+        "STAGE_BY_NAME",
+        {
+            spec.stage: dataclasses.replace(spec, run=nothing)
+            for spec in batch_stages.STAGES
+        },
+    )
+    return folded
+
+
+async def test_a_sample_retagged_after_its_run_makes_the_batch_stale(
+    guest_client, async_session_factory, world
+):
+    # A run of the first sample, under its batch's environments as they were.
+    first = world.samples[0]
+    await _add_run(async_session_factory, first)
+    environments = await _preview(guest_client, world)
+    assert environments["stale"] is False
 
     await _tag(world, [world.keys["coast"]])
 
-    environments = await preview()
+    environments = await _preview(guest_client, world)
     assert environments["stale"] is True
-    # Only the sample with a run can be stale; the others have nothing to
-    # redo. Nothing re-ran on the change.
-    assert environments["stale_samples"] == 1
-    assert await runs() == 1
+    # Only the sample that was assigned can be stale; the others have nothing
+    # to redo. Nothing re-ran on the change.
+    assert (environments["stale_samples"], environments["stale_runs"]) == (1, 1)
+    assert await _runs(async_session_factory, world) == 1
+
+    # Run again under the new tags: its latest run is the one compared.
+    await _add_run(async_session_factory, first, minutes=1)
+    assert (await _preview(guest_client, world))["stale"] is False
+
+
+async def test_a_decoy_run_does_not_answer_for_the_sample(
+    guest_client, async_session_factory, world
+):
+    first = world.samples[0]
+    await _add_run(async_session_factory, first)
+    await _tag(world, [world.keys["coast"]])
+    # Its decoys are read under the new tags; what the sample shows is not.
+    await _add_run(async_session_factory, first, minutes=1, decoy="swap")
+    assert (await _preview(guest_client, world))["stale_samples"] == 1
+
+
+async def test_an_import_is_never_stale(guest_client, async_session_factory, world):
+    """No environment selected what another engine read, and a fold would take
+    the sample from the import again."""
+    first = world.samples[0]
+    await _fold(world, first)
+    await _add_run(async_session_factory, first, config={}, engine="other-engine")
+    await _tag(world, [world.keys["coast"]])
+    assert (await _preview(guest_client, world))["stale"] is False
+    assert await needs_fold(world.ids["batch"]) == []
+
+
+async def test_a_batch_folded_without_runs_goes_stale_and_its_pass_folds_it(
+    guest_client, async_session_factory, world, passes
+):
+    """What ingest and a batch pass leave: members and no run. Each sample's
+    fold keeps the environments it was read under, so a retag shows on a batch
+    no pass ever ran on too, and the next pass reads the lists again."""
+    batch_id = world.ids["batch"]
+    for sample in world.samples:
+        await _fold(world, sample)
+    assert (await _preview(guest_client, world))["stale"] is False
+    assert await needs_fold(batch_id) == []
+
+    forest = [world.keys["forest"]]
+    await _tag(world, forest, forest, forest)
+
+    environments = await _preview(guest_client, world)
+    assert environments["stale"] is True
+    assert (environments["stale_samples"], environments["stale_runs"]) == (3, 0)
+    assert await needs_fold(batch_id) == ["environments_changed"]
+
+    await assign_batch(sample_batch_id=batch_id, user_id=None, process_id="pass-1")
+
+    assert sorted(passes) == sorted(sample.sample_item_id for sample in world.samples)
+    assert (await _preview(guest_client, world))["stale"] is False
+    assert await needs_fold(batch_id) == []
+    # The pass records what it read of the batch as a whole.
+    async with async_session_factory() as session:
+        done = await last_pass(session, batch_id)
+        run = await session.get(BatchPeakRun, done["batch_peak_run_id"])
+    assert run.summary["fold"] == {"ran": True, "reasons": ["environments_changed"]}
+    read = run.summary["environments"]
+    assert read["batch"] == {world.keys["forest"]: 3}
+    assert read["untagged"] == 0
+    assert read["regimes"] == ["biogenic_soa", "monoterpene_ox"]
+    assert set(_ours(world, read["lists_read"])) == {"terpenes", "always", "mirror"}
+
+
+async def test_a_sample_with_a_run_of_its_own_is_no_reason_to_fold(
+    guest_client, async_session_factory, world
+):
+    """A pass takes it from that run, so folding would change nothing: only a
+    new run of the sample reads the lists again."""
+    for sample in world.samples:
+        await _fold(world, sample)
+        await _add_run(async_session_factory, sample)
+    await _tag(world, *[[world.keys["forest"]]] * 3)
+    environments = await _preview(guest_client, world)
+    assert (environments["stale_samples"], environments["stale_runs"]) == (3, 3)
+    assert await needs_fold(world.ids["batch"]) == []
+
+
+async def test_a_fold_that_kept_no_environments_read_every_list(guest_client, world):
+    """One from before folds kept them: as an untagged sample was read."""
+    await _fold(world, world.samples[0], kept=False)
+    assert (await _preview(guest_client, world))["stale"] is False
+    await _tag(world, *[[world.keys["forest"]]] * 3)
+    # The two samples nothing was assigned of are not counted.
+    environments = await _preview(guest_client, world)
+    assert (environments["stale_samples"], environments["stale_runs"]) == (1, 0)
+
+
+async def test_a_sample_no_fold_reads_does_not_ask_for_one(
+    async_session_factory, world
+):
+    """Its calibration is unverified since: a fold skips it, so a pass would
+    fold the whole batch again each time and leave it as it was."""
+    for sample in world.samples:
+        await _fold(world, sample)
+    async with async_session_factory() as session:
+        await session.execute(
+            update(SampleFile)
+            .where(
+                SampleFile.sample_file_id.in_(
+                    [sample.sample_file_id for sample in world.samples]
+                )
+            )
+            .values(mz_calibration={"verified": False})
+        )
+        await session.commit()
+    await _tag(world, *[[world.keys["forest"]]] * 3)
+    assert await needs_fold(world.ids["batch"]) == []
+
+
+async def test_lists_of_the_other_polarity_or_licence_are_not_named_as_read(
+    guest_client, async_session_factory, world, monkeypatch
+):
+    async with async_session_factory() as session:
+        for name, values in {
+            "terpenes": {"polarity": "negative"},
+            "always": {"license": "restricted"},
+        }.items():
+            await session.execute(
+                update(ReferenceSource)
+                .where(ReferenceSource.reference_source_id == world.source_ids[name])
+                .values(**values)
+            )
+        await session.commit()
+
+    async def named() -> tuple[set[str], set[str]]:
+        resolved = await _resolved(world.samples[0])
+        preview = await _preview(guest_client, world)
+        return (
+            set(_ours(world, resolved.lists_read)),
+            set(_ours(world, preview["lists"])),
+        )
+
+    # The samples are positive: the run and the preview leave the list out.
+    ungated = {"isoprene", "always", "mirror"}
+    assert await named() == (ungated, ungated)
+    monkeypatch.setattr(
+        environment_records, "reference_license_gate", lambda: ["CC-BY-4.0"]
+    )
+    gated = {"isoprene", "mirror"}
+    assert await named() == (gated, gated)
+
+
+async def test_a_row_of_the_ledger_names_only_what_its_fold_s_lists_hold(
+    guest_client, world
+):
+    """Opened from the batch ledger, where no run records the regimes: the
+    row's fold kept them."""
+    first = world.samples[0]
+
+    async def named() -> set[str]:
+        response = await guest_client.get(
+            f"/api/peak-assignments/sample/{first.sample_item_id}"
+        )
+        assert response.status_code == 200, response.text
+        row = response.json()["data"][0]
+        assert row["assigned_formula"] == _FOLDED
+        response = await guest_client.get(
+            f"/api/peak-assignments/sample/{first.sample_item_id}"
+            f"/assignment/{row['peak_assignment_id']}"
+        )
+        assert response.status_code == 200, response.text
+        detail = response.json()["data"][0]
+        return {known["name"] for known in detail["known_compounds"]}
+
+    await _fold(world, first)
+    assert "env isoprene" in await named()
+    # The forest's regimes leave the isoprene list out.
+    await _tag(world, *[[world.keys["forest"]]] * 3)
+    assert "env isoprene" in await named()
+    await _fold(world, first)
+    assert "env isoprene" not in await named()

@@ -460,7 +460,7 @@ class TestPlanningADecoy:
 
         plan = plan_decoy(SHIFT, PeakAssignmentConfig(decoy=SHIFT), "run-c", control)
 
-        assert plan.environments.reads_as(reading)
+        assert plan.environments.reads_as(reading.sample, reading.regimes)
         assert plan.environments.context == "chamber"
 
     def test_a_control_from_before_environments_read_every_list(self):

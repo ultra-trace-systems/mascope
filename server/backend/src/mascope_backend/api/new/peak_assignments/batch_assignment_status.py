@@ -31,6 +31,10 @@ runs and the stage rows record:
     the pass ran on, whether they were saved since or the pass ran on a
     step's own settings in their place (MAS-1014);
   - ``engine_changed``: the engine version is not the pass's;
+  - ``environments_changed``: samples with no run of their own whose
+    environments, or whose batch's regimes, are not those they were folded
+    under (``environment_records``), which the next pass folds again. One with
+    a run is none: the pass would take it from that run;
   - ``stages_stale``: a stage stale for a reason the others do not name,
     ``read_again`` among them: a sample it skipped reads again
     (``batch_skipped``).
@@ -97,6 +101,7 @@ from mascope_backend.api.new.peak_assignments.config import (
     PEAK_ASSIGNMENT_ENGINE_VERSION,
     settings_hash,
 )
+from mascope_backend.api.new.peak_assignments.environment_records import stale_folds
 from mascope_backend.api.new.peak_assignments.row_terms import BATCH_DECISIONS_KEY
 from mascope_backend.db import (
     BatchPeak,
@@ -133,6 +138,7 @@ BEHIND_RESAMPLED = "resampled"
 BEHIND_LIBRARY_CHANGED = "library_changed"
 BEHIND_SETTINGS_CHANGED = "settings_changed"
 BEHIND_ENGINE_CHANGED = "engine_changed"
+BEHIND_ENVIRONMENTS_CHANGED = "environments_changed"
 BEHIND_STAGES_STALE = "stages_stale"
 #: The reasons the batch's samples give.
 SAMPLE_REASONS = frozenset(
@@ -274,6 +280,20 @@ def engine_reason(
     }
 
 
+def environments_reason(stale: Iterable[str]) -> Optional[dict]:
+    """``environments_changed`` where a pass would fold samples again for
+    their environments (``environment_records.stale_folds``), with their count
+    and the first ids."""
+    ids = sorted(stale)
+    if not ids:
+        return None
+    return {
+        "reason": BEHIND_ENVIRONMENTS_CHANGED,
+        "count": len(ids),
+        "sample_item_ids": ids[:SAMPLE_IDS_CAP],
+    }
+
+
 def settings_reason(last: Optional[dict], hash_now: str) -> Optional[dict]:
     """``settings_changed`` where the batch's settings hash otherwise than
     the settings the pass ran on: the test the next pass plans by
@@ -287,6 +307,20 @@ def settings_reason(last: Optional[dict], hash_now: str) -> Optional[dict]:
         "count": 1,
         "detail": {"pass": pass_settings_hash(last), "now": hash_now},
     }
+
+
+def changed_reasons(
+    last: dict, library: dict, hash_now: str, retagged: Iterable[str]
+) -> list[dict]:
+    """What the samples are read by that changed since the pass: the library,
+    the batch's settings, the engine and the samples' environments."""
+    reasons = (
+        library_reason(last.get("library"), library),
+        settings_reason(last, hash_now),
+        engine_reason(last.get("engine_version")),
+        environments_reason(retagged),
+    )
+    return [reason for reason in reasons if reason is not None]
 
 
 def stale_reason(
@@ -522,6 +556,7 @@ async def get_batch_assignment_status(sample_batch_id: str) -> dict:
         last = await last_pass(session, sample_batch_id)
         newest = await _newest_pass(session, sample_batch_id)
         library = await library_read(session, sample_batch_id)
+        retagged = await stale_folds(session, sample_batch_id)
         samples = await batch_samples(session, sample_batch_id)
         hash_now = settings_hash(await batch_settings(session, sample_batch_id))
         last_run = (
@@ -544,17 +579,12 @@ async def get_batch_assignment_status(sample_batch_id: str) -> dict:
         current_action=current.action if current is not None else None,
         last_pass=last,
         library=library,
+        stale_environments=bool(retagged),
     )
     behind: list[dict] = []
     if last is not None:
         behind += sample_reasons(last.get("samples") or [], samples, resampled)
-        for reason in (
-            library_reason(last.get("library"), library),
-            settings_reason(last, hash_now),
-            engine_reason(last.get("engine_version")),
-        ):
-            if reason is not None:
-                behind.append(reason)
+        behind += changed_reasons(last, library, hash_now, retagged)
         stale = stale_reason(
             rows,
             last_run.batch_peak_run_utc_completed,
@@ -633,6 +663,7 @@ async def get_batch_assignment_status(sample_batch_id: str) -> dict:
 
 __all__ = [
     "BEHIND_ENGINE_CHANGED",
+    "BEHIND_ENVIRONMENTS_CHANGED",
     "BEHIND_LIBRARY_CHANGED",
     "BEHIND_NEW_SAMPLES",
     "BEHIND_REMOVED_SAMPLES",
@@ -643,6 +674,7 @@ __all__ = [
     "SAMPLE_IDS_CAP",
     "STATES",
     "engine_reason",
+    "environments_reason",
     "get_batch_assignment_status",
     "library_reason",
     "read_older_decisions",

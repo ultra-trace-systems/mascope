@@ -42,6 +42,9 @@ from mascope_backend.api.new.peak_assignments.confidence_served import (
     served_p_correct,
 )
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
+from mascope_backend.api.new.peak_assignments.environment_records import (
+    sample_environments,
+)
 from mascope_backend.api.new.peak_assignments.fold_view import (
     derived_ledger,
     fold_detail,
@@ -869,6 +872,35 @@ def _served(assignment: PeakAssignment) -> dict:
     return record
 
 
+async def _derived_detail(
+    session, sample, peak_assignment_id: str
+) -> tuple[dict, frozenset[str] | None]:
+    """One row derived from the batch ledger in full, and the regimes its
+    sample was read under, kept with its fold or its run
+    (``environment_records``); None for every list."""
+    sample_item_id = sample.sample_item_id
+    found = await fold_member(
+        session, sample_item_id, fold_id_target(peak_assignment_id)
+    )
+    if found is None:
+        raise NotFoundException(
+            f"Assignment '{peak_assignment_id}' not found for sample "
+            f"'{sample.sample_item_name}'"
+        )
+    derived = await fold_detail(session, *found)
+    derived["batch_co_variation"] = row_co_variation(derived, found[1])
+    derived["batch_checks"] = row_batch_checks(derived, found[1])
+    derived["batch_persistence"] = row_persistence(derived, found[1])
+    derived["batch_flat_series"] = row_flat_series(derived, found[1])
+    await _with_isotopologue_records(session, derived, found[1])
+    await _with_batch_readings(session, derived, found[1], sample_item_id)
+    await with_target_listings(
+        session, [derived], lambda _row: member_target_id(*found)
+    )
+    read = await sample_environments(session, sample_item_id)
+    return derived, None if read is None else read.regime_set
+
+
 @api_controller()
 async def get_peak_assignment_detail(
     sample_item_id: str,
@@ -890,23 +922,8 @@ async def get_peak_assignment_detail(
 
     async with async_session() as session:
         if is_fold_id(peak_assignment_id):
-            found = await fold_member(
-                session, sample_item_id, fold_id_target(peak_assignment_id)
-            )
-            if found is None:
-                raise NotFoundException(
-                    f"Assignment '{peak_assignment_id}' not found for sample "
-                    f"'{sample.sample_item_name}'"
-                )
-            derived = await fold_detail(session, *found)
-            derived["batch_co_variation"] = row_co_variation(derived, found[1])
-            derived["batch_checks"] = row_batch_checks(derived, found[1])
-            derived["batch_persistence"] = row_persistence(derived, found[1])
-            derived["batch_flat_series"] = row_flat_series(derived, found[1])
-            await _with_isotopologue_records(session, derived, found[1])
-            await _with_batch_readings(session, derived, found[1], sample_item_id)
-            await with_target_listings(
-                session, [derived], lambda _row: member_target_id(*found)
+            derived, regimes = await _derived_detail(
+                session, sample, peak_assignment_id
             )
         else:
             derived = None
@@ -944,7 +961,9 @@ async def get_peak_assignment_detail(
                 f"for sample '{sample.sample_item_name}'"
             ),
             "results": 1,
-            "data": [await with_known_compounds(derived, polarity=polarity)],
+            "data": [
+                await with_known_compounds(derived, polarity=polarity, regimes=regimes)
+            ],
         }
 
     # The calibration the run applied is recorded once on the run; fold it back

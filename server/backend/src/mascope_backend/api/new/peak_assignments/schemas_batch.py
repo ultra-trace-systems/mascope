@@ -202,10 +202,11 @@ class BatchAssignmentBehindReason(BaseModel):
     """One reason the batch is behind its last pass."""
 
     #: new_samples | removed_samples | resampled | library_changed |
-    #: settings_changed | engine_changed | stages_stale
+    #: settings_changed | engine_changed | environments_changed | stages_stale
     reason: str
     count: int
-    #: The sample reasons: the first of the samples, by id.
+    #: The sample reasons and environments_changed: the first of the samples,
+    #: by id.
     sample_item_ids: list[str] | None = None
     #: library_changed: the collections and lists by id; settings_changed:
     #: the pass's settings hash and the batch's; engine_changed: the pass's
@@ -272,7 +273,7 @@ class BatchPeakRunRecord(BaseModel):
     #: A pass: ``stages``, one entry per stage in order with its ``status``
     #: (done, failed, cancelled, not_run), start, end and the outcome of each
     #: of its steps; the ``first_stage``; the ``fold`` and why; the
-    #: ``samples`` it covered and the ``library`` it read
+    #: ``samples`` it covered, the ``library`` and the ``environments`` it read
     #: (``batch_stages.assign_batch``). Another run: its counts.
     summary: dict | None = None
     error: str | None = None

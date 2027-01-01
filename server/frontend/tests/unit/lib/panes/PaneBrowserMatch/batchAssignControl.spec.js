@@ -145,6 +145,11 @@ const FIXTURES = {
     needs_fold: true,
     fold_reasons: ['library_changed']
   }),
+  behind_environments: statusOf('behind', {
+    behind: [{ reason: 'environments_changed', count: 3, sample_item_ids: ['s-1'] }],
+    needs_fold: true,
+    fold_reasons: ['environments_changed']
+  }),
   // Saved settings mark no stage stale: the pass still runs every stage.
   behind_settings: statusOf('behind', {
     behind: [{ reason: 'settings_changed', count: 1, detail: { pass: 'hash-a', now: 'hash-b' } }]
@@ -435,6 +440,14 @@ describe('BatchAssignControl states', () => {
 
     expect(line()).toBe('Target collections or reference lists changed since the last assignment')
     expect(detail().text()).toBe('and 1 other change')
+    expect(main().text()).toBe('Re-assign')
+    expect(main().attributes('data-outlined')).toBe('false')
+  })
+
+  it("behind on the batch's environments: says so, Re-assign filled", async () => {
+    await mountControl(FIXTURES.behind_environments)
+
+    expect(line()).toBe("The batch's environments changed since the last assignment")
     expect(main().text()).toBe('Re-assign')
     expect(main().attributes('data-outlined')).toBe('false')
   })

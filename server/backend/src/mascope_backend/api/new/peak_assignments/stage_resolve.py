@@ -27,6 +27,7 @@ from mascope_backend.api.new.peak_assignments import (
 from mascope_backend.api.new.peak_assignments.batch_decisions import (
     read_batch_decisions,
 )
+from mascope_backend.api.new.peak_assignments.environment_records import lists_read
 from mascope_backend.api.new.peak_assignments.environments import (
     EnvironmentReading,
     read_batch_environments,
@@ -44,7 +45,6 @@ from mascope_backend.api.new.peak_assignments.run_context import (
 from mascope_backend.db import async_session
 from mascope_backend.runtime import runtime
 from mascope_file.name import get_instrument_type
-from mascope_reference import sources_read
 
 
 # --- resolve --------------------------------------------------------------------
@@ -76,7 +76,7 @@ async def _resolved_chemistry(ctx: RunContext) -> ResolvedProfile:
         named_context=named_context,
         environments=environments,
     )
-    return replace(resolved, lists_read=await _lists_read(resolved))
+    return replace(resolved, lists_read=await _lists_read(resolved, sample.polarity))
 
 
 async def _environments_of(sample) -> EnvironmentReading:
@@ -87,11 +87,12 @@ async def _environments_of(sample) -> EnvironmentReading:
     return batch.reading(sample.sample_item_id)
 
 
-async def _lists_read(resolved) -> tuple[dict, ...]:
-    """The id and version of every active list the run reads under its
-    regimes, as its snapshot records them."""
+async def _lists_read(resolved, polarity: str | None) -> tuple[dict, ...]:
+    """The id and version of every list the run reads under its regimes, its
+    sample's polarity and the deployment's licences, as its snapshot records
+    them."""
     async with async_session() as session:
-        reads = await sources_read(session, resolved.regimes)
+        reads = await lists_read(session, resolved.regimes, [polarity])
     return tuple(source.record() for source in reads if source.read)
 
 

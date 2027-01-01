@@ -405,7 +405,7 @@ describe('BatchAssignDetails checklist', () => {
 
   it('gives each finished stage its one-line result', async () => {
     const summary = summaryOf({ fold: 'done', ...allDone }, { first: 'fold' })
-    summary.fold = { ran: true, reasons: ['library_changed', 'asked'] }
+    summary.fold = { ran: true, reasons: ['library_changed', 'environments_changed', 'asked'] }
     const pass = run('run-9', { current: true, summary })
     await mountDetails({
       status: statusOf('current', { last_pass: { batch_peak_run_id: 'run-9' } }),
@@ -415,7 +415,8 @@ describe('BatchAssignDetails checklist', () => {
     const result = (stage) => stageRow(stage).find('[data-testid="stage-result"]').text()
     expect(result('fold')).toBe('24 samples gathered')
     expect(stageRow('fold').find('[data-testid="stage-reason"]').text()).toBe(
-      'Gathered every sample because a target collection or reference list changed; asked for: Re-assign from scratch'
+      'Gathered every sample because a target collection or reference list changed; ' +
+        "the batch's environments changed; asked for: Re-assign from scratch"
     )
     expect(result('water_ladders')).toBe(
       '4 of 6 water-ladder rungs confirmed, sample peaks re-assigned in 9 batch peaks'

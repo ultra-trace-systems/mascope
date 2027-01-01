@@ -311,17 +311,22 @@ reads them when it starts:
 - **The context is the sample's.** On *Auto*, a sample whose environments name exactly
   one context takes it, after what the batch and the dataset name. Environments that
   name none, or several, leave the profile's own.
-- **The run records it.** The run keeps its sample's environments, the batch's, the
-  regimes, and the name and version of every list it read. The run's chemistry badge
-  names those lists.
+- **It is recorded.** A run keeps its sample's environments, the batch's, the
+  regimes, and the name and version of every list it read. A list detected only in the
+  other polarity, or one the deployment's licence setting excludes, is not read and not
+  named. The run's chemistry badge names the lists. A pass of the batch records the same
+  for the batch.
 
 The assign dialog shows this before a run starts: the batch's environments with their
 sample counts, how many lists are read and which are left out, and where the context
 came from. A batch that mixes environments is shown, not refused.
 
 **When a tag changes.** Nothing re-runs, and existing runs keep what they recorded. The
-assign dialog warns when samples carry other environments than their last run read:
-assign them again to read the lists they select now.
+assign dialog warns when the batch's environments changed since samples were last
+assigned. Tagging one sample can change the lists for the whole batch, so samples nobody
+tagged can count too. **Re-assign** then reads every sample's lists again. A sample with a
+run of its own keeps that run's reading: assign it again from the sample. The dialog says
+how many there are.
 
 ```mermaid
 flowchart TD
@@ -3379,7 +3384,7 @@ not:
 | Your pass is running | the phase it is in, and *Step 3 of 4* | **Cancel** |
 | Another person's pass is running | *Another user is assigning this batch*, its step and when it started | none: the server would refuse a second pass |
 | Up to date | when the last pass ended, *up to date*, the samples it covered, and the change in assigned rows where this tab saw the pass | **Re-assign**, outlined: every stage again |
-| Behind | the first reason, in words: *12 samples added since the last assignment*, *Target collections or reference lists changed since the last assignment*, *Assignment settings changed since the last assignment*, *Assigned by an older engine (0.7.0)* | **Update assignment** when new samples are the only reason, else **Re-assign** |
+| Behind | the first reason, in words: *12 samples added since the last assignment*, *Target collections or reference lists changed since the last assignment*, *Assignment settings changed since the last assignment*, *The batch's environments changed since the last assignment*, *Assigned by an older engine (0.7.0)* | **Update assignment** when new samples are the only reason, else **Re-assign** |
 | Stopped | *Stopped at* the stage: the stages before it were applied | **Retry**: the pass again from that stage |
 | Viewing an earlier run | *Viewing run #3 · 14 Nov 09:30 · read-only* | **Back to current**: the live ledger again |
 
@@ -3652,12 +3657,14 @@ history.
 - **It folds every sample first where the ledger cannot be a starting point**, the
   *Gather samples* phase: where the batch has no batch peaks, where an engine's
   imported result is the current run, where a target collection or reference list the
-  batch reads changed since the last pass, or where the last pass ran under another
-  engine version. Only a fold reads the libraries, so only a fold brings a changed one
-  in. The pass then runs every stage from the first. It can be asked to fold whatever the
+  batch reads changed since the last pass, where the last pass ran under another
+  engine version, or where the environments that select the lists changed. Only a fold
+  reads the libraries, so only a fold brings a changed one in. The pass then runs every
+  stage from the first. It can be asked to fold whatever the
   ledger holds: *Re-assign from scratch*, the API's `fold: always`. The fold's own ratio stability is left to the pass's stage,
   which grades it after the co-variation. The run records what it read: the samples it
-  covered, the engine version, and the target collections and reference lists.
+  covered, the engine version, the target collections and reference lists, and the
+  batch's environments with the lists they select.
 - **One entry in the progress strip.** The pass reports one process, with each stage's
   start as a step of it (*Assigning the batch: Detect series (5/9)*), and the ledger
   reloads after each stage that rewrites members and at the end. While a stage judges
@@ -3715,6 +3722,10 @@ it counts, and the samples or the collections it names:
   the next pass folds every sample first: the read's `needs_fold` says so, and
   `fold_reasons` says why.
 - **Engine changed.** The pass ran under another engine version than the server's.
+- **Environments changed.** A sample's environments, or those of another sample of the
+  batch, changed since it was read, so other reference lists or another context may
+  apply. The next pass folds every sample first. A sample with a run of its own does not
+  count, since a fold takes it from that run.
 - **Stages stale.** A stage stale for any other reason, such as a rebuild since the pass,
   a stage the pass itself left stale, or a sample a stage skipped that reads again
   (`read_again`).

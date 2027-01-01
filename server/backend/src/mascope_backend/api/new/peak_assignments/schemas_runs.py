@@ -54,12 +54,15 @@ class ProfilePreviewRecord(BaseModel):
     #: ``batch`` or ``dataset`` (``auto`` took the one the samples' batch or
     #: its dataset names), ``environment`` (``auto`` took the one context the
     #: samples' environments name), or ``profile`` (the reagent profile's
-    #: default).
+    #: default). Where the samples took it from several, the one most did.
     context_source: str = "profile"
-    #: How the samples' environments name a context, taken or not:
-    #: ``untagged`` (no environment), ``one``, ``none`` (their environments
-    #: name no context) or ``disagree`` (they name several).
-    environment_context: str = "untagged"
+    #: How many of the samples took the context from each source.
+    context_sources: dict[str, int] = {}
+    #: How the samples' environments name a context, taken or not, and how
+    #: many samples each: ``untagged`` (no environment), ``one``, ``none``
+    #: (their environments name no context) or ``disagree`` (they name
+    #: several).
+    environment_contexts: dict[str, int] = {}
     #: The neutral grid the profile and context give the untargeted stage.
     element_ranges: str
     #: The untargeted stage's m/z window, in ppm, for the samples' instrument
@@ -79,7 +82,7 @@ class PreviewEnvironment(BaseModel):
 
 
 class PreviewList(BaseModel):
-    """One active reference list and whether the run would read it."""
+    """One reference list the samples may read, and whether the run would."""
 
     reference_source_id: int
     name: str
@@ -105,13 +108,18 @@ class PreviewEnvironments(BaseModel):
     untagged: int
     #: The regimes the lists are read under; null reads every list.
     regimes: list[str] | None = None
-    #: Every active reference list, by name, and whether it would be read.
+    #: The active reference lists, by name, and whether each would be read.
+    #: One the deployment's licence gate refuses, or one detected only in a
+    #: polarity no previewed sample has, is left out: no environment reads it.
     lists: list[PreviewList]
-    #: Whether a previewed sample's latest run recorded other environments
-    #: than it carries now; nothing re-runs on its own.
+    #: Whether the environments of a previewed sample, or the regimes of its
+    #: batch, changed since it was last assigned; nothing re-runs on its own.
     stale: bool = False
     #: How many previewed samples read stale.
     stale_samples: int = 0
+    #: How many of those have a run of their own: a new run of the sample
+    #: reads them again, and the batch's pass does not.
+    stale_runs: int = 0
 
 
 class ProfilePreviewResponse(BaseModel):

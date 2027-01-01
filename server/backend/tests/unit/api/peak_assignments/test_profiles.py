@@ -18,7 +18,6 @@ from mascope_backend.api.new.peak_assignments.config import (
     named_chemistry_context,
 )
 from mascope_backend.api.new.peak_assignments.environments import (
-    CONTEXT_DISAGREE,
     CONTEXT_ONE,
     CONTEXT_UNTAGGED,
     EnvironmentReading,
@@ -675,13 +674,50 @@ class TestTheContextTheEnvironmentsName:
             ],
         )
         assert [
-            (p["context"], p["context_source"], p["environment_context"], p["samples"])
+            (
+                p["context"],
+                p["context_source"],
+                p["context_sources"],
+                p["environment_contexts"],
+                p["samples"],
+            )
             for p in previews
         ] == [
-            ("chamber", SOURCE_ENVIRONMENT, CONTEXT_ONE, 3),
-            ("ambient-air", SOURCE_PROFILE, CONTEXT_DISAGREE, 2),
-            ("ambient-air", SOURCE_PROFILE, CONTEXT_UNTAGGED, 1),
+            (
+                "ambient-air",
+                SOURCE_PROFILE,
+                {SOURCE_PROFILE: 3},
+                {"disagree": 2, "untagged": 1},
+                3,
+            ),
+            ("chamber", SOURCE_ENVIRONMENT, {SOURCE_ENVIRONMENT: 3}, {"one": 3}, 3),
         ]
+
+    def test_samples_that_resolve_alike_are_one_answer(self):
+        # A partly tagged batch: the tagged samples take the context from
+        # their environments, the others from the profile, and it is the same.
+        air = replace(FOREST, contexts=("ambient-air",))
+        chemistries = [
+            SampleChemistry(tuple(BROMIDE), "-", 20, "orbi"),
+            SampleChemistry(tuple(BROMIDE), "-", 40, "orbi", environments=air),
+        ]
+        (preview,) = preview_resolutions(PeakAssignmentConfig(), chemistries)
+        assert (preview["context"], preview["samples"]) == ("ambient-air", 60)
+        assert preview["context_sources"] == {
+            SOURCE_ENVIRONMENT: 40,
+            SOURCE_PROFILE: 20,
+        }
+        assert preview["environment_contexts"] == {
+            CONTEXT_ONE: 40,
+            CONTEXT_UNTAGGED: 20,
+        }
+        # The one most of its samples took.
+        assert preview["context_source"] == SOURCE_ENVIRONMENT
+        # And where the batch names the context, tags split nothing.
+        (named,) = preview_resolutions(
+            PeakAssignmentConfig(), chemistries, NamedContext(batch="water")
+        )
+        assert named["context_sources"] == {SOURCE_BATCH: 60}
 
 
 class TestSnapshot:
