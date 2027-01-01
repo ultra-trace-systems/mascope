@@ -66,8 +66,7 @@ unconditionally, not via the legacy `MASCOPE_MATCH_SCORE_VERSION` switch:
   (`api/new/peak_assignments/config.py`). Only the scale moved: the key names and the
   shape of the `tier_bands` a run records are unchanged, and the fit is half of the
   product rather than a casualty of it — it stays the stored pure measurement. The bands
-  sit below the legacy `match_params` 0.8/0.7 for the reason they always did (on the fit
-  scale a lone mass-only match scores low by design), and they came down further with the
+  sit below the legacy `match_params` 0.8/0.7, and they came down further with the
   multiplication, since plausibility ≤ 1 and weighting can only move a row down. How far
   was settled by sweeping the pair over a real ledger of 77,911 tiered rows rather than by
   taste: plausibility is a spike at 1.0 with a thin tail (92.8 % of tiered rows score
@@ -122,13 +121,16 @@ hypothetical 0.1 ppm instrument with no isotope information
 The fit score therefore scores the **whole isotope pattern**, not just the monoisotopic
 mass: each predicted isotopologue contributes mass *and* relative-intensity evidence.
 
-The construction follows the probabilistic isotope-pattern matching of **SIRIUS**
+The construction is inspired by the probabilistic isotope-pattern matching of **SIRIUS**
 ([Böcker et al. 2009](https://academic.oup.com/bioinformatics/article/25/2/218/218950);
 [Dührkop et al. 2019](https://www.nature.com/articles/s41592-019-0344-8)), where mass
-deviations are modelled as normal distributions and the pattern is scored as a product of
-per-peak likelihoods. v2 adapts this to centroided industrial spectra by adding
-detection-limit awareness (real signal-to-noise) and resolution-aware mass widths so the
-same score is valid for both Orbitrap and TOF instruments.
+deviations are modelled as normal distributions and the pattern is scored as an unweighted
+product of per-peak likelihoods, with intensity errors on a log scale. v2 departs from it:
+it combines the lines as an abundance-weighted geometric mean (§3.5), reads intensity as a
+Gaussian on the linear share (§3.2), charges a detectable absent line a fixed penalty
+(§3.3), and adds detection-limit awareness (real signal-to-noise) and resolution-aware
+mass widths so the same score is valid for both Orbitrap and TOF instruments. Those parts
+are Mascope's own.
 
 ### Why v2 replaced v1
 
@@ -209,8 +211,11 @@ fitted $\sigma$.
 ### 3.2 Intensity likelihood (noise-propagated tolerance)
 
 Let $r_i = o_i / o_0$ be the observed abundance relative to the base peak. The tolerance on
-$r_i$ comes from **propagating counting noise** through the ratio (the relative error of a
-quotient is the quadrature sum of the relative errors, and $\delta o / o \approx 1/\text{SNR}$):
+$r_i$ comes from **propagating each peak's noise** through the ratio (the relative error of a
+quotient is the quadrature sum of the relative errors, and $\delta o / o \approx 1/\text{SNR}$).
+That is the additive noise the signal-to-noise is measured against. There is no ion
+shot-noise term, and nothing for TOF detector saturation or Orbitrap space charge and
+peak coalescence:
 
 $$ \sigma^{\text{rel}}_i = \max\!\left( r_i\sqrt{\tfrac{1}{s_i^2} + \tfrac{1}{s_0^2}},\; 0.05\,p_i,\; 10^{-3}\right), \qquad
 L^{\text{int}}_i = \exp\!\left(-\tfrac{1}{2}\left(\frac{r_i - p_i}{\sigma^{\text{rel}}_i}\right)^2\right) $$
@@ -427,11 +432,17 @@ geometric mean**:
 
 $$ \text{score} = \exp\!\left(\frac{\sum_i w_i \ln L_i}{\sum_i w_i}\right), \qquad w_i = p_i $$
 
-The geometric mean is the natural combination of independent likelihoods (it is
-$\exp$ of the mean log-likelihood, i.e. a normalised joint likelihood), and the abundance
-weighting means the dominant isotopologues drive the score while trace peaks contribute
-proportionally less. The result is in $[0,1]$, equals $1$ only for a flawless fit, and is
-**monotone in isotopic corroboration** — more clean, in-pattern peaks → higher score.
+This is $\exp$ of the weighted mean log-likelihood. It is not the joint likelihood of
+independent lines, which is their unweighted product: the mean divides the amount of
+evidence back out, and the weighting counts a weak line down a second time, beside the
+noise-scaled width it is already judged at. The abundance weighting means the dominant
+isotopologues drive the score while trace peaks contribute proportionally less. The result
+is in $[0,1]$ and equals $1$ only for a flawless fit. It is **not monotone in isotopic
+corroboration**: a flawless one-line pattern and a flawless five-line pattern both score
+$1$, and a lone peak whose isotope lines would sit under the noise scores on its mass
+alone. More lines lower the score only when they are absent or off. What the number of
+lines says is carried by the engine's caps (a lone peak, a line read), not by this
+score.
 
 ## 4. Parameters
 
@@ -451,8 +462,10 @@ proportionally less. The result is in $[0,1]$, equals $1$ only for a flawless fi
 
 - **Reproducible / instrument-fair:** deterministic; resolution handled by the fitted
   $\sigma$. Live demo fit-quality: median **0.92**, max **1.0**.
-- **Monotone in corroboration:** median score rises with the number of clean, in-tolerance
-  isotopologues (1 peak ≈ 0.3 → full envelope ≈ 0.95). v1 gave ~0.95 regardless.
+- **Corroboration across the demo's ions:** the median score rises with the number of
+  clean, in-tolerance isotopologues (1 peak ≈ 0.3 → full envelope ≈ 0.95). This is a
+  property of the demo's population, not of one ion: an ion with no detectable isotope
+  line scores on its mass alone (§3.5). v1 gave ~0.95 regardless.
 - **Correctly demotes weak matches:** 86 % of sub-0.5 ions on the demo have 0–1
   in-tolerance isotopologues — absent/trace assignments that v1 inflated on mass alone.
 
