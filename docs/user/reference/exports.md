@@ -31,6 +31,12 @@ zip, or when you have asked for many downloads in a short time. A message
 says which. Try again later, and if the shortage of space stays, ask your
 administrator.
 
+**An mzML export is held to the same limits.** The API's mzML export,
+`POST /api/file/mzml`, counts towards the same number of downloads in a short
+time. It also stops when the server's disk space runs low while it writes,
+and then keeps none of what it wrote. The notification says so. Try again
+later.
+
 **Typed text stays text.** A CSV export writes a text cell that a
 spreadsheet would run as a formula (one beginning with `=`, `+`, `-` or `@`)
 behind one apostrophe, and the batch data spreadsheet stores such a cell as

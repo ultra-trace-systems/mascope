@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import datetime
 import os
 import shutil
@@ -31,6 +32,10 @@ from mascope_thermo.thermo import NoScansFoundError
 #: of those missing each; the counts give the rest. A batch of thousands of
 #: files would otherwise send every name in the payload and the message.
 MAX_LISTED_FILES = 10
+
+#: How much of an mzML file is copied into an export's zip between two checks
+#: of the free-disk floor.
+_ZIP_CHUNK_BYTES = 64 * 1024**2
 
 
 def _listed(names: list[str]) -> str:
@@ -76,6 +81,70 @@ def _zip_files(zipfile_path: str, members: list[tuple[str, str]]) -> None:
     with zipfile.ZipFile(zipfile_path, "w", zipfile.ZIP_DEFLATED) as archive:
         for from_path, arcname in members:
             archive.write(from_path, arcname)
+
+
+def _ids(name: str, ids: list[str]):
+    """
+    ``= ANY`` of the ids bound as one text array: ``IN (...)`` binds one
+    parameter per id, and the driver refuses a query of more than 32767,
+    which a list no route caps can reach.
+
+    :param name: The bound parameter's name.
+    :param ids: The ids.
+    :return: The right-hand side of a comparison with the id column.
+    """
+    return any_(bindparam(name, ids, type_=ARRAY(String)))
+
+
+def _check_export_floor(temp_dir: str) -> None:
+    """
+    Stop an mzML export once ``temp_dir`` is below the free-disk floor.
+
+    The export's size is not known before it is written, so nothing is said
+    to be needed: the check passes while the free space is at or above
+    ``[backend] tus_min_free_disk_gb`` (:mod:`mascope_backend.api.lib.disk_floor`).
+
+    :param temp_dir: The user's temp directory the export writes into.
+    :raises ApiException: 507, the download's refusal, when the free space is
+        below the floor.
+    """
+    shortfall = disk_shortfall(temp_dir, 0)
+    if shortfall is not None:
+        runtime.logger.warning(shortfall.log_line("an mzML export", temp_dir))
+        raise ApiException(shortfall.message("mzML export"), shortfall.details(), 507)
+
+
+def _zip_folder(zip_path: str, folder: str, checkpoint) -> None:
+    """
+    Write the files of ``folder`` into a new zip, each under its own name and
+    with its modification time, calling ``checkpoint`` before each file and
+    after each :data:`_ZIP_CHUNK_BYTES` copied.
+
+    :param zip_path: Path of the zip to write.
+    :param folder: The folder whose files go in it.
+    :param checkpoint: Called as the zip grows; what it raises stops the
+        zip, which is removed, and propagates.
+    """
+    try:
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name in sorted(os.listdir(folder)):
+                checkpoint()
+                path = os.path.join(folder, name)
+                # From the file, not the bare name, which would date the
+                # member 1980-01-01.
+                member_info = zipfile.ZipInfo.from_file(path, name)
+                member_info.compress_type = archive.compression
+                with (
+                    open(path, "rb") as source,
+                    archive.open(member_info, "w", force_zip64=True) as member,
+                ):
+                    while chunk := source.read(_ZIP_CHUNK_BYTES):
+                        member.write(chunk)
+                        checkpoint()
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(zip_path)
+        raise
 
 
 async def batch_sample_file_ids(sample_batch_id: str) -> list[str]:
@@ -288,6 +357,13 @@ async def export_mzml(
     written in the terms of :mod:`mascope_backend.vocabulary`, the batch
     spreadsheet's, not in the reader's own (:func:`_instrument_configuration`).
 
+    The files go into the user's temp directory, which the uploads in flight
+    and the downloads share, so the export keeps the free-disk floor they keep
+    (``[backend] tus_min_free_disk_gb``): it checks the floor before each file
+    and as it writes each one and the zip. Once the free space is below it,
+    the export stops, removes everything it wrote and ends in the download's
+    507 error. Its size is not estimated first.
+
     :param sample_file_ids: The sample files to write whole.
     :param sample_item_ids: The samples to write the windows of.
     :param independent_transaction: Flag to indicate if the operation should be treated as an independent transaction
@@ -295,6 +371,8 @@ async def export_mzml(
     :param process_id: Optional identifier for the processing task
     :param parent_id: Optional identifier of the parent task
     :raises NotFoundException: If none of the ids is found
+    :raises ApiException: 507 when the temp directory goes below its
+        free-space floor
     :return: A dictionary with the names written and the ones skipped
     :rtype: dict
     """
@@ -303,7 +381,8 @@ async def export_mzml(
             (
                 await session.execute(
                     select(SampleFile.filename).where(
-                        SampleFile.sample_file_id.in_(sample_file_ids)
+                        SampleFile.sample_file_id
+                        == _ids("sample_file_ids", sample_file_ids)
                     )
                 )
             )
@@ -322,7 +401,10 @@ async def export_mzml(
                 .join(
                     SampleFile, SampleFile.sample_file_id == SampleItem.sample_file_id
                 )
-                .where(SampleItem.sample_item_id.in_(sample_item_ids))
+                .where(
+                    SampleItem.sample_item_id
+                    == _ids("sample_item_ids", sample_item_ids)
+                )
             )
         ).all()
     if not sample_files and not samples:
@@ -348,13 +430,15 @@ async def export_mzml(
     # made unique, not only stamped: two exports started within one second
     # run side by side and would otherwise share it, and its zip.
     single = len(jobs) == 1
+    temp_dir = os.path.dirname(user_temp_path(user_id, "mzml"))
+
+    def check_floor() -> None:
+        _check_export_floor(temp_dir)
+
     out_dir = None
     if not single:
         datetime_stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        out_dir = tempfile.mkdtemp(
-            prefix=f"mzml_{datetime_stamp}_",
-            dir=os.path.dirname(user_temp_path(user_id, "mzml")),
-        )
+        out_dir = tempfile.mkdtemp(prefix=f"mzml_{datetime_stamp}_", dir=temp_dir)
         dirname = os.path.basename(out_dir)
 
     found: list[str] = []
@@ -362,6 +446,7 @@ async def export_mzml(
     download = None
     try:
         for name, filename, polarity, t0, t1 in jobs:
+            await asyncio.to_thread(check_floor)
             # Found as a download finds it: only a Thermo raw file the
             # filestore keeps, under a name that is one path segment.
             datafile_path = await asyncio.to_thread(stored_data_file, filename)
@@ -382,6 +467,7 @@ async def export_mzml(
                     t_min=t0,
                     t_max=t1,
                     instrument=instrument,
+                    checkpoint=check_floor,
                 )
             except NoScansFoundError:
                 not_found.append(name)
@@ -394,10 +480,10 @@ async def export_mzml(
             else:
                 download = f"{dirname}.zip"
                 await asyncio.to_thread(
-                    shutil.make_archive,
-                    user_temp_path(user_id, dirname),
-                    "zip",
+                    _zip_folder,
+                    user_temp_path(user_id, download),
                     out_dir,
+                    check_floor,
                 )
     finally:
         if out_dir is not None:

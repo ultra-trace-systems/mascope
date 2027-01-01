@@ -4217,14 +4217,21 @@ at creation, with HTTP 507, when admitting it would leave less than
 threshold) free on the filesystem holding the upload spool. The same setting
 governs the raw-file bundle a user downloads, which goes into the same
 `temp/` ([Temp downloads](#temp-downloads)): it is not written when the raw
-files it would hold, summed, would leave less than that free.
+files it would hold, summed, would leave less than that free. An mzML export
+(`POST /api/file/mzml`) writes there too. Its size is not known before it is
+written, so it checks the floor before each file and again as it writes:
+once less than `tus_min_free_disk_gb` is free, it stops, removes what it
+wrote, and ends in the same 507 error notification. The conversion of a
+file writes its first copy in one step, between two checks. The free space
+can therefore go below the floor by one first copy for each export running
+at the time, before those exports stop.
 
 ```toml
 [backend]
 tus_min_free_disk_gb = 20
 ```
 
-Set it to `0` to disable the check, for uploads and bundles both. A free space
+Set it to `0` to disable the check, for uploads, bundles and mzML exports. A free space
 the server cannot read never refuses either. The refusal happens before any
 bytes move, and clients retry it, so a squeeze that clears on its own costs
 nothing but a delay. A refused bundle ends in an error notification, and the
@@ -4255,12 +4262,14 @@ file(s)** ask first through `POST /api/file/download/batch` and
 `POST /api/file/download`. A request for several files writes them into one
 zip in `temp/` ([Temp downloads](#temp-downloads)). These two routes read the
 same `raw_download_limit` per ten minutes, in a count of their own that the
-two share. Each request counts once, one file or many; the raw route's count
-is apart from it. Past the budget they answer `429` with `Retry-After` too.
+two share. The mzML export, `POST /api/file/mzml`, counts in that count as
+well. Each request counts once, one file or many; the raw route's count is
+apart from it. Past the budget they answer `429` with `Retry-After` too.
+A request these routes refuse for access counts all the same.
 
 The budget is `raw_download_limit`, 60 by default: 60 files on the raw route,
-and 60 requests on the two download routes together. Set it to `0` to turn
-it off on all three; then nothing is counted at all:
+and 60 requests on the two download routes and the mzML export together. Set
+it to `0` to turn it off on all four; then nothing is counted at all:
 
 ```toml
 [backend]

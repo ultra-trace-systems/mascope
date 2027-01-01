@@ -8,6 +8,9 @@ committed KORBI raw file (two positive MS1 scans, at about 8 s and 16 s), so a
 sample's window is seen to pick its scans by its own t0, t1 and polarity, and
 the file is seen to name the instrument in the vocabulary's terms. What
 a spectrum holds is ``mascope_thermo``'s to test (``tests/test_mzml.py``).
+The task keeps the temp store's free-disk floor as it writes: the free space
+is set by the test, and wherever it drops below the floor the export stops
+and leaves nothing. The route's budget is ``test_file_download_limit.py``'s.
 
 Fixtures used:
 - ``sample_file`` - linked to ``alpha_item`` (ws_alpha, all users are members)
@@ -28,6 +31,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete
 
+from mascope_backend.api.lib import disk_floor
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiException,
     NotFoundException,
@@ -289,6 +293,35 @@ async def test_more_than_one_is_zipped(
 
 
 @pytest.mark.asyncio
+async def test_a_zipped_file_keeps_its_modification_time(
+    raw_file, sample_file, make_sample, monkeypatch
+):
+    item_id = await make_sample(12.0, 60.0)
+    written = datetime.datetime(2026, 10, 23, 12, 34, 56)
+    write_mzml = service.write_mzml
+
+    def write_and_date(*args, **kwargs):
+        result = write_mzml(*args, **kwargs)
+        for path in raw_file.rglob("*.mzML"):
+            os.utime(path, (written.timestamp(), written.timestamp()))
+        return result
+
+    monkeypatch.setattr(service, "write_mzml", write_and_date)
+
+    result = await export_mzml(
+        sample_file_ids=[sample_file], sample_item_ids=[item_id], user_id=1
+    )
+
+    download = result["_notification_data"]["download"]
+    with zipfile.ZipFile(raw_file / download) as archive:
+        members = archive.infolist()
+    assert len(members) == 2
+    for member in members:
+        assert member.date_time == (2026, 10, 23, 12, 34, 56)
+        assert member.compress_type == zipfile.ZIP_DEFLATED
+
+
+@pytest.mark.asyncio
 async def test_two_zipped_exports_in_one_second_do_not_collide(
     raw_file, sample_file, make_sample, monkeypatch
 ):
@@ -416,3 +449,147 @@ async def test_ids_that_find_nothing_are_not_found(raw_file):
         await export_mzml(
             sample_file_ids=["missing"], sample_item_ids=["missing"], user_id=1
         )
+
+
+# ============= The free-disk floor =============
+
+_GB = 1024**3
+FLOOR = 10 * _GB
+
+
+@pytest.fixture
+def disk(monkeypatch):
+    """The free space the export reads, as a test sets it.
+
+    Every read is recorded in ``read``; the free space is above the floor
+    until the read numbered ``below_from`` (from 1), and one byte under it from
+    there on. ``None`` never goes below.
+    """
+    state = SimpleNamespace(below_from=None, read=[])
+
+    def free_disk_bytes(path):
+        state.read.append(path)
+        below = state.below_from is not None and len(state.read) >= state.below_from
+        return FLOOR - 1 if below else FLOOR + _GB
+
+    monkeypatch.setattr(disk_floor, "free_disk_bytes", free_disk_bytes)
+    monkeypatch.setattr(disk_floor, "min_free_bytes", lambda: FLOOR)
+    return state
+
+
+#: The reads of a zipped export of two files, in order: before each file and
+#: once its writer's copy is on disk, then in the zip before each member and
+#: after its one chunk.
+TWO_FILE_READS = 8
+
+
+@pytest.mark.asyncio
+async def test_a_zipped_export_reads_the_floor_as_it_writes(
+    raw_file, sample_file, make_sample, disk
+):
+    item_id = await make_sample(12.0, 60.0)
+
+    result = await export_mzml(
+        sample_file_ids=[sample_file], sample_item_ids=[item_id], user_id=1
+    )
+
+    assert result["_notification_data"]["download"].endswith(".zip")
+    # Every read is of the user's temp directory the export writes into.
+    assert disk.read == [str(raw_file)] * TWO_FILE_READS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("below_from", range(1, TWO_FILE_READS + 1))
+async def test_a_zipped_export_that_crosses_the_floor_stops_and_leaves_nothing(
+    raw_file, sample_file, make_sample, disk, below_from
+):
+    # Below the floor before the first file, once a writer's copy is on disk,
+    # before the second file, or part way through the zip: wherever it is
+    # crossed, the export stops there and removes what it wrote.
+    item_id = await make_sample(12.0, 60.0)
+    disk.below_from = below_from
+
+    with pytest.raises(ApiException) as refusal:
+        await export_mzml(
+            sample_file_ids=[sample_file], sample_item_ids=[item_id], user_id=1
+        )
+
+    assert refusal.value.status_code == 507
+    assert len(disk.read) == below_from
+    assert os.listdir(raw_file) == []
+
+
+@pytest.mark.asyncio
+async def test_an_export_below_the_floor_is_refused_with_the_downloads_error(
+    raw_file, sample_file, disk, monkeypatch
+):
+    disk.below_from = 1
+    written = []
+    monkeypatch.setattr(service, "write_mzml", lambda *a, **k: written.append(a))
+
+    with pytest.raises(ApiException) as refusal:
+        await export_mzml(sample_file_ids=[sample_file], sample_item_ids=[], user_id=1)
+
+    assert refusal.value.status_code == 507
+    assert refusal.value.tech_message == {
+        "free_bytes": FLOOR - 1,
+        "needed_bytes": 0,
+        "min_free_bytes": FLOOR,
+    }
+    assert refusal.value.user_message == (
+        "Not enough free disk space for this mzML export: 10.0 GB free, "
+        "10.0 GB must remain free. Retry once space has been freed."
+    )
+    # Refused before the file: nothing was written.
+    assert written == []
+    assert os.listdir(raw_file) == []
+
+
+@pytest.mark.asyncio
+async def test_a_single_export_that_crosses_the_floor_as_it_writes_leaves_nothing(
+    raw_file, sample_file, disk
+):
+    # Above the floor before the file, below once the writer's copy is on
+    # disk: the one file is not published.
+    disk.below_from = 2
+
+    with pytest.raises(ApiException) as refusal:
+        await export_mzml(sample_file_ids=[sample_file], sample_item_ids=[], user_id=1)
+
+    assert refusal.value.status_code == 507
+    assert len(disk.read) == 2
+    assert os.listdir(raw_file) == []
+
+
+@pytest.mark.asyncio
+async def test_a_floor_of_zero_or_an_unread_disk_never_stops_an_export(
+    raw_file, sample_file, monkeypatch
+):
+    monkeypatch.setattr(disk_floor, "free_disk_bytes", lambda _path: None)
+    monkeypatch.setattr(disk_floor, "min_free_bytes", lambda: FLOOR)
+    first = await export_mzml(
+        sample_file_ids=[sample_file], sample_item_ids=[], user_id=1
+    )
+    monkeypatch.setattr(disk_floor, "free_disk_bytes", lambda _path: 0)
+    monkeypatch.setattr(disk_floor, "min_free_bytes", lambda: 0)
+    second = await export_mzml(
+        sample_file_ids=[sample_file], sample_item_ids=[], user_id=1
+    )
+
+    assert first["data"]["found"] == second["data"]["found"] != []
+
+
+@pytest.mark.asyncio
+async def test_lists_past_the_drivers_parameter_limit_are_looked_up(
+    raw_file, async_session_factory, sample_file
+):
+    # More ids than the driver takes parameters in one query: bound as one
+    # array each, the lookups find the one that exists.
+    missing = [f"nosuch{n:010d}" for n in range(40_000)]
+
+    result = await export_mzml(
+        sample_file_ids=[sample_file, *missing], sample_item_ids=missing, user_id=1
+    )
+
+    name = f"{await _filename(async_session_factory, sample_file)}.mzML"
+    assert result["data"]["found"] == [name]
