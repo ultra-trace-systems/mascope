@@ -200,7 +200,9 @@ To analyse a batch against a collection that already exists:
 3. Click **Save**.
 
 The mirror image also works: right-click a collection and choose **Edit
-batches** to assign it across many batches at once.
+batches** to assign it across many batches at once. For a global collection
+the dialog lists only the batches in your own workspaces, unless you are a
+global admin. Batches elsewhere that use the collection keep it when you save.
 
 ## Run matching
 

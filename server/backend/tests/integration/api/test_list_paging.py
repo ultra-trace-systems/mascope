@@ -623,7 +623,7 @@ CASES = [
     ),
     Case(
         get_target_collections_in_sample_batch,
-        lambda w: {"sample_batch_id": w.batches[0]},
+        lambda w: {"sample_batch_id": w.batches[0], "batch_scope": ALL_WORKSPACES},
         "sample_batch_id",
         "collections_in_batch",
         ("target_collection_id", "sample_batch_id"),

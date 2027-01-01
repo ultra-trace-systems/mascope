@@ -43,6 +43,8 @@ def detect_target_collection_changes(
     target_collection_db: TargetCollection,
     target_collection_update: TargetCollectionUpdate,
     updated_compound_ids: set[str] | None = None,
+    *,
+    removable_batch_ids: set[str],
 ) -> TargetCollectionChanges:
     """
     Detects changes between existing target collection and update data.
@@ -58,6 +60,10 @@ def detect_target_collection_changes(
     :param updated_compound_ids: Final compound IDs that should be associated with the
                                  collection
     :type updated_compound_ids: set[str] | None
+    :param removable_batch_ids: The associated batches the caller is shown. One
+                                the update leaves out counts as removed only
+                                when it is among these.
+    :type removable_batch_ids: set[str]
     :return: Dictionary mapping change types to boolean flags and sets of IDs
     :rtype: dict[str, bool | set[str]]
     """
@@ -81,7 +87,7 @@ def detect_target_collection_changes(
     if target_collection_update.sample_batch_ids is not None:
         desired_batches = set(target_collection_update.sample_batch_ids)
         batches_to_add = desired_batches - sample_batches_db
-        batches_to_remove = sample_batches_db - desired_batches
+        batches_to_remove = (sample_batches_db - desired_batches) & removable_batch_ids
         batches_changed = len(batches_to_add) > 0 or len(batches_to_remove) > 0
 
     # Basic field changes

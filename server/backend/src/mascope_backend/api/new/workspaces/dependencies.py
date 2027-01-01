@@ -972,32 +972,27 @@ async def check_collection_batch_change_access(
     desired_sample_batch_ids: list[str],
     user: User,
     min_role: str,
+    *,
+    batch_scope: "WorkspaceScope",
 ) -> None:
     """Check workspace ACL for changing a collection's batch associations.
 
-    Only the batches being added or removed (relative to the collection's
-    current associations) require workspace access. Associations the request
-    preserves — possible in other workspaces for global collections — do not
-    require membership there.
+    The request is compared with the associations in ``batch_scope``, the ones
+    the collection's detail shows the caller. Of those, only the batches being
+    added or removed require the role; one the request preserves does not. An
+    association outside the scope, possible for a global collection, is not
+    part of the comparison: leaving it out is no removal (the update keeps
+    it), and naming its batch counts as adding it, which is refused.
 
+    :param batch_scope: The workspaces whose batches the caller is shown
+        (:func:`collection_batch_scope`), the same the update is given.
     :raises ForbiddenAccessException: If any added or removed batch resolves
         to a workspace the user lacks the required role for.
     """
     if user.is_superuser:
         return
 
-    async with async_session() as session:
-        current = set(
-            (
-                await session.execute(
-                    select(TargetCollectionInSampleBatch.sample_batch_id).where(
-                        TargetCollectionInSampleBatch.target_collection_id
-                        == target_collection_id
-                    )
-                )
-            ).scalars()
-        )
-
+    current = await reachable_collection_batch_ids(target_collection_id, batch_scope)
     desired = set(desired_sample_batch_ids)
     changed = (desired - current) | (current - desired)
     if changed:
@@ -1091,17 +1086,75 @@ def where_collection_visible(stmt, scope: WorkspaceScope):
     """
     if scope is ALL_WORKSPACES:
         return stmt
-    if not isinstance(scope, (set, frozenset)):
-        raise TypeError(
-            "A target collection list needs a workspace scope: a set of "
-            f"workspace ids or ALL_WORKSPACES, not {scope!r}"
-        )
+    _require_workspace_ids(scope, "A target collection list")
     return stmt.where(
         or_(
             TargetCollection.workspace_id.in_(scope),
             TargetCollection.workspace_id.is_(None),
         )
     )
+
+
+def _require_workspace_ids(scope: object, what: str) -> None:
+    """Refuse a scope that is no set of workspace ids, so a missing one fails
+    closed.
+
+    :param scope: The scope, already known not to be :data:`ALL_WORKSPACES`.
+    :param what: What needs it, as the error's first words.
+    :raises TypeError: When ``scope`` is not a set.
+    """
+    if not isinstance(scope, (set, frozenset)):
+        raise TypeError(
+            f"{what} needs a workspace scope: a set of "
+            f"workspace ids or ALL_WORKSPACES, not {scope!r}"
+        )
+
+
+async def collection_batch_scope(user: User) -> WorkspaceScope:
+    """The workspaces whose batches a target collection names to ``user``.
+
+    A global collection is readable by everyone and used by batches of every
+    workspace, so reading the collection does not grant their names. The scope
+    is :data:`ALL_WORKSPACES` for a superuser and for a global admin, who
+    manages the global collections, else the workspaces ``user`` is a member
+    of.
+    """
+    if user.role_id is not None and user.role_id >= _role_levels["admin"]:
+        return ALL_WORKSPACES
+    return await workspace_scope_for_user(user)
+
+
+def where_collection_batch_reachable(stmt, scope: WorkspaceScope):
+    """Restrict ``stmt``, which selects from ``TargetCollectionInSampleBatch``,
+    to the associations whose batch is in a workspace of ``scope``.
+
+    :raises TypeError: When ``scope`` is neither a set of workspace ids nor
+        :data:`ALL_WORKSPACES`, as :func:`where_collection_visible` does.
+    """
+    if scope is ALL_WORKSPACES:
+        return stmt
+    _require_workspace_ids(scope, "A target collection's batch list")
+    return stmt.where(
+        TargetCollectionInSampleBatch.sample_batch_id.in_(
+            select(SampleBatch.sample_batch_id)
+            .join(Dataset, Dataset.dataset_id == SampleBatch.dataset_id)
+            .where(Dataset.workspace_id.in_(scope))
+        )
+    )
+
+
+async def reachable_collection_batch_ids(
+    target_collection_id: str, scope: WorkspaceScope
+) -> set[str]:
+    """The ids of the batches in ``scope`` a collection is associated with."""
+    stmt = where_collection_batch_reachable(
+        select(TargetCollectionInSampleBatch.sample_batch_id).where(
+            TargetCollectionInSampleBatch.target_collection_id == target_collection_id
+        ),
+        scope,
+    )
+    async with async_session() as session:
+        return set((await session.execute(stmt)).scalars())
 
 
 async def user_can_subscribe_to_room(room: str, user: User) -> bool:

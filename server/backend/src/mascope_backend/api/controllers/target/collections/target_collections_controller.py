@@ -2,6 +2,7 @@ import asyncio
 
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import joinedload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from mascope_backend.api.controllers.sample.batches.status.service import (
     update_sample_batch_status,
@@ -43,10 +44,13 @@ from mascope_backend.api.new.reference.service import (
 )
 from mascope_backend.api.new.workspaces.dependencies import (
     WorkspaceScope,
+    reachable_collection_batch_ids,
+    where_collection_batch_reachable,
     where_collection_visible,
 )
 from mascope_backend.db import (
     IonizationMode,
+    SampleBatch,
     SampleItem,
     TargetCollection,
     TargetCollectionInSampleBatch,
@@ -308,22 +312,28 @@ async def get_target_collections(
 
 
 @api_controller()
-async def get_target_collection(target_collection_id: str) -> dict:
+async def get_target_collection(
+    target_collection_id: str, batch_scope: WorkspaceScope
+) -> dict:
     """
     Retrieves a detailed targert collection by its unique ID.
 
     Steps:
     1. Initialize a database session and construct a query to fetch the target
-       collection by the specified ID, including associated target compounds and sample
-       batches.
+       collection by the specified ID, including associated target compounds.
     2. Execute the query and retrieve the first result.
     3. Check if the target collection exists. If not, raise a NotFoundException.
-    4. Convert the target collection and its associations (target compounds and sample
-       batches) to dictionaries.
+    4. Convert the target collection and its associations (target compounds, and the
+       sample batches in ``batch_scope``) to dictionaries.
     5. Return the target collection's details as a dictionary.
 
     :param target_collection_id: Unique identifier of the target collection to retrieve.
     :type target_collection_id: str
+    :param batch_scope: List and count only the associated batches of these
+        workspaces (``collection_batch_scope``); ``ALL_WORKSPACES`` lists them
+        all. Required: a global collection is read by everyone and used in
+        workspaces its reader is no member of.
+    :type batch_scope: WorkspaceScope
     :raises NotFoundException: If the target collection with the given ID is not found.
     :return: The requested target collection's details including associated target
              compounds and sample batches.
@@ -337,10 +347,6 @@ async def get_target_collection(target_collection_id: str) -> dict:
                 # Load target compounds associated with target collection
                 joinedload(TargetCollection.target_compound).joinedload(
                     TargetCompoundInTargetCollection.target_compound
-                ),
-                # Load sample batches associated with target collection
-                joinedload(TargetCollection.sample_batch).joinedload(
-                    TargetCollectionInSampleBatch.sample_batch
                 ),
             )
             .filter(TargetCollection.target_collection_id == target_collection_id)
@@ -363,15 +369,27 @@ async def get_target_collection(target_collection_id: str) -> dict:
             tc.target_compound.to_dict() for tc in target_collection.target_compound
         ]
 
-        # Add associated sample batches to the target collection dictionary
-        sample_batches = [
-            {
-                "dataset_id": sb.sample_batch.dataset_id,
-                "sample_batch_id": sb.sample_batch.sample_batch_id,
-                "sample_batch_name": sb.sample_batch.sample_batch_name,
-            }
-            for sb in target_collection.sample_batch
-        ]
+        # Add the associated sample batches the caller can reach
+        batch_rows = await session.execute(
+            where_collection_batch_reachable(
+                select(
+                    SampleBatch.dataset_id,
+                    SampleBatch.sample_batch_id,
+                    SampleBatch.sample_batch_name,
+                )
+                .join(
+                    TargetCollectionInSampleBatch,
+                    TargetCollectionInSampleBatch.sample_batch_id
+                    == SampleBatch.sample_batch_id,
+                )
+                .where(
+                    TargetCollectionInSampleBatch.target_collection_id
+                    == target_collection_id
+                ),
+                batch_scope,
+            )
+        )
+        sample_batches = [dict(row) for row in batch_rows.mappings()]
 
         target_collection_dict["optional_anchor_compound_ids"] = sorted(
             tc.target_compound_id
@@ -545,6 +563,7 @@ async def create_target_collection(
 async def update_target_collection(
     target_collection_id: str,
     target_collection_update: TargetCollectionUpdate,
+    batch_scope: WorkspaceScope,
     independent_transaction: bool = False,
 ) -> dict:
     """
@@ -571,12 +590,19 @@ async def update_target_collection(
     :type target_collection_id: str
     :param target_collection_update: Updated data for the target collection
     :type target_collection_update: TargetCollectionUpdate
+    :param batch_scope: The workspaces whose batches the caller is shown
+        (``collection_batch_scope``). ``sample_batch_ids`` replaces the
+        associations in it; one outside it is never removed, since the caller
+        could not know to name it. ``ALL_WORKSPACES`` replaces the whole list
+        (a global admin, a superuser and internal callers).
+    :type batch_scope: WorkspaceScope
     :param independent_transaction: Controls transaction and event behavior
     :type independent_transaction: bool
     :raises NotFoundException: When target collection is not found
     :raises ApiException: 422 when a target compound ID is not in the library
     :raises ValueError: When validation fails
-    :return: Updated target collection data with success message
+    :return: Updated target collection data with success message; of its batch
+        associations, those in ``batch_scope``
     :rtype: dict
     """
     # Unpack update fields
@@ -644,7 +670,12 @@ async def update_target_collection(
         )
 
     changes = detect_target_collection_changes(
-        target_collection_db, target_collection_update, updated_compound_ids
+        target_collection_db,
+        target_collection_update,
+        updated_compound_ids,
+        removable_batch_ids=await reachable_collection_batch_ids(
+            target_collection_id, batch_scope
+        ),
     )
 
     # Step 5b: The optional anchors, which are the collection's compounds
@@ -797,6 +828,21 @@ async def update_target_collection(
         await session.refresh(target_collection_db)
 
         post_update_compound_count = len(target_collection_db.target_compound)
+
+    # The answer carries the collection's associations: keep those the
+    # caller is shown. Set as loaded, so nothing is written back.
+    shown_batch_ids = await reachable_collection_batch_ids(
+        target_collection_id, batch_scope
+    )
+    set_committed_value(
+        target_collection_db,
+        "sample_batch",
+        [
+            association
+            for association in target_collection_db.sample_batch
+            if association.sample_batch_id in shown_batch_ids
+        ],
+    )
 
     # Step 7: Set recalibrate and rematch status for affected sample batches
     # TODO_match If collection type changes, all affected batches need new

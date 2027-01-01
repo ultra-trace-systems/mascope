@@ -2,12 +2,18 @@ from datetime import datetime, timezone
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 
+from mascope_backend.api.new.workspaces.dependencies import (
+    ALL_WORKSPACES,
+    where_collection_batch_reachable,
+)
 from mascope_backend.db import (
     Dataset,
     SampleBatch,
     TargetCollection,
     TargetCollectionInSampleBatch,
+    WorkspaceMember,
 )
 from mascope_backend.db.id import gen_id
 
@@ -22,6 +28,9 @@ create/update and batch update), and changing a collection's batch
 associations additionally requires editor access to the workspaces of the
 batches being added or removed - preserved associations are exempt, so a
 global collection with associations in other workspaces stays manageable.
+
+A global collection is readable by everyone, its batches are not: a caller is
+shown, and replaces, only the associations of the batches they can reach.
 """
 
 
@@ -305,6 +314,216 @@ async def test_batches_only_update_as_outsider_forbidden(
         json={"sample_batch_ids": [scratch_alpha_batch]},
     )
     assert resp.status_code == 403
+
+
+# ============= A global collection's batches, as each caller reaches them =============
+
+
+ASSOCIATIONS = "/api/target/associations/target_collections_in_sample_batch"
+
+
+@pytest_asyncio.fixture
+async def shared_collection(
+    async_session_factory,
+    global_collection_with_beta_batch,
+    scratch_alpha_batch,
+):
+    """Per-test global collection used by a batch of Alpha and one of Beta."""
+    async with async_session_factory() as session:
+        session.add(
+            TargetCollectionInSampleBatch(
+                target_collection_id=global_collection_with_beta_batch,
+                sample_batch_id=scratch_alpha_batch,
+            )
+        )
+        await session.commit()
+    return global_collection_with_beta_batch
+
+
+async def _linked(async_session_factory, collection_id: str) -> set[str]:
+    """The batches the collection is associated with, as stored."""
+    async with async_session_factory() as session:
+        return set(
+            (
+                await session.execute(
+                    select(TargetCollectionInSampleBatch.sample_batch_id).where(
+                        TargetCollectionInSampleBatch.target_collection_id
+                        == collection_id
+                    )
+                )
+            ).scalars()
+        )
+
+
+async def _shown(client, collection_id: str) -> set[str]:
+    """The batches both reads show ``client``, each with an honest count."""
+    detail = await client.get(f"/api/target/collections/{collection_id}")
+    assert detail.status_code == 200, detail.text
+    record = detail.json()["data"]
+    ids = [batch["sample_batch_id"] for batch in record["sample_batches"]]
+    assert record["sample_batches_count"] == len(ids)
+
+    listing = await client.get(
+        ASSOCIATIONS, params={"target_collection_id": collection_id}
+    )
+    assert listing.status_code == 200, listing.text
+    body = listing.json()
+    assert body["results"] == len(body["data"])
+    assert sorted(row["sample_batch_id"] for row in body["data"]) == sorted(ids)
+    return set(ids)
+
+
+@pytest.mark.asyncio
+async def test_outsider_is_shown_no_batches_of_a_global_collection(
+    outsider_client, shared_collection
+):
+    """An account in no workspace reads the collection, not who uses it."""
+    assert await _shown(outsider_client, shared_collection) == set()
+
+
+@pytest.mark.asyncio
+async def test_member_is_shown_their_own_batches_of_a_global_collection(
+    guest_client, shared_collection, scratch_alpha_batch, alpha_dataset
+):
+    """A guest of Alpha is shown Alpha's batch, with its name and dataset."""
+    assert await _shown(guest_client, shared_collection) == {scratch_alpha_batch}
+    resp = await guest_client.get(f"/api/target/collections/{shared_collection}")
+    assert resp.json()["data"]["sample_batches"] == [
+        {
+            "dataset_id": alpha_dataset,
+            "sample_batch_id": scratch_alpha_batch,
+            "sample_batch_name": "Scope Test Alpha Batch",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_global_admin_and_superuser_are_shown_every_batch(
+    admin_client,
+    owner_client,
+    shared_collection,
+    scratch_alpha_batch,
+    scratch_beta_batch,
+):
+    """A global admin is no member of Beta and is shown its batch all the
+    same: they manage the global collections."""
+    every = {scratch_alpha_batch, scratch_beta_batch}
+    assert await _shown(admin_client, shared_collection) == every
+    assert await _shown(owner_client, shared_collection) == every
+
+
+@pytest.mark.asyncio
+async def test_editor_saves_their_batches_and_the_hidden_link_survives(
+    editor_client,
+    async_session_factory,
+    shared_collection,
+    alpha_batch,
+    scratch_alpha_batch,
+    scratch_beta_batch,
+):
+    """An Alpha editor replaces the list they were shown: their batch is
+    swapped for another, Beta's stays, and the answer does not name it."""
+    resp = await editor_client.patch(
+        f"/api/target/collections/{shared_collection}",
+        json={"sample_batch_ids": [alpha_batch]},
+    )
+    assert resp.status_code == 200, resp.text
+    assert scratch_beta_batch not in resp.text
+    answered = resp.json()["data"]["sample_batch"]
+    assert [link["sample_batch_id"] for link in answered] == [alpha_batch]
+    assert await _linked(async_session_factory, shared_collection) == {
+        alpha_batch,
+        scratch_beta_batch,
+    }
+
+
+@pytest.mark.asyncio
+async def test_editor_clears_their_batches_and_the_hidden_link_survives(
+    editor_client, async_session_factory, shared_collection, scratch_beta_batch
+):
+    """An empty list detaches every batch the editor was shown, no other."""
+    resp = await editor_client.patch(
+        f"/api/target/collections/{shared_collection}",
+        json={"sample_batch_ids": []},
+    )
+    assert resp.status_code == 200, resp.text
+    assert await _linked(async_session_factory, shared_collection) == {
+        scratch_beta_batch
+    }
+
+
+@pytest.mark.asyncio
+async def test_naming_a_hidden_batch_is_refused_even_when_it_is_linked(
+    editor_client,
+    async_session_factory,
+    shared_collection,
+    scratch_alpha_batch,
+    scratch_beta_batch,
+):
+    """Naming Beta's batch is refused linked or not, so the answer does not
+    tell an Alpha editor which."""
+    resp = await editor_client.patch(
+        f"/api/target/collections/{shared_collection}",
+        json={"sample_batch_ids": [scratch_alpha_batch, scratch_beta_batch]},
+    )
+    assert resp.status_code == 403
+    assert await _linked(async_session_factory, shared_collection) == {
+        scratch_alpha_batch,
+        scratch_beta_batch,
+    }
+
+
+@pytest_asyncio.fixture
+async def editor_as_beta_guest(async_session_factory, ws_beta, test_users):
+    """The Alpha editor, also a guest of Beta for the test."""
+    member = WorkspaceMember(
+        workspace_member_id=gen_id(),
+        workspace_id=ws_beta["workspace_id"],
+        user_id=test_users["editor"].id,
+        workspace_role="guest",
+        granted_at=datetime.now(timezone.utc),
+        granted_by=test_users["owner"].id,
+    )
+    async with async_session_factory() as session:
+        session.add(member)
+        await session.commit()
+    yield
+    async with async_session_factory() as session:
+        await session.delete(
+            await session.get(WorkspaceMember, member.workspace_member_id)
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_detaching_a_batch_one_only_reads_is_refused(
+    editor_client,
+    editor_as_beta_guest,
+    async_session_factory,
+    shared_collection,
+    scratch_alpha_batch,
+    scratch_beta_batch,
+):
+    """A guest of Beta is shown its batch: keeping it is fine, and leaving it
+    out is a removal, which needs the editor role there."""
+    every = {scratch_alpha_batch, scratch_beta_batch}
+    assert await _shown(editor_client, shared_collection) == every
+    url = f"/api/target/collections/{shared_collection}"
+
+    kept = await editor_client.patch(url, json={"sample_batch_ids": list(every)})
+    assert kept.status_code == 200, kept.text
+    dropped = await editor_client.patch(
+        url, json={"sample_batch_ids": [scratch_alpha_batch]}
+    )
+    assert dropped.status_code == 403
+    assert await _linked(async_session_factory, shared_collection) == every
+
+
+def test_a_missing_batch_scope_fails_closed():
+    stmt = select(TargetCollectionInSampleBatch)
+    with pytest.raises(TypeError, match="workspace scope"):
+        where_collection_batch_reachable(stmt, None)
+    assert where_collection_batch_reachable(stmt, ALL_WORKSPACES) is stmt
 
 
 # ============= Batch side: scope validation =============

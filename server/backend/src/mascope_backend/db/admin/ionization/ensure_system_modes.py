@@ -138,6 +138,7 @@ from mascope_backend.api.new.ionization.modes.versions import (
     make_version,
     repoint_routing,
 )
+from mascope_backend.api.new.workspaces.dependencies import ALL_WORKSPACES
 from mascope_backend.db import (
     IonizationMechanism,
     IonizationMode,
@@ -911,6 +912,7 @@ async def _bring_up_to_date(collection: SeededCollection) -> None:
                 compound_id for compound_id, optional in links.items() if optional
             ],
         ),
+        batch_scope=ALL_WORKSPACES,
         independent_transaction=True,
     )
 

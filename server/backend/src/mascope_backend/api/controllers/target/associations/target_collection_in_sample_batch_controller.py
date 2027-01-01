@@ -7,11 +7,17 @@ from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.models.target.collections.target_collection_pydantic_model import (
     TargetCollectionInSampleBatchSortColumn,
 )
+from mascope_backend.api.new.workspaces.dependencies import (
+    WorkspaceScope,
+    where_collection_batch_reachable,
+)
 from mascope_backend.db import TargetCollectionInSampleBatch, async_session
 
 
 @api_controller()
 async def get_target_collections_in_sample_batch(
+    *,
+    batch_scope: WorkspaceScope,
     sample_batch_id: str | None = None,
     target_collection_id: str | None = None,
     sort: str | None = None,
@@ -19,6 +25,19 @@ async def get_target_collections_in_sample_batch(
     page: int | None = None,
     limit: int | None = None,
 ):
+    """List which target collections are associated with which sample batches.
+
+    :param batch_scope: List and count only the associations whose batch is in
+        these workspaces (``collection_batch_scope``); ``ALL_WORKSPACES`` lists
+        them all. Required: left out, the list raises ``TypeError``.
+    :param sample_batch_id: Only this batch's associations.
+    :param target_collection_id: Only this collection's associations.
+    :param sort: Column to sort by.
+    :param order: Sorting order, ``asc`` or ``desc``.
+    :param page: Page number, given together with ``limit``.
+    :param limit: Number of associations per page.
+    :return: The total count and the associations' ids.
+    """
     # Validate pagination parameters
     if (page is None) != (limit is None):
         raise ValueError(
@@ -37,6 +56,8 @@ async def get_target_collections_in_sample_batch(
                 TargetCollectionInSampleBatch.target_collection_id
                 == target_collection_id
             )
+
+        stmt = where_collection_batch_reachable(stmt, batch_scope)
 
         # Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
