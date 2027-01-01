@@ -57,6 +57,7 @@ vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/NotificationPane.vue', () 
 vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/AboutPane.vue', () => pane)
 
 import SidebarMenu from '@/lib/toolbars/ToolbarAppFilters/SidebarMenu/SidebarMenu.vue'
+import { useSplit } from '@/stores/ui/split'
 import { useSidebarMenu } from '@/lib/toolbars/ToolbarAppFilters/SidebarMenu/state.js'
 
 let pinia
@@ -88,7 +89,7 @@ const mountMenu = async ({
         active: destination,
         home: vi.fn(() => (mocks.app.ui.destination.active = null))
       },
-      split: { left: 30 },
+      split: useSplit(),
       help: { set: vi.fn() },
       notification: { clearRecentBadge: vi.fn() }
     }
@@ -155,6 +156,14 @@ describe('the drawer', () => {
     const tabs = [...drawer().querySelectorAll('[role="tab"]')]
     expect(tabs).toHaveLength(3)
     expect(menu.tab).toBe('notifications')
+  })
+
+  it("is as wide as the dashboard's left column", async () => {
+    localStorage.setItem('mascope-dashboard-split', '[30,70]')
+    await mountMenu()
+    menu.open = true
+    await flushPromises()
+    expect(drawer().style.width).toBe('calc(30vw + 1rem)')
   })
 
   it('leaves the top bar without a Home button', async () => {

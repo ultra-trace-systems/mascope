@@ -43,6 +43,16 @@ vi.mock('@/lib/help', () => ({
 
 import Dashboard from '@/routes/Dashboard.vue'
 
+// jsdom has none. What the dashboard does with it: dashboardSplit.spec.js.
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+)
+
 const BATCH = { sample_batch_id: 'sb-1', sample_batch_name: 'Batch 1' }
 const SAMPLE = { sample_item_id: 'si-1', sample_item_name: 'Sample 1' }
 
@@ -78,7 +88,7 @@ function makeApp({
     ui: {
       tab: { active: 'batch', moved: null, pick: vi.fn((tab) => (app.ui.tab.active = tab)) },
       destination: { active: destination },
-      split: { left: 50, right: 50, top: 50, bottom: 50 },
+      split: { columns: [50, 50], rows: [50, 50] },
       help: { docUrl: (path = '') => `/docs/${path}`, bottom: () => ({}) }
     }
   })

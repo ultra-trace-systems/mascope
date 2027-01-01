@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import Splitter from 'primevue/splitter'
 import SplitterPanel from 'primevue/splitterpanel'
@@ -46,6 +46,26 @@ const app = useApp()
 // the sample table over the target browser, beside the chart tabs.
 const destination = computed(() => app.ui.destination.active)
 const batchView = computed(() => !destination.value && Boolean(app.data.batch.focused))
+
+// The splitter between the two columns, whichever layout it is in. The split
+// store sizes it from its width, which changes with the window, the sidebar
+// and the sample strip, and is none while no batch is open. PrimeVue reads the
+// panels' sizes only as it mounts, so a new default is put in place here.
+const columnSplit = peakAssignmentEnabled ? 'main' : 'columns'
+const columnSplitter = ref(null)
+let widthObserver = null
+onMounted(() => {
+  widthObserver = new ResizeObserver(([entry]) =>
+    app.ui.split.fit(columnSplit, entry.contentRect.width)
+  )
+  widthObserver.observe(columnSplitter.value.$el)
+})
+onBeforeUnmount(() => widthObserver?.disconnect())
+watch(
+  () => app.ui.split[columnSplit],
+  () => columnSplitter.value?.resetState(),
+  { flush: 'post' }
+)
 
 // A disabled tab keeps its pointer events (see the style below) so that its
 // tooltip can say what enables it. PrimeVue's Tab would still take the click
@@ -156,20 +176,14 @@ const tabs = computed(() => [
       <div v-if="peakAssignmentEnabled" v-show="batchView" class="chemistry-main">
         <SampleStrip />
         <Splitter
+          ref="columnSplitter"
           class="ledger-detail"
-          stateStorage="local"
-          stateKey="mascope-main-split"
-          @resize="
-            ({ sizes }) => {
-              app.ui.split.ledger = sizes[0]
-              app.ui.split.detail = sizes[1]
-            }
-          "
+          @resizeend="({ sizes }) => app.ui.split.keep('main', sizes)"
         >
-          <SplitterPanel :size="app.ui.split.ledger" :minSize="20" data-testid="ledger-column">
+          <SplitterPanel :size="app.ui.split.main[0]" :minSize="20" data-testid="ledger-column">
             <PaneBrowserMatch />
           </SplitterPanel>
-          <SplitterPanel :size="app.ui.split.detail" :minSize="25">
+          <SplitterPanel :size="app.ui.split.main[1]" :minSize="25">
             <PaneDetail />
           </SplitterPanel>
         </Splitter>
@@ -177,37 +191,21 @@ const tabs = computed(() => [
       <Splitter
         v-else
         v-show="batchView"
+        ref="columnSplitter"
         style="height: 100%"
-        stateStorage="local"
-        stateKey="mascope-dashboard-split"
-        @resize="
-          ({ sizes }) => {
-            app.ui.split.left = sizes[0]
-            app.ui.split.right = sizes[1]
-          }
-        "
+        @resizeend="({ sizes }) => app.ui.split.keep('columns', sizes)"
       >
-        <SplitterPanel :size="app.ui.split.left" :minSize="10">
-          <Splitter
-            layout="vertical"
-            stateStorage="local"
-            stateKey="mascope-browser-split"
-            @resize="
-              ({ sizes }) => {
-                app.ui.split.top = sizes[0]
-                app.ui.split.bottom = sizes[1]
-              }
-            "
-          >
-            <SplitterPanel :size="app.ui.split.top" :minSize="10">
+        <SplitterPanel :size="app.ui.split.columns[0]" :minSize="10">
+          <Splitter layout="vertical" @resizeend="({ sizes }) => app.ui.split.keep('rows', sizes)">
+            <SplitterPanel :size="app.ui.split.rows[0]" :minSize="10">
               <PaneBrowserSample />
             </SplitterPanel>
-            <SplitterPanel :size="app.ui.split.bottom" :minSize="10">
+            <SplitterPanel :size="app.ui.split.rows[1]" :minSize="10">
               <PaneBrowserMatch />
             </SplitterPanel>
           </Splitter>
         </SplitterPanel>
-        <SplitterPanel :size="app.ui.split.right" :minSize="10">
+        <SplitterPanel :size="app.ui.split.columns[1]" :minSize="10">
           <Panel id="charts">
             <!-- A tab picked here is the user's own pick, which the tab
                  store's watchers leave alone for a moment. -->

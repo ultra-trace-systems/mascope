@@ -7,12 +7,8 @@ import ProgressSpinner from 'primevue/progressspinner'
 import Button from 'primevue/button'
 import Popover from 'primevue/popover'
 
-import { useApp } from '@/stores'
-
 import { samplesShown, withSampleMarkers } from './samples.js'
 import { followTimeTicks } from './timeTicks.js'
-
-const app = useApp()
 
 const props = defineProps({
   id: {
@@ -358,7 +354,9 @@ onBeforeUnmount(() => {
   plot.value?.removeEventListener('plotly_react', readView)
 })
 
-const ready = computed(() => created.value && derived.value.layout && app.ui.split.right)
+// A boolean, not the layout: the layout is a new object at every change of it,
+// which would run the watcher below and draw the chart in full each time.
+const ready = computed(() => Boolean(created.value && derived.value.layout))
 
 watch(
   () => ready.value,

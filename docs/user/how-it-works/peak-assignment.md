@@ -2106,6 +2106,10 @@ flowchart LR
     The bar beside the switch holds the scope's own action: the run shown and **Assign
     sample** on **This sample**, **Assign batch** on **Whole batch**.
 
+    Drag the divider between the ledger and the detail to share out the width. Until
+    you do, the ledger's width follows the window's. After that it keeps the share you
+    gave it, and the browser remembers it.
+
 - **The detail** shows what the ledger's focused row is, in three rows you can resize:
     - On top, the inspector card. On **This sample** it is the focused peak's card
       (*The peak inspector*, below). On **Whole batch** it is the card of the batch peak

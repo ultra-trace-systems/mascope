@@ -280,7 +280,7 @@ watchEffect(() => {
       @update:visible="onDrawerVisibleUpdate"
       header="Mascope"
       position="left"
-      :style="`width: calc(${app.ui.split.left}vw + 1rem);`"
+      :style="`width: calc(${app.ui.split.columns[0]}vw + 1rem);`"
     >
       <template #header>
         <TabList>

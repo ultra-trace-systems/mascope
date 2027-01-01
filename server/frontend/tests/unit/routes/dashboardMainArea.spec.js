@@ -39,6 +39,16 @@ vi.mock('@/lib/scope', () => ({ ScopeStrip: stub('ScopeStrip') }))
 
 import Dashboard from '@/routes/Dashboard.vue'
 
+// jsdom has none. What the dashboard does with it: dashboardSplit.spec.js.
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+)
+
 function makeApp({ batch = { sample_batch_id: 'sb-1' }, destination = null } = {}) {
   return reactive({
     data: {
@@ -49,7 +59,7 @@ function makeApp({ batch = { sample_batch_id: 'sb-1' }, destination = null } = {
     ui: {
       tab: { active: 'batch' },
       destination: { active: destination },
-      split: { left: 40, right: 60, top: 50, bottom: 50, ledger: 42, detail: 58 },
+      split: { columns: [41, 59], rows: [50, 50], main: [42, 58] },
       help: { docUrl: (path = '') => `/docs/${path}`, bottom: () => ({}) }
     }
   })
@@ -57,9 +67,8 @@ function makeApp({ batch = { sample_batch_id: 'sb-1' }, destination = null } = {
 
 const SplitterStub = {
   name: 'SplitterStub',
-  props: ['layout', 'stateKey', 'stateStorage'],
-  emits: ['resize'],
-  template: '<div class="splitter" :data-key="stateKey"><slot /></div>'
+  props: ['layout'],
+  template: '<div class="splitter"><slot /></div>'
 }
 const PanelStub = {
   name: 'PanelStub',
@@ -92,7 +101,7 @@ describe('Dashboard with peak assignment: the chemistry-first main area', () => 
     expect(shown(main)).toBe(true)
     const [strip, splitter] = main.element.children
     expect(strip.className).toBe('SampleStrip')
-    expect(splitter.dataset.key).toBe('mascope-main-split')
+    expect(splitter.className).toContain('splitter')
     const panels = wrapper.findAllComponents(PanelStub)
     expect(panels.map((panel) => panel.element.firstElementChild.className)).toEqual([
       'PaneBrowserMatch',
@@ -106,13 +115,6 @@ describe('Dashboard with peak assignment: the chemistry-first main area', () => 
     expect(wrapper.find('.PaneTabBatch').exists()).toBe(false)
     expect(wrapper.find('.PaneTabSample').exists()).toBe(false)
     expect(wrapper.find('.PaneTabMatch').exists()).toBe(false)
-  })
-
-  it('keeps the split as it is dragged', () => {
-    mountDashboard()
-    wrapper.findComponent(SplitterStub).vm.$emit('resize', { sizes: [35, 65] })
-    expect(mocks.app.ui.split.ledger).toBe(35)
-    expect(mocks.app.ui.split.detail).toBe(65)
   })
 
   it("gives a sidebar destination the main area, and keeps the batch's in place", () => {
