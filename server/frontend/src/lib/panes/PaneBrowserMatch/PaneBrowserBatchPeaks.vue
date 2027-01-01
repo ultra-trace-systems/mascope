@@ -1540,13 +1540,13 @@ watch(
         v-if="formulaOf(data)"
         class="formula"
         :field="formulaOf(data)"
-        :tooltip="data.consensus_formula ? null : ION_TOOLTIP"
+        :tooltip="data.consensus_formula || ION_TOOLTIP"
       />
     </template>
 
     <!-- The ion the batch peak is, and the xN pill where the batch reads its
          neutral through N channels: it opens the channels together. The text is
-         the ledger's `ion-text`: cut under a lens on a narrow ledger, its hover
+         the ledger's `ion-text`: cut on a narrow ledger, its hover
          the full ion (lib/ledger/narrow.css). -->
     <template #ion="{ data }">
       <span class="ion ion-text" v-tooltip.top="data.consensus_ion_formula || null">{{

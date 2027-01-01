@@ -7,7 +7,7 @@ import { hiddenAt, outOfSightAt, parseNarrowRules, styleAt } from './narrowRules
 // The ledger at narrow widths (docs/dev/assignment_ledger_and_card.md, section
 // 3.3): a container query drops the Level column, then the samples, then the
 // batch's badges, then the intensity's bar, and the level's chips show in the
-// Tier cell only where the Level column is gone. Two cells narrow instead of
+// Tier cell only where the Level column is gone. Others narrow instead of
 // dropping: the tier chip's word goes from sight with the badges, and the
 // Intensity column's minimum width with the bar. Under a lens, whose Channel
 // or Step column takes room of its own, each step comes LENS px sooner, in the
@@ -27,15 +27,29 @@ const BATCH_SCOPE = source('panes', 'PaneBrowserMatch', 'PaneBrowserBatchPeaks.v
 const LENS = 96
 // Each step, by the width it comes at without a lens.
 const STEPS = [
-  ['.ledger .col-level', 900],
-  ['.ledger .col-samples', 780],
-  ['.ledger .col-across', 680],
-  ['.ledger .intensity-bar', 560]
+  ['.ledger .col-level', 1060],
+  ['.ledger .col-samples', 960],
+  ['.ledger .col-across', 880],
+  ['.ledger .intensity-bar', 680]
 ]
-// A lens's own step, which drops nothing: the Ion cell's text is cut from
-// the widest ledger at which a channel lens's long ions passed its edge,
-// measured on the demo (MAS-1537).
-const ION_STEP = 698
+// The steps that narrow a cell and drop none: the tier's word goes from sight,
+// the Ion cell's text is cut, and last the padding, the formula and a list's
+// name give way (MAS-1791).
+const WORD_STEP = 720
+const ION_STEP = 630
+const LAST_STEP = 550
+// Either side of every step, with and without a lens: a rule holds from one
+// step to the next, so these are all the widths that can differ.
+const EDGES = [
+  ...new Set(
+    parseNarrowRules().flatMap(({ minWidth, maxWidth }) => {
+      const at = minWidth ?? maxWidth
+      return at == null ? [] : [at - 0.5, at, at + 0.5]
+    })
+  )
+]
+// The ledger's width in a window of 1280, 1600 and 1920 px, at the usual split.
+const USUAL = [482.9, 610.9, 738.9]
 const LEDGERS = [
   ['without a lens', false, 0],
   ['under a lens', true, LENS]
@@ -90,7 +104,7 @@ describe('the narrow ledger', () => {
   })
 
   it('reads every rule it holds', () => {
-    expect(parseNarrowRules()).toHaveLength(33)
+    expect(parseNarrowRules()).toHaveLength(52)
   })
 
   // The rules for a ledger with no lens are as they were: a lens's rules are
@@ -149,11 +163,11 @@ describe('the narrow ledger', () => {
     const short = '.ledger .intensity-label-short'
     const mark = '.ledger .provisional-short'
     expect(hiddenAt(1200)).toEqual(['.ledger .tier-level', short, mark])
-    expect(hiddenAt(901)).toEqual(['.ledger .tier-level', short, mark])
-    expect(hiddenAt(900)).toEqual([short, mark, '.ledger .col-level'])
-    expect(hiddenAt(850)).toEqual([short, mark, '.ledger .col-level'])
-    expect(hiddenAt(681)).toEqual([short, mark, '.ledger .col-level', '.ledger .col-samples'])
-    expect(hiddenAt(640)).toEqual([
+    expect(hiddenAt(1061)).toEqual(['.ledger .tier-level', short, mark])
+    expect(hiddenAt(1060)).toEqual([short, mark, '.ledger .col-level'])
+    expect(hiddenAt(961)).toEqual([short, mark, '.ledger .col-level'])
+    expect(hiddenAt(881)).toEqual([short, mark, '.ledger .col-level', '.ledger .col-samples'])
+    expect(hiddenAt(700)).toEqual([
       short,
       '.ledger .col-level',
       '.ledger .col-samples',
@@ -167,16 +181,16 @@ describe('the narrow ledger', () => {
     ])
   })
 
-  // The tier chip shows its dot alone with the badges gone, at 680 px and
+  // The tier chip shows its dot alone after the badges are gone, at 720 px and
   // below, and its word above. Taken from sight, not dropped: the word stays
   // the chip's accessible name. A role chip's word is no `tier-word`.
   it.each(LEDGERS)(
-    "takes the tier's word from sight at 680 px and below, %s",
+    "takes the tier's word from sight at 720 px and below, %s",
     (_, lens, sooner) => {
       const word = '.ledger .tier-cell .tier-word'
       for (let width = 300; width <= 1600; width++) {
         expect(outOfSightAt(width, { lens }).includes(word), `at ${width} px`).toBe(
-          width <= 680 + sooner
+          width <= WORD_STEP + sooner
         )
         expect(hiddenAt(width, { lens }), `at ${width} px`).not.toContain(word)
       }
@@ -212,8 +226,8 @@ describe('the narrow ledger', () => {
   // minimum gives way at the same width.
   it.each(
     LEDGERS.flatMap(([name, lens, sooner]) => [
-      ['.ledger .col-tier', 680 + sooner, name, lens],
-      ['.ledger .col-intensity', 560 + sooner, name, lens]
+      ['.ledger .col-tier', WORD_STEP + sooner, name, lens],
+      ['.ledger .col-intensity', 680 + sooner, name, lens]
     ])
   )('lowers the minimum width of %s at %i px and below, %s', (selector, at, _, lens) => {
     for (let width = 300; width <= 1600; width++) {
@@ -234,7 +248,7 @@ describe('the narrow ledger', () => {
       for (let width = 300; width <= 1600; width += 0.5) {
         const fullGone = outOfSightAt(width, { lens }).includes('.ledger .intensity-label')
         const shortShown = !hiddenAt(width, { lens }).includes('.ledger .intensity-label-short')
-        expect(fullGone, `at ${width} px`).toBe(width <= 560 + sooner)
+        expect(fullGone, `at ${width} px`).toBe(width <= 680 + sooner)
         expect(shortShown, `at ${width} px`).toBe(fullGone)
         expect(hiddenAt(width, { lens }), `at ${width} px`).not.toContain(
           '.ledger .intensity-label'
@@ -244,7 +258,7 @@ describe('the narrow ledger', () => {
   )
 
   // The Tier header's provisional mark shortens with the tier chips' words,
-  // at 680 px and below: its asterisk in sight, its word taken from sight but
+  // at 720 px and below: its asterisk in sight, its word taken from sight but
   // kept as its name, so the header no longer holds the column wider than its
   // cells. The mark's hover explains it at every width.
   it.each(LEDGERS)(
@@ -255,7 +269,7 @@ describe('the narrow ledger', () => {
           '.ledger .col-tier .provisional-word'
         )
         const shortShown = !hiddenAt(width, { lens }).includes('.ledger .provisional-short')
-        expect(wordGone, `at ${width} px`).toBe(width <= 680 + sooner)
+        expect(wordGone, `at ${width} px`).toBe(width <= WORD_STEP + sooner)
         expect(shortShown, `at ${width} px`).toBe(wordGone)
         expect(hiddenAt(width, { lens }), `at ${width} px`).not.toContain(
           '.ledger .col-tier .provisional-word'
@@ -266,18 +280,18 @@ describe('the narrow ledger', () => {
 
   // The lens column: its 5 rem minimum and the note's 15 rem cap live here.
   // The note under a label that differs shortens to "differs" from the lens's
-  // first step, before any cell drops, and at its last step the label is cut,
+  // first step, before any cell drops, and with the bar the label is cut,
   // the column's minimum width gone with it. Without a lens neither changes.
   it.each(LEDGERS)('narrows the lens column only at its own steps, %s', SLOW, (_, lens) => {
     for (let width = 300; width <= 1600; width += 0.5) {
       const at = `at ${width} px`
       expect(styleAt('.ledger .lens-differs', 'max-width', width, { lens }), at).toBe(
-        lens && width <= 900 + LENS ? '3.8em' : '15rem'
+        lens && width <= 1060 + LENS ? '3.8em' : '15rem'
       )
       expect(styleAt('.ledger .col-lens', 'min-width', width, { lens }), at).toBe(
-        lens && width <= 560 + LENS ? '0' : '5rem'
+        lens && width <= 680 + LENS ? '0' : '5rem'
       )
-      const cut = lens && width <= 560 + LENS
+      const cut = lens && width <= 680 + LENS
       expect(styleAt('.ledger .lens-label', 'max-width', width, { lens }), at).toBe(
         cut ? '4.5rem' : undefined
       )
@@ -293,20 +307,22 @@ describe('the narrow ledger', () => {
     }
   })
 
-  // Under a lens the Ion cell's text is cut from ION_STEP px down, to the
-  // column's own 5 rem: the cell holds 4 rem, the column's minimum less its
-  // padding. It narrows a cell and drops none, so the four dropping steps
-  // keep their widths and their order (above). Without a lens the cell is
-  // never cut, and the xN pill beside the text is styled by no rule.
-  it.each(LEDGERS)("cuts the Ion cell's text only under a lens, %s", SLOW, (_, lens) => {
+  // The Ion cell's text is cut from ION_STEP px down, to the column's own
+  // 5 rem: the cell holds 4 rem, the column's minimum less its padding. It
+  // narrows a cell and drops none, and the xN pill beside the text is styled
+  // by no rule.
+  it.each(LEDGERS)("cuts the Ion cell's text at its step, %s", SLOW, (_, lens, sooner) => {
     for (let width = 300; width <= 1600; width += 0.5) {
       const at = `at ${width} px`
-      const cut = lens && width <= ION_STEP
+      const cut = width <= ION_STEP + sooner
       expect(styleAt('.ledger .ion-cell', 'max-width', width, { lens }), at).toBe(
         cut ? '4rem' : undefined
       )
       expect(styleAt('.ledger .ion-cell', 'display', width, { lens }), at).toBe(
         cut ? 'inline-flex' : undefined
+      )
+      expect(styleAt('.ledger .ion-cell', 'align-items', width, { lens }), at).toBe(
+        cut ? 'baseline' : undefined
       )
       expect(styleAt('.ledger .ion-text', 'text-overflow', width, { lens }), at).toBe(
         cut ? 'ellipsis' : undefined
@@ -328,5 +344,86 @@ describe('the narrow ledger', () => {
   // The Column's inline 5 rem is the floor the cut stops at: no query lowers it.
   it('keeps the Ion column its inline 5 rem minimum', () => {
     expect(LEDGER).toMatch(/<Column :field="fields\.ion" sortable style="min-width: 5rem">/)
+  })
+
+  // The actions column holds its two buttons, and at the last step no more
+  // than they take: its width is here, and not inline, so the step can lower it.
+  it.each(LEDGERS)('gives the actions column its width, %s', (_, lens, sooner) => {
+    for (const width of EDGES) {
+      expect(styleAt('.ledger .col-actions', 'min-width', width, { lens }), `at ${width} px`).toBe(
+        width <= LAST_STEP + sooner ? '0' : '5rem'
+      )
+    }
+    const column = LEDGER.match(/<Column[^>]*headerClass="col-actions"[^>]*>/)
+    expect(column[0]).toContain('bodyClass="col-actions"')
+    expect(column[0]).not.toMatch(/width/)
+  })
+
+  // The copy button beside a formula keeps its place in the layout while it is
+  // hidden; from the badges' step on it is taken out of it. The ripple sets its
+  // position inline, so the rule must be important.
+  it.each(LEDGERS)(
+    'lays the copy button over the row from the badges on, %s',
+    (_, lens, sooner) => {
+      const button = '.ledger .compound-formula .field > .p-button'
+      for (const width of EDGES) {
+        const over = width <= 880 + sooner
+        const at = `at ${width} px`
+        expect(styleAt(button, 'position', width, { lens }), at).toBe(
+          over ? 'absolute !important' : undefined
+        )
+        expect(styleAt(button, 'left', width, { lens }), at).toBe(over ? '100%' : undefined)
+        expect(styleAt(button, 'margin-left', width, { lens }), at).toBe(over ? '0' : undefined)
+        // Over the next cell's text, it must hide what it covers.
+        expect(styleAt(button, 'z-index', width, { lens }), at).toBe(over ? '1' : undefined)
+        expect(styleAt(button, 'background', width, { lens }), at).toBe(
+          over ? 'var(--p-content-background)' : undefined
+        )
+        expect(styleAt('.ledger .compound-formula .field', 'position', width, { lens }), at).toBe(
+          over ? 'relative' : undefined
+        )
+      }
+    }
+  )
+
+  it.each(LEDGERS)('narrows the padding, the formula and the name last, %s', (_, lens, sooner) => {
+    const text = '.ledger .compound-formula .field > span'
+    for (const width of EDGES) {
+      const last = width <= LAST_STEP + sooner
+      const read = (selector, property) => styleAt(selector, property, width, { lens })
+      expect(
+        [
+          read('.ledger .p-datatable-tbody > tr > td', 'padding-inline'),
+          read('.ledger .p-datatable-thead > tr > th', 'padding-inline'),
+          read('.ledger .compound-formula .formula', 'font-size'),
+          read('.ledger .compound-listing', 'max-width'),
+          read(text, 'max-width'),
+          read(text, 'overflow'),
+          read(text, 'text-overflow')
+        ],
+        `at ${width} px`
+      ).toEqual(
+        last
+          ? ['0.15rem', '0.15rem', '0.82rem', '8rem', '6.75rem', 'hidden', 'ellipsis']
+          : Array(7).fill(undefined)
+      )
+    }
+  })
+
+  // What a reader gets at the usual windows: the last step at 1280 px, the
+  // tier's dot and the cut ion at 1600, the tier's word and the bar at 1920.
+  it('fits its steps to the usual windows', () => {
+    const dot = '.ledger .tier-cell .tier-word'
+    const reads = USUAL.map((width) => [
+      styleAt('.ledger .col-actions', 'min-width', width) === '0',
+      styleAt('.ledger .ion-cell', 'max-width', width) === '4rem',
+      outOfSightAt(width).includes(dot),
+      hiddenAt(width).includes('.ledger .intensity-bar')
+    ])
+    expect(reads).toEqual([
+      [true, true, true, true],
+      [false, true, true, true],
+      [false, false, false, false]
+    ])
   })
 })

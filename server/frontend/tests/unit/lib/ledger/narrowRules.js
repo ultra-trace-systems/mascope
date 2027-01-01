@@ -59,6 +59,9 @@ function* rulesIn(css) {
   }
 }
 
+// The specs read the same rules at thousands of widths: each text is parsed once.
+const parsed = new Map()
+
 /**
  * The narrow rules as `{ minWidth, maxWidth, selector, declarations, effect }`,
  * each applying to one selector at the ledger widths its container query
@@ -66,6 +69,11 @@ function* rulesIn(css) {
  * every width, has neither bound.
  */
 export function parseNarrowRules(css = rules) {
+  if (!parsed.has(css)) parsed.set(css, parseRules(css))
+  return parsed.get(css)
+}
+
+function parseRules(css) {
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, '')
   const found = []
   // `(min-width: N)`, `(max-width: N)`, or `(width > N)`, which holds above

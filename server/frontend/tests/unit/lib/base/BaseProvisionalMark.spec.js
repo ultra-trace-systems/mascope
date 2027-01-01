@@ -56,8 +56,8 @@ describe('BaseProvisionalMark', () => {
   it.each([
     [300, '*'],
     [600, '*'],
-    [680, '*'],
-    [681, TIERING_PROVISIONAL.label],
+    [720, '*'],
+    [721, TIERING_PROVISIONAL.label],
     [1200, TIERING_PROVISIONAL.label]
   ])('in a ledger of %i px shows %j', (width, seen) => {
     const wrapper = mountInLedger({ collapsible: true })

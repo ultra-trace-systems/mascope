@@ -2212,17 +2212,17 @@ person's act.
 
 As the ledger's column narrows, it drops cells in a fixed order, the least read first:
 the **Level**, then **Samples**, then **Across the batch**, then the intensity's bar. The
-m/z, the compound, the ion, the intensity's number and the tier stay at every width.
-Where **Across the batch** goes, each tier chip shows its dot alone, and its hover names
-the tier; a reagent or artifact chip keeps its word. The **Tier** header's *provisional* mark
-shortens to an asterisk there, its explanation still on hover. Where the bar goes, the
-**Intensity** column narrows to its number and its header reads **Int.**, the full name
-on hover.
+m/z, the compound, the ion, the intensity's number, the tier and the row's buttons stay
+at every width. After **Across the batch** goes, each tier chip shows its dot alone, and
+its hover names the tier; a reagent or artifact chip keeps its word. The **Tier** header's
+*provisional* mark shortens to an asterisk there, its explanation still on hover. Where the
+bar goes, the **Intensity** column narrows to its number and its header reads **Int.**, the
+full name on hover. Narrower still, a long ion is cut with an ellipsis, then a long formula
+and a list's name; each shows in full on hover. The **×N** pill beside an ion stays whole
+and still opens the channels.
 
 Under a lens, whose **Channel** or **Step** column takes room of its own, each of these
-comes sooner. A narrow ledger under a lens also shortens the **Ion** cell: a long ion is
-cut with an ellipsis and shows in full on hover. The **×N** pill beside it stays whole
-and still opens the channels.
+comes sooner.
 
 ### The filter bar
 

@@ -1104,7 +1104,10 @@ describe('PaneBrowserBatchPeaks reference-list column', () => {
 
     // Under the formula, in the Compound cell.
     const compound = listed.find('[data-testid="compound-cell"]')
-    expect(compound.find('.compound-formula .copyable').text()).toBe('C6H12O6')
+    const formula = compound.find('.compound-formula .copyable')
+    expect(formula.text()).toBe('C6H12O6')
+    // A narrow ledger can cut a long formula: its hover gives it whole.
+    expect(formula.attributes('data-tooltip')).toBe('C6H12O6')
     expect(compound.find('.compound-listing .listing-name').text()).toBe(
       'decamethylcyclopentasiloxane +1'
     )
