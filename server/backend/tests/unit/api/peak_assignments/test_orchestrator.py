@@ -39,6 +39,10 @@ from mascope_backend.api.controllers.target.lib.compute.target_ions_compute impo
     FileLines,
 )
 from mascope_backend.api.new.peak_assignments import judging_loop
+from mascope_backend.api.new.peak_assignments.environments import (
+    UNTAGGED,
+    EnvironmentReading,
+)
 from mascope_backend.api.new.peak_assignments.profiles import NamedContext
 
 
@@ -299,7 +303,7 @@ def _seeded_chain(
 
 
 async def _known_set_as_read(
-    sample, match_params, mechanisms, _claimed, *, known_window, resolution
+    sample, match_params, mechanisms, _claimed, *, known_window, resolution, regimes
 ):
     """``stage_a_pass._read_known_set`` through ``sample_inputs``' own reads,
     which the tests stand in for, with no reference ion left out."""
@@ -311,6 +315,7 @@ async def _known_set_as_read(
         *mechanisms,
         known_window=known_window,
         resolution=resolution,
+        regimes=regimes,
     )
     return sample_inputs.StageAKnown(frame, pd.DataFrame(), {})
 
@@ -450,6 +455,20 @@ def _patches(
             f"{_RESOLVE}.named_context_for",
             new_callable=AsyncMock,
             return_value=NamedContext(),
+        ),
+        # The environments of the sample's batch live in its acquisition
+        # metadata; this batch carries none, so every list is read.
+        "environments": patch(
+            f"{_RESOLVE}._environments_of",
+            new_callable=AsyncMock,
+            return_value=UNTAGGED,
+        ),
+        "lists_read": patch(
+            f"{_RESOLVE}._lists_read",
+            new_callable=AsyncMock,
+            return_value=(
+                {"reference_source_id": 7, "name": "mirror", "version": "v1"},
+            ),
         ),
         "claim": _stand_in("assignment_claim", _claim_stub()),
         "session": _stand_in("async_session", side_effect=recorder.session_factory),
@@ -2704,10 +2723,47 @@ class TestResolvedProfile:
             "file_lines": FileLines("HIGH", resolution),
             # Stage A matches the lines (MAS-1274).
             "lines": True,
+            # An untagged batch reads every list.
+            "regimes": None,
         }
         snapshot = recorder.recorded_configs()[0]["resolved_profile"]
         assert snapshot["known_window"] == (
             None if expected is None else expected.to_json()
+        )
+
+    @pytest.mark.asyncio
+    async def test_stage_a_reads_the_lists_the_batch_s_environments_select(self):
+        """The regimes of the sample's batch reach Stage A's reference fetch,
+        and the run records its environments, the regimes and the lists read
+        (``docs/dev/sample_filters_and_metadata.md``, 4.6)."""
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+
+        peaks = _peaks_df([("p1", 181.0707, 10000.0), ("p2", 182.0741, 660.0)])
+        recorder = _Recorder()
+        mocks = _start(_patches(recorder, peaks, _stage_a_rows()))
+        mocks["environments"].return_value = EnvironmentReading(
+            sample=("boreal-forest",),
+            contexts=("chamber",),
+            batch=(("boreal-forest", 3),),
+            regimes=("biogenic_soa", "monoterpene_ox"),
+        )
+
+        await _run(PeakAssignmentConfig(run_untargeted=False))
+
+        assert mocks["reference"].await_args.kwargs["regimes"] == frozenset(
+            {"biogenic_soa", "monoterpene_ox"}
+        )
+        snapshot = recorder.recorded_configs()[0]["resolved_profile"]
+        assert snapshot["regimes"] == ["biogenic_soa", "monoterpene_ox"]
+        assert snapshot["environments"]["sample"] == ["boreal-forest"]
+        assert snapshot["environments"]["batch"] == {"boreal-forest": 3}
+        assert snapshot["lists_read"] == [
+            {"reference_source_id": 7, "name": "mirror", "version": "v1"}
+        ]
+        # On auto, the one context the sample's environments name.
+        assert (snapshot["context"], snapshot["context_source"]) == (
+            "chamber",
+            "environment",
         )
 
     @pytest.mark.asyncio

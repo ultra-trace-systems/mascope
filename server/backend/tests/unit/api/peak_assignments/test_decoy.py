@@ -52,6 +52,7 @@ from mascope_backend.api.new.peak_assignments.engine import (
     score_ions_by_fit,
 )
 from mascope_backend.api.new.peak_assignments.envelope_fit import inherited_envelope_fit
+from mascope_backend.api.new.peak_assignments.environments import EnvironmentReading
 from mascope_backend.api.new.peak_assignments.mass_gate import (
     apply_mass_gate,
     measure_mass_gate,
@@ -445,6 +446,29 @@ class TestPlanningADecoy:
             batch="chamber", dataset="ambient-air"
         )
 
+    def test_a_decoy_reads_the_environments_its_control_recorded(self):
+        # MAS-342: the lists and the context the control's environments
+        # selected are the decoy's, whatever the samples are tagged with now.
+        control = _control()
+        reading = EnvironmentReading(
+            sample=("boreal-forest",),
+            contexts=("chamber",),
+            batch=(("boreal-forest", 4),),
+            regimes=("monoterpene_ox",),
+        )
+        control[RESOLVED_PROFILE_KEY]["environments"] = reading.record()
+
+        plan = plan_decoy(SHIFT, PeakAssignmentConfig(decoy=SHIFT), "run-c", control)
+
+        assert plan.environments.reads_as(reading)
+        assert plan.environments.context == "chamber"
+
+    def test_a_control_from_before_environments_read_every_list(self):
+        plan = plan_decoy(SHIFT, PeakAssignmentConfig(decoy=SHIFT), "run-c", _control())
+
+        assert plan.environments.regimes is None
+        assert plan.environments.sample == ()
+
     def test_a_control_from_before_the_named_context_names_none(self):
         # Such a control resolved `auto` to its profile's default, as a decoy
         # naming nothing does.
@@ -707,6 +731,32 @@ class TestADecoyRun:
             "batch",
         )
         assert resolved["named_context"] == {"batch": "chamber", "dataset": None}
+
+    @pytest.mark.asyncio
+    async def test_a_decoy_reads_its_control_s_lists_whatever_the_tags_are_now(
+        self,
+    ):
+        # MAS-342: the samples were retagged since the control ran; the decoy
+        # reads the lists its control read, and does not read the tags again.
+        recorded = EnvironmentReading(
+            sample=("boreal-forest",),
+            contexts=("chamber",),
+            regimes=("monoterpene_ox",),
+        )
+        mocks = self._start(_plan(environments=recorded))
+
+        await _run(PeakAssignmentConfig(decoy=SHIFT))
+
+        mocks["environments"].assert_not_awaited()
+        assert mocks["reference"].await_args.kwargs["regimes"] == frozenset(
+            {"monoterpene_ox"}
+        )
+        resolved = self.recorder.recorded_configs()[-1][RESOLVED_PROFILE_KEY]
+        assert resolved["regimes"] == ["monoterpene_ox"]
+        assert (resolved["context"], resolved["context_source"]) == (
+            "chamber",
+            "environment",
+        )
 
     @pytest.mark.asyncio
     async def test_every_read_of_the_run_sees_the_shifted_axis(self):

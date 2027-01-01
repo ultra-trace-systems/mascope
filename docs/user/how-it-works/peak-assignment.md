@@ -54,7 +54,9 @@ Every peak is assigned in a two-stage engine:
   lines whichever stage reads it. Target matching reads a TOF file's lines merged at
   one resolving power for every file, and an Orbitrap file's one isotopologue per line. A reference list is matched only within its own element,
   carbon and mass window, under a ceiling the sample's chemistry context sets; only in
-  the polarity it is detected in; and it contributes radicals only if it allows them.
+  the polarity it is detected in; only where the environments of the sample's batch
+  select it (*The lists a batch's environments select*, below); and it contributes
+  radicals only if it allows them.
   The target library is read through the ionization mechanisms of the sample's mode; a
   reference list also through the channels the run opens for itself (*A list through
   the channels a run opens*, below). Every mechanism of the mode is read, a dimer
@@ -286,11 +288,52 @@ matrix prior.
 sample, but nothing in a sample says whether it was drawn from the open air or a smog
 chamber, so a chamber experiment searched as ambient air. A dataset or a batch can name
 its context once: **Chemistry context** in the dialog that creates or edits it. A run on
-*Auto* then takes the batch's, else the dataset's, else the profile's own. A copy of a
-batch keeps the context the original names. A context
-named for the run wins over all three, and *No profile* keeps no context. The run
-records where its context came from, and the launcher says when the batch or the
-dataset named it.
+*Auto* then takes the batch's, else the dataset's, else the one the sample's
+environments name, else the profile's own. A copy of a batch keeps the context the
+original names. A context named for the run wins over all of them, and *No profile*
+keeps no context. The run records where its context came from, and the launcher says
+when the batch, the dataset or the environments named it.
+
+**The lists a batch's environments select.** A sample can be tagged with environments,
+such as a boreal forest ([Environments](../concepts/index.md#environments)). Each
+environment names a chemistry context and regimes, and each reference list declares its
+regimes in its header ([Reference compound lists](../guides/reference-lists.md)). A run
+reads them when it starts:
+
+- **The lists are the batch's.** The regimes are those of every environment the
+  batch's samples carry, and every sample of the batch is read under them, so one batch
+  has one reading of the lists. A list is read when the list is always active, when it
+  declares no regimes, or when one of its regimes is among them. A database or a CSV
+  declares none, so it is always read.
+- **An untagged sample reads everything.** One sample with no environment makes the
+  batch read every list, as it did before environments. So does a tag the registry does
+  not hold. A missing tag cannot lose an identification.
+- **The context is the sample's.** On *Auto*, a sample whose environments name exactly
+  one context takes it, after what the batch and the dataset name. Environments that
+  name none, or several, leave the profile's own.
+- **The run records it.** The run keeps its sample's environments, the batch's, the
+  regimes, and the name and version of every list it read. The run's chemistry badge
+  names those lists.
+
+The assign dialog shows this before a run starts: the batch's environments with their
+sample counts, how many lists are read and which are left out, and where the context
+came from. A batch that mixes environments is shown, not refused.
+
+**When a tag changes.** Nothing re-runs, and existing runs keep what they recorded. The
+assign dialog warns when samples carry other environments than their last run read:
+assign them again to read the lists they select now.
+
+```mermaid
+flowchart TD
+  A[Run starts] --> B{"Every sample of the batch tagged?"}
+  B -- no --> C[Read every list]
+  B -- yes --> D[Regimes of all its environments]
+  D --> E{"List always active or declares no regimes?"}
+  E -- yes --> F[Read it]
+  E -- no --> G{"A regime in common?"}
+  G -- yes --> F
+  G -- no --> H[Leave it out]
+```
 
 **Priors of an atmosphere.** Ambient air, chamber and indoor air hold two formula
 shapes only where something besides the mass fit saw them: sulfur, and two or more

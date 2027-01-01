@@ -17,10 +17,17 @@ from mascope_backend.api.new.peak_assignments.config import (
     PeakAssignmentPresets,
     named_chemistry_context,
 )
+from mascope_backend.api.new.peak_assignments.environments import (
+    CONTEXT_DISAGREE,
+    CONTEXT_ONE,
+    CONTEXT_UNTAGGED,
+    EnvironmentReading,
+)
 from mascope_backend.api.new.peak_assignments.profiles import (
     SOURCE_BATCH,
     SOURCE_CONFIG,
     SOURCE_DATASET,
+    SOURCE_ENVIRONMENT,
     SOURCE_FITTED_WIDTH,
     SOURCE_PROFILE,
     NamedContext,
@@ -557,6 +564,124 @@ class TestSearchConfiguration:
             resolved.search_config(["[M+H]+", "[M+Na]+"]).ionizations
             == "[M+H]+,[M+Na]+"
         )
+
+
+FOREST = EnvironmentReading(
+    sample=("boreal-forest",),
+    contexts=("chamber",),
+    batch=(("boreal-forest", 2),),
+    regimes=("biogenic_soa", "monoterpene_ox"),
+)
+
+
+class TestTheContextTheEnvironmentsName:
+    """``sample_filters_and_metadata.md`` 4.6: on ``auto`` a sample whose
+    environments name exactly one context takes it, after what the batch and
+    the dataset name and before the profile's default."""
+
+    def resolve(self, environments, named=None, config=None):
+        return resolve_profile(
+            config or PeakAssignmentConfig(),
+            BROMIDE,
+            instrument_type="orbi",
+            polarity="-",
+            named_context=named,
+            environments=environments,
+        )
+
+    def test_auto_takes_the_one_context_the_environments_name(self):
+        resolved = self.resolve(FOREST)
+        assert resolved.context is presets.CHAMBER
+        assert resolved.context_source == SOURCE_ENVIRONMENT
+
+    def test_environments_that_disagree_fall_to_the_profiles_default(self):
+        resolved = self.resolve(
+            replace(FOREST, sample=("a", "b"), contexts=("chamber", "water"))
+        )
+        assert resolved.context is presets.AMBIENT_AIR
+        assert resolved.context_source == SOURCE_PROFILE
+
+    def test_environments_that_name_none_fall_to_the_profiles_default(self):
+        resolved = self.resolve(replace(FOREST, contexts=()))
+        assert resolved.context is presets.AMBIENT_AIR
+        assert resolved.context_source == SOURCE_PROFILE
+
+    @pytest.mark.parametrize(
+        "named, context, source",
+        [
+            (NamedContext(batch="indoor-air"), presets.INDOOR_AIR, SOURCE_BATCH),
+            (NamedContext(dataset="water"), presets.WATER, SOURCE_DATASET),
+        ],
+    )
+    def test_what_the_batch_or_dataset_names_comes_first(self, named, context, source):
+        resolved = self.resolve(FOREST, named=named)
+        assert resolved.context is context
+        assert resolved.context_source == source
+
+    def test_a_context_the_run_names_wins(self):
+        resolved = self.resolve(FOREST, config=PeakAssignmentConfig(context="water"))
+        assert resolved.context is presets.WATER
+        assert resolved.context_source == SOURCE_CONFIG
+
+    def test_the_identity_profile_keeps_no_context_but_its_regimes(self):
+        resolved = self.resolve(FOREST, config=PeakAssignmentConfig(profile="none"))
+        assert resolved.context is presets.NO_CONTEXT
+        # The lists are the environments' to select whatever the profile.
+        assert resolved.regimes == frozenset({"biogenic_soa", "monoterpene_ox"})
+
+    def test_an_untagged_sample_resolves_as_before_and_reads_every_list(self):
+        resolved = self.resolve(None)
+        assert resolved == self.resolve(EnvironmentReading())
+        assert resolved.context_source == SOURCE_PROFILE
+        assert resolved.regimes is None
+
+    def test_the_snapshot_records_the_environments_regimes_and_lists(self):
+        lists = ({"reference_source_id": 3, "name": "terpenes", "version": "v2"},)
+        snapshot = replace(self.resolve(FOREST), lists_read=lists).snapshot()
+        assert snapshot["environments"] == {
+            "sample": ["boreal-forest"],
+            "contexts": ["chamber"],
+            "context_reading": CONTEXT_ONE,
+            "batch": {"boreal-forest": 2},
+            "untagged": 0,
+            "regimes": ["biogenic_soa", "monoterpene_ox"],
+        }
+        assert snapshot["regimes"] == ["biogenic_soa", "monoterpene_ox"]
+        assert snapshot["lists_read"] == [
+            {"reference_source_id": 3, "name": "terpenes", "version": "v2"}
+        ]
+
+    def test_an_untagged_snapshot_records_every_list_read(self):
+        snapshot = self.resolve(None).snapshot()
+        assert snapshot["regimes"] is None
+        assert snapshot["environments"]["context_reading"] == CONTEXT_UNTAGGED
+        assert snapshot["lists_read"] is None
+
+    def test_the_preview_says_how_the_environments_named_a_context(self):
+        previews = preview_resolutions(
+            PeakAssignmentConfig(),
+            [
+                SampleChemistry(tuple(BROMIDE), "-", 3, "orbi", environments=FOREST),
+                SampleChemistry(
+                    tuple(BROMIDE),
+                    "-",
+                    2,
+                    "orbi",
+                    environments=replace(
+                        FOREST, sample=("a", "b"), contexts=("chamber", "water")
+                    ),
+                ),
+                SampleChemistry(tuple(BROMIDE), "-", 1, "orbi"),
+            ],
+        )
+        assert [
+            (p["context"], p["context_source"], p["environment_context"], p["samples"])
+            for p in previews
+        ] == [
+            ("chamber", SOURCE_ENVIRONMENT, CONTEXT_ONE, 3),
+            ("ambient-air", SOURCE_PROFILE, CONTEXT_DISAGREE, 2),
+            ("ambient-air", SOURCE_PROFILE, CONTEXT_UNTAGGED, 1),
+        ]
 
 
 class TestSnapshot:

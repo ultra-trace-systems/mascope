@@ -78,6 +78,7 @@ def _inputs(purity_seen: list) -> tuple[AsyncMock, AsyncMock]:
         ctx.resolved_profile = SimpleNamespace(
             fallback_sigma_ppm=0.61,
             context=SimpleNamespace(known_window="the neighbour's window"),
+            regimes="the neighbour's regimes",
         )
 
     async def claim(ctx):
@@ -184,6 +185,7 @@ class TestANeighbourIsReadByItsOwnFirstPass:
             "fallback_sigma_ppm": 0.61,
             "known_window": "the neighbour's window",
             "reagent_offset": "the neighbour's reagent offset",
+            "regimes": "the neighbour's regimes",
         }
         # Never a decoy's inherited tolerance, never a fit: its own lines at
         # today's numbers, so the pool cannot feed on itself.

@@ -345,6 +345,7 @@ describe('BaseRunProvenance: the chemistry', () => {
   it.each([
     ['batch', 'Chemistry context: Chamber, the one set for the batch'],
     ['dataset', 'Chemistry context: Chamber, the one set for the dataset'],
+    ['environment', "Chemistry context: Chamber, the one set by the sample's environments"],
     ['profile', "Chemistry context: Chamber, the profile's default"]
   ])('says where auto found a context the %s gave', (source, line) => {
     const chip = mountRecording(
@@ -356,6 +357,25 @@ describe('BaseRunProvenance: the chemistry', () => {
       })
     ).findAll('.tag')[1]
     expect(chip.attributes('data-tooltip').split('\n')).toContain(line)
+  })
+
+  // A run under environments read only the lists they select; one under none
+  // (regimes null, or a run from before environments) read every list.
+  it('names the lists a run read under its environments', () => {
+    const tooltip = (record) =>
+      mountRecording(withChemistry({ ...RESOLVED, ...record }))
+        .findAll('.tag')[1]
+        .attributes('data-tooltip')
+        .split('\n')
+    expect(
+      tooltip({
+        regimes: ['monoterpene_ox'],
+        lists_read: [{ name: 'Contaminants' }, { name: 'Monoterpene oxidation' }]
+      })
+    ).toContain('Reference lists its environments select: Contaminants, Monoterpene oxidation')
+    expect(tooltip({ regimes: null, lists_read: [{ name: 'Contaminants' }] }).join()).not.toContain(
+      'Reference lists'
+    )
   })
 
   it("says when a TOF's window was bounded by the sample's fitted width", () => {

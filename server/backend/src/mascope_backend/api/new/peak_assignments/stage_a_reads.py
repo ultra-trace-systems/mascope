@@ -131,6 +131,7 @@ async def _stage_a_assignments(
     inherited_model: MeasurementModel | None = None,
     inherited_envelope: RunEnvelopeFit | None = None,
     resolution: Callable[[float], float] | None | object = RESOLVE_RESOLUTION,
+    regimes: frozenset[str] | None = None,
 ) -> StageAResult:
     """Stage A: database-first assignment from the known composition set.
 
@@ -166,6 +167,9 @@ async def _stage_a_assignments(
         the other does not use (:func:`score_ions_by_fit`).
     :param known_window: The resolved chemistry context's ceiling on every
         reference source's window, or None where the context sets none.
+    :param regimes: The regimes the run's environments read the reference
+        lists under (``profiles.ResolvedProfile.regimes``); None reads every
+        list.
     :param reagent_offset: Where the reagent pre-pass's lines put the mass
         axis. Stage A scores at it where the target library matched too few
         lines, or too few ions, to fit an offset and the lines show one beyond
@@ -231,32 +235,27 @@ async def _stage_a_assignments(
         inherited_model=inherited_model,
         inherited_envelope=inherited_envelope,
         resolution=resolution,
-    )
-    if inherited_envelope is not None:
-        # A decoy's commits are wrong formulas on a moved axis, and few: it
-        # fits no tolerance on them, and was scored at its control's above.
-        return (
-            first.rows,
-            first.confidence_calibration,
-            first.mass_accuracy,
-            inherited_envelope,
-            first.listed_formulas,
-            first.scored,
-            first.curve,
-            first.absent,
-        )
-    # The tolerance is fitted on what Stage A committed, which a sample with no
-    # library match has nothing of: it can still take its neighbours' curve,
-    # each read under this run's config and match parameters.
-    envelope = await fit_run_envelope_tolerance(
-        sample,
-        first.scored,
-        first.rows,
-        model=MeasurementModel.v1(first.mass_accuracy, fallback_sigma_ppm),
-        read_neighbour=_neighbour_reader(config, match_params),
+        regimes=regimes,
     )
     stage_a_assignments, scored = first.rows, first.scored
-    if envelope.fit.level != LEVEL_DEFAULT and not first.matched.empty:
+    # A decoy's commits are wrong formulas on a moved axis, and few: it fits no
+    # tolerance on them, and was scored at its control's above. Any other
+    # run's tolerance is fitted on what Stage A committed, which a sample with
+    # no library match has nothing of: it can still take its neighbours'
+    # curve, each read under this run's config and match parameters.
+    envelope = (
+        inherited_envelope
+        if inherited_envelope is not None
+        else await fit_run_envelope_tolerance(
+            sample,
+            first.scored,
+            first.rows,
+            model=MeasurementModel.v1(first.mass_accuracy, fallback_sigma_ppm),
+            read_neighbour=_neighbour_reader(config, match_params),
+        )
+    )
+    refit = inherited_envelope is None and envelope.fit.level != LEVEL_DEFAULT
+    if refit and not first.matched.empty:
         # Gated and scored again at the fitted tolerance, and the peaks
         # arbitrated on that, at the first pass's width and offset: the ones
         # the run records and Stage B and the mass gate are scored at. The
@@ -464,6 +463,7 @@ async def _read_neighbour_lines(
             fallback_sigma_ppm=fallback_sigma_ppm,
             known_window=inputs.resolved_profile.context.known_window,
             reagent_offset=inputs.reagent_offset,
+            regimes=inputs.resolved_profile.regimes,
         )
     return await asyncio.to_thread(
         envelope_lines,

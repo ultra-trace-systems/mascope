@@ -1005,8 +1005,7 @@ class TestTheStageListsInputs:
             patch.object(stage_resolve, "sample_setup", return_value=None),
             patch.object(stage_resolve, "_mechanisms_of", return_value=([], [])),
             patch.object(stage_resolve, "_instrument_type", return_value="tof"),
-            patch.object(stage_resolve, "resolve_profile", return_value=resolved),
-            patch.object(stage_resolve, "named_context_for", return_value=None),
+            patch.object(stage_resolve, "_resolved_chemistry", return_value=resolved),
             patch.object(
                 pipeline.sample_mechanisms,
                 "_resolve_secondary_channels",

@@ -385,6 +385,7 @@ def _read_ctx(kept, *, peaks=PEAKS, sample="si-1", resolution=None, **chemistry)
         "mechanism_ids": ["mech-h"],
         "judged": ["mech-h"],
         "window": None,
+        "regimes": None,
         **chemistry,
     }
     return SimpleNamespace(
@@ -400,7 +401,8 @@ def _read_ctx(kept, *, peaks=PEAKS, sample="si-1", resolution=None, **chemistry)
             SimpleNamespace(ionization_mechanism_id=m) for m in chemistry["judged"]
         ],
         resolved_profile=SimpleNamespace(
-            context=SimpleNamespace(known_window=chemistry["window"])
+            context=SimpleNamespace(known_window=chemistry["window"]),
+            regimes=chemistry["regimes"],
         ),
     )
 
@@ -472,8 +474,10 @@ async def test_the_lists_are_read_once_a_pass_at_the_same_inputs(resolution_read
         # A given reading through a channel the spectrum did not open.
         {"judged": ["mech-h", "mech-nh4"]},
         {"window": "another window"},
+        # The batch's environments select other lists.
+        {"regimes": frozenset({"monoterpene_ox"})},
     ],
-    ids=["floor", "mechanisms", "judged mechanisms", "known window"],
+    ids=["floor", "mechanisms", "judged mechanisms", "known window", "regimes"],
 )
 async def test_the_lists_read_at_other_inputs_are_read_again(resolution_reads, moved):
     kept, lists = KeptMeasurement(), Reader()

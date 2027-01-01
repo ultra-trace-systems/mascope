@@ -13,6 +13,8 @@ import pytest
 from mascope_backend.api.new.peak_assignments import ledger_reads
 from mascope_backend.api.new.peak_assignments.ledger_reads import (
     _recorded_ceiling,
+    _recorded_regimes,
+    _recorded_scope,
     with_known_compounds,
 )
 from mascope_tools.composition.known_window import KnownWindow
@@ -45,12 +47,15 @@ def lookup(monkeypatch):
     """Fake the scoped lookup; record what it was asked."""
     asked = {}
 
-    async def known_listings(formulas, *, licenses=None, ceiling=None, polarity=None):
+    async def known_listings(
+        formulas, *, licenses=None, ceiling=None, polarity=None, regimes=None
+    ):
         asked.update(
             formulas=list(formulas),
             licenses=licenses,
             ceiling=ceiling,
             polarity=polarity,
+            regimes=regimes,
         )
         listed = {
             "C3H7NO": {"identities": [DMF], "total": 1},
@@ -97,12 +102,16 @@ async def test_it_asks_as_a_run_of_the_sample_matches(lookup, monkeypatch):
     # no name for its formula.
     monkeypatch.setattr(ledger_reads, "reference_license_gate", lambda: ["CC-BY-4.0"])
     ceiling = KnownWindow(frozenset({"C", "H", "N", "O"}), 40, 700.0)
-    await with_known_compounds(the_row(), polarity="negative", ceiling=ceiling)
-    assert (lookup["licenses"], lookup["ceiling"], lookup["polarity"]) == (
-        ["CC-BY-4.0"],
-        ceiling,
-        "negative",
+    regimes = frozenset({"monoterpene_ox"})
+    await with_known_compounds(
+        the_row(), polarity="negative", ceiling=ceiling, regimes=regimes
     )
+    assert (
+        lookup["licenses"],
+        lookup["ceiling"],
+        lookup["polarity"],
+        lookup["regimes"],
+    ) == (["CC-BY-4.0"], ceiling, "negative", regimes)
 
 
 @pytest.mark.asyncio
@@ -149,3 +158,34 @@ class TestTheRunsCeiling:
     def test_an_unreadable_record_bounds_nothing(self):
         config = {"resolved_profile": {"known_window": {"elements": ["Qq"]}}}
         assert _recorded_ceiling(config) is None
+
+
+class TestTheRunsRegimes:
+    """The lists a run's environments selected (MAS-342): a list it did not
+    read names nothing on its rows."""
+
+    def test_are_read_off_the_resolved_profile_the_run_recorded(self):
+        config = {"resolved_profile": {"regimes": ["monoterpene_ox", "biogenic_soa"]}}
+        assert _recorded_regimes(config) == frozenset(
+            {"monoterpene_ox", "biogenic_soa"}
+        )
+        # Tagged, with regimes no list declares: only what is always read.
+        assert _recorded_regimes({"resolved_profile": {"regimes": []}}) == frozenset()
+
+    def test_a_run_that_recorded_none_read_every_list(self):
+        assert _recorded_regimes(None) is None
+        assert _recorded_regimes({"resolved_profile": {}}) is None
+        assert _recorded_regimes({"resolved_profile": {"regimes": None}}) is None
+
+    def test_the_scope_carries_the_ceiling_and_the_regimes(self):
+        window = KnownWindow(frozenset({"C", "H", "O"}), 30, 500.0)
+        config = {
+            "resolved_profile": {
+                "known_window": window.to_json(),
+                "regimes": ["isoprene_ox"],
+            }
+        }
+        assert _recorded_scope(config) == {
+            "ceiling": window,
+            "regimes": frozenset({"isoprene_ox"}),
+        }

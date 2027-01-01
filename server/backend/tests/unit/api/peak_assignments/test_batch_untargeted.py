@@ -31,6 +31,7 @@ from mascope_backend.api.new.peak_assignments.batch_untargeted import (
     search_outcome,
 )
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+from mascope_backend.api.new.peak_assignments.environments import UNTAGGED
 from mascope_backend.api.new.peak_assignments.partner_gate import PARTNER_GATE_KEPT
 from mascope_backend.api.new.peak_assignments.pipeline import admitted_targets
 from mascope_backend.api.new.peak_assignments.profiles import (
@@ -785,7 +786,10 @@ async def test_a_judging_reads_what_its_lists_hold_without_their_lines():
         mechanism_ids=["im-h"],
         judged_mechanisms=judged,
         searched_mechanisms=judged[:1],
-        resolved_profile=SimpleNamespace(context=SimpleNamespace(known_window=None)),
+        resolved_profile=SimpleNamespace(
+            context=SimpleNamespace(known_window=None),
+            regimes=frozenset({"monoterpene_ox"}),
+        ),
         resolution=None,
     )
     known = pd.DataFrame(
@@ -801,6 +805,8 @@ async def test_a_judging_reads_what_its_lists_hold_without_their_lines():
 
     assert fetch.await_args.args[3] is judged
     assert fetch.await_args.kwargs["lines"] is False
+    # The lists the run's environments select, as Stage A reads them.
+    assert fetch.await_args.kwargs["regimes"] == frozenset({"monoterpene_ox"})
     assert formulas == frozenset({"C6H12O6"})
     assert list(ions) == [("C6H12O6", "im-br")]
 
@@ -1866,6 +1872,8 @@ async def test_a_list_naming_the_neutral_corroborates_a_measured_reading(listed)
         "resolution": None,
         # Read for what they list, not matched (MAS-1274).
         "lines": False,
+        # The batch carries no environment: every list (MAS-342).
+        "regimes": None,
     }
 
 
@@ -2176,11 +2184,16 @@ async def test_a_searched_samples_width_centre_and_tolerance_are_one_records():
 
 @pytest.fixture(autouse=True)
 def nothing_named():
-    """The context a sample's batch and dataset name lives with them in the
-    database; these samples' name none unless a test says."""
-    with patch(
-        f"{_RESOLVE}.named_context_for", AsyncMock(return_value=NamedContext())
-    ) as named:
+    """The context a sample's batch and dataset name, and its batch's
+    environments, live with them in the database; these samples' name none
+    and carry none unless a test says."""
+    with (
+        patch(
+            f"{_RESOLVE}.named_context_for", AsyncMock(return_value=NamedContext())
+        ) as named,
+        patch(f"{_RESOLVE}._environments_of", AsyncMock(return_value=UNTAGGED)),
+        patch(f"{_RESOLVE}._lists_read", AsyncMock(return_value=())),
+    ):
         yield named
 
 
@@ -2340,6 +2353,8 @@ async def test_a_list_naming_the_neutral_corroborates_a_batch_searchs_reading(
         "resolution": None,
         # Read for what they list, not matched (MAS-1274).
         "lines": False,
+        # The batch carries no environment: every list (MAS-342).
+        "regimes": None,
     }
 
 

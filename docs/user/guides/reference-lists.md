@@ -67,8 +67,9 @@ What a list declares:
 
 - **Always active** marks a list that applies to every sample: the
   contaminant list, the cyclic siloxanes and caprolactam, which are a
-  background of every inlet. Peak assignment does not select lists by regime
-  or by this mark: every loaded list is matched against every sample of its
+  background of every inlet. Peak assignment reads a list that declares
+  regimes only for a batch whose environments name one of them; an always
+  active list, and one that declares none, is read for every sample of its
   polarity.
 - **Radicals.** A radical is matched only from a list that allows radicals.
   The monoterpene RO2 list is opt-in, loaded only when it is asked for,
@@ -481,6 +482,13 @@ belongs to the whole list, and its species are neutral formulas:
 - **Regimes and `always_active` are recorded when a list file is loaded**, by
   `reference seed` or by `reference sync`. A list that declares no regimes,
   and every database and CSV, records neither.
+
+- **Peak assignment reads a list by them.** A list is read for a batch when
+  any of these holds: a sample of the batch has no environment; the list is
+  always active; it declares no regimes; or one of its regimes is one the
+  batch's environments name. So only a list that declares regimes can be left
+  out, and only for a batch whose every sample is tagged
+  ([The lists a batch's environments select](../how-it-works/peak-assignment.md#the-chemistry-a-run-searches-under)).
 
 The `peaklist` adapter reads a list file of your own, and schema 1 files
 too, which is the format peaky's lists use:

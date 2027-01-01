@@ -299,6 +299,7 @@ async def _fetch_reference_known_isotopes(
     known_window: KnownWindow | None,
     file_lines: FileLines,
     lines: bool = True,
+    regimes: frozenset[str] | None = None,
 ) -> pd.DataFrame:
     """Reference-database contribution to the Stage A known set.
 
@@ -325,9 +326,11 @@ async def _fetch_reference_known_isotopes(
         (``target_ions_compute.ions_at_file``): what a reader that matches
         nothing reads (:func:`_fetch_known_isotopes` with ``lines=False``,
         from :func:`stage_propose._listed_known`).
+    :param regimes: The regimes the run's environments read the lists under
+        (``profiles.ResolvedProfile.regimes``); None reads every list.
     :return: DataFrame in the known-isotope shape, or empty.
     """
-    fine = await _reference_fine_lines(sample, mechanisms, known_window)
+    fine = await _reference_fine_lines(sample, mechanisms, known_window, regimes)
     if fine is None:
         return pd.DataFrame()
     # Resolved outside the lock: the fine lines are shared, the file's R(m/z)
@@ -440,6 +443,7 @@ async def _reference_fine_lines(
     sample: Sample,
     mechanisms: list[SimpleNamespace],
     known_window: KnownWindow | None,
+    regimes: frozenset[str] | None = None,
 ) -> pd.DataFrame | None:
     """The reference lists' fine lines for :func:`_fetch_reference_known_isotopes`,
     from the cache across runs: None where no mechanism or no active source
@@ -466,6 +470,9 @@ async def _reference_fine_lines(
         tuple(m.ionization_mechanism_id for m in mechanisms),
         known_window,
         polarity,
+        # The lists the run's environments read: a batch under other regimes
+        # reads other lists, and None (every list) is a key of its own.
+        None if regimes is None else tuple(sorted(regimes)),
         # The lines of a labelled ion are built at the purity in effect, the
         # run's setup's: a run under another setup builds its own.
         tuple(label_purity(symbol) for symbol in sorted(CUSTOM_ELEMENTS)),
@@ -480,7 +487,7 @@ async def _reference_fine_lines(
             )
         else:
             reference_isotopes_df = await _build_reference_known_isotopes(
-                sample, polarity, licenses, mechanisms, known_window
+                sample, polarity, licenses, mechanisms, known_window, regimes
             )
             _reference_isotope_cache[cache_key] = reference_isotopes_df
             while len(_reference_isotope_cache) > _REFERENCE_ISOTOPE_CACHE_MAX:
@@ -494,6 +501,7 @@ async def _build_reference_known_isotopes(
     licenses,
     mechanisms: list[SimpleNamespace],
     known_window: KnownWindow | None,
+    regimes: frozenset[str] | None = None,
 ) -> pd.DataFrame:
     """The reference lists' fine lines for a cache miss of
     :func:`_fetch_reference_known_isotopes`."""
@@ -505,6 +513,7 @@ async def _build_reference_known_isotopes(
             licenses=None if licenses is None else set(licenses),
             ceiling=known_window,
             polarity=polarity,
+            regimes=regimes,
         )
     if not known:
         reference_isotopes_df = pd.DataFrame()
@@ -554,6 +563,7 @@ async def _fetch_known_isotopes(
     known_window: KnownWindow | None,
     resolution: Callable[[float], float] | None | object = RESOLVE_RESOLUTION,
     lines: bool = True,
+    regimes: frozenset[str] | None = None,
 ) -> pd.DataFrame:
     """The known set a run of the sample reads: the target library and the
     reference lists, as one frame (:func:`_combine_known_isotopes`), each
@@ -584,6 +594,9 @@ async def _fetch_known_isotopes(
     :param lines: False for the reference lists' ions without their lines, for
         a reader that matches nothing. The target library's are resolved
         either way: they are few.
+    :param regimes: The regimes the run's environments read the reference
+        lists under; None reads every list. The target library is read
+        whatever they are: it is the batch's own choice.
     :return: The combined frame, empty where neither names anything.
     """
     if resolution is RESOLVE_RESOLUTION:
@@ -599,6 +612,7 @@ async def _fetch_known_isotopes(
         known_window=known_window,
         file_lines=file_lines,
         lines=lines,
+        regimes=regimes,
     )
     return _combine_known_isotopes(target_isotopes_df, reference_isotopes_df)
 
@@ -612,6 +626,7 @@ async def _fetch_stage_a_known(
     known_window: KnownWindow | None,
     reach: MatchReach,
     resolution: Callable[[float], float] | None | object = RESOLVE_RESOLUTION,
+    regimes: frozenset[str] | None = None,
 ) -> StageAKnown:
     """The known set Stage A matches (:func:`_fetch_known_isotopes`), with the
     lines resolved of only the reference ions that may reach a peak.
@@ -635,7 +650,7 @@ async def _fetch_stage_a_known(
     target_isotopes_df = await _fetch_known_target_isotopes(
         sample, isotope_abundance_threshold, mechanism_ids, file_lines
     )
-    fine = await _reference_fine_lines(sample, mechanisms, known_window)
+    fine = await _reference_fine_lines(sample, mechanisms, known_window, regimes)
     if fine is None or fine.empty:
         return StageAKnown(
             _combine_known_isotopes(target_isotopes_df, pd.DataFrame()),

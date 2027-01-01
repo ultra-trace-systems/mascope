@@ -52,8 +52,14 @@ class ProfilePreviewRecord(BaseModel):
     requested_context: str
     #: Where the context came from: ``config`` (the request named it),
     #: ``batch`` or ``dataset`` (``auto`` took the one the samples' batch or
-    #: its dataset names), or ``profile`` (the reagent profile's default).
+    #: its dataset names), ``environment`` (``auto`` took the one context the
+    #: samples' environments name), or ``profile`` (the reagent profile's
+    #: default).
     context_source: str = "profile"
+    #: How the samples' environments name a context, taken or not:
+    #: ``untagged`` (no environment), ``one``, ``none`` (their environments
+    #: name no context) or ``disagree`` (they name several).
+    environment_context: str = "untagged"
     #: The neutral grid the profile and context give the untargeted stage.
     element_ranges: str
     #: The untargeted stage's m/z window, in ppm, for the samples' instrument
@@ -64,6 +70,50 @@ class ProfilePreviewRecord(BaseModel):
     samples: int
 
 
+class PreviewEnvironment(BaseModel):
+    """One environment of the batch and how many of its samples carry it."""
+
+    key: str
+    label: str
+    samples: int
+
+
+class PreviewList(BaseModel):
+    """One active reference list and whether the run would read it."""
+
+    reference_source_id: int
+    name: str
+    version: str
+    #: The regimes the list declares; null where it declares none.
+    applies_to_contexts: list[str] | None = None
+    #: True where the list is read for every sample.
+    always_active: bool | None = None
+    read: bool
+
+
+class PreviewEnvironments(BaseModel):
+    """What the environments of the batch make of the reference lists.
+
+    A sample is read under its batch's lists, the union of its samples'
+    regimes; one untagged sample reads every list
+    (``docs/dev/sample_filters_and_metadata.md``, section 4.6).
+    """
+
+    #: The batch's environments with their sample counts, by key.
+    environments: list[PreviewEnvironment]
+    #: How many samples of the batch carry no environment.
+    untagged: int
+    #: The regimes the lists are read under; null reads every list.
+    regimes: list[str] | None = None
+    #: Every active reference list, by name, and whether it would be read.
+    lists: list[PreviewList]
+    #: Whether a previewed sample's latest run recorded other environments
+    #: than it carries now; nothing re-runs on its own.
+    stale: bool = False
+    #: How many previewed samples read stale.
+    stale_samples: int = 0
+
+
 class ProfilePreviewResponse(BaseModel):
     """What a run config's profile and context resolve to, per distinct answer."""
 
@@ -71,6 +121,9 @@ class ProfilePreviewResponse(BaseModel):
     message: str
     results: int
     data: list[ProfilePreviewRecord]
+    #: What the batch's environments make of the lists; null for an empty
+    #: batch.
+    environments: PreviewEnvironments | None = None
 
 
 class AssignSamplePeaksBody(BaseModel):

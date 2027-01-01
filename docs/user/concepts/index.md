@@ -201,8 +201,9 @@ instead. A retired field keeps its key, and the list leaves it out unless
 field that says what was sampled; it cannot be deleted or retired, and its
 values are the environments described below.
 
-The registry defines the fields only: a sample has no values recorded under
-them.
+Values are recorded on a sample's raw file, as its acquisition metadata,
+through `/api/metadata/acquisition`; the app has no form for it yet. Every
+sample of the file, in every batch, reads them.
 
 ### Environments
 
@@ -245,8 +246,12 @@ The **Reference lists** dialog, beside it under **Data**, shows the regimes
 each list declares, and marks a list that applies to every sample **Always
 active**.
 
-Environments are reference data only: a sample cannot be tagged with one, and
-peak assignment does not choose reference lists by environment.
+A sample is tagged with an environment by the **Environment** value on its
+raw file, through `/api/metadata/acquisition`; the app has no form for it
+yet. Peak assignment reads the tags when a run starts: the lists a batch's
+environments select, and the context a sample's environments name
+([The lists a batch's environments select](../how-it-works/peak-assignment.md#the-chemistry-a-run-searches-under)).
+A sample with no environment is read against every loaded list, as before.
 
 ## Matching and match scores
 

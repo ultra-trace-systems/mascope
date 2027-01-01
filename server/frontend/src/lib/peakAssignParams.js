@@ -124,15 +124,34 @@ export function previewPath({ sampleItemId = null, sampleBatchId = null } = {}) 
  * @returns {Promise<Array<object>>} one record per distinct resolution, the
  *   most samples first; empty for a scope that names nothing
  */
-export async function fetchProfilePreview(scope, { profile = null, context = null } = {}) {
+export async function fetchProfilePreview(scope, names = {}) {
+  return (await fetchLaunchPreview(scope, names)).records
+}
+
+/**
+ * The preview with what the batch's environments make of the reference
+ * lists: the environments and their sample counts, the lists read and left
+ * out, and whether the samples read stale against their last runs
+ * (docs/dev/sample_filters_and_metadata.md 4.6).
+ *
+ * @param {{sampleItemId?: string|null, sampleBatchId?: string|null}} scope
+ * @param {{profile?: string|null, context?: string|null}} [names]
+ * @returns {Promise<{records: Array<object>, environments: object|null}>}
+ *   the resolutions as {@link fetchProfilePreview} gives them, and the
+ *   environments record, null where the server sends none
+ */
+export async function fetchLaunchPreview(scope, { profile = null, context = null } = {}) {
   const path = previewPath(scope)
-  if (!path) return []
+  if (!path) return { records: [], environments: null }
   const response = await api.http.get(path, {
     params: { profile: profile ?? 'auto', context: context ?? 'auto' },
     type: 'load_profile_preview',
     errors: 'inline'
   })
-  return response?.data?.data ?? []
+  return {
+    records: response?.data?.data ?? [],
+    environments: response?.data?.environments ?? null
+  }
 }
 
 // --- A batch's settings ----------------------------------------------------

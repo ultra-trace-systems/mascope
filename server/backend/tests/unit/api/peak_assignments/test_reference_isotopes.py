@@ -433,6 +433,32 @@ class TestReferenceExpansionCache:
             "positive",
         ]
 
+    @pytest.mark.asyncio
+    async def test_the_regimes_reach_the_known_set_and_key_the_cache(self):
+        # A batch's environments select its lists (MAS-342): a frame built
+        # under one set of regimes holds lists another batch does not read,
+        # and None, every list, is a key of its own.
+        built = pd.DataFrame({"mz": [183.1026], "relative_abundance": [1.0]})
+        _, known, build = self._patches([(("src-1", "t1"),)] * 4, built)
+        forest = frozenset({"monoterpene_ox", "biogenic_soa"})
+
+        for regimes in [forest, None, frozenset(), forest]:
+            await _fetch_reference_known_isotopes(
+                _orbi_sample(),
+                0.0,
+                [_mechanism()],
+                known_window=None,
+                file_lines=_FINE,
+                regimes=regimes,
+            )
+
+        assert build.call_count == 3
+        assert [call.kwargs["regimes"] for call in known.await_args_list] == [
+            forest,
+            None,
+            frozenset(),
+        ]
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lines", [True, False])

@@ -431,6 +431,7 @@ async def plan_sample_decoy(sample, config: PeakAssignmentConfig) -> DecoyPlan:
                 instrument_type=instrument_type,
                 polarity=sample.polarity,
                 named_context=plan.named_context,
+                environments=plan.environments,
             ),
             control_config,
         )

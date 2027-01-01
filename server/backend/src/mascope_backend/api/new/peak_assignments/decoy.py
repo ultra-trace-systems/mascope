@@ -60,6 +60,10 @@ from mascope_backend.api.new.peak_assignments.envelope_fit import (
     RunEnvelopeFit,
     inherited_envelope_fit,
 )
+from mascope_backend.api.new.peak_assignments.environments import (
+    UNTAGGED,
+    EnvironmentReading,
+)
 from mascope_backend.api.new.peak_assignments.profiles import (
     RESOLVED_PROFILE_KEY,
     NamedContext,
@@ -126,6 +130,9 @@ class DecoyPlan:
     :param named_context: What the control's batch and dataset named when it
         ran (:func:`recorded_named_context`), which the decoy resolves its
         chemistry under instead of what they name now.
+    :param environments: What the environments of the control's batch said
+        when it ran (:func:`recorded_environments`), which the decoy reads
+        its lists and its context under instead of what they say now.
     :param control_source_claims: The peaks the control claimed for the
         source on its batch's word, which the decoy claims and no other
         (``batch_decisions.claim_source_ions``): a run claims them after its
@@ -141,6 +148,7 @@ class DecoyPlan:
     mechanisms: tuple[SimpleNamespace, ...] = ()
     swapped: dict[str, str | None] = field(default_factory=dict)
     named_context: NamedContext = NamedContext()
+    environments: EnvironmentReading = UNTAGGED
     control_source_claims: frozenset[str] | None = None
 
     def record(self) -> dict:
@@ -207,6 +215,25 @@ def recorded_named_context(control_config: dict) -> NamedContext:
     if not isinstance(named, dict):
         return NamedContext()
     return NamedContext(batch=named.get("batch"), dataset=named.get("dataset"))
+
+
+def recorded_environments(control_config: dict) -> EnvironmentReading:
+    """What the environments of the control's batch said when the control ran.
+
+    A run reads the lists its batch's environments select, and the context
+    its sample's name, when it starts (``environments``), and records the
+    reading. A decoy reads under that record rather than the tags now:
+    retagged since, they would have the decoy read other lists than its
+    control. A control recorded before the record read every list, as an
+    untagged sample does, and so does its decoy.
+
+    :param control_config: The control's stored config.
+    :return: The reading it recorded.
+    """
+    snapshot = control_config.get(RESOLVED_PROFILE_KEY)
+    return EnvironmentReading.from_record(
+        snapshot.get("environments") if isinstance(snapshot, dict) else None
+    )
 
 
 def context_differs(resolved: ResolvedProfile, control_config: dict) -> str | None:
@@ -409,4 +436,5 @@ def plan_decoy(
         envelope=inherited_envelope_fit(control_config.get(ENVELOPE_TOLERANCE_KEY)),
         window_ppm=window,
         named_context=recorded_named_context(control_config),
+        environments=recorded_environments(control_config),
     )

@@ -339,8 +339,13 @@ def _claimed_target_spectrum(file_lines, fine, target):
     return [*ids, "free"], mzs, intensities, set(ids)
 
 
-async def _first_pass(file_lines, *, filtered: bool, spectrum=_spectrum):
+async def _first_pass(
+    file_lines, *, filtered: bool, spectrum=_spectrum, regimes=None, reads=None
+):
     fine = _fine(_FORMULAS, (DEPROTONATED, BROMIDE, NITRATE))
+    fine_lines = AsyncMock(return_value=fine)
+    if reads is not None:
+        reads.append(fine_lines)
     target = _target_fine()
     ids, mzs, intensities, claimed = spectrum(file_lines, fine, target)
     series = _timeseries(ids, mzs, intensities)
@@ -371,9 +376,7 @@ async def _first_pass(file_lines, *, filtered: bool, spectrum=_spectrum):
             "_fetch_known_target_isotopes",
             AsyncMock(return_value=target_lines),
         ),
-        patch.object(
-            sample_inputs, "_reference_fine_lines", AsyncMock(return_value=fine)
-        ),
+        patch.object(sample_inputs, "_reference_fine_lines", fine_lines),
         patch.object(sample_inputs, "get_instrument_type", return_value="tof"),
         patch.object(stage_a_pass, "get_instrument_type", return_value="tof"),
         patch.object(stage_a_pass, "compute_match_isotopes", matcher),
@@ -399,6 +402,7 @@ async def _first_pass(file_lines, *, filtered: bool, spectrum=_spectrum):
             fallback_sigma_ppm=1.0,
             known_window=None,
             resolution=file_lines.resolution,
+            regimes=regimes,
         )
     finally:
         for one in reversed(patches):
@@ -419,6 +423,20 @@ def _rows(first) -> list[dict]:
     return sorted(
         (named(row) for row in first.rows), key=lambda row: str(row["sample_peak_id"])
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("regimes", [None, frozenset({"monoterpene_ox"})])
+async def test_the_first_pass_reads_the_lists_its_regimes_select(regimes):
+    """The regimes of the run's environments reach the reference read, which
+    selects the lists by them (``environments``, MAS-342); None reads every
+    list."""
+    reads: list = []
+    await _first_pass(
+        FileLines("LOW", lambda mz: 3000.0), filtered=True, regimes=regimes, reads=reads
+    )
+    [fine_lines] = reads
+    assert fine_lines.await_args.args[3] == regimes
 
 
 @pytest.mark.asyncio

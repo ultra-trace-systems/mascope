@@ -13,6 +13,7 @@ modules this one imports ``run_context`` alone.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from mascope_backend.api.new.ionization.modes.versions import sample_setup
 from mascope_backend.api.new.match.params import default_match_params
@@ -26,18 +27,72 @@ from mascope_backend.api.new.peak_assignments import (
 from mascope_backend.api.new.peak_assignments.batch_decisions import (
     read_batch_decisions,
 )
+from mascope_backend.api.new.peak_assignments.environments import (
+    EnvironmentReading,
+    read_batch_environments,
+)
 from mascope_backend.api.new.peak_assignments.profile_preview import named_context_for
-from mascope_backend.api.new.peak_assignments.profiles import resolve_profile
+from mascope_backend.api.new.peak_assignments.profiles import (
+    ResolvedProfile,
+    resolve_profile,
+)
 from mascope_backend.api.new.peak_assignments.run_context import (
     RunContext,
     batch_kinds,
     claims_after_the_known_set,
 )
+from mascope_backend.db import async_session
 from mascope_backend.runtime import runtime
 from mascope_file.name import get_instrument_type
+from mascope_reference import sources_read
 
 
 # --- resolve --------------------------------------------------------------------
+
+
+async def _resolved_chemistry(ctx: RunContext) -> ResolvedProfile:
+    """The sample's profile and context (``profiles.resolve_profile``), with
+    the lists its run reads.
+
+    Resolved under the context the sample's batch or dataset names, which a
+    run on `auto` takes before the profile's default (step 3.6), and the
+    environments of its batch, read live: the regimes its lists are read
+    under and the contexts the sample's own name (4.6). A decoy takes what
+    its control recorded of both, so it searches its control's chemistry and
+    reads its control's lists whatever they name now
+    (`decoy.recorded_named_context`, `decoy.recorded_environments`).
+    """
+    sample, plan = ctx.sample, ctx.decoy_plan
+    if ctx.inherits:
+        named_context, environments = plan.named_context, plan.environments
+    else:
+        named_context = await named_context_for(sample.sample_batch_id)
+        environments = await _environments_of(sample)
+    resolved = resolve_profile(
+        ctx.config,
+        mechanism_notations=[m.ionization_mechanism for m in ctx.mechanisms],
+        instrument_type=ctx.instrument_type,
+        polarity=sample.polarity,
+        named_context=named_context,
+        environments=environments,
+    )
+    return replace(resolved, lists_read=await _lists_read(resolved))
+
+
+async def _environments_of(sample) -> EnvironmentReading:
+    """What the environments of the sample's batch say, for a run of it
+    (``environments.BatchEnvironments.reading``)."""
+    async with async_session() as session:
+        batch = await read_batch_environments(session, sample.sample_batch_id)
+    return batch.reading(sample.sample_item_id)
+
+
+async def _lists_read(resolved) -> tuple[dict, ...]:
+    """The id and version of every active list the run reads under its
+    regimes, as its snapshot records them."""
+    async with async_session() as session:
+        reads = await sources_read(session, resolved.regimes)
+    return tuple(source.record() for source in reads if source.read)
 
 
 async def resolve(ctx: RunContext) -> None:
@@ -67,21 +122,7 @@ async def resolve(ctx: RunContext) -> None:
     )
     ctx.instrument_type = _instrument_type(sample, strict=ctx.strict_instrument)
     plan = ctx.decoy_plan
-    ctx.resolved_profile = resolve_profile(
-        ctx.config,
-        mechanism_notations=[m.ionization_mechanism for m in ctx.mechanisms],
-        instrument_type=ctx.instrument_type,
-        polarity=sample.polarity,
-        # The context the sample's batch or dataset names, which a run on
-        # `auto` takes before the profile's default (step 3.6). A decoy takes
-        # what they named when its control ran, so it searches its control's
-        # chemistry whatever they name now (`decoy.recorded_named_context`).
-        named_context=(
-            plan.named_context
-            if ctx.inherits
-            else await named_context_for(sample.sample_batch_id)
-        ),
-    )
+    ctx.resolved_profile = await _resolved_chemistry(ctx)
     # -- Opportunistic channels (`sample_mechanisms._resolve_secondary_channels`).
     (
         ctx.resolved_profile,
