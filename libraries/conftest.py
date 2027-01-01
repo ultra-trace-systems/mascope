@@ -70,3 +70,20 @@ def pytest_collection_modifyitems(config, items):
     if deselected:
         config.hook.pytest_deselected(items=deselected)
         items[:] = [item for item in items if id(item) in kept]
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_setupnodes():
+    """Import pandas before xdist starts its workers.
+
+    For each warning a worker reports, xdist's main process imports the module
+    that defines the warning's class, in a thread per worker. The first
+    warnings of two workers could then import pandas twice at once: one
+    through ``pandas.errors``, which defines ``Pandas4Warning``, and one
+    through a library of ours that imports pandas. Each thread found a
+    half-imported pandas, and the run crashed with an ImportError that no test
+    had caused.
+
+    Optional, so that this conftest still loads where xdist is not installed.
+    """
+    import pandas  # noqa: F401
