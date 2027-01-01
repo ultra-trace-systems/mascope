@@ -460,6 +460,7 @@ def chloro(lines=(), matched=(), profile="UR", formula=CHLORO[0], **changes) -> 
             "excluded": [],
             "contradicted": False,
         },
+        **changes,
     )
     rec["split_facts"]["space"] = {"profile": profile}
     return rec
@@ -485,6 +486,25 @@ def test_a_line_out_of_band_or_untested_keeps_the_halogen_shut():
     # Two files could, of the three a pooled pair needs.
     few = level(peak, chloro([("37Cl", 2)]), ctx)
     assert "[own line: Cl: own 37Cl line not testable]" in few.ion_only_why
+
+
+def test_a_batchs_own_line_is_the_series_where_it_was_read():
+    # The series line test replaces the vote's matched lines (§5.3).
+    def read(*lines, done=True):
+        matched = {"neutral": ["Cl"] * bool(lines), "adduct": [], "lines": [*lines]}
+        return {"read": done, "matched": matched}
+
+    def of_lines(vote, series):
+        peak = anchor(formula=CHLORO[0], ion=CHLORO[1])
+        rec = chloro([("37Cl", 5)], vote, series_lines=series)
+        return level(peak, rec, ctx_of(context="uronium"))
+
+    shut = of_lines(["37Cl"], read())
+    assert shut.level == scale.LEVEL_4C
+    assert "[own line: Cl: own 37Cl line not in band]" in shut.ion_only_why
+    assert of_lines([], read("37Cl")).level == scale.LEVEL_4A
+    # A series nobody read says nothing of the lines.
+    assert of_lines(["37Cl"], read(done=False)).level == scale.LEVEL_4A
 
 
 def test_no_own_line_is_asked_off_a_urea_or_charge_transfer_orbitrap():
@@ -851,35 +871,56 @@ def test_a_pair_with_no_plausible_neutral_or_no_split_anchors_nothing():
         assert records["bp-x"]["level"] == scale.LEVEL_5A, split
 
 
-def test_a_pair_only_its_own_line_pins_anchors_nothing():
-    # Two chlorinated homologues, each seen protonated and as its urea
-    # cluster. Their 37Cl lines open chlorine for each alone and pin it: a 4a
-    # of its own, and no anchor of another reading's series.
-    def homologues(**space):
-        target = anchor(
-            "bp-x",
-            competitors=[COMPETITOR],
-            chains=chains([member(1, "bp-a"), member(2, "bp-b")], [TESTED]),
-        )
-        anchors, records = [target], {"bp-x": own_split("C10H16O4")}
-        for key, formula in (("bp-a", "C11H17ClO4"), ("bp-b", "C12H19ClO4")):
-            other = f"{key}-u"
-            anchors += [
-                anchor(key, formula=formula, ion=key, route=seen_through(other)),
-                anchor(other, formula=formula, ion=other, mechanism="m-u"),
-            ]
-            records[key] = chloro([("37Cl", 5)], ["37Cl"], formula=formula)
-            records[other] = own_split(formula, "[M+CH4N2O+H]+")
-        held = {peak.batch_peak_id: members() for peak in anchors}
-        read_levels(anchors, held, records, ctx_of(context="uronium", **space))
-        return records
+def chlorinated_homologues(urea=None, **space) -> dict:
+    """The records of a batch peak with one competitor whose CH2 chain holds
+    two chlorinated homologues, each seen protonated and as its urea cluster.
+    Their 37Cl lines open chlorine for each alone. ``urea``: the homologues
+    are read on the cluster, against its covalent X + urea reading."""
+    target = anchor(
+        "bp-x",
+        competitors=[COMPETITOR],
+        chains=chains([member(1, "bp-a"), member(2, "bp-b")], [TESTED]),
+    )
+    anchors, records = [target], {"bp-x": own_split("C10H16O4")}
+    for key, formula, covalent in (
+        ("bp-a", "C11H17ClO4", "C12H21ClN2O5"),
+        ("bp-b", "C12H19ClO4", "C13H23ClN2O5"),
+    ):
+        other = f"{key}-u"
+        anchors += [
+            anchor(key, formula=formula, ion=key, route=seen_through(other)),
+            anchor(other, formula=formula, ion=other, mechanism="m-u"),
+        ]
+        records[key] = chloro([("37Cl", 5)], ["37Cl"], formula=formula)
+        records[other] = own_split(formula, "[M+CH4N2O+H]+")
+        if urea:
+            shut = {"plausible": False, "fails": "element_space"}
+            records[key]["split_facts"].update(
+                channel=urea,
+                readings=[
+                    reading_entry(formula, urea, committed=True, **shut),
+                    reading_entry(covalent, "[M+H]+", **shut),
+                ],
+            )
+            records[other] = own_split(formula, "[M+H]+")
+    held = {peak.batch_peak_id: members() for peak in anchors}
+    read_levels(anchors, held, records, ctx_of(context="uronium", **space))
+    return records
 
-    records = homologues()
+
+def test_a_pair_its_own_line_opened_anchors_nothing():
+    # A 4a of its own, and no anchor of another reading's series.
+    records = chlorinated_homologues()
     assert records["bp-a"]["level"] == scale.LEVEL_4A
     assert "opened by its own line" in records["bp-a"]["split"]["how"]
     assert records["bp-x"]["level"] == scale.LEVEL_5A
+    # Nor with its split open: its space holds no chlorine without its line.
+    clusters = chlorinated_homologues(urea="[M+CH4N2O+H]+")
+    assert clusters["bp-a"]["level"] == scale.LEVEL_4C
+    assert "opened by its own line" in clusters["bp-a"]["split"]["how"]
+    assert clusters["bp-x"]["level"] == scale.LEVEL_5A
     # Listed, both are in the space as they are, and anchor it.
-    listed = homologues(curated_formulas=["C11H17ClO4", "C12H19ClO4"])
+    listed = chlorinated_homologues(curated_formulas=["C11H17ClO4", "C12H19ClO4"])
     assert listed["bp-a"]["level"] == scale.LEVEL_4A
     assert listed["bp-x"]["level"] == scale.LEVEL_4B
 
