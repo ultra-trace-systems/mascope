@@ -11,10 +11,11 @@ under a field:
 - a field Mascope ships (``system``) keeps its key, type and allowed values,
   and is neither retired nor deleted.
 
-A field is in use when something references it (``field_usage``): today an
-attribute template that selects it.
+A field is in use when something references it (``field_usage``): an
+attribute template that selects it, or acquisition metadata written under it.
 """
 
+from collections import Counter
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
@@ -23,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
+from mascope_backend.api.new.metadata.acquisition_service import acquisition_usage
 from mascope_backend.api.new.metadata.schema import (
     CHOICE_TYPES,
     MetadataFieldCreate,
@@ -52,8 +54,8 @@ async def field_usage(session: AsyncSession, field_ids=None) -> dict[str, int]:
 
     A field with a count here is in use: it may be retired, not deleted, and
     its type is fixed. The references counted are the attribute templates
-    that select the field; acquisition metadata, when it is stored, is
-    another.
+    that select the field and the acquisition metadata rows that write it,
+    a null included (:func:`acquisition_usage`).
 
     :param session: An open session.
     :param field_ids: The fields to count, or ``None`` for every field.
@@ -65,7 +67,9 @@ async def field_usage(session: AsyncSession, field_ids=None) -> dict[str, int]:
     )
     if field_ids is not None:
         stmt = stmt.where(AttributeTemplateField.metadata_field_id.in_(field_ids))
-    return dict((await session.execute(stmt)).all())
+    usage = Counter(dict((await session.execute(stmt)).all()))
+    usage.update(await acquisition_usage(session, field_ids))
+    return dict(usage)
 
 
 def _record(field: MetadataField, uses: int) -> dict:
@@ -257,9 +261,9 @@ async def delete_metadata_field(metadata_field_id: str) -> dict:
         )
         if uses:
             raise _conflict(
-                f"'{field.key}' is in use, selected by {uses} attribute "
-                f"template{'s' if uses != 1 else ''}, so it cannot be deleted. "
-                "Retire it instead."
+                f"'{field.key}' is in use: {uses} attribute "
+                f"template{'s' if uses != 1 else ''} or acquisition metadata "
+                "rows reference it, so it cannot be deleted. Retire it instead."
             )
         await session.delete(field)
         await session.commit()
