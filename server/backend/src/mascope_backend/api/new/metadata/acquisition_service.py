@@ -37,20 +37,19 @@ from typing import Any
 
 from fastapi import HTTPException, status
 from sqlalchemy import (
-    ARRAY,
     ColumnElement,
-    Integer,
     String,
     Text,
+    any_,
+    bindparam,
     cast,
     column,
     delete,
     func,
     literal,
     select,
-    values,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -86,6 +85,10 @@ MAX_TAGS = 64
 #: The longest text value, in characters.
 MAX_TEXT = 1024
 
+#: The most rows one insert statement writes. Each row binds 7 parameters,
+#: and the driver takes at most 32767 in one statement.
+INSERT_CHUNK = 1000
+
 _EMPTY = cast(literal("{}"), JSONB)
 
 
@@ -93,6 +96,16 @@ def _unprocessable(detail: str) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail
     )
+
+
+def _ids(ids) -> Any:
+    """*ids* bound as one text array: ``col == _ids(ids)`` tests membership.
+
+    One parameter, however many ids: an ``IN`` list binds one per id, and the
+    driver takes at most 32767 in a statement, which a large batch's files
+    pass.
+    """
+    return any_(bindparam("ids", sorted(set(ids)), type_=ARRAY(String), unique=True))
 
 
 # ---------------------------------------------------------------------------
@@ -184,8 +197,15 @@ def _check_value(field: MetadataField, value: Any) -> Any:
     if kind == "number":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise _unprocessable(f"'{key}' takes a number.")
-        if not isfinite(value):
-            raise _unprocessable(f"'{key}' takes a finite number.")
+        try:
+            finite = isfinite(value)
+        except OverflowError:
+            # An integer too large for a double.
+            finite = False
+        if not finite:
+            raise _unprocessable(
+                f"'{key}' takes a finite number within a double's range."
+            )
         return value
     if kind == "datetime":
         if not isinstance(value, str):
@@ -198,7 +218,13 @@ def _check_value(field: MetadataField, value: Any) -> Any:
             ) from None
         if instant.tzinfo is None:
             instant = instant.replace(tzinfo=timezone.utc)
-        return instant.astimezone(timezone.utc).isoformat()
+        try:
+            return instant.astimezone(timezone.utc).isoformat()
+        except OverflowError:
+            # An offset that moves the instant out of years 1 to 9999.
+            raise _unprocessable(
+                f"'{key}' takes a date and time within years 1 to 9999 in UTC."
+            ) from None
     if kind == "enum":
         if not isinstance(value, str) or value not in allowed:
             raise _unprocessable(f"'{key}' takes one of: {', '.join(allowed)}.")
@@ -267,7 +293,7 @@ async def _instruments(session: AsyncSession, file_ids) -> dict[str, str]:
     """The instrument of each file that exists, by file id."""
     rows = await session.execute(
         select(SampleFile.sample_file_id, SampleFile.instrument).where(
-            SampleFile.sample_file_id.in_(set(file_ids))
+            SampleFile.sample_file_id == _ids(file_ids)
         )
     )
     return dict(rows.all())
@@ -325,7 +351,7 @@ async def _readable_files(session: AsyncSession, user: User, file_ids) -> set[st
                     WorkspaceMember.workspace_id == Dataset.workspace_id,
                 )
                 .where(
-                    SampleItem.sample_file_id.in_(rest),
+                    SampleItem.sample_file_id == _ids(rest),
                     WorkspaceMember.user_id == user.id,
                 )
             )
@@ -344,12 +370,20 @@ async def _read(
     """The records of *targets*, in their order, each with its effective merge."""
     if not targets:
         return []
-    wanted = values(
-        column("sample_file_id", String),
-        column("part_key", String),
-        column("position", Integer),
-        name="wanted",
-    ).data([(file_id, part, i) for i, (file_id, part) in enumerate(targets)])
+    # Two arrays unnested side by side, numbered: two parameters for any
+    # number of targets.
+    wanted = (
+        func.unnest(
+            bindparam("file_ids", [f for f, _ in targets], type_=ARRAY(String)),
+            bindparam("part_keys", [p for _, p in targets], type_=ARRAY(String)),
+        )
+        .table_valued(
+            column("sample_file_id", String),
+            column("part_key", String),
+            with_ordinality="position",
+        )
+        .render_derived(name="wanted")
+    )
     rows = await session.execute(
         select(
             wanted.c.sample_file_id,
@@ -440,7 +474,7 @@ async def effective_by_file(session: AsyncSession, file_ids) -> dict[str, dict]:
     rows = await session.execute(
         select(
             SampleFile.sample_file_id, effective_values(SampleFile.sample_file_id)
-        ).where(SampleFile.sample_file_id.in_(file_ids))
+        ).where(SampleFile.sample_file_id == _ids(file_ids))
     )
     return dict(rows.all())
 
@@ -456,7 +490,51 @@ async def _batches_of(session: AsyncSession, file_ids) -> list[str]:
         await session.scalars(
             select(SampleItem.sample_batch_id)
             .distinct()
-            .where(SampleItem.sample_file_id.in_(set(file_ids)))
+            .where(SampleItem.sample_file_id == _ids(file_ids))
+        )
+    )
+
+
+async def _upsert(
+    session: AsyncSession,
+    targets: list[tuple[str, str]],
+    stored: dict[str, Any],
+    unset: tuple[str, ...],
+    user: User,
+    now: datetime,
+) -> None:
+    """One statement: set *stored* and unset *unset* on each (file, part) row.
+
+    The row is made where there is none; the merge into one that exists
+    happens in the database, so two writes of other fields keep each other's.
+    """
+    stmt = pg_insert(AcquisitionMetadata).values(
+        [
+            {
+                "acquisition_metadata_id": gen_id(16),
+                "sample_file_id": sample_file_id,
+                "part_key": part_key,
+                "values": stored,
+                "created_utc": now,
+                "modified_utc": now,
+                "modified_by_user_id": user.id,
+            }
+            for sample_file_id, part_key in targets
+        ]
+    )
+    merged = AcquisitionMetadata.values.op("||", return_type=JSONB)(
+        stmt.excluded["values"]
+    )
+    if unset:
+        merged = merged.op("-", return_type=JSONB)(cast(list(unset), ARRAY(Text)))
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=["sample_file_id", "part_key"],
+            set_={
+                "values": merged,
+                "modified_utc": now,
+                "modified_by_user_id": user.id,
+            },
         )
     )
 
@@ -492,42 +570,23 @@ async def write_acquisition_metadata(changes: list[dict], user: User) -> dict:
         for index, change in enumerate(changes):
             signature = json.dumps(checked[index], sort_keys=True)
             groups[signature, tuple(change["unset"])].append(index)
-        for (_, unset), indices in groups.items():
-            stored = checked[indices[0]]
-            stmt = pg_insert(AcquisitionMetadata).values(
-                [
-                    {
-                        "acquisition_metadata_id": gen_id(16),
-                        "sample_file_id": changes[i]["sample_file_id"],
-                        "part_key": changes[i]["part_key"],
-                        "values": stored,
-                        "created_utc": now,
-                        "modified_utc": now,
-                        "modified_by_user_id": user.id,
-                    }
-                    for i in indices
-                ]
-            )
-            merged = AcquisitionMetadata.values.op("||", return_type=JSONB)(
-                stmt.excluded["values"]
-            )
-            if unset:
-                merged = merged.op("-", return_type=JSONB)(
-                    cast(list(unset), ARRAY(Text))
+        for (_, unset), group in groups.items():
+            stored = checked[group[0]]
+            for start in range(0, len(group), INSERT_CHUNK):
+                await _upsert(
+                    session,
+                    [
+                        (changes[i]["sample_file_id"], changes[i]["part_key"])
+                        for i in group[start : start + INSERT_CHUNK]
+                    ],
+                    stored,
+                    unset,
+                    user,
+                    now,
                 )
-            await session.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=["sample_file_id", "part_key"],
-                    set_={
-                        "values": merged,
-                        "modified_utc": now,
-                        "modified_by_user_id": user.id,
-                    },
-                )
-            )
         await session.execute(
             delete(AcquisitionMetadata).where(
-                AcquisitionMetadata.sample_file_id.in_(file_ids),
+                AcquisitionMetadata.sample_file_id == _ids(file_ids),
                 AcquisitionMetadata.values == _EMPTY,
             )
         )
