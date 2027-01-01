@@ -118,6 +118,9 @@ development server (recorded as `verify_tls` in the configuration).
 
 Leave the console window open while acquiring — closing it stops the agent
 until the next sign-in (or until you start it again from the Start Menu).
+Files that arrive while the agent is stopped are uploaded when it starts
+again, within the bounds in
+[Files that arrive while the agent is stopped](#files-that-arrive-while-the-agent-is-stopped).
 
 ### Changing the configuration
 
@@ -141,6 +144,8 @@ All settings live in one file on the instrument PC:
 | `timeout`         | Seconds a file must be idle before it is uploaded                  |
 | `filename_prefix` | Optional prefix added to the filename on upload                    |
 | `filename_suffix` | Optional suffix added to the filename on upload (before extension) |
+| `catch_up_days`   | At start, upload the files that arrived while the agent was stopped if they are at most this many days old (default `7`; `0` turns this off) |
+| `catch_up_files`  | At start, upload at most this many of those files, the newest (default `1000`; `0` turns this off) |
 
 Restart the agent after editing the file (close its console window, then
 start it again from the Start Menu). Alternatively, run the guided setup
@@ -178,6 +183,49 @@ values as defaults — by starting the agent with the `--setup` flag:
 - **Remove it completely**: uninstall via Windows **Settings → Apps**.
   Your configuration is kept, so reinstalling later picks up where you
   left off.
+
+### Files that arrive while the agent is stopped
+
+The agent sees a new file when it arrives, so it cannot see the files
+written while it is not running: through a reboot of the instrument PC, an
+upgrade, a closed console window or a crash. It catches up on them when it
+starts again:
+
+1. It checks this machine's credential with the server. A machine that has
+   to be paired again catches up only once it is paired.
+2. It uploads every file it had not finished with when it stopped: files
+   waiting their turn, waiting for the server, or being uploaded.
+3. It looks through the watched folder, and its subfolders when
+   `recursive` is on, for files that match `mask` and that it has not
+   uploaded. It takes those at most `catch_up_days` old, at most
+   `catch_up_files` of them, the newest, and uploads them oldest first.
+
+The log says what it found:
+
+```
+Catch-up at start: queued 3 files to upload: 0 the agent had not finished with when it stopped, and 3 that arrived in the watched folder while it was stopped.
+```
+
+To tell what it uploaded, the agent keeps a record beside its configuration,
+`%APPDATA%\Mascope\FileAgent\state.json`: each file's path, size and
+modification time when it was uploaded. A file set aside in `failed_uploads`
+is not sent again at a start; put it back in the watched folder to retry it.
+Entries older than `catch_up_days` are dropped, so the record stays small.
+
+- More files than `catch_up_files` allows: the newest are uploaded, and a
+  warning says how many were left. Raise the setting and restart the agent,
+  or upload the rest in Raw files.
+- The look takes at most 10 seconds, so a network share with years of files
+  does not hold up the start. A warning says when it stopped early. The
+  files it did not reach are not uploaded: upload them in Raw files, or move
+  them out of the watched folder and back in.
+- After a reinstall, or with `state.json` deleted, the agent does not know
+  what it uploaded before. It sends the files in the look again, and the
+  server keeps the copy it already has of each. A damaged `state.json` is
+  treated the same way, with a warning, and never keeps the agent from
+  starting.
+- A file overwritten in place while the agent runs is not uploaded again:
+  the agent sees new files only.
 
 ### Upgrading
 
@@ -286,7 +334,8 @@ instrument wrote.
   server, or a proxy in front of it, answers that it is unavailable, busy,
   out of disk space or limiting requests (HTTP 408, 425, 429, 502, 503, 504
   or 507). Stopping the agent ends the wait at once. A file still waiting
-  then stays in the watched folder, and the log says it was not uploaded.
+  then stays in the watched folder, the log says it was not uploaded, and
+  the agent uploads it when it starts again.
 - If an upload keeps failing for another reason, the file is copied to a
   `failed_uploads` subfolder inside the watched folder. That is a server
   error on the file (HTTP 500), tried 10 times 30 seconds apart, or a refusal

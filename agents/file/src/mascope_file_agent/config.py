@@ -61,6 +61,11 @@ DEFAULT_SETTINGS = {
     # Empty for a token saved before the name was recorded, which is a File
     # Agent's.
     "paired_as": "",
+    # The catch-up at start: files that arrived while the agent was stopped
+    # are uploaded if they are at most this many days old, at most this many
+    # of them, the newest first. 0 for either turns the catch-up off.
+    "catch_up_days": 7,
+    "catch_up_files": 1000,
 }
 
 USER_CONFIG_HEADER = """\
@@ -97,6 +102,11 @@ USER_CONFIG_HEADER = """\
 #                - optional text added to each file name on upload; the
 #                  guided setup offers a prefix when the file names do not
 #                  start with an instrument name the server can read
+#   catch_up_days / catch_up_files
+#                - at start, the agent uploads the files that arrived in
+#                  the watched folder while it was stopped: those at most
+#                  catch_up_days old (7), at most catch_up_files of them
+#                  (1000), the newest first. 0 for either turns it off
 #
 # Restart the agent after changing this file. To re-run the guided setup,
 # start the agent with the --setup flag.
@@ -196,6 +206,29 @@ def merge_settings(user_settings: dict) -> dict:
     return settings
 
 
+def validate_catch_up(settings: dict) -> None:
+    """Refuse catch-up bounds that are not numbers of zero or more.
+
+    :param settings: Settings dict as returned by :func:`merge_settings`
+    :type settings: dict
+    :raises ConfigError: When ``catch_up_days`` is not a number of zero or
+        more, or ``catch_up_files`` is not a whole number of zero or more
+    """
+    days = settings.get("catch_up_days", DEFAULT_SETTINGS["catch_up_days"])
+    files = settings.get("catch_up_files", DEFAULT_SETTINGS["catch_up_files"])
+    # bool is an int to Python, and true is no number of days.
+    if isinstance(days, bool) or not isinstance(days, (int, float)) or days < 0:
+        raise ConfigError(
+            f"'catch_up_days' must be a number of days, 0 or more: {days!r}. "
+            "0 turns the catch-up at start off."
+        )
+    if isinstance(files, bool) or not isinstance(files, int) or files < 0:
+        raise ConfigError(
+            f"'catch_up_files' must be a whole number, 0 or more: {files!r}. "
+            "0 turns the catch-up at start off."
+        )
+
+
 def missing_settings(settings: dict) -> list[str]:
     """List the required settings that are absent or empty.
 
@@ -286,6 +319,14 @@ def write_user_config(config_path: str, settings: dict) -> None:
             lines.append(f"{key} = {toml_str(settings[key])}")
         else:
             lines.append(f"# {key} = ''")
+    # Written only when set away from the default, so that a later release
+    # can change the default for every install that never chose one.
+    for key in ("catch_up_days", "catch_up_files"):
+        value = settings.get(key, DEFAULT_SETTINGS[key])
+        if value != DEFAULT_SETTINGS[key]:
+            lines.append(f"{key} = {value}")
+        else:
+            lines.append(f"# {key} = {DEFAULT_SETTINGS[key]}")
 
     # Written to a temporary file and moved into place, so an interrupted write
     # cannot leave a truncated config. Token renewal rewrites this file
@@ -367,6 +408,8 @@ def write_runtime_config(env_path: str, settings: dict, mascope_path: str) -> No
     for key in ("instrument", "timezone", "filename_prefix", "filename_suffix"):
         if settings.get(key):
             lines.append(f"{key} = {toml_str(settings[key])}")
+    for key in ("catch_up_days", "catch_up_files"):
+        lines.append(f"{key} = {settings.get(key, DEFAULT_SETTINGS[key])}")
     runtime_config_path = os.path.join(env_path, "prod.mascope.toml")
     with open(runtime_config_path, "w", encoding="utf-8") as file:
         file.write("\n".join(lines) + "\n")

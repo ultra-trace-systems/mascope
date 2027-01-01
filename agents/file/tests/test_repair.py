@@ -157,7 +157,7 @@ def test_startup_offers_to_pair_when_the_credential_is_refused(monkeypatch, agen
         lambda host, verify, instrument=None: "fresh-token",
     )
 
-    agent.credentials.check_at_start()
+    assert agent.credentials.check_at_start() is True
 
     assert agent.credentials.current_access_token() == "fresh-token"
 
@@ -182,7 +182,7 @@ def test_startup_does_not_prompt_when_the_server_is_unreachable(monkeypatch, age
         lambda host, verify, instrument=None: pytest.fail("must not pair"),
     )
 
-    agent.credentials.check_at_start()
+    assert agent.credentials.check_at_start() is True
 
     assert agent.credentials.current_access_token() == "dead-token"
 
@@ -197,9 +197,21 @@ def test_startup_is_silent_when_the_credential_is_good(monkeypatch, agent):
         "builtins.input", lambda _: pytest.fail("a good credential must not prompt")
     )
 
-    agent.credentials.check_at_start()
+    assert agent.credentials.check_at_start() is True
 
     assert agent.credentials.current_access_token() == "dead-token"
+
+
+def test_startup_says_a_refused_credential_it_could_not_replace(monkeypatch, agent):
+    """What keeps the catch-up from queueing a folder against it."""
+    monkeypatch.setattr(
+        credentials,
+        "check_credential",
+        lambda host, token, verify: (CREDENTIAL_REJECTED, "refused"),
+    )
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+
+    assert agent.credentials.check_at_start() is False
 
 
 # ---------------------------------------------------------------------------

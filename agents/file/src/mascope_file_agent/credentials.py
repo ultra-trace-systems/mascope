@@ -283,7 +283,7 @@ class Credentials:
         # host: an address with a scheme is used as it is.
         return run_pairing(self.url, verify=self.verify_tls, instrument=self.instrument)
 
-    def check_at_start(self) -> None:
+    def check_at_start(self) -> bool:
         """Ask the server about this machine's credential before any file needs it.
 
         A credential that lapsed while the machine was off, or was revoked, is
@@ -295,6 +295,11 @@ class Credentials:
         Only an answered refusal is offered a repair. A machine that just booted
         may have no network yet, and a server may be restarting; pairing fixes
         neither, so those are logged and left to the upload retries.
+
+        :return: False when the server refused the credential and it was not
+            replaced; True when it was accepted, replaced, or could not be
+            asked about
+        :rtype: bool
         """
         outcome, message = check_credential(
             self.url,
@@ -302,16 +307,18 @@ class Credentials:
             verify=self.verify_tls,
         )
         if outcome == CREDENTIAL_OK:
-            return
+            return True
         if outcome == CREDENTIAL_REJECTED:
-            if not self.offer_repair(self.current_access_token(), message):
-                self.logger.error(
-                    f"This machine's Mascope credential was refused: {message} "
-                    "Uploads will fail until it is paired again - "
-                    f"{self.repair.advice_at_start}"
-                )
-            return
+            if self.offer_repair(self.current_access_token(), message):
+                return True
+            self.logger.error(
+                f"This machine's Mascope credential was refused: {message} "
+                "Uploads will fail until it is paired again - "
+                f"{self.repair.advice_at_start}"
+            )
+            return False
         self.logger.info(
             f"Could not confirm this machine's credential at startup: {message} "
             "Continuing; uploads and token renewal retry on their own."
         )
+        return True

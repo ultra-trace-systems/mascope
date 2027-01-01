@@ -32,6 +32,51 @@ def test_resolve_settings_accepts_a_valid_instrument(tmp_path, monkeypatch):
     assert settings["instrument"] == "Orbi-Lab2"
 
 
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("catch_up_days", -1),
+        ("catch_up_days", "7"),
+        ("catch_up_days", True),
+        ("catch_up_files", 2.5),
+        ("catch_up_files", -3),
+    ],
+)
+def test_resolve_settings_refuses_a_catch_up_bound_that_is_no_count(
+    tmp_path, monkeypatch, key, value
+):
+    """Refused before the runtime config is written from it, as TOML."""
+    monkeypatch.setattr(main.sys, "argv", ["agent"])
+    _write_config(tmp_path, instrument="Orbi-Lab2")
+    config_path = os.path.join(tmp_path, config.CONFIG_FILENAME)
+    with open(config_path, "a", encoding="utf-8") as file:
+        file.write(f"{key} = {value!r}\n".replace("True", "true"))
+
+    with pytest.raises(main.ConfigError, match=f"'{key}' must be") as refused:
+        main.resolve_settings(str(tmp_path), str(tmp_path))
+
+    assert config_path in str(refused.value)
+
+
+def test_an_agent_is_not_built_with_a_catch_up_bound_that_is_no_count(tmp_path):
+    settings = AgentSettings(
+        host="h",
+        access_token="t",
+        source=str(tmp_path),
+        instrument="Orbi-Lab2",
+        catch_up_files=-1,
+    )
+
+    with pytest.raises(config.ConfigError, match="'catch_up_files' must be"):
+        settings.validate()
+
+
+def test_the_upload_record_is_kept_beside_config_toml(tmp_path):
+    config_path = os.path.join(tmp_path, config.CONFIG_FILENAME)
+
+    assert AgentSettings.state_path(config_path) == os.path.join(tmp_path, "state.json")
+
+
 class _Runtime:
     """Stand-in for the loaded runtime, holding only what the check reads."""
 

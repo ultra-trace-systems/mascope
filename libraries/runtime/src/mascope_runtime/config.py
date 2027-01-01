@@ -716,6 +716,11 @@ class FileAgentConfig(ModuleConfig):
         None  # optional prefix prepended to filename on upload
     )
     filename_suffix: str | None = None  # optional suffix appended to filename on upload
+    # The catch-up at start: files that arrived while the agent was stopped
+    # are uploaded when at most this many days old, at most this many of
+    # them. 0 for either turns it off.
+    catch_up_days: float = 7
+    catch_up_files: int = 1000
 
 
 class DatetimeRange(BaseModel):

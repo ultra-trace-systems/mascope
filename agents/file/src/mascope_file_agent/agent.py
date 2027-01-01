@@ -19,7 +19,7 @@ from threading import Event, RLock
 from typing import Callable
 
 import mascope_sdk
-from mascope_file_agent import __version__
+from mascope_file_agent import __version__, catch_up
 from mascope_file_agent import config as agent_config
 from mascope_file_agent._threads import Task, interrupts
 from mascope_file_agent.capabilities import ServerCapabilities
@@ -27,6 +27,7 @@ from mascope_file_agent.config import SERVICE_NAME, ConfigError
 from mascope_file_agent.credentials import Credentials, Repair
 from mascope_file_agent.provenance import UploadProvenance
 from mascope_file_agent.settings import AgentSettings
+from mascope_file_agent.state import UploadRecord
 from mascope_file_agent.status import StatusFollower
 from mascope_file_agent.uploader import FAILED_UPLOADS_DIR, FileUploader
 from mascope_file_agent.watcher import FileSystemWatcher
@@ -171,6 +172,12 @@ class Agent:
     :param persist_token: Called with each new access token, so that a restart
         keeps using it; see :meth:`AgentSettings.token_writer`. None to keep it
         in memory only.
+    :param state_path: The file where the agent keeps its record of what it
+        uploaded and what it still had to upload; see
+        :meth:`AgentSettings.state_path` and :mod:`mascope_file_agent.state`.
+        With one, the agent uploads at start what arrived in the watched
+        folder while it was stopped (:mod:`mascope_file_agent.catch_up`).
+        None to keep no record and upload only the files it sees arrive.
     :raises ConfigError: When the settings name no server, no valid
         instrument, or a watched folder that does not exist.
     """
@@ -182,6 +189,7 @@ class Agent:
         logger=None,
         repair: Repair | None = None,
         persist_token: Callable[[str], None] | None = None,
+        state_path: str | None = None,
     ):
         if not url and not settings.host:
             raise ConfigError(
@@ -215,6 +223,10 @@ class Agent:
             self.logger,
             verify=settings.verify_tls,
         )
+        #: What the agent uploaded and what it still has to upload.
+        self.record = UploadRecord(
+            state_path, self.logger, max_age=settings.catch_up_days * catch_up.DAY
+        )
         self.status_follower = StatusFollower(
             self.url,
             self.credentials.current_access_token,
@@ -232,6 +244,7 @@ class Agent:
             instrument=self.instrument,
             status_follower=self.status_follower,
             provenance=UploadProvenance(self.server, self.logger),
+            record=self.record,
         )
         self.watcher = FileSystemWatcher(
             settings.source,
@@ -242,6 +255,7 @@ class Agent:
             logger=self.logger,
             shutdown_event=self.shutdown_event,
             ignored_folders=(FAILED_UPLOADS_DIR,),
+            record=self.record,
         )
         self._lock = RLock()
         self._started = False
@@ -264,6 +278,11 @@ class Agent:
         ``<file>.mascope.json``, which then goes with the upload
         (:mod:`mascope_sdk.acquisition`). An error in one is logged, and the
         file goes on to the rest.
+
+        Only files the agent sees arrive while it runs are handed to them. A
+        file the catch-up at start queues arrived while the agent was
+        stopped, or was handed to them before it stopped, and is uploaded
+        with whatever record is beside it.
 
         :param callback: Takes the file's full path
         :type callback: Callable[[str], None]
@@ -367,6 +386,9 @@ class Agent:
         for helper in list(self._helpers):
             wait = HELPER_STOP_TIME if deadline is None else remaining()
             stopped = self._join(helper, wait) and stopped
+        # Last, with every file not uploaded still in the pending list, for the
+        # next start to queue.
+        self.record.flush()
         return stopped
 
     @staticmethod
@@ -417,6 +439,9 @@ class Agent:
                 "'timezone' in the agent configuration to report it explicitly."
             )
 
+        # Before the watcher starts, so that a file it reports that the last
+        # run had queued is not queued twice.
+        self.record.load()
         try:
             self.uploader.start()
             self.watcher.start()
@@ -447,10 +472,24 @@ class Agent:
                 self.stop()
 
     def _run(self) -> None:
-        """Check the credential, then keep it alive and upload until stopped."""
+        """Check the credential, catch up, then keep it alive and upload until
+        stopped."""
         try:
             if not self.shutdown_event.is_set():
-                self.credentials.check_at_start()
+                accepted = self.credentials.check_at_start()
+                # Not against a credential the server refuses: a machine that
+                # needs pairing would queue the whole folder to fail. The
+                # pending list stays in the record for the start that pairs.
+                if accepted and self.record.kept and not self.shutdown_event.is_set():
+                    catch_up.catch_up(
+                        self.record,
+                        self.watcher,
+                        self.uploader.enqueue,
+                        self.settings.catch_up_days,
+                        self.settings.catch_up_files,
+                        self.logger,
+                        self.shutdown_event.is_set,
+                    )
             helpers = [
                 Task(
                     self.credentials.renewal_loop,

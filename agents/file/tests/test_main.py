@@ -10,6 +10,7 @@ import pytest
 
 import mascope_sdk
 from mascope_file_agent import Agent, ConsoleRepair, __version__, config, main
+from mascope_file_agent.state import STATE_FILENAME
 
 
 class StubLogger:
@@ -253,3 +254,26 @@ def test_a_refused_instrument_reaches_the_agent_log(monkeypatch):
     assert runtime.logger.errors[0].startswith(
         "Configuration error: The instrument name is not valid"
     )
+
+
+def test_a_production_run_keeps_its_upload_record_beside_config_toml(run, tmp_path):
+    config_path = tmp_path / config.CONFIG_FILENAME
+
+    agent = run(_runtime(tmp_path), config_path=str(config_path), user_settings={})
+
+    assert agent.record.path == str(tmp_path / STATE_FILENAME)
+
+
+def test_a_development_run_keeps_no_upload_record(run, tmp_path):
+    agent = run(_runtime(tmp_path, mode="dev", host="localhost"))
+
+    assert not agent.record.kept
+
+
+def test_the_catch_up_bounds_reach_the_agent(run, tmp_path):
+    agent = run(_runtime(tmp_path, catch_up_days=2.5, catch_up_files=30))
+
+    assert agent.settings.catch_up_days == 2.5
+    assert agent.settings.catch_up_files == 30
+    # The record is kept as long as the catch-up looks back.
+    assert agent.record.max_age == 2.5 * 24 * 60 * 60
