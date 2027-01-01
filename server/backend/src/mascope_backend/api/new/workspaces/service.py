@@ -410,6 +410,10 @@ async def add_workspace_member(
         record_id=workspace_id,
         room=[workspace_id, f"user-{user_id}"],
     )
+    if workspace.is_system:
+        # An instrument's workspace: the member's open tabs were not told of
+        # the instrument when it was new, or list it as out of reach.
+        await emit_record_reload(record_type="instrument", room=f"user-{user_id}")
     return {"data": member.to_dict()}
 
 

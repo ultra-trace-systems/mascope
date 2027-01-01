@@ -75,7 +75,10 @@ async def get_mz_calibration_route(
 ):
     """Retrieve the m/z calibration based on instrument or sample item ID.
 
-    A sample's calibration is for a guest of the workspace holding the sample.
+    An instrument's latest calibration is computed from its files, so asking
+    by instrument takes a guest of its acquisition workspace, as the trend
+    below does. A sample's calibration is for a guest of the workspace holding
+    the sample.
 
     :param query_params: Query parameters for instrument and sample item ID.
     :type query_params: GetMzCalibrationQueryParams, optional
@@ -84,6 +87,8 @@ async def get_mz_calibration_route(
     :return: The m/z calibration data.
     :rtype: dict
     """
+    if query_params.instrument:
+        await check_instrument_workspace_access(query_params.instrument, user, "guest")
     if query_params.sample_item_id:
         await check_sample_access(query_params.sample_item_id, user, "guest")
     return await get_mz_calibration(**query_params.model_dump())

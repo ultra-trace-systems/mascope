@@ -1390,6 +1390,7 @@ Each API resource uses one of the two authorization layers. The table below docu
 | Sample files (read)                                                    | Workspace ACL | guest          | Filtered by accessible workspaces via sample items    |
 | Sample files (mutations)                                               | Workspace ACL | editor / admin | Requires Acquisitions workspace membership            |
 | File download                                                          | Workspace ACL | guest          | Via sample items in accessible workspaces             |
+| An instrument's calibration (read)                                     | Workspace ACL | guest          | Latest calibration and trend, by its workspace        |
 | **Global (shared system resources)**                                   |               |                |                                                       |
 | Instruments                                                            | Global RBAC   | guest          | Shared hardware definitions                           |
 | Instrument configs                                                     | Global RBAC   | guest / editor | Shared instrument configuration                       |
@@ -1399,7 +1400,6 @@ Each API resource uses one of the two authorization layers. The table below docu
 | Target compounds                                                       | Global RBAC   | guest / editor | Shared reference data (cross-workspace)               |
 | Target ions                                                            | Global RBAC   | guest / editor | Shared reference data (cross-workspace)               |
 | Target isotopes                                                        | Global RBAC   | guest          | Shared reference data (cross-workspace)               |
-| Calibration (read)                                                     | Global RBAC   | guest          | View calibration state                                |
 | Calibration (mutations)                                                | Global RBAC   | admin          | Global operation, affects all associated samples      |
 | Cheminfo (query)                                                       | Global RBAC   | guest          | Stateless formula lookup                              |
 | Cheminfo (match result)                                                | Authenticated | —              | `/mz/match/result/{id}` — own results only, expiring  |

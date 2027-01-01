@@ -20,6 +20,7 @@ from mascope_backend.api.new.instrument_configs.service import (
     get_lender,
 )
 from mascope_backend.api.new.workspaces.dependencies import (
+    check_filename_file_instrument_access,
     check_instrument_workspace_access,
 )
 from mascope_backend.db.id import gen_id
@@ -161,6 +162,10 @@ async def fit_instrument_config_route(
 ):
     """Fit instrument functions for a specific sample file.
 
+    Reads the file's spectrum, so it takes what reprocessing the file takes:
+    admin in the workspace of the file's instrument. A file that does not
+    exist is refused as one of another instrument is.
+
     :param body: The details required for fitting instrument functions.
     :type body: FitInstrumentConfigBody
     :param background_tasks: Background tasks for asynchronous processing.
@@ -170,6 +175,7 @@ async def fit_instrument_config_route(
     :return: A dictionary indicating the fitting process has started.
     :rtype: dict
     """
+    await check_filename_file_instrument_access(body.filename, user, "admin")
     process_id = gen_id(8)
     sample_file = await fetch_sample_file(filename=body.filename)
     background_tasks.add_task(
