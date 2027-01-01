@@ -43,3 +43,19 @@ SPDX-License-Identifier: MIT
 
 The filtered copies are regenerated with tooling/vendor-common-passwords.py,
 which records the upstream path and pinned commit in each file's header.
+
+-------------------------------------------------------------------------------
+
+This product includes, as a test file, a trimmed copy of one file from a
+published PTR-TOF data set:
+
+    libraries/ionicon/tests/test_files/zenodo13869976_test3_7_5cycles.h5
+
+Olivier Durif, "Emissions of Volatile Organic Compounds from Brake Wear and
+Their Role in Ultrafine Particle Nucleation: Data set", Zenodo, 2025.
+https://doi.org/10.5281/zenodo.13869976
+SPDX-License-Identifier: CC-BY-4.0
+https://creativecommons.org/licenses/by/4.0/
+
+The copy keeps the first 5 of the file's 481 cycles and leaves out one
+dataset; libraries/ionicon/tests/test_files/README.md says what was changed.
