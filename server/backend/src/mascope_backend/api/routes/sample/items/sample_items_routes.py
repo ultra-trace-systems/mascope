@@ -35,6 +35,7 @@ from mascope_backend.api.new.workspaces.dependencies import (
     check_batch_access,
     check_sample_access_bulk,
     check_sample_file_instrument_access,
+    check_sample_file_instrument_or_item_access_bulk,
     require_sample_role,
 )
 from mascope_backend.db import SampleBatch, SampleItem
@@ -150,6 +151,11 @@ async def create_sample_item_route(
     :return: A dictionary containing the newly created sample item's details.
     """
     await check_batch_access(sample_item.sample_batch_id, user, "editor")
+    # The file gets the check a changed file gets on PATCH: the batch alone
+    # would let an editor make a sample of any file by naming it.
+    await check_sample_file_instrument_or_item_access_bulk(
+        [sample_item.sample_file_id], user, "guest"
+    )
     return await create_sample_items(
         sample_items=[sample_item], independent_transaction=True
     )
@@ -332,6 +338,9 @@ async def process_sample_item_route(
     :return: A dictionary confirming the processing has started.
     """
     await check_batch_access(sample_item.sample_batch_id, user, "editor")
+    await check_sample_file_instrument_or_item_access_bulk(
+        [sample_item.sample_file_id], user, "guest"
+    )
     # Get data for notifications
     process_id = gen_id(8)
 

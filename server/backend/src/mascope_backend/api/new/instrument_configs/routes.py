@@ -19,6 +19,9 @@ from mascope_backend.api.new.instrument_configs.service import (
     get_instrument_configs,
     get_lender,
 )
+from mascope_backend.api.new.workspaces.dependencies import (
+    check_instrument_workspace_access,
+)
 from mascope_backend.db.id import gen_id
 
 
@@ -79,11 +82,20 @@ async def get_lender_route(
     Asked by the file converter before the file has a record, so it takes
     the file's instrument, polarity, start and length.
 
+    The caller must be a guest of the instrument's workspace, since the
+    answer names one of its files. The converter asks with the uploader's
+    token. An instrument with no workspace yet is let through, as the upload
+    routes let it through: its first file is being converted, it has no
+    file to lend, and processing that file makes the workspace.
+
     :param query_params: The file's instrument, polarity, start and length.
     :type query_params: LenderQueryParams
     :return: The lender and its instrument function, or None under ``data``.
     :rtype: dict
     """
+    await check_instrument_workspace_access(
+        query_params.instrument, user, "guest", allow_new=True
+    )
     return await get_lender(query_params)
 
 

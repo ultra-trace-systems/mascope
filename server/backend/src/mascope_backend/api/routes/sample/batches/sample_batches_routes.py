@@ -47,6 +47,7 @@ from mascope_backend.api.new.ms2.routes import ms2_batch_router
 from mascope_backend.api.new.workspaces.dependencies import (
     check_batch_access_bulk,
     check_dataset_access,
+    check_sample_file_instrument_or_item_access_bulk,
     require_batch_role,
 )
 from mascope_backend.api.routes.sample.batches.export.routes import (
@@ -388,6 +389,12 @@ async def import_sample_items_route(
     # Ensure that sample_batch_id in path matches sample_batch_id in sample_items
     if any(si.sample_batch_id != sample_batch_id for si in body.sample_items):
         raise ValueError("The sample_batch_id in the route and sample_items must match")
+
+    # Every file the samples are made from is one the caller may read, by the
+    # rule PATCH /api/sample/items/{id} applies to a changed file.
+    await check_sample_file_instrument_or_item_access_bulk(
+        [si.sample_file_id for si in body.sample_items], user, "guest"
+    )
 
     # Verify the existence of sample batch
     sample_batch_result = await get_sample_batch(sample_batch_id)

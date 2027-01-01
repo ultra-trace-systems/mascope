@@ -30,9 +30,13 @@ async def test_get_item_as_outsider(outsider_client, alpha_item):
 
 
 @pytest.mark.asyncio
-async def test_create_item_as_editor(editor_client, alpha_batch, sample_file):
+async def test_create_item_as_editor(
+    editor_client, alpha_batch, alpha_item, sample_file
+):
     """Workspace editor can create an item
-    check_batch_access on body.sample_batch_id)."""
+    check_batch_access on body.sample_batch_id). The file is one the editor
+    reads, through ``alpha_item``: a file they could not read is refused
+    (``test_sample_create_file_access.py``)."""
     resp = await editor_client.post(
         "/api/sample/items",
         json={
