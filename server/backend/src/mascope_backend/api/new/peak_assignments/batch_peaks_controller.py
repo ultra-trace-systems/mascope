@@ -93,6 +93,11 @@ from mascope_backend.api.new.peak_assignments.batch_search_records import (
     SEARCHED_EMPTY_KEY,
     searched_empty_record_of,
 )
+from mascope_backend.api.new.peak_assignments.batch_shared_readings import (
+    mark_shared_readings,
+    shared_reading_of,
+    with_shared_reading,
+)
 from mascope_backend.api.new.peak_assignments.batch_stage_records import (
     tof_test_set_record_of,
 )
@@ -755,6 +760,12 @@ def _consensus_of(
         route_fact=route_fact_record_of(bp, stale=True),
         tof_test_set=tof_test_set_record_of(bp, stale=True),
     )
+    # The stored mark, carried until the recompute's mark pass reads it
+    # again (``batch_shared_readings.mark_shared_readings``), so an anchor
+    # whose vote moved nothing is left unwritten.
+    consensus.provenance = with_shared_reading(
+        consensus.provenance, shared_reading_of(bp)
+    )
     searched_empty = searched_empty_record_of(bp)
     if searched_empty is not None and consensus.consensus_tier == TIER_UNASSIGNED:
         consensus.provenance[SEARCHED_EMPTY_KEY] = searched_empty
@@ -764,6 +775,18 @@ def _consensus_of(
     if unexplained is not None:
         consensus.provenance[UNEXPLAINED] = unexplained
     return consensus
+
+
+async def _acquired_of(session, anchors) -> dict:
+    """When each sample of the anchors' batches was acquired, and its t0:
+    sample id -> (datetime, t0), read once per batch rather than joined to
+    every member (:func:`_recompute_consensus_chunk`)."""
+    rows = await session.execute(
+        select(Sample.sample_item_id, Sample.datetime_utc, Sample.t0).where(
+            Sample.sample_batch_id.in_(sorted({bp.sample_batch_id for bp in anchors}))
+        )
+    )
+    return {row.sample_item_id: (row.datetime_utc, row.t0) for row in rows.all()}
 
 
 def _member_read(r, registries: dict, acquired: dict) -> dict:
@@ -828,18 +851,7 @@ async def _recompute_consensus_chunk(
         .all()
     )
     registries = {bp.batch_peak_id: bp.candidates for bp in anchors}
-    acquired = {
-        row.sample_item_id: (row.datetime_utc, row.t0)
-        for row in (
-            await session.execute(
-                select(Sample.sample_item_id, Sample.datetime_utc, Sample.t0).where(
-                    Sample.sample_batch_id.in_(
-                        sorted({bp.sample_batch_id for bp in anchors})
-                    )
-                )
-            )
-        ).all()
-    }
+    acquired = await _acquired_of(session, anchors)
 
     rows = (
         await session.execute(
@@ -925,6 +937,9 @@ async def _recompute_consensus_chunk(
         )
         _apply_consensus(bp, consensus, now)
     await _follow_parents(session, unstamped, released, renamed, now)
+    # Which batch peaks share a reading, now that every vote is in
+    # (``batch_shared_readings``).
+    await mark_shared_readings(session, {bp.sample_batch_id for bp in anchors})
     stages = {STAGE_OF_KEY[key] for key in stale_keys if key in STAGE_OF_KEY}
     for sample_batch_id in sorted(stale_batches):
         # A stage running now is left to its own end: a record its own run
