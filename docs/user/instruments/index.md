@@ -35,6 +35,8 @@ uploads them to your Mascope server automatically.
    the **folder to watch** for new data files (any folder on the PC — where
    the agent is installed does not matter), whether to **also watch its
    subfolders**, and the **file pattern** to upload (default `*.raw`).
+   The Windows account the agent runs as needs the **Modify** right in the
+   folder, not only the right to read it.
 
 4. Next it asks for the **instrument name** this machine watches, for
    example `Orbi-Lab2` (letters, digits and hyphens). The agent reports it
@@ -366,6 +368,16 @@ instrument wrote.
   reachable from the instrument PC and answers quickly. Then start the
   agent again. The message is in the agent log, and the agent's window
   stays open on it until you press Enter.
+- *"may not rename files in"* a folder: the Windows account the agent runs
+  as can read the folder but lacks the **Modify** right in it. The agent
+  renames each new file to its own name to tell that the acquisition
+  software has finished with it, so it uploads nothing from that folder. The
+  log has one error, which names the folder and the file the agent is waiting
+  on; the files after it wait their turn. In Explorer, open the
+  folder's **Properties** → **Security** and give the account **Modify**. For
+  a folder on a network share, the share's own permissions must allow
+  **Change** as well. The agent keeps trying, and uploads the waiting files
+  once it has the right, without a restart.
 - *"The watched folder does not exist"*: the agent stopped at its start,
   because the folder `source` names in `config.toml` is not there. Check
   the path, and for a network share that it is connected. Then update
