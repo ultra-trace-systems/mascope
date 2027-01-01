@@ -34,7 +34,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete
 
 from mascope_backend.api.controllers.sample.files.sample_files_controller import (
-    _count_items_by_file,
+    count_items_by_file,
     get_sample_files,
 )
 from mascope_backend.api.new.auth.config import auth_settings
@@ -538,7 +538,7 @@ async def test_the_count_binds_more_files_than_the_driver_takes_parameters(
     ids = [layout.file_id, *(gen_id() for _ in range(40_000))]
 
     async with async_session_factory() as session:
-        counts = await _count_items_by_file(
+        counts = await count_items_by_file(
             session, ids, test_users["owner"].id, caller_is_superuser=True
         )
 

@@ -42,6 +42,9 @@ from dataclasses import dataclass
 from sqlalchemy import ColumnElement, Select, and_, func, or_, outerjoin, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mascope_backend.api.controllers.sample.files.sample_files_controller import (
+    count_items_by_file,
+)
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.sorting import order_by_column
 from mascope_backend.api.new.auth.config import auth_settings
@@ -342,8 +345,13 @@ async def resolve(
     )
 
 
-def _row(row) -> dict:
-    """One found sample, as the search answers it."""
+def _row(row, item_counts: dict[str, int]) -> dict:
+    """One found sample, as the search answers it.
+
+    :param row: The sample's columns.
+    :param item_counts: How many samples the caller can open of each file on
+        the page; a file with none is absent.
+    """
     return {
         "sample_item_id": row.sample_item_id,
         "sample_item_name": row.sample_item_name,
@@ -372,6 +380,7 @@ def _row(row) -> dict:
         "t1": row.t1,
         "length": row.length,
         "tic": row.tic,
+        "sample_item_count": item_counts.get(row.sample_file_id, 0),
     }
 
 
@@ -394,7 +403,10 @@ async def search_samples(
     :param limit: Samples per page.
     :return: ``{"data": [...], "total": N, "filter": {...}}``: the page, how
         many samples the filter finds in all, and the filter as the server
-        read it (normalised, :meth:`SampleFilter.canonical`).
+        read it (normalised, :meth:`SampleFilter.canonical`). Each row's
+        ``sample_item_count`` is its file's in Raw files: the samples cut from
+        the file, in any workspace the caller is a member of
+        (:func:`count_items_by_file`).
     """
     columns = select(
         Sample.sample_item_id,
@@ -444,9 +456,15 @@ async def search_samples(
             .limit(limit)
         )
         rows = (await session.execute(stmt)).all()
+        item_counts = await count_items_by_file(
+            session,
+            sorted({row.sample_file_id for row in rows}),
+            user.id,
+            user.is_superuser,
+        )
     return {
         "message": "Samples found.",
-        "data": [_row(row) for row in rows],
+        "data": [_row(row, item_counts) for row in rows],
         "total": total,
         "filter": sample_filter.canonical(),
     }
