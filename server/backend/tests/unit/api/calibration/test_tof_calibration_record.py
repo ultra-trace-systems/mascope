@@ -274,7 +274,7 @@ async def test_the_record_names_the_collection_the_model_and_the_node(filestore)
         "n_ions": 4,
     }
     assert handler.fitted_on["node_version"] == TOF_CALIBRATION_NODE_VERSION
-    assert TOF_CALIBRATION_NODE_VERSION == 3
+    assert TOF_CALIBRATION_NODE_VERSION == 4
 
 
 @pytest.mark.asyncio

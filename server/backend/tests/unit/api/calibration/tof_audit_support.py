@@ -181,6 +181,63 @@ def calibrant_peaks(formulas=CALIBRANTS, off: dict | None = None) -> list[dict]:
     return [{"mz": float(mz), "ppm": off.get(round(mz), 0.0)} for mz in lines.mz]
 
 
+#: A bromide set: Br-, BrH2O-, Br2- and Br3-, nine lines at the abundance
+#: floor or above (Br3-'s two outer lines are below it).
+BROMIDE = ["Br", "H2OBr", "Br2", "Br3"]
+
+#: A bromide file of B1 from a weeks-long spell in which Br2- and Br3- had
+#: all but gone (MAS-1810), each peak as the line it sits beside (its m/z to
+#: 3 decimals), how far off that line the file's axis reads it in ppm, its
+#: intensity and its S/N. Br- and BrH2O- agree on an axis; Br2- and Br3- have
+#: faint peaks only, whose other lines are missing at their offsets (Br2-'s
+#: 161.833 line has no peak at all) or, for Br3-, 21 ppm apart.
+FADED_BROMIDE = [
+    (78.919, 91.0, 18900.0, 9630.0),
+    (80.917, 89.8, 18200.0, 11715.0),
+    (96.929, 70.9, 11600.0, 6493.0),
+    (98.927, 68.9, 11500.0, 7297.0),
+    (157.837, 206.4, 0.078, 16.0),
+    (159.835, 495.2, 0.846, 169.0),
+    (159.835, 261.6, 0.114, 23.0),
+    (238.754, 209.8, 3.15, 95.0),
+    (240.751, 188.6, 2.67, 95.0),
+    (240.751, 353.3, 1.89, 71.0),
+]
+
+#: A good bromide file of the same TOF, as :data:`FADED_BROMIDE` gives one:
+#: Br- and BrH2O- on one axis, and Br2-'s 157.837 line beside them at S/N
+#: 401 with no 159.835 line. The intensities of Br- and BrH2O- are the faded
+#: file's.
+GOOD_BROMIDE = [
+    (78.919, 71.3, 18900.0, 9630.0),
+    (80.917, 69.7, 18200.0, 11715.0),
+    (96.929, 56.3, 11600.0, 6493.0),
+    (98.927, 54.1, 11500.0, 7297.0),
+    (157.837, 36.7, 40.0, 401.0),
+]
+
+
+def bromide_peaks(rows) -> list[dict]:
+    """Peaks for :func:`write_file`, placed by the ppm each sits off its
+    line on the axis the file is written with.
+
+    :param rows: ``(line, ppm, intensity, snr)`` each, as
+        :data:`FADED_BROMIDE` holds them; a line is named by its m/z to 3
+        decimals.
+    """
+    lines = isotopes(BROMIDE)
+    lines = lines[lines.relative_abundance >= 0.15].mz.to_numpy()
+
+    def exact(mz: float) -> float:
+        return float(lines[np.argmin(np.abs(lines - mz))])
+
+    # Placed by their m/z, as the file is written in the order of the peaks'
+    return [
+        {"mz": exact(mz) * (1 + ppm * 1e-6), "area": area, "snr": snr}
+        for mz, ppm, area, snr in rows
+    ]
+
+
 def bent_axis(p3: float) -> list[float]:
     """The mode-2 axis at this p3 closest to :data:`TRUE_FIT`, as parameters.
 

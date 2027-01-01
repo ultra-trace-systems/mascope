@@ -26,7 +26,9 @@ calibrants on the axis most of them agree on (``tof_calibrant_search``). The
 node matched each calibrant within the refine window of where the file's axis
 put it up to its version 2, and the audit can match that way too
 (``windowed``): to reproduce a fit such a node made, and to read a cluster
-series where the file's axis puts each member.
+series where the file's axis puts each member. Its version 3 searched without
+weighing a candidate against the other lines of its ion, and the audit can
+search that way too (``mark_contradicted``), to reproduce a fit of that node.
 
 A TOF fit is absolute (the m/z of a peak is ``tof_to_mass`` of its stored TOF
 index), so any fit can be evaluated on any file's peaks after the fact: an
@@ -191,6 +193,9 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         for the axis the calibrants agree on; the overlap filter then looks
         for a neighbour one peak width off, however wide, as it did, and a
         good match is held to ``match_score_min``, as it was.
+    :param mark_contradicted: Weigh each candidate of the search against the
+        other lines of its ion, as the node does since its version 4; False
+        counts every candidate alike, as its version 3 did.
     """
 
     def __init__(
@@ -201,12 +206,14 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         resolution_function: Callable,
         model: int | None = 0,
         windowed: bool = False,
+        mark_contradicted: bool = True,
     ):
         super().__init__(stored.filename, params, notification=None, model=model)
         self._stored = stored
         self._isotopes = isotopes
         self._resolution_function = resolution_function
         self._windowed = windowed
+        self._mark_contradicted = mark_contradicted
         #: Every reading that passed the node's match filters, retained by
         #: the fit or not: what presence and held-out accuracy are read from.
         self.good_matches: pd.DataFrame | None = None
@@ -217,6 +224,10 @@ class AuditCalibrationHandler(TofCalibrationHandler):
     @property
     def _has_peaks(self):
         return self._stored.peaks.mz.size > 0
+
+    @property
+    def _marks_contradicted(self) -> bool:
+        return self._mark_contradicted
 
     async def _resolve_calibration_isotopes(self) -> pd.DataFrame | None:
         if self._isotopes.empty:
@@ -371,6 +382,7 @@ async def refit(
     resolution_function: Callable,
     model: int | None = 0,
     windowed: bool = False,
+    mark_contradicted: bool = True,
 ) -> Refit:
     """Fit one file under one calibrant set and model, as the node would.
 
@@ -378,9 +390,17 @@ async def refit(
         the node's own choice.
     :param windowed: Match as the node did up to its version 2
         (:class:`AuditCalibrationHandler`).
+    :param mark_contradicted: False to search as the node did in its
+        version 3 (:class:`AuditCalibrationHandler`).
     """
     handler = AuditCalibrationHandler(
-        stored, params, isotopes, resolution_function, model=model, windowed=windowed
+        stored,
+        params,
+        isotopes,
+        resolution_function,
+        model=model,
+        windowed=windowed,
+        mark_contradicted=mark_contradicted,
     )
     await handler.fit()
     good = handler.good_matches

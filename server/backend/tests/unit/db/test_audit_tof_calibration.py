@@ -22,8 +22,13 @@ from sqlalchemy import delete, select
 from test_utils import gen_test_id
 
 import mascope_file.name as m_name
+from mascope_backend.api.controllers.calibration.lib import calibration_mz_fit
 from mascope_backend.api.controllers.calibration.lib import (
     tof_calibration_audit as audit,
+)
+from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
+    TOF_CALIBRATION_NODE_VERSION,
+    TofCalibrationHandler,
 )
 from mascope_backend.api.controllers.target.lib.compute.target_ions_compute import (
     generate_target_ions_from_composition,
@@ -753,6 +758,93 @@ async def test_a_record_is_reproduced_by_the_matching_its_node_did(filestore):
 
 
 @pytest.mark.asyncio
+async def test_a_version_3_record_is_reproduced_by_version_3_s_search(filestore):
+    """MAS-1810's bromide file: node version 3 took Br- and faint peaks of
+    Br2- and Br3-; version 4, weighing each candidate against its ion's other
+    lines, takes Br- and BrH2O-. The two fits differ, and each record is
+    reproduced by its own node's search, not by the other's."""
+    peaks = support.bromide_peaks(support.FADED_BROMIDE)
+    support.write_file(filestore, peaks)
+    stored = audit.read_stored_peaks(support.FILENAME)
+    isotopes = support.isotopes(support.BROMIDE)
+    records = {}
+    for version in (3, 4):
+        made = await audit.refit(
+            stored,
+            support.params(),
+            isotopes,
+            support.resolution,
+            model=None,
+            mark_contradicted=version == 4,
+        )
+        records[version] = {
+            **made.fit,
+            "quality": {
+                "n_points": len(made.retained),
+                "mz_error_tolerance": 15.0,
+                "refine_window": 100.0,
+                "node_version": version,
+            },
+        }
+    assert records[3]["par"] != records[4]["par"]
+    mode_audit = _mode_audit(sets={"collection": isotopes})
+    config = _config("AuditTof", models=(None,))
+
+    for version in (3, 4):
+        file = await _audit(filestore, peaks, records[version], mode_audit, config)
+        assert file.reproduction["reproduced"], version
+        # Said to be the other node's, it is not
+        other = {
+            **records[version],
+            "quality": {**records[version]["quality"], "node_version": 7 - version},
+        }
+        file = await _audit(filestore, peaks, other, mode_audit, config)
+        assert not file.reproduction["reproduced"], version
+
+
+@pytest.mark.asyncio
+async def test_a_record_the_node_writes_now_is_reproduced(filestore):
+    """The node's own fit of MAS-1810's bromide file, recorded with the
+    version it stamps: the audit reproduces it by that version's search."""
+    peaks = support.bromide_peaks(support.FADED_BROMIDE)
+    filename = support.write_file(filestore, peaks)
+    isotopes = support.isotopes(support.BROMIDE)
+    handler = TofCalibrationHandler(filename, support.params())
+    with (
+        patch.object(
+            TofCalibrationHandler,
+            "_resolve_calibration_isotopes",
+            AsyncMock(return_value=isotopes.drop(columns="ion_label")),
+        ),
+        patch.object(
+            calibration_mz_fit,
+            "read_instrument_functions",
+            AsyncMock(return_value=({}, support.resolution)),
+        ),
+    ):
+        await handler.fit()
+    record = {
+        **handler.fit_result,
+        "quality": {
+            "n_points": len(handler.fitted_on["points"]),
+            "mz_error_tolerance": 15.0,
+            "refine_window": 100.0,
+            "node_version": handler.fitted_on["node_version"],
+        },
+    }
+
+    file = await _audit(
+        filestore,
+        peaks,
+        record,
+        _mode_audit(sets={"collection": isotopes}),
+        _config("AuditTof", models=(None,)),
+    )
+
+    assert file.reproduction["reproduced"]
+
+
+@pytest.mark.asyncio
 async def test_a_record_the_set_cannot_have_made_is_said_so(filestore):
     """A record kept more points than the collection now offers: it was
     edited after the file was fitted."""
@@ -787,7 +879,13 @@ async def _counted_refits(filestore, peaks, record, mode_audit=None, config=None
     real = audit.refit
 
     async def counted(*args, **kwargs):
-        calls.append((args[1], kwargs.get("windowed", False)))
+        calls.append(
+            (
+                args[1],
+                kwargs.get("windowed", False),
+                kwargs.get("mark_contradicted", True),
+            )
+        )
         return await real(*args, **kwargs)
 
     with patch.object(audit, "refit", counted):
@@ -799,12 +897,13 @@ async def _counted_refits(filestore, peaks, record, mode_audit=None, config=None
 async def test_a_record_fitted_with_the_mode_settings_is_not_refitted_twice(
     filestore,
 ):
-    """A record of the searching node fitted with the mode's settings is
+    """A record of the current node fitted with the mode's settings is
     reproduced by the audit's own refit. One of a node that matched within
-    the refine window is refitted that way, whatever its settings."""
+    the refine window, or searched without weighing a candidate against its
+    ion's other lines, is refitted that way, whatever its settings."""
     peaks = support.calibrant_peaks()
     record = await _node_record(filestore, peaks)
-    record["quality"]["node_version"] = 3
+    record["quality"]["node_version"] = TOF_CALIBRATION_NODE_VERSION
     # The node's own choice of model, which a record since version 2 is
     # reproduced in
     config = _config("AuditTof", models=(None,))
@@ -816,15 +915,23 @@ async def test_a_record_fitted_with_the_mode_settings_is_not_refitted_twice(
 
     record["quality"]["refine_window"] = 30.0
     file, calls = await _counted_refits(filestore, peaks, record, config=config)
-    assert [(call.refine_window, windowed) for call, windowed in calls] == [
-        (100, False),
-        (30, False),
+    assert [(call.refine_window, *how) for call, *how in calls] == [
+        (100, False, True),
+        (30, False, True),
     ]
 
-    record["quality"].update(refine_window=100.0, node_version=2)
+    record["quality"].update(refine_window=100.0, node_version=3)
     file, calls = await _counted_refits(filestore, peaks, record, config=config)
     assert file.reproduction["reproduced"]
-    assert [(call.refine_window, windowed) for call, windowed in calls] == [
+    assert [(call.refine_window, *how) for call, *how in calls] == [
+        (100, False, True),
+        (100, False, False),
+    ]
+
+    record["quality"].update(node_version=2)
+    file, calls = await _counted_refits(filestore, peaks, record, config=config)
+    assert file.reproduction["reproduced"]
+    assert [(call.refine_window, windowed) for call, windowed, _ in calls] == [
         (100, False),
         (100, True),
     ]
@@ -903,8 +1010,8 @@ async def test_a_mode_0_record_of_a_choosing_node_is_not_mode_2s(filestore):
 @pytest.mark.asyncio
 async def test_a_node_record_is_reproduced_by_the_refit_already_made(filestore):
     """Asked for the node's own choice, the audit reproduces a record of the
-    searching node by that refit instead of fitting the file again."""
-    peaks, record = await _bent_record(filestore, None, 3)
+    current node by that refit instead of fitting the file again."""
+    peaks, record = await _bent_record(filestore, None, TOF_CALIBRATION_NODE_VERSION)
     mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
     calls = []
     real = audit.refit
