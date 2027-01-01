@@ -303,11 +303,13 @@ from its filter**. Mascope shows what it would add before it adds anything:
 - new samples the filter finds now;
 - samples you deleted from the batch. They stay out unless you tick them;
 - samples whose chemistry was corrected after they were copied. They stay as
-  they are. To replace one, delete it from the batch, then refresh and tick it.
+  they are. To replace one, delete it from the batch. Then find it in **Find
+  samples** under its new chemistry, tick it, click **Copy selected** and paste
+  it into the batch.
 
 A refresh only adds samples. **Open in Find samples** in the same dialog opens
-the batch's filter, to see everything it finds or to change it. Give the changed
-filter to the batch with **Add to the open batch**.
+the batch and its filter, to see everything it finds or to change it. Give the
+changed filter to the batch with **Add to the open batch**.
 
 ```mermaid
 flowchart LR

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
 import PrimeVue from 'primevue/config'
 
@@ -8,7 +9,11 @@ import PrimeVue from 'primevue/config'
 // taken back, and what was corrected since and stays as it is.
 
 const mocks = vi.hoisted(() => ({ app: null }))
-vi.mock('@/api', () => ({ api: {} }))
+vi.mock('@/api', () => ({
+  api: {
+    socket: { on: vi.fn(), off: vi.fn(), addSubscription: vi.fn(), removeSubscription: vi.fn() }
+  }
+}))
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
 vi.mock('@/lib/base', async () => ({
   BaseLoadError: (await import('@/lib/base/BaseLoadError.vue')).default
@@ -20,7 +25,8 @@ const Dialog = {
   props: ['visible', 'header'],
   template: '<div v-if="visible"><h2>{{ header }}</h2><slot /><slot name="footer" /></div>'
 }
-const BATCH = { sample_batch_id: 'b1', sample_batch_name: 'Night' }
+const BATCH = { sample_batch_id: 'b1', sample_batch_name: 'Night', dataset_id: 'd1' }
+const OTHER = { sample_batch_id: 'b2', sample_batch_name: 'Day', dataset_id: 'd1' }
 const sample = (key, overrides = {}) => ({
   origin_key: key,
   sample_item_id: `id-${key}`,
@@ -43,12 +49,31 @@ const preview = (overrides = {}) => ({
   ...overrides
 })
 
+// Another batch is the open one: the dialog opens from a right-click, which
+// opens no batch. The sidebar's outline, which does, is the real one.
 let answer
 beforeEach(() => {
+  setActivePinia(createPinia())
   answer = preview()
+  const data = () => mocks.app.data
   mocks.app = reactive({
     data: {
+      workspace: { focused: { is_system: false }, focusedId: 'w1' },
+      dataset: {
+        list: [{ dataset_id: 'd1' }, { dataset_id: 'd2' }],
+        focusedId: 'd1',
+        focus: vi.fn(({ dataset_id }) => (data().dataset.focusedId = dataset_id))
+      },
       batch: {
+        list: [BATCH, OTHER],
+        pending: false,
+        focused: OTHER,
+        focus: vi.fn(({ sample_batch_id }) => {
+          data().batch.focused = data().batch.list.find(
+            (batch) => batch.sample_batch_id === sample_batch_id
+          )
+        }),
+        lazyFocus: vi.fn(),
         previewRefresh: vi.fn(() => Promise.resolve(answer)),
         refresh: vi.fn(() => Promise.resolve())
       },
@@ -56,14 +81,21 @@ beforeEach(() => {
       instrument: { list: [] },
       ionization: { mode: { list: [] } }
     },
-    ui: { destination: { go: vi.fn() } }
+    ui: {
+      destination: {
+        active: null,
+        go: (destination) => (mocks.app.ui.destination.active = destination),
+        home: () => (mocks.app.ui.destination.active = null)
+      },
+      sidebar: { closeFlyout: vi.fn() }
+    }
   })
 })
 
-const open = async () => {
+const open = async (batch = BATCH) => {
   const wrapper = mount(DialogBatchRefresh, {
     props: {
-      batch: BATCH,
+      batch,
       visible: false,
       'onUpdate:visible': (visible) => wrapper.setProps({ visible })
     },
@@ -148,6 +180,11 @@ describe('the preview', () => {
       'Bromide → Iodide',
       'No chemistry → No chemistry'
     ])
+    // The way to replace one goes past the batch's filter: one on chemistry no
+    // longer finds a sample whose chemistry was corrected.
+    const way = changed.find('.note').text().replace(/\s+/g, ' ')
+    expect(way).toContain('delete it from the batch, then copy it in again from Find samples')
+    expect(way).not.toContain('tick')
   })
 
   it('says why it did not load, with a retry', async () => {
@@ -281,15 +318,34 @@ describe('the refresh', () => {
     expect(wrapper.props('visible')).toBe(false)
   })
 
-  it('opens the filter in the finder, to see its samples or change it', async () => {
-    const wrapper = await open()
-    await wrapper
+  const openInFinder = (wrapper) =>
+    wrapper
       .findAll('button')
       .find((b) => b.text() === 'Open in Find samples')
       .trigger('click')
+
+  it('opens the filter in the finder, to see its samples or change it', async () => {
+    const wrapper = await open()
+    await openInFinder(wrapper)
     expect(mocks.app.data.finder.setFilter).toHaveBeenCalledWith(FILTER)
-    expect(mocks.app.ui.destination.go).toHaveBeenCalledWith('find-samples')
+    expect(mocks.app.ui.destination.active).toBe('find-samples')
     expect(wrapper.props('visible')).toBe(false)
     expect(mocks.app.data.batch.refresh).not.toHaveBeenCalled()
+  })
+
+  // The finder gives a changed filter to the open batch.
+  it('opens the batch with it, in place of the one that was open', async () => {
+    const wrapper = await open()
+    expect(mocks.app.data.batch.focused).toEqual(OTHER)
+    await openInFinder(wrapper)
+    expect(mocks.app.data.batch.focused).toEqual(BATCH)
+  })
+
+  it('opens a batch of another dataset once that one has loaded', async () => {
+    const wrapper = await open({ ...BATCH, sample_batch_id: 'b3', dataset_id: 'd2' })
+    await openInFinder(wrapper)
+    expect(mocks.app.data.batch.lazyFocus).toHaveBeenCalledWith({ sample_batch_id: 'b3' })
+    expect(mocks.app.data.dataset.focusedId).toBe('d2')
+    expect(mocks.app.ui.destination.active).toBe('find-samples')
   })
 })
