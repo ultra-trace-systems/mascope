@@ -170,8 +170,8 @@ class BatchPeaksResource(BaseResource):
                  were matched to a target agree on one: set even where that
                  compound declares no name or InChIKey, so
                  ``reference_listing`` has no ``target``; null where none
-                 names one, and absent from a server that predates it),
-                 ``engine_tier``, ``engine_claim`` and ``engine_level`` (what
+                 names one or that compound has been deleted, and absent from
+                 a server that predates it), ``engine_tier``, ``engine_claim`` and ``engine_level`` (what
                  an importing engine said of the consensus identity, its
                  identification level included; null on every batch peak no
                  import gave a verdict for), ``member_level`` and

@@ -1171,7 +1171,9 @@ async def test_a_consensus_target_serves_its_id_though_it_declares_nothing(
     no ``reference_listing.target``, yet the ledger still says the consensus
     is that compound's, by ``consensus_target_id``: on the live ledger, the
     series and an earlier run's snapshot of both (MAS-1773). An anchor whose
-    consensus names no target serves null."""
+    consensus names no target serves null, and so does every read once the
+    compound is deleted, though the snapshot's member arrays and the registry
+    entry keep its id."""
     batch, samples = seeded
     await fold_sample_into_batch_peaks(samples["A"])
     compound_id = gen_id(16)
@@ -1248,6 +1250,30 @@ async def test_a_consensus_target_serves_its_id_though_it_declares_nothing(
             sample_batch_id=batch, batch_peak_run_id=fold_run
         )
         assert named(earlier_series["data"]) == compound_id
+
+        # The compound goes; a member the fold did not read answers off its
+        # registry entry, which still names it, as the snapshot's arrays do.
+        async with async_session_factory() as s:
+            await s.execute(
+                delete(TargetCompound).where(
+                    TargetCompound.target_compound_id == compound_id
+                )
+            )
+            await s.execute(
+                update(BatchPeakOccurrence)
+                .where(BatchPeakOccurrence.batch_peak_id == shared.batch_peak_id)
+                .values(target_read=False)
+            )
+            await s.commit()
+        for run in (None, fold_run):
+            ledger = await get_batch_peak_ledger(
+                sample_batch_id=batch, batch_peak_run_id=run, min_n_present=1
+            )
+            assert named(ledger["data"]) is None
+            series = await get_batch_peak_series(
+                sample_batch_id=batch, batch_peak_run_id=run
+            )
+            assert named(series["data"]) is None
     finally:
         async with async_session_factory() as s:
             await s.execute(

@@ -68,11 +68,12 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
 from mascope_backend.api.new.peak_assignments.listing import (
     consensus_listing,
     consensus_target_id,
+    with_target,
 )
 from mascope_backend.api.new.peak_assignments.member_levels import (
     count_member_levels,
 )
-from mascope_backend.api.new.peak_assignments.target_listing import with_target_listings
+from mascope_backend.api.new.peak_assignments.target_listing import target_candidates
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
@@ -296,7 +297,9 @@ async def _with_consensus_targets(
     the fold read them, answers off its registry as it did then.
 
     Every record carries the compound's id as ``consensus_target_id``, None
-    where the consensus names none; ``reference_listing.target`` carries what
+    where the consensus names none or the compound is gone: a snapshot's array
+    and a registry entry keep the id of a compound deleted since.
+    ``reference_listing.target`` carries what
     the compound declares, and only where it declares a name or an InChIKey
     (:func:`~mascope_backend.api.new.peak_assignments.listing.
     target_candidate`), so the id is what tells a reader the row is a target's.
@@ -319,11 +322,14 @@ async def _with_consensus_targets(
         )
         for row in rows
     }
+    targets = await target_candidates(session, target_of.values())
     for record in data:
-        record["consensus_target_id"] = target_of.get(record["batch_peak_id"])
-    return await with_target_listings(
-        session, data, lambda record: target_of.get(record["batch_peak_id"])
-    )
+        target_id = target_of.get(record["batch_peak_id"])
+        record["consensus_target_id"] = target_id if target_id in targets else None
+        record["reference_listing"] = with_target(
+            record.get("reference_listing"), targets.get(target_id)
+        )
+    return data
 
 
 async def _member_targets(
