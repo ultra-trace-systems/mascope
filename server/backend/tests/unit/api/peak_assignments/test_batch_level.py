@@ -815,11 +815,12 @@ def test_a_pair_with_no_plausible_neutral_or_no_split_anchors_nothing():
                 )
             ]
         },
-        {"unread": True},
+        {},
     ):
         anchors, held, records = a_series()
-        records["bp-a"]["split_facts"].update(split)
+        records["bp-a"]["split_facts"] = split
         read_levels(anchors, held, records, ORBITRAP)
+        assert records["bp-a"]["level"] == scale.LEVEL_4C
         assert records["bp-x"]["level"] == scale.LEVEL_5A, split
 
 
