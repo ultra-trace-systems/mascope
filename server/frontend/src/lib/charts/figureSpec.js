@@ -12,8 +12,12 @@
 // sizes a figure in pixels, the app sizes it by its container
 // (BaseChartPlotly.vue), so the layout here holds no height.
 //
-// Times: plotly.js draws wall-clock times, without a zone, so a time is drawn
-// at its wall-clock time in its column's zone, as the package draws it.
+// Times: plotly.js has no zones, so a time is placed at its instant, given as
+// its UTC time, and a time axis' ticks and hovers are written in its column's
+// zone, as the package draws them: an hour is always as long, and a clock
+// change shows as an hour's label repeated or missing. The ticks are those of
+// the axis' full range; BaseChartPlotly ticks it again by the same rule
+// (timeTicks.js) when its range or size changes.
 
 import {
   duration,
@@ -21,6 +25,7 @@ import {
   flags,
   formatNumber,
   hasSeconds,
+  hoverTimes,
   kinds,
   label,
   missing,
@@ -30,10 +35,11 @@ import {
   powerText,
   rowsOf,
   timeText,
+  parseTime,
   valueText,
-  wallAt,
   wrap
 } from './figureFrame.js'
+import { TIME_AXES, instantText, timeTicks, zoneName } from './timeTicks.js'
 
 /** CSS pixels between two rows of panels. */
 const ROW_GAP = 96
@@ -53,6 +59,16 @@ const MARK_LINES = 3
 const MARK_GAP = 4
 /** The share of a figure's width a panel's plot is estimated to take. */
 const PLOT_SHARE = 0.55
+/** The lines a point's label may move out from its first place (common.LABEL_MOVES). */
+const LABEL_MOVES = 2
+/** The line of a label that is not drawn. */
+const DROPPED = -1
+/** CSS pixels between a mark and its label's first line: 4 points. */
+const LABEL_OFFSET = 16 / 3
+/** CSS pixels two labels' line boxes may share upright. */
+const LABEL_SLACK = 1.0
+/** The share of a panel's height its plot is estimated to take. */
+const PLOT_HEIGHT_SHARE = 0.7
 
 /** Type sizes in CSS pixels, the app's (theme.py's Type). */
 export const TYPE = Object.freeze({ title: 15, subtitle: 13, base: 13, small: 11 })
@@ -68,6 +84,16 @@ export const LAYOUT = Object.freeze({
 
 /** A heatmap cell's hover: its x, its y and its value. */
 const HEATMAP_HOVER = 'x: %{x}<br>y: %{y}<br>z: %{customdata}<extra></extra>'
+
+/**
+ * A heatmap cell's hover with a time axis: the time as the cell's text
+ * writes it, in the axis' zone, by the axis (`x`, `y` or both).
+ */
+const HEATMAP_TIME_HOVER = {
+  x: 'x: %{text}<br>y: %{y}<br>z: %{customdata}<extra></extra>',
+  y: 'x: %{x}<br>y: %{text}<br>z: %{customdata}<extra></extra>',
+  xy: 'x: %{text}<br>z: %{customdata}<extra></extra>'
+}
 
 /** The note for a panel that asked to be rasterised, which this draws as marks. */
 const RASTER_NOTE =
@@ -263,6 +289,47 @@ function top(values, n) {
 
 /** Floats as plotly takes them, a gap null. */
 const values = (array) => array.map((v) => (Number.isFinite(v) ? v : null))
+
+/** The least and the most of numbers, without spreading a long array. */
+function extent(array) {
+  let low = Infinity
+  let high = -Infinity
+  for (const v of array) {
+    if (v < low) low = v
+    if (v > high) high = v
+  }
+  return [low, high]
+}
+
+/** The width a text is estimated to take at type of `size`, in CSS pixels (common.text_width). */
+const textWidth = (text, size) => [...text].length * size * CHAR_WIDTH
+
+/**
+ * How far a label on `line` stands from its mark, in CSS pixels up (down
+ * when negative), and the edge of its text there (common.label_shift). Line
+ * 0 stands LABEL_OFFSET above its mark; each further line a line's height
+ * further out: up, or for a label that moves `down` below its mark.
+ */
+function labelShift(line, down) {
+  const height = TYPE.small * LINE_HEIGHT
+  if (!down || line === 0) return [LABEL_OFFSET + line * height, 'bottom']
+  return [-(LABEL_OFFSET + (line - 1) * height), 'top']
+}
+
+/** A label's estimated box, [left, right, bottom, top] in CSS pixels (common._label_box). */
+function labelBox(centre, half, tip, line, down) {
+  const height = TYPE.small * LINE_HEIGHT
+  const [shift, edge] = labelShift(line, down)
+  const bottom = edge === 'bottom' ? tip + shift : tip + shift - height
+  return [centre - half, centre + half, bottom, bottom + height]
+}
+
+/** Whether two label boxes print over one another, or stand too close side by side. */
+const overlap = (a, b) =>
+  a[0] < b[1] + MARK_GAP &&
+  b[0] < a[1] + MARK_GAP &&
+  a[2] < b[3] - LABEL_SLACK &&
+  b[2] < a[3] - LABEL_SLACK
 
 /** A stable sort of rows by a column, missing values last (pandas' sort_values). */
 function sortRows(column, rows) {
@@ -710,6 +777,9 @@ class Drawing {
     this.shapes = []
     this.annotations = []
     this.axes = {}
+    // Each time axis drawn, by its name: its zone, its length in CSS pixels
+    // and the instants (milliseconds) its marks reach, for its ticks.
+    this.times = new Map()
   }
 
   draw() {
@@ -721,6 +791,7 @@ class Drawing {
       this.panel(panel, this.cells[i])
       if (panel.title) this.title(panel, this.cells[i])
     })
+    this.tickTimeAxes()
     const notes = noteLines(fig)
     const plots = arrangement.heights.reduce((a, b) => a + b, 0)
     const bottom = AXIS_ROOM + (notes.length ? arrangement.footer : 0)
@@ -758,6 +829,11 @@ class Drawing {
       barmode: 'overlay',
       boxmode: 'overlay'
     }
+    if (this.times.size) {
+      layout.meta = {
+        [TIME_AXES]: Object.fromEntries([...this.times].map(([name, t]) => [name, t.zone]))
+      }
+    }
     // BaseChartPlotly reads the first axes' autorange; a figure of tables
     // alone has none to draw.
     if (!layout.xaxis) layout.xaxis = { visible: false, autorange: true }
@@ -777,9 +853,47 @@ class Drawing {
     }
   }
 
+  // --- time axes --------------------------------------------------------------
+
+  /**
+   * Note that a panel's time `axis` draws a mark at each of `instants`
+   * (milliseconds; a gap null), for its ticks.
+   */
+  reach(panel, cell, axis, instants) {
+    const name = axis === 'x' ? `xaxis${cell.xref.slice(1)}` : `yaxis${cell.yref.slice(1)}`
+    if (!this.times.has(name)) {
+      const length = axis === 'x' ? LAYOUT.width / this.arrangement.columns : LAYOUT.panel
+      const zone = zoneName(this.fig.data.get(panel.encodings[axis]).tz)
+      this.times.set(name, { zone, length, reach: [] })
+    }
+    const reach = this.times.get(name).reach
+    for (const ms of instants) if (Number.isFinite(ms)) reach.push(ms)
+  }
+
+  /**
+   * Each time axis' ticks over its full range, the range every panel sharing
+   * it reaches, by the package's rule (timeTicks.js).
+   */
+  tickTimeAxes() {
+    const shareX = (name) => this.fig.shareX && name.startsWith('x')
+    const shared = [...this.times].filter(([name]) => shareX(name)).flatMap(([, t]) => t.reach)
+    for (const [name, { zone, length, reach }] of this.times) {
+      const all = shared.length && shareX(name) ? shared : reach
+      if (!all.length) continue
+      const [low, high] = extent(all)
+      const ticks = timeTicks(low, high, zone, length)
+      Object.assign(this.axes[name], {
+        tickmode: 'array',
+        tickvals: ticks.map((t) => instantText(t.at)),
+        ticktext: ticks.map((t) => t.label)
+      })
+    }
+  }
+
   // --- the grid ---------------------------------------------------------------
 
   subplots(arrangement) {
+    this.arrangement = arrangement
     const { rows, columns, heights } = arrangement
     const plots = heights.reduce((a, b) => a + b, 0)
     const vertical =
@@ -910,7 +1024,10 @@ class Drawing {
       if (spec.label) axis.title = { ...axis.title, text: escape(spec.label) }
       const kind = axisKind(this.fig, panel, name)
       if (spec.scale === 'log') axis.type = 'log'
-      else if (kind === 'time') axis.type = 'date'
+      else if (kind === 'time') {
+        axis.type = 'date'
+        this.reach(panel, cell, name, [])
+      }
       if (spec.range && kind === 'number') {
         axis.range = spec.scale === 'log' ? spec.range.map(Math.log10) : [...spec.range]
       }
@@ -919,9 +1036,9 @@ class Drawing {
     if (['series', 'strip', 'heatmap'].includes(panel.primitive)) this.spans(panel, cell)
   }
 
-  /** The x of a column over rows, as plotly draws it: a time at its wall-clock time. */
+  /** The x of a column over rows, as plotly draws it: a time at its instant. */
   xs(column, rows) {
-    if (column.kind === 'time') return rows.map((i) => column.values[i]?.wall ?? null)
+    if (column.kind === 'time') return rows.map((i) => column.values[i]?.instant ?? null)
     return values(numbers(column, rows))
   }
 
@@ -959,7 +1076,14 @@ class Drawing {
   spans(panel, cell) {
     const { theme } = this
     const time = isTime(this.fig, panel, 'x')
-    const place = (at) => (time ? wallOf(at) : Number(at))
+    const place = (at) => (time ? instantOf(at) : Number(at))
+    if (time) {
+      const moments = [
+        ...(panel.options.spans ?? []).flatMap((s) => [s.start, s.end]),
+        ...(panel.options.rules ?? []).map((r) => r.at)
+      ]
+      this.reach(panel, cell, 'x', moments.map(msOf))
+    }
     const marks = this.markPlaces(panel)
     const domain = `${cell.yref} domain`
     ;(panel.options.spans ?? []).forEach((span, index) => {
@@ -1026,15 +1150,13 @@ class Drawing {
     }
     const named = marks.filter(([, text]) => text).sort((a, b) => a[0] - b[0])
     if (!named.length) return places
-    const [low, high] = this.xExtent(
+    const [low, scale, plot] = this.xPixels(
       panel,
       marks.map(([x]) => x)
     )
-    const plot = (LAYOUT.width * PLOT_SHARE) / Math.min(this.fig.columns, this.fig.panels.length)
-    const scale = high > low ? plot / (high - low) : 0
     const drawn = named.map(([x, text, key]) => {
       const start = (x - low) * scale
-      const width = (text.length + 1) * TYPE.small * CHAR_WIDTH
+      const width = textWidth(` ${text}`, TYPE.small)
       if (plot < start + width && width <= plot) return [start - width, start, 'right', key]
       return [start, start + width, 'left', key]
     })
@@ -1053,6 +1175,17 @@ class Drawing {
       places.set(key, [line, anchor])
     }
     return places
+  }
+
+  /**
+   * Where a panel's x axis is estimated to put a value, in CSS pixels from
+   * the plot's left edge: the low end of `xExtent`, the pixels per unit, and
+   * the plot's estimated width (common._x_pixels).
+   */
+  xPixels(panel, marks) {
+    const [low, high] = this.xExtent(panel, marks)
+    const plot = (LAYOUT.width * PLOT_SHARE) / Math.min(this.fig.columns, this.fig.panels.length)
+    return [low, high > low ? plot / (high - low) : 0, plot]
   }
 
   /** The x range a panel is estimated to draw (common._x_extent). */
@@ -1118,10 +1251,27 @@ class Drawing {
   series(panel, cell) {
     const { theme } = this
     const markers = panel.options.markers
+    const time = isTime(this.fig, panel, 'x')
     for (const line of lines(this.fig, panel)) {
       const colour = this.colours.of(line.group)
       const x = this.xs(line.x, line.rows)
       const group = line.group != null ? escape(line.group) : undefined
+      // On a time axis the hover gives x as the time in its zone, and the
+      // line's name beside it when it has one, as plotly's own hover does.
+      const texts = time
+        ? hoverTimes(
+            line.rows.map((i) => line.x.values[i]),
+            line.x.tz
+          )
+        : null
+      const hover = (kept) =>
+        texts
+          ? {
+              text: kept ? texts.filter((_, k) => kept[k]) : texts,
+              hovertemplate: '(%{text}, %{y})' + (line.group != null ? '' : '<extra></extra>')
+            }
+          : {}
+      if (time) this.reach(panel, cell, 'x', numbers(line.x, line.rows))
       if (line.lo) {
         const px = []
         const py = []
@@ -1174,6 +1324,7 @@ class Drawing {
           marker: { size: theme.marks.marker, color: colour },
           connectgaps: false,
           customdata: at,
+          ...hover(null),
           ...this.named(line.group)
         },
         cell
@@ -1188,6 +1339,7 @@ class Drawing {
             mode: 'markers',
             marker: { size: theme.marks.marker, color: colour },
             customdata: at.filter((_, k) => alone[k]),
+            ...hover(alone),
             showlegend: false,
             legendgroup: group
           },
@@ -1228,6 +1380,9 @@ class Drawing {
     }))
     const names = rowNames.map(escape)
     const zone = x.tz
+    if (cells.length) {
+      this.reach(panel, cell, 'x', [...cells.map((c) => c.start), ...cells.map((c) => c.end)])
+    }
     const drawn = cells.filter((c) => c.colour != null)
     if (drawn.length) {
       this.trace(
@@ -1236,11 +1391,15 @@ class Drawing {
           orientation: 'h',
           y: drawn.map((c) => names[c.row]),
           x: drawn.map((c) => c.end - c.start),
-          base: drawn.map((c) => wallAt(c.start, zone)),
+          base: drawn.map((c) => instantText(c.start)),
           width: 0.8,
           marker: { color: drawn.map((c) => c.colour), line: { width: 0 } },
           showlegend: false,
-          hoverinfo: 'x+y'
+          customdata: hoverTimes(
+            drawn.map((c) => c.start),
+            zone
+          ),
+          hovertemplate: '%{customdata}<br>%{y}<extra></extra>'
         },
         cell
       )
@@ -1248,12 +1407,15 @@ class Drawing {
     const flagged = cells.filter((c) => c.marked)
     if (flagged.length) {
       const text = panel.options.mark_label
+      const centres = flagged.map((c) => c.start + (c.end - c.start) / 2)
       this.trace(
         {
           type: 'scatter',
-          x: flagged.map((c) => wallAt(c.start + (c.end - c.start) / 2, zone)),
+          x: centres.map(instantText),
           y: flagged.map((c) => names[c.row]),
           mode: 'markers',
+          customdata: hoverTimes(centres, zone),
+          hovertemplate: '%{customdata}<br>%{y}',
           marker: {
             symbol: 'triangle-down',
             size: theme.marks.marker + 2,
@@ -1289,8 +1451,8 @@ class Drawing {
     })
     if (cells.length) {
       this.xaxis(cell).range = [
-        wallAt(Math.min(...cells.map((c) => c.start)), zone),
-        wallAt(Math.max(...cells.map((c) => c.end)), zone)
+        instantText(extent(cells.map((c) => c.start))[0]),
+        instantText(extent(cells.map((c) => c.end))[1])
       ]
     }
   }
@@ -1304,6 +1466,7 @@ class Drawing {
     const x = this.gridAxis('x', cells.xs, panel, cell)
     const y = this.gridAxis('y', cells.ys, panel, cell)
     const place = this.place(panel, cells, x, y)
+    const hover = this.gridHover(panel, cells, cell)
     if (scale.values.some(Number.isFinite)) {
       const bar = this.colourbar(scale, cell)
       this.trace(
@@ -1312,7 +1475,7 @@ class Drawing {
           ...place,
           z: z.map(values),
           customdata: cells.values.map((line) => line.map(valueText)),
-          hovertemplate: HEATMAP_HOVER,
+          ...hover,
           colorscale: bar.colorscale,
           zmin: bar.cmin,
           zmax: bar.cmax,
@@ -1349,6 +1512,42 @@ class Drawing {
     this.yaxis(cell).showgrid = false
   }
 
+  /**
+   * A heatmap's hover: a time axis' cells by their time in its zone, as each
+   * cell's text; and the instants its cells reach, half a cell past the
+   * centres at either end (common.edges), for its ticks.
+   */
+  gridHover(panel, cells, cell) {
+    const texts = {}
+    for (const [axis, found] of [
+      ['x', cells.xs],
+      ['y', cells.ys]
+    ]) {
+      if (axisKind(this.fig, panel, axis) !== 'time') continue
+      texts[axis] = hoverTimes(found.values, found.column.tz).map((t) => t ?? '')
+      const centres = found.values.map((v) => v.ms)
+      if (!centres.length) continue
+      let ends
+      if (centres.length === 1) ends = [centres[0] - 0.5 * DAY_MS, centres[0] + 0.5 * DAY_MS]
+      else {
+        const first = centres[0] - ((centres[0] + centres[1]) / 2 - centres[0])
+        const n = centres.length
+        const last = centres[n - 1] + (centres[n - 1] - (centres[n - 2] + centres[n - 1]) / 2)
+        ends = [first, last]
+      }
+      this.reach(panel, cell, axis, ends.map(Math.trunc))
+    }
+    const axes = Object.keys(texts)
+    if (!axes.length) return { hovertemplate: HEATMAP_HOVER }
+    const xs = texts.x ?? cells.xs.values.map(() => '')
+    const ys = texts.y ?? cells.ys.values.map(() => '')
+    let text
+    if (axes.length === 2) text = ys.map((y) => xs.map((x) => `${x}<br>y: ${y}`))
+    else if (texts.x) text = ys.map(() => [...xs])
+    else text = ys.map((y) => xs.map(() => y))
+    return { text, hovertemplate: HEATMAP_TIME_HOVER[axes.join('')] }
+  }
+
   /** Where plotly.js draws a heatmap's cells; a lone cell by its centre and width. */
   place(panel, cells, x, y) {
     const place = { x, y }
@@ -1371,7 +1570,7 @@ class Drawing {
   gridAxis(axis, found, panel, cell) {
     if (!found.values.length) return []
     const kind = axisKind(this.fig, panel, axis)
-    if (kind === 'time') return found.values.map((v) => v.wall)
+    if (kind === 'time') return found.values.map((v) => v.instant)
     if (kind === 'number') return values(found.values.map(Number))
     const names = found.values.map((v) => escape(label(v)))
     Object.assign(axis === 'x' ? this.xaxis(cell) : this.yaxis(cell), {
@@ -1527,25 +1726,144 @@ class Drawing {
     )
   }
 
+  /**
+   * The labels `labelPlaces` draws: those on their first line as one text
+   * trace, a moved one as an annotation shifted to its line, each with its
+   * mark's hover text; a panel where one moved takes the y range that holds
+   * it (plotly.py's `_labels`).
+   */
   labels(panel, cell) {
-    const found = labelled(this.fig, panel)
-    if (!found.length) return
-    const said = found.some((p) => p.hover != null)
-    this.trace(
-      {
-        type: 'scatter',
-        x: values(found.map((p) => p.x)),
-        y: values(found.map((p) => p.y)),
-        mode: 'text',
-        text: found.map((p) => escape(p.text)),
-        textposition: 'top center',
-        textfont: { size: TYPE.small, color: this.theme.text },
-        showlegend: false,
-        hovertext: said ? found.map((p) => escape(p.hover ?? '')) : undefined,
-        hoverinfo: said ? 'text' : 'skip'
-      },
-      cell
+    const { labels, yRange } = this.labelPlaces(panel)
+    if (!labels.length) return
+    const first = labels.filter((p) => p.line === 0)
+    if (first.length) {
+      const said = first.some((p) => p.hover != null)
+      this.trace(
+        {
+          type: 'scatter',
+          x: values(first.map((p) => p.x)),
+          y: values(first.map((p) => p.y)),
+          mode: 'text',
+          text: first.map((p) => escape(p.text)),
+          textposition: 'top center',
+          textfont: { size: TYPE.small, color: this.theme.text },
+          showlegend: false,
+          hovertext: said ? first.map((p) => escape(p.hover ?? '')) : undefined,
+          hoverinfo: said ? 'text' : 'skip'
+        },
+        cell
+      )
+    }
+    for (const point of labels.filter((p) => p.line > 0)) {
+      const [shift, edge] = labelShift(point.line, point.down)
+      // An annotation on a log axis is placed by the logarithm
+      const x = panel.axes.x.scale === 'log' ? Math.log10(point.x) : point.x
+      const y = panel.axes.y.scale === 'log' ? Math.log10(point.y) : point.y
+      this.annotations.push({
+        text: escape(point.text),
+        xref: cell.xref,
+        yref: cell.yref,
+        x,
+        y,
+        xanchor: 'center',
+        yanchor: edge,
+        yshift: shift,
+        showarrow: false,
+        font: { size: TYPE.small, color: this.theme.text },
+        hovertext: point.hover != null ? escape(point.hover) : undefined
+      })
+    }
+    if (yRange) this.yaxis(cell).range = [...yRange]
+  }
+
+  /**
+   * The line each of `labelled`'s labels is drawn on, or that it is dropped
+   * (common.label_places). Labels are placed largest mark first; a label
+   * whose estimated box would print over one already placed moves a line
+   * further from its mark, up to LABEL_MOVES lines, and is dropped past that:
+   * the weaker mark gives way. `yRange` is the y range that leaves room for
+   * the moved labels, in the axis' units (log10 on a log axis), or null when
+   * none moved or the spec sets the range.
+   */
+  labelPlaces(panel) {
+    const found = labelled(this.fig, panel).map((p) => ({
+      ...p,
+      down: panel.primitive === 'sticks' && p.y < 0,
+      line: 0
+    }))
+    if (found.length < 2) return { labels: found, yRange: null }
+    const logX = panel.axes.x.scale === 'log'
+    const logY = panel.axes.y.scale === 'log'
+    const xs = found.map((p) => (logX ? Math.log10(p.x) : p.x))
+    const tips = found.map((p) => (logY ? Math.log10(p.y) : p.y))
+    const [low, scale] = this.xPixels(panel, [])
+    const height = LAYOUT.panel * PLOT_HEIGHT_SHARE
+    const spec = panel.axes.y.range
+    let yLow
+    let yHigh
+    let room = null
+    if (spec) {
+      ;[yLow, yHigh] = spec.map((end) => (logY ? Math.log10(Number(end)) : Number(end)))
+    } else {
+      room = this.labelRoom(panel, tips, found, height)
+      ;[yLow, yHigh] = room
+    }
+    const yScale = yHigh > yLow ? height / (yHigh - yLow) : 0
+    const placed = []
+    found.forEach((p, k) => {
+      const centre = (xs[k] - low) * scale
+      const half = textWidth(p.text, TYPE.small) / 2
+      p.line = DROPPED
+      for (let move = 0; move <= LABEL_MOVES; move++) {
+        const box = labelBox(centre, half, (tips[k] - yLow) * yScale, move, p.down)
+        if (!placed.some((other) => overlap(box, other))) {
+          placed.push(box)
+          p.line = move
+          break
+        }
+      }
+    })
+    const moved = found.some((p) => p.line > 0)
+    return { labels: found, yRange: moved ? room : null }
+  }
+
+  /**
+   * The y range, in the axis' units, that holds a panel's marks as the
+   * renderers widen them (a twentieth each side) and leaves room beyond each
+   * labelled mark for its label's first line and LABEL_MOVES more: above the
+   * mark, and below it too for one that moves down (common._label_room).
+   */
+  labelRoom(panel, tips, found, height) {
+    const logY = panel.axes.y.scale === 'log'
+    let marks = onScale(
+      numbers(this.fig.data.get(panel.encodings.y), rowsOf(this.fig, panel)),
+      panel.axes.y.scale
     )
+    if (logY) marks = marks.map(Math.log10)
+    marks = marks.filter(Number.isFinite)
+    const ends = marks.length ? extent(marks) : []
+    if (panel.primitive === 'sticks') ends.push(0) // a stick stands on zero
+    ends.push(...tips)
+    let [low, high] = extent(ends)
+    const pad = high > low ? (high - low) / 20 : 0.5
+    low -= pad
+    high += pad
+    const line = TYPE.small * LINE_HEIGHT
+    const upShare = (LABEL_OFFSET + (LABEL_MOVES + 1) * line) / height
+    const downShare = (LABEL_OFFSET + LABEL_MOVES * line) / height
+    const ups = tips.filter((_, k) => !found[k].down)
+    const downs = tips.filter((_, k) => found[k].down)
+    if (upShare + (downs.length ? downShare : 0) >= 0.9) return [low, high]
+    let span = high - low
+    let top = high
+    let bottom = low
+    for (let i = 0; i < 200; i++) {
+      top = Math.max(high, ...ups.map((t) => t + upShare * span))
+      bottom = Math.min(low, ...downs.map((t) => t - downShare * span))
+      if (top - bottom <= span * (1 + 1e-12)) break
+      span = top - bottom
+    }
+    return [bottom, top]
   }
 
   sticks(panel, cell) {
@@ -1800,15 +2118,11 @@ function stripWidth(column, rows) {
   return steps.length ? Math.min(...steps) : 3_600_000
 }
 
-/**
- * A span's or a rule's place on a time axis at its wall-clock time: the
- * document writes it in its axis' zone, so its text without the offset.
- */
-function wallOf(text) {
-  if (typeof text !== 'string') return text
-  const match = /(Z|[+-]\d{2}:\d{2})$/.exec(text)
-  return match ? text.slice(0, -match[1].length) : text
-}
+/** A span's or a rule's time in milliseconds; a value that is not a time text, NaN. */
+const msOf = (text) => (typeof text === 'string' ? parseTime(text).ms : NaN)
+
+/** A span's or a rule's place on a time axis: its instant, as plotly places it. */
+const instantOf = (text) => (typeof text === 'string' ? parseTime(text).instant : text)
 
 /** A time's instant in nanoseconds, as the package places a mark's label. */
 function parseInstant(text) {
