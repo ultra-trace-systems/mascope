@@ -284,7 +284,7 @@ async def _with_member_levels(session, data: list[dict], rows) -> list[dict]:
 async def _with_consensus_targets(
     session, data: list[dict], rows, *, snapshot: bool = False
 ) -> list[dict]:
-    """Put the target compound each anchor's consensus names on its listing.
+    """Put the target compound each anchor's consensus names on its record.
 
     The consensus names a compound where its members reading the consensus
     formula agree on one (:func:`~mascope_backend.api.new.peak_assignments.
@@ -294,6 +294,12 @@ async def _with_consensus_targets(
     (:func:`_member_targets`); a snapshot's ride in its member arrays, and one
     taken before the members kept their targets, or before they said whether
     the fold read them, answers off its registry as it did then.
+
+    Every record carries the compound's id as ``consensus_target_id``, None
+    where the consensus names none; ``reference_listing.target`` carries what
+    the compound declares, and only where it declares a name or an InChIKey
+    (:func:`~mascope_backend.api.new.peak_assignments.listing.
+    target_candidate`), so the id is what tells a reader the row is a target's.
 
     :param session: An open async session.
     :param data: The served records, one per row, modified in place.
@@ -313,6 +319,8 @@ async def _with_consensus_targets(
         )
         for row in rows
     }
+    for record in data:
+        record["consensus_target_id"] = target_of.get(record["batch_peak_id"])
     return await with_target_listings(
         session, data, lambda record: target_of.get(record["batch_peak_id"])
     )

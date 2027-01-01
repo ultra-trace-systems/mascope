@@ -1164,6 +1164,105 @@ async def test_a_target_match_names_its_compound_on_the_registry_and_the_ledger(
             await s.commit()
 
 
+async def test_a_consensus_target_serves_its_id_though_it_declares_nothing(
+    async_session_factory, seeded
+):
+    """A target compound that declares neither a name nor an InChIKey leaves
+    no ``reference_listing.target``, yet the ledger still says the consensus
+    is that compound's, by ``consensus_target_id``: on the live ledger, the
+    series and an earlier run's snapshot of both (MAS-1773). An anchor whose
+    consensus names no target serves null."""
+    batch, samples = seeded
+    await fold_sample_into_batch_peaks(samples["A"])
+    compound_id = gen_id(16)
+    async with async_session_factory() as s:
+        s.add(
+            TargetCompound(
+                target_compound_id=compound_id,
+                target_compound_formula="C6H12O6",
+            )
+        )
+        await s.flush()
+        row = (
+            await s.execute(
+                select(PeakAssignment).where(
+                    PeakAssignment.sample_item_id == samples["B"],
+                    PeakAssignment.sample_peak_id == "B1",
+                )
+            )
+        ).scalar_one()
+        row.target_compound_id = compound_id
+        await s.commit()
+    try:
+        await fold_sample_into_batch_peaks(samples["B"])
+        shared = next(
+            p
+            for p in await _batch_peaks(async_session_factory, batch)
+            if p.n_present == 2
+        )
+
+        def named(records):
+            (record,) = [
+                r for r in records if r["batch_peak_id"] == shared.batch_peak_id
+            ]
+            # The compound declares nothing to list.
+            assert record["reference_listing"] is None
+            return record["consensus_target_id"]
+
+        everything = await get_batch_peak_ledger(sample_batch_id=batch, min_n_present=1)
+        assert named(everything["data"]) == compound_id
+        others = [
+            r for r in everything["data"] if r["batch_peak_id"] != shared.batch_peak_id
+        ]
+        assert others and all(r["consensus_target_id"] is None for r in others)
+        series = await get_batch_peak_series(sample_batch_id=batch)
+        assert named(series["data"]) == compound_id
+        assert all(
+            r["consensus_target_id"] is None
+            for r in series["data"]
+            if r["batch_peak_id"] != shared.batch_peak_id
+        )
+
+        # An earlier run's snapshot names it off its own member arrays.
+        async with async_session_factory() as s:
+            fold_run = (
+                await s.execute(
+                    select(BatchPeakRun.batch_peak_run_id).where(
+                        BatchPeakRun.sample_batch_id == batch,
+                        BatchPeakRun.is_current == 1,
+                    )
+                )
+            ).scalar_one()
+        run_id = await start_run(batch, ACTION_SEARCH)
+        await complete_run(batch, run_id)
+        before = await get_batch_peak_ledger(
+            sample_batch_id=batch, batch_peak_run_id=fold_run, min_n_present=1
+        )
+        assert named(before["data"]) == compound_id
+        assert all(
+            r["consensus_target_id"] is None
+            for r in before["data"]
+            if r["batch_peak_id"] != shared.batch_peak_id
+        )
+        earlier_series = await get_batch_peak_series(
+            sample_batch_id=batch, batch_peak_run_id=fold_run
+        )
+        assert named(earlier_series["data"]) == compound_id
+    finally:
+        async with async_session_factory() as s:
+            await s.execute(
+                update(PeakAssignment)
+                .where(PeakAssignment.target_compound_id == compound_id)
+                .values(target_compound_id=None)
+            )
+            await s.execute(
+                delete(TargetCompound).where(
+                    TargetCompound.target_compound_id == compound_id
+                )
+            )
+            await s.commit()
+
+
 async def test_a_sample_read_off_the_batch_ledger_shows_the_target_its_identity_has(
     async_session_factory, seeded
 ):
