@@ -1,8 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 
-import ContextMenu from 'primevue/contextmenu'
-
+import BaseContextMenu from '@/lib/base/BaseContextMenu.vue'
 import { DialogBatchOp, DialogTargetCollectionOp } from '@/lib/dialogs'
 
 import { useCollectionContextMenu } from './stores'
@@ -23,7 +22,7 @@ const collectionOp = computed({
 </script>
 
 <template>
-  <ContextMenu ref="contextMenuRef" :model="contextMenu.entries" @hide="contextMenu.clear" />
+  <BaseContextMenu ref="contextMenuRef" :model="contextMenu.entries" @hide="contextMenu.clear" />
   <DialogTargetCollectionOp v-model:action="collectionOp" />
   <DialogBatchOp
     v-model:action="contextMenu.dialog.op"

@@ -1,9 +1,9 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 
-import ContextMenu from 'primevue/contextmenu'
 import { useConfirm } from 'primevue/useconfirm'
 
+import BaseContextMenu from '@/lib/base/BaseContextMenu.vue'
 import { DialogTargetCompoundUpdate } from '@/lib/dialogs'
 
 import { useApp } from '@/stores'
@@ -74,7 +74,7 @@ watch(
 </script>
 
 <template>
-  <ContextMenu ref="contextMenuRef" :model="contextMenu.entries" />
+  <BaseContextMenu ref="contextMenuRef" :model="contextMenu.entries" />
   <DialogTargetCompoundUpdate
     v-model:visible="contextMenu.dialog.editCompound"
     :compound="contextMenu.selection"
