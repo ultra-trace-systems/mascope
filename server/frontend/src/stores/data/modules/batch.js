@@ -94,8 +94,8 @@ export const useBatch = defineStore('app.data.batch', () => {
       ),
     // A batch made from a sample filter, which it keeps as its recipe
     // (`source_filter`; docs/dev/sample_filters_and_metadata.md, section 4.3).
-    // The four calls leave their failures to the dialog that made them: a
-    // refusal is an answer there (a count to confirm, an append under way).
+    // The calls leave their failures to the dialog that made them: a refusal is
+    // an answer there (a count to confirm, an append under way).
     //
     // The server counts what the filter selects before it makes the batch, and
     // a request given up on meanwhile would make one all the same.
@@ -107,6 +107,15 @@ export const useBatch = defineStore('app.data.batch', () => {
       })
       return { batch: data.data, count: data.count }
     },
+    // One batch as the server has it now. Its recipe can be ahead of the list's
+    // copy: a sample deleted from the batch joins `source_filter.excluded`, and
+    // no event of the batch's tells.
+    readNow: ({ sample_batch_id }) =>
+      api.http.get(`/sample/batches/${sample_batch_id}`, {
+        use: 'read',
+        type: 'read_batch',
+        errors: 'inline'
+      }),
     saveRecipe: ({ sample_batch_id, filter }) =>
       api.http.put(
         `/sample/batches/${sample_batch_id}/recipe`,

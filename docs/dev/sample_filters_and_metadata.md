@@ -346,7 +346,9 @@ and its words in `lib/finder/` and the state in `stores/data/modules/finder.js`:
   to find. *Raw files* filters by it.
 - *Add to the open batch* gives the batch the filter as its recipe and
   refreshes it, since a refresh is the one way the server appends by filter.
-  Where the batch has another recipe the dialog says that it is replaced.
+  Where the batch has another recipe the dialog says that it is replaced, and
+  a refused refresh gives the batch its own back. What was deleted from the
+  batch stays out, and the dialog says so.
 - The result rows count the samples made from their file, and the count is the
   link to them (`raw_file_sample_links.md`).
 
