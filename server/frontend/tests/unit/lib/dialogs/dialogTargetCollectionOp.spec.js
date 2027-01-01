@@ -210,6 +210,7 @@ describe('DialogTargetCollectionOp select-all of the loaded compounds', () => {
     target_compound_id: 'tc-dimethyl-ether',
     target_compound_formula: 'C2H6O',
     target_compound_name: 'Dimethyl ether',
+    cas_number: '115-10-6',
     inchikey: DIMETHYL_ETHER_KEY
   }
   // A compound typed in and not stored yet: it has no id.
@@ -219,11 +220,15 @@ describe('DialogTargetCollectionOp select-all of the loaded compounds', () => {
     compoundList.splice(0)
   })
 
-  async function open() {
+  async function open(extraStubs = {}) {
     compoundList.push({ ...ETHANOL }, { ...DIMETHYL_ETHER })
     const wrapper = mount(DialogTargetCollectionOp, {
       props: { action: null },
-      global: { plugins: [PrimeVue], stubs, directives: { tooltip: {} } }
+      global: {
+        plugins: [PrimeVue],
+        stubs: { ...stubs, ...extraStubs },
+        directives: { tooltip: {} }
+      }
     })
     await wrapper.setProps({ action: 'create' })
     await flushPromises()
@@ -263,6 +268,73 @@ describe('DialogTargetCollectionOp select-all of the loaded compounds', () => {
     state(wrapper).allCompoundsSelected = false
     await nextTick()
     expect(selectedIds(wrapper)).toEqual(['Typed in'])
+  })
+
+  // A search narrows the table, and the checkbox covers the rows it shows (#4232).
+  describe('with a search active', () => {
+    const search = async (wrapper, text) => {
+      wrapper
+        .findAllComponents({ name: 'InputText' })
+        .find((input) => input.attributes('placeholder') === 'Search compounds')
+        .vm.$emit('update:modelValue', text)
+      await nextTick()
+    }
+    const shownIds = (wrapper) =>
+      table(wrapper)
+        .props('value')
+        .map((c) => c.target_compound_id)
+
+    it.each([
+      ['name', 'Ethanol', ['tc-ethanol']],
+      ['formula', 'C2H6O', ['tc-ethanol', 'tc-dimethyl-ether']],
+      ['CAS number', '115-10-6', ['tc-dimethyl-ether']],
+      ['InChIKey', DIMETHYL_ETHER_KEY, ['tc-dimethyl-ether']]
+    ])('shows the compounds whose %s matches', async (_field, text, ids) => {
+      const wrapper = await open()
+      await search(wrapper, text)
+      expect(shownIds(wrapper)).toEqual(ids)
+    })
+
+    it('selects only the compounds the search shows', async () => {
+      const wrapper = await open()
+      await search(wrapper, 'dimethyl')
+      expect(shownIds(wrapper)).toEqual(['tc-dimethyl-ether'])
+
+      state(wrapper).allCompoundsSelected = true
+      await nextTick()
+      expect(selectedIds(wrapper)).toEqual(['tc-dimethyl-ether'])
+    })
+
+    it('deselects only the compounds the search shows', async () => {
+      const wrapper = await open()
+      await tick(wrapper, compoundList[0], compoundList[1])
+      await search(wrapper, 'dimethyl')
+      state(wrapper).allCompoundsSelected = false
+      await nextTick()
+      expect(selectedIds(wrapper)).toEqual(['tc-ethanol'])
+    })
+
+    it('reads as checked when every compound shown is selected', async () => {
+      const wrapper = await open()
+      await tick(wrapper, compoundList[1])
+      expect(state(wrapper).allCompoundsSelected).toBe(false)
+
+      await search(wrapper, 'dimethyl')
+      expect(state(wrapper).allCompoundsSelected).toBe(true)
+    })
+
+    it('is unchecked and disabled when the search matches nothing', async () => {
+      // This Column renders its header, where the checkbox is.
+      const Column = { name: 'Column', template: '<div><slot name="header" /></div>' }
+      const wrapper = await open({ Column })
+      const checkbox = () => table(wrapper).findComponent({ name: 'Checkbox' })
+      expect(checkbox().attributes('disabled')).toBe('false')
+
+      await search(wrapper, 'no such compound')
+      expect(shownIds(wrapper)).toEqual([])
+      expect(checkbox().props('modelValue')).toBe(false)
+      expect(checkbox().attributes('disabled')).toBe('true')
+    })
   })
 })
 
