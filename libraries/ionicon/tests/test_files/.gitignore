@@ -1,0 +1,4 @@
+# Only the committed fixture: an IoniTOF .h5 file dropped here for a local
+# look stays out of git. README.md says where the fixture comes from.
+*.h5
+!zenodo13869976_test3_7_5cycles.h5
