@@ -54,6 +54,7 @@ from mascope_backend.api.new.peak_assignments.schemas import (
     AlternativeScoresResponse,
 )
 from mascope_tools.composition.arbitration import arbitrate_candidates
+from mascope_tools.composition.heuristic_filter import formula_plausibility
 
 
 _MOD = "mascope_backend.api.new.peak_assignments.alternatives_scoring"
@@ -94,7 +95,7 @@ def _scored_row(ion_id, mz, peak_id, mz_error=0.5, abundance_error=0.02):
     }
 
 
-def _assignment(alternatives, winner, provenance=None):
+def _assignment(alternatives, winner, provenance=None, source="untargeted"):
     return SimpleNamespace(
         peak_assignment_id="pa-1",
         peak_assignment_run_id="run-1",
@@ -103,6 +104,7 @@ def _assignment(alternatives, winner, provenance=None):
         assigned_formula=winner,
         alternatives=alternatives,
         provenance=provenance,
+        source=source,
     )
 
 
@@ -135,6 +137,7 @@ async def _run(
     opened=(),
     recorded_model=None,
     provenance=None,
+    source="untargeted",
 ):
     """Call the controller with every heavy edge faked.
 
@@ -151,7 +154,7 @@ async def _run(
         patch(
             f"{_MOD}.async_session",
             return_value=_session_returning(
-                _assignment(alternatives, winner, provenance), run
+                _assignment(alternatives, winner, provenance, source), run
             ),
         ),
         patch(
@@ -1079,6 +1082,12 @@ class TestGradedAsItsRun:
         [entry] = result["data"]
         assert entry["plausibility"] == pytest.approx(0.4244)
         assert entry["evidence"] == pytest.approx(round(0.8 * 0.42439, 4), abs=1e-4)
+        # No reading stored on the entry: graded again, and the response says
+        # a list's name for the compound is not known here.
+        assert entry["listed_unknown"] is True
+        # What the route answers carries it.
+        [served] = AlternativeScoresResponse.model_validate(result).data
+        assert served.listed_unknown is True
 
     @pytest.mark.parametrize(
         "run",
@@ -1107,6 +1116,7 @@ class TestGradedAsItsRun:
         [entry] = result["data"]
         assert entry["plausibility"] == 1.0
         assert entry["evidence"] == pytest.approx(0.8)
+        assert entry["listed_unknown"] is False
 
     @pytest.mark.asyncio
     async def test_an_entry_past_the_cap_reads_the_runs_plausibility_too(self):
@@ -1120,6 +1130,7 @@ class TestGradedAsItsRun:
 
         assert result["data"][-1]["assigned_formula"] == OUT_OF_WINDOW
         assert result["data"][-1]["plausibility"] == pytest.approx(0.4244)
+        assert result["data"][-1]["listed_unknown"] is True
 
     @pytest.mark.parametrize(
         "marked",
@@ -1157,6 +1168,89 @@ class TestGradedAsItsRun:
 
         [entry] = result["data"]
         assert entry["plausibility"] == 1.0
+        assert entry["listed_unknown"] is False
+
+    @pytest.mark.asyncio
+    async def test_the_reading_the_run_stored_on_the_entry_is_read(self):
+        # The run stored the plausibility it weighed, with its spared set,
+        # which the record does not hold: 1.0 here, as for a listed neutral.
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config())
+
+        result, _ = await _run(
+            [{"assigned_formula": OUT_OF_WINDOW, "plausibility": 1.0}],
+            mechanisms=(PROTON,),
+            run=run,
+            **_placed((OUT_OF_WINDOW, 0.8)),
+        )
+
+        [entry] = result["data"]
+        assert entry["plausibility"] == 1.0
+        assert entry["evidence"] == pytest.approx(0.8)
+        assert entry["listed_unknown"] is False
+
+    @pytest.mark.asyncio
+    async def test_an_entry_past_the_cap_reads_its_stored_reading_too(self):
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config())
+        alternatives = [
+            {"assigned_formula": f"C{n}H{2 * n}O2"}
+            for n in range(1, MAX_SCORED_FORMULAS + 1)
+        ] + [{"assigned_formula": OUT_OF_WINDOW, "plausibility": 0.9}]
+
+        result, _ = await _run(alternatives, mechanisms=(PROTON,), run=run)
+
+        assert result["data"][-1]["plausibility"] == 0.9
+        assert result["data"][-1]["listed_unknown"] is False
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            # A hand edit's own reading, written on the universal bands.
+            dict(winner=OUT_OF_WINDOW, provenance={"plausibility": 1.0, "manual": {}}),
+            dict(
+                winner=OUT_OF_WINDOW, provenance={"plausibility": 1.0}, source="manual"
+            ),
+            # A displaced hand edit carried in the shortlist.
+            dict(
+                alternatives=[
+                    {
+                        "assigned_formula": OUT_OF_WINDOW,
+                        "ionization_mechanism_id": "im-h",
+                        "plausibility": 1.0,
+                        "source": "manual",
+                    },
+                    {"assigned_formula": OUT_OF_WINDOW},
+                ]
+            ),
+        ],
+        ids=["manual block", "manual source", "displaced hand edit"],
+    )
+    @pytest.mark.asyncio
+    async def test_a_reading_a_person_wrote_is_graded_again(self, row):
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config())
+        row.setdefault("alternatives", [{"assigned_formula": OUT_OF_WINDOW}])
+
+        result, _ = await _run(
+            mechanisms=(PROTON,), run=run, **_placed((OUT_OF_WINDOW, 0.8)), **row
+        )
+
+        [entry] = result["data"]
+        assert entry["plausibility"] == pytest.approx(0.4244)
+        assert entry["listed_unknown"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_reading_stored_before_the_table_is_graded_again(self):
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config(table=None))
+
+        result, _ = await _run(
+            [{"assigned_formula": OUT_OF_WINDOW, "plausibility": 0.3}],
+            mechanisms=(PROTON,),
+            run=run,
+            **_placed((OUT_OF_WINDOW, 0.8)),
+        )
+
+        [entry] = result["data"]
+        assert entry["plausibility"] == 1.0
+        assert entry["listed_unknown"] is False
 
     @pytest.mark.asyncio
     async def test_the_inspector_ranks_a_shortlist_as_the_run_measured_it(self):
@@ -1182,7 +1276,23 @@ class TestGradedAsItsRun:
         )
         universal, _ = await _run(shortlist, mechanisms=(PROTON,), **placed)
 
+        # The shortlist as the run stores it, each entry's plausibility read
+        # in its block (`untargeted_rows`).
+        with ResolvedProfile.graded_as(config["resolved_profile"]):
+            stored = [
+                {**entry, "plausibility": round(formula_plausibility(f), 4)}
+                for entry in shortlist
+                for f in [entry["assigned_formula"]]
+            ]
+        as_stored, _ = await _run(
+            stored,
+            mechanisms=(PROTON,),
+            run=SimpleNamespace(engine=IN_APP_ENGINE, config=config),
+            **placed,
+        )
+
         assert in_the_run == [IN_WINDOW, OUT_OF_WINDOW]
         assert _by_evidence(graded["data"]) == in_the_run
+        assert _by_evidence(as_stored["data"]) == in_the_run
         # Outside the run's context the fit alone would order them.
         assert _by_evidence(universal["data"]) == [OUT_OF_WINDOW, IN_WINDOW]

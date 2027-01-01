@@ -440,19 +440,20 @@ async def _reading_of(session, member: Any, anchor: Any) -> dict:
 
     Its evidence graded as the run it was folded from graded it
     (``model_readers.row_grading``), so the member reads as its sample's run
-    weighed it; the identity a pin measures beside it is a person's choice,
-    graded in no context.
+    weighed it: at the plausibility that run stored for the formula, else in
+    its block, with ``listed_unknown`` set. The identity a pin measures beside
+    it is a person's choice, graded in no context.
     """
     identity = resolve_candidate(anchor.candidates, member.candidate)
     formula = identity.get("formula")
-    with (await row_grading(session, member.peak_assignment_id)).graded():
-        evidence = evidence_for(member.fit_score, formula) if formula else None
+    grading = await row_grading(session, member.peak_assignment_id)
     return {
         "assigned_formula": formula,
         "ion_formula": identity.get("ion_formula"),
         "ionization_mechanism_id": identity.get("ionization_mechanism_id"),
         "fit_score": member.fit_score,
-        "evidence": evidence,
+        "evidence": grading.evidence(member.fit_score, formula) if formula else None,
+        "listed_unknown": grading.listed_unknown(formula),
         "tier": tier_name(member.tier),
     }
 

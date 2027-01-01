@@ -33,10 +33,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     mz_from_delta,
     resolve_candidate,
 )
-from mascope_backend.api.new.peak_assignments.engine import (
-    _isotope_offset_label,
-    evidence_for,
-)
+from mascope_backend.api.new.peak_assignments.engine import _isotope_offset_label
 from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_assignment_id,
     fold_id_target,
@@ -54,7 +51,6 @@ from mascope_backend.api.new.peak_assignments.seeded_scoring import (
     score_seeds,
 )
 from mascope_backend.db import async_session
-from mascope_tools.composition.heuristic_filter import formula_plausibility
 
 
 def _peak_id(value: Any) -> Optional[str]:
@@ -203,8 +199,9 @@ async def _measured_member(session, sample_item_id: str, found: tuple):
 
     An isotopologue names its owner, and the owner's member is what is scored.
     Graded as the run the member was folded from graded it
-    (``model_readers.row_grading``); a member with no run row behind it, on
-    the universal bands.
+    (``model_readers.row_grading``): at the plausibility that run stored for
+    the formula, else in its block, with ``listed_unknown`` set on the
+    response; a member with no run row behind it, on the universal bands.
 
     :param session: An open session.
     :param sample_item_id: The sample.
@@ -269,6 +266,7 @@ async def measure_derived_assignment(
             "fit_score": member.fit_score,
             "measured_fit_score": None,
             "plausibility": None,
+            "listed_unknown": False,
             "evidence": None,
             "mz_error_ppm": None,
             "abundance_error": None,
@@ -281,9 +279,9 @@ async def measure_derived_assignment(
     if not formula:
         entry["blocked_reason"] = "the peak carries no formula to measure"
         return _envelope(entry, sample.sample_item_name)
-    with grading.graded():
-        entry["plausibility"] = round(float(formula_plausibility(formula)), 4)
-        entry["evidence"] = evidence_for(member.fit_score, formula)
+    entry["plausibility"] = round(grading.plausibility(formula), 4)
+    entry["listed_unknown"] = grading.listed_unknown(formula)
+    entry["evidence"] = grading.evidence(member.fit_score, formula)
     if not mechanism_id:
         entry["blocked_reason"] = (
             "the assignment names no adduct, and the ion is built from one"
@@ -306,8 +304,7 @@ async def measure_derived_assignment(
     entry["measured_fit_score"] = score_or_none(fit_by_ion.get(str(ion_id)))
     if entry["fit_score"] is None and entry["measured_fit_score"] is not None:
         entry["fit_score"] = entry["measured_fit_score"]
-        with grading.graded():
-            entry["evidence"] = evidence_for(entry["fit_score"], formula)
+        entry["evidence"] = grading.evidence(entry["fit_score"], formula)
     ion_formula = ion_rows["target_ion_formula"].iloc[0] if len(ion_rows) else None
     if isinstance(ion_formula, str) and ion_formula:
         entry["ion_formula"] = ion_formula

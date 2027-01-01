@@ -468,15 +468,27 @@ async def _link_to_run(async_session_factory, derived, *, provenance=None):
 
 
 @pytest.mark.parametrize(
-    ("linked", "provenance", "plausibility"),
+    ("linked", "provenance", "plausibility", "unknown"),
     [
-        (True, None, 0.4244),
+        # Nothing stored for the formula: graded again in the windows, and a
+        # list's name for it is not known (MAS-1792).
+        (True, None, 0.4244, True),
+        # The run stored the reading it weighed: read as stored.
+        (True, {"plausibility": 0.9}, 0.9, False),
+        # A hand edit's reading is a person's, graded in no context.
+        (True, {"plausibility": 1.0, "manual": {"action": "set"}}, 0.4244, True),
         # The run's row says a list named the neutral: the run spared it.
-        (True, {"reference_identities": [{"name": "a listed compound"}]}, 1.0),
+        (True, {"reference_identities": [{"name": "a listed compound"}]}, 1.0, False),
         # No run row behind the member: nothing recorded a context.
-        (False, None, 1.0),
+        (False, None, 1.0, False),
     ],
-    ids=["its run's windows", "a listed neutral", "no run behind it"],
+    ids=[
+        "its run's windows",
+        "as stored",
+        "a hand edit",
+        "a listed neutral",
+        "no run behind it",
+    ],
 )
 async def test_a_derived_row_reads_the_plausibility_its_run_graded_it_at(
     guest_client,
@@ -486,6 +498,7 @@ async def test_a_derived_row_reads_the_plausibility_its_run_graded_it_at(
     linked,
     provenance,
     plausibility,
+    unknown,
 ):
     derived = await _fold(
         async_session_factory,
@@ -505,6 +518,7 @@ async def test_a_derived_row_reads_the_plausibility_its_run_graded_it_at(
     assert entry["assigned_formula"] == OUT_OF_WINDOW
     assert entry["plausibility"] == pytest.approx(plausibility, abs=1e-4)
     assert entry["evidence"] == pytest.approx(0.9 * plausibility, abs=2e-4)
+    assert entry["listed_unknown"] is unknown
 
 
 @pytest.fixture
@@ -513,9 +527,9 @@ def assignment_enabled(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("linked", "plausibility"),
-    [(True, 0.4244), (False, 1.0)],
-    ids=["its run's windows", "no run behind it"],
+    ("linked", "provenance", "plausibility"),
+    [(True, None, 0.4244), (True, {"plausibility": 0.9}, 0.9), (False, None, 1.0)],
+    ids=["its run's windows", "as stored", "no run behind it"],
 )
 async def test_a_verdict_on_a_derived_row_snapshots_the_evidence_its_run_weighed(
     editor_client,
@@ -523,6 +537,7 @@ async def test_a_verdict_on_a_derived_row_snapshots_the_evidence_its_run_weighed
     pa_test_data,
     assignment_enabled,
     linked,
+    provenance,
     plausibility,
 ):
     # The verdict's evidence is the score the confidence calibration pairs
@@ -534,7 +549,7 @@ async def test_a_verdict_on_a_derived_row_snapshots_the_evidence_its_run_weighed
         ion_formula="C10H5O2+",
     )
     if linked:
-        await _link_to_run(async_session_factory, derived)
+        await _link_to_run(async_session_factory, derived, provenance=provenance)
     sample_item_id = derived["sample_item_id"]
 
     response = await editor_client.post(

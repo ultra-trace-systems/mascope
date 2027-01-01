@@ -6,6 +6,11 @@ grades a formula as the run did (MAS-1313): in the ratio windows of the
 context the run recorded, where its record says it graded in them, sparing
 the neutrals the record names as a reference list's. ``C10H4O2`` is the
 example the brief measured: 0.42 in an ambient-air run, 1.0 outside one.
+
+Where the run stored the plausibility it weighed for the formula, the reader
+takes that number, and where it stored none it grades in the windows and says
+it cannot tell whether a list the run read named the neutral (decision
+MAS-1792).
 """
 
 import json
@@ -23,6 +28,7 @@ from mascope_backend.api.new.peak_assignments.model_readers import (
     listed_on,
     recorded_grading,
     row_grading,
+    stored_readings,
 )
 from mascope_backend.api.new.peak_assignments.profiles import resolve_profile
 from mascope_tools.composition import profiles as presets
@@ -130,14 +136,26 @@ def _session(found):
     return SimpleNamespace(execute=AsyncMock(return_value=result))
 
 
-def _found(*, engine=IN_APP_ENGINE, names=None, alternatives=None, **config):
+def _found(
+    *,
+    engine=IN_APP_ENGINE,
+    names=None,
+    alternatives=None,
+    plausibility=None,
+    by_hand=False,
+    source="untargeted",
+    **config,
+):
     stored = run_config(**config)
     return SimpleNamespace(
         engine=engine,
         tiering=stored["tiering"],
         profile=stored["resolved_profile"],
         assigned_formula="C10H4O2",
+        source=source,
         names=names,
+        plausibility=plausibility,
+        by_hand=by_hand,
         alternatives=alternatives,
     )
 
@@ -164,6 +182,33 @@ class TestRowGrading:
         assert plausibility_in(grading) == IN_THE_RUN
 
     @pytest.mark.asyncio
+    async def test_the_reading_the_run_stored_on_the_row_is_read(self):
+        grading = await row_grading(_session(_found(plausibility=0.9)), "pa-1")
+        assert grading.plausibility(OUT_OF_WINDOW) == 0.9
+        assert grading.evidence(0.5, OUT_OF_WINDOW) == 0.45
+        assert not grading.listed_unknown(OUT_OF_WINDOW)
+
+    @pytest.mark.asyncio
+    async def test_a_reading_on_the_rows_shortlist_is_read(self):
+        alternatives = [{"assigned_formula": "C12H4O2", "plausibility": 0.8}]
+        grading = await row_grading(_session(_found(alternatives=alternatives)), "pa-1")
+        assert grading.plausibility("C12H4O2") == 0.8
+        # The row's own formula stored nothing: graded again, and said so.
+        assert round(grading.plausibility(OUT_OF_WINDOW), 4) == IN_THE_RUN
+        assert grading.listed_unknown(OUT_OF_WINDOW)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "found",
+        [{"by_hand": True}, {"source": "manual"}],
+        ids=["manual block", "manual source"],
+    )
+    async def test_a_hand_edits_reading_is_graded_again(self, found):
+        grading = await row_grading(_session(_found(plausibility=1.0, **found)), "pa-1")
+        assert round(grading.plausibility(OUT_OF_WINDOW), 4) == IN_THE_RUN
+        assert grading.listed_unknown(OUT_OF_WINDOW)
+
+    @pytest.mark.asyncio
     async def test_a_run_from_before_the_table_reads_on_the_universal_bands(self):
         grading = await row_grading(_session(_found(table=None)), "pa-1")
         assert plausibility_in(grading) == 1.0
@@ -187,3 +232,72 @@ class TestRowGrading:
 def test_the_example_context_is_the_one_the_brief_measured():
     assert presets.get_chemistry_context("ambient-air").ratio_windows()
     assert round(formula_plausibility(OUT_OF_WINDOW), 4) == 1.0
+
+
+class TestStoredReadings:
+    def test_the_rows_own_reading_is_keyed_by_its_neutral(self):
+        assert stored_readings("O2C10H4", {"plausibility": 0.9}) == {"C10H4O2": 0.9}
+
+    def test_each_shortlist_reading_is_kept(self):
+        alternatives = [
+            {"assigned_formula": "C12H4O2", "plausibility": 0.8, "source": "database"},
+            {"assigned_formula": "C6H6"},
+            "not an entry",
+        ]
+        assert stored_readings("C7H8", {}, alternatives) == {"C12H4O2": 0.8}
+
+    def test_the_rows_reading_wins_over_an_entrys_for_the_same_formula(self):
+        alternatives = [{"assigned_formula": "C10H4O2", "plausibility": 0.5}]
+        readings = stored_readings("C10H4O2", {"plausibility": 0.9}, alternatives)
+        assert readings == {"C10H4O2": 0.9}
+
+    def test_what_a_person_wrote_is_left_out(self):
+        assert stored_readings("C10H4O2", {"plausibility": 1.0, "manual": {}}) == {}
+        assert stored_readings("C10H4O2", {"plausibility": 1.0}, source="manual") == {}
+        displaced = [
+            {"assigned_formula": "C12H4O2", "plausibility": 1.0, "source": "manual"}
+        ]
+        assert stored_readings("C7H8", {}, displaced) == {}
+
+    @pytest.mark.parametrize("value", [None, "x", float("nan"), -0.1, 1.5])
+    def test_a_reading_that_is_no_plausibility_is_left_out(self, value):
+        assert stored_readings("C10H4O2", {"plausibility": value}) == {}
+
+
+class TestReadThroughTheRecord:
+    def test_a_stored_reading_is_read_as_stored(self):
+        grading = recorded_grading(run_config(), stored={"C10H4O2": 0.9})
+        assert grading.plausibility("O2C10H4") == 0.9
+        assert grading.evidence(0.5, "C10H4O2") == 0.45
+        assert not grading.listed_unknown("C10H4O2")
+
+    def test_no_stored_reading_grades_in_the_windows_and_says_so(self):
+        grading = recorded_grading(run_config(), stored={"C12H4O2": 0.9})
+        assert grading.plausibility(OUT_OF_WINDOW) == pytest.approx(
+            IN_THE_RUN, abs=1e-4
+        )
+        assert grading.evidence(1.0, OUT_OF_WINDOW) == IN_THE_RUN
+        assert grading.listed_unknown(OUT_OF_WINDOW)
+
+    def test_a_neutral_the_record_marks_as_listed_is_known(self):
+        grading = recorded_grading(run_config(), listed=["C10H4O2"])
+        assert grading.plausibility(OUT_OF_WINDOW) == 1.0
+        assert not grading.listed_unknown(OUT_OF_WINDOW)
+
+    def test_a_run_from_before_the_table_is_graded_again(self):
+        # Its stored reading was on the universal bands; grading again gives
+        # the same, and there are no windows a list could have spared.
+        grading = recorded_grading(run_config(table=None), stored={"C10H4O2": 0.2})
+        assert grading.plausibility(OUT_OF_WINDOW) == 1.0
+        assert not grading.listed_unknown(OUT_OF_WINDOW)
+
+    def test_a_context_with_no_window_has_nothing_to_not_know(self):
+        grading = recorded_grading(run_config("none"))
+        assert grading.plausibility(OUT_OF_WINDOW) == 1.0
+        assert not grading.listed_unknown(OUT_OF_WINDOW)
+
+    def test_evidence_fails_open_as_evidence_for_does(self):
+        grading = recorded_grading(run_config())
+        assert grading.evidence(None, OUT_OF_WINDOW) is None
+        assert grading.evidence(0.7, None) == 0.7
+        assert not grading.listed_unknown(None)

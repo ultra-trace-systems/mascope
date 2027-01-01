@@ -286,8 +286,21 @@ own. A run grades in its windows from the formula-shape table on, whose
 version its tiering record names; a run without it, an import and a path with
 no run record no grading and read on the universal bands. The neutrals a row
 records as a reference list's (its own and its alternatives'
-`reference_identities`) are spared, as the run spared them; the neutrals the
-run spared that its rows do not mark are not told apart.
+`reference_identities`) are spared, as the run spared them.
+
+Where the run stored the plausibility it weighed for the formula asked about,
+the reader takes that number rather than grading again (decision MAS-1792): a
+formula-only shortlist entry stores one, and so does a row's provenance, both
+computed in the run's block with the run's spared set, which the record does
+not hold. `model_readers.stored_readings` collects them off one row, leaving
+out what a person wrote (a `manual` provenance block or source, a displaced
+hand edit in the shortlist). A formula with no stored reading - a batch member
+a batch stage re-pointed to another formula than its run row's, say - is graded
+again in the recorded block, and the response sets `listed_unknown`: whether a
+list the run read named the neutral, which the windows would have spared, is
+not known to the reader. A run from before the table is graded again, on the
+universal bands, as it stored them. Recording the run's spared set, which would
+make every reading exact, was not taken for now.
 
 ### 4.3 The reagent-ion pre-pass (activating `role='reagent'`)
 

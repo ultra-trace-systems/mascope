@@ -5,3 +5,6 @@
   that run did. They used to read it on the universal bands alone, so under a
   context with windows, such as ambient air, they could show another
   plausibility, evidence and order of alternatives than the run weighed.
+  They take the plausibility the run stored where it stored one, and say so
+  where they cannot tell whether one of the run's reference lists names the
+  compound.

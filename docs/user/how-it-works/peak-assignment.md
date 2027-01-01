@@ -906,8 +906,11 @@ each candidate's **chemical plausibility** on `[0, 1]` from the **Seven Golden R
    A peak's alternatives in the inspector are graded in the chemistry context of the
    run the peak comes from, as that run graded them, and so are a peak read from the
    batch ledger, a batch peak member's current reading and the evidence a verdict
-   records. A run made before v1.17.0, an imported run and a peak no run stands
-   behind are graded without the windows, as those runs were.
+   records. They read the plausibility the run stored for the formula. Where the run
+   stored none, they grade it again in the run's windows, and the response says it
+   cannot tell whether one of the run's reference lists names the compound, which
+   would have spared it the windows. A run made before v1.17.0, an imported run and a
+   peak no run stands behind are graded without the windows, as those runs were.
 
 Plausibility is **conservative and fail-open**: it *grades* candidates rather than
 hard-rejecting them, and unusual-but-real chemistry (radicals, exotic elements) is never

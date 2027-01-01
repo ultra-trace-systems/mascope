@@ -800,12 +800,20 @@ async def test_an_alternative_is_measured_on_the_sample_and_nothing_is_written(
     assert s1.fit_score == pytest.approx(0.95)
 
 
+@pytest.mark.parametrize("stored", [None, 0.5], ids=["graded again", "as stored"])
 async def test_the_members_current_reading_is_graded_as_its_run_graded_it(
-    async_session_factory, guest_client, anchor, stubbed_scorer, assignment_enabled
+    async_session_factory,
+    guest_client,
+    anchor,
+    stubbed_scorer,
+    assignment_enabled,
+    stored,
 ):
-    # MAS-1313: what S1 reads now is weighed as S1's run weighed it, in the
-    # windows its record names (an O/C window glucose's 1.0 falls out of); the
-    # identity measured beside it is a person's choice, graded in none.
+    # MAS-1313: what S1 reads now is weighed as S1's run weighed it: at the
+    # plausibility the run stored on the member's row where it stored one
+    # (MAS-1792), else in the windows its record names (an O/C window
+    # glucose's 1.0 falls out of), saying a list's name for it is not known.
+    # The identity measured beside it is a person's choice, graded in none.
     windows = {"O/C": (0.0, 0.5)}
     async with async_session_factory() as session:
         run = (
@@ -822,10 +830,23 @@ async def test_the_members_current_reading_is_graded_as_its_run_graded_it(
             },
             "tiering": {"formula_shape_version": 1},
         }
+        if stored is not None:
+            for row in (
+                await session.execute(
+                    select(PeakAssignment).where(
+                        PeakAssignment.peak_assignment_run_id
+                        == run.peak_assignment_run_id,
+                        PeakAssignment.assigned_formula == "C6H12O6",
+                    )
+                )
+            ).scalars():
+                row.provenance = {**(row.provenance or {}), "plausibility": stored}
         await session.commit()
     with graded_in(windows):
         in_the_run = evidence_for(0.95, "C6H12O6")
     assert in_the_run < evidence_for(0.95, "C6H12O6")
+    if stored is not None:
+        in_the_run = round(0.95 * stored, 4)
 
     response = await guest_client.get(
         _measure_url(anchor),
@@ -839,6 +860,7 @@ async def test_the_members_current_reading_is_graded_as_its_run_graded_it(
     assert response.status_code == 200, response.text
     [entry] = response.json()["data"]
     assert entry["current"]["evidence"] == pytest.approx(in_the_run)
+    assert entry["current"]["listed_unknown"] is (stored is None)
     assert entry["plausibility"] == pytest.approx(
         formula_plausibility("C7H14O7"), abs=1e-4
     )

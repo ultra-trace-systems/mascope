@@ -156,9 +156,10 @@ def evidence_for(fit_score: float | None, formula: str | None) -> float | None:
     in: inside a run's (``formula_shape.graded_in``), also on the run's chemistry
     context's ratio windows, its organonitrate skeleton and the neutrals its
     reference lists named, which the windows leave out; outside any, on the
-    universal bands alone. A reader of a run's rows at request time enters the
-    block the run recorded (``model_readers.recorded_grading``), so it reads the
-    evidence the run weighed. It never decides whether a write happens: an
+    universal bands alone. A reader of a run's rows at request time reads them
+    through the run's record instead (``model_readers.RecordedGrading``): the
+    plausibility the run stored for the formula, else graded in the block the
+    run recorded, so it reads the evidence the run weighed. It never decides whether a write happens: an
     unparsable formula fails open at plausibility 1.0, the fit alone.
 
     :param fit_score: The row's fit score, or None.

@@ -40,7 +40,7 @@ from a composition search rather than from the run's own arbitration.
 """
 
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 
 import pandas as pd
 
@@ -54,9 +54,11 @@ from mascope_backend.api.new.peak_assignments.engine import (
 )
 from mascope_backend.api.new.peak_assignments.fold_view import is_fold_id
 from mascope_backend.api.new.peak_assignments.model_readers import (
+    RecordedGrading,
     listed_on,
     recorded_grading,
     recorded_model,
+    stored_readings,
 )
 from mascope_backend.api.new.peak_assignments.radical_marks import (
     with_radicals_marked,
@@ -80,7 +82,6 @@ from mascope_backend.api.new.peak_assignments.seeded_scoring import (
     score_seeds,
 )
 from mascope_backend.db import PeakAssignment, PeakAssignmentRun, async_session
-from mascope_tools.composition.heuristic_filter import formula_plausibility
 from mascope_tools.composition.measurement_model import MeasurementModel
 
 
@@ -127,6 +128,7 @@ def placements(
     m0_by_ion: dict[str, pd.Series],
     sample_peak_id: str,
     unanchored: Collection[str] = frozenset(),
+    evidence: Callable[[float | None, str | None], float | None] = evidence_for,
 ) -> tuple[bool, list[dict]]:
     """Every adduct that puts one shortlist formula on one observed peak.
 
@@ -145,6 +147,9 @@ def placements(
         peak (``seeded_scoring.ions_without_main_peak``). Their M0's abundance
         error is the matcher's -1 for "nothing to compare with", not a
         measurement, and is served as None; the fit and the ranking stand.
+    :param evidence: ``fit x plausibility`` for the formula: ``evidence_for``
+        inside the run's block, and the inspector's reading of the run's
+        record (``model_readers.RecordedGrading.evidence``) outside it.
     :return: Whether any adduct turned the formula into an ion at all, and one
         entry per adduct that placed it on the peak, best evidence first, then
         the smaller mass error, then the adduct's name.
@@ -177,7 +182,7 @@ def placements(
                 # Recomputed from the fit rather than multiplied here, so a
                 # formula that will not parse reads as the fit alone - the
                 # same fail-open every other caller of `evidence_for` gets.
-                "evidence": evidence_for(fit, formula),
+                "evidence": evidence(fit, formula),
             }
         )
     candidates.sort(
@@ -259,7 +264,7 @@ async def score_row_alternatives(
             )
         alternatives = list(assignment.alternatives or [])
         winner, sample_peak_id = assignment.assigned_formula, assignment.sample_peak_id
-        provenance = assignment.provenance
+        provenance, source = assignment.provenance, assignment.source
         run = await session.get(
             PeakAssignmentRun, getattr(assignment, "peak_assignment_run_id", None)
         )
@@ -306,24 +311,27 @@ async def score_row_alternatives(
         ),
     )
     m0_rows, unanchored = m0_by_ion(scored_df), ions_without_main_peak(scored_df)
-    # Graded as the row's run graded the same formulas, in its chemistry
-    # context's windows and sparing the neutrals its lists named as far as the
-    # row records them (`model_readers.recorded_grading`): the seeded pass the
-    # run measured its shortlists in ranked them so (`seed_shortlists`).
-    with recorded_grading(
+    # Graded as the row's run graded the same formulas: at the plausibility
+    # the run stored on each entry, else in its chemistry context's windows,
+    # sparing the neutrals its lists named as far as the row records them
+    # (`model_readers.recorded_grading`). The seeded pass the run measured its
+    # shortlists in ranked them so (`seed_shortlists`).
+    grading = recorded_grading(
         run_config if in_app else None,
         listed=listed_on(winner, provenance, alternatives),
-    ).graded():
-        data = _scored_entries(
-            wanted,
-            over_cap,
-            mechanisms,
-            ion_by_seed=ion_by_seed,
-            fit_by_ion=fit_by_ion,
-            m0_rows=m0_rows,
-            unanchored=unanchored,
-            sample_peak_id=sample_peak_id,
-        )
+        stored=stored_readings(winner, provenance, alternatives, source=source),
+    )
+    data = _scored_entries(
+        wanted,
+        over_cap,
+        mechanisms,
+        grading,
+        ion_by_seed=ion_by_seed,
+        fit_by_ion=fit_by_ion,
+        m0_rows=m0_rows,
+        unanchored=unanchored,
+        sample_peak_id=sample_peak_id,
+    )
 
     scored = sum(1 for entry in data if "fit_score" in entry)
     return {
@@ -342,6 +350,7 @@ def _scored_entries(
     wanted: list[tuple[int, str]],
     over_cap: list[tuple[int, str]],
     mechanisms: list,
+    grading: RecordedGrading,
     *,
     ion_by_seed: dict,
     fit_by_ion: dict,
@@ -350,7 +359,12 @@ def _scored_entries(
     sample_peak_id: str,
 ) -> list[dict]:
     """One entry per formula-only alternative, scored or blocked with a reason,
-    graded in whatever block the caller entered (:func:`score_row_alternatives`).
+    graded as the row's run graded it (:func:`score_row_alternatives`).
+
+    ``listed_unknown`` says where the run's record holds no reading of the
+    formula and names it as no list's, so the plausibility is the run's
+    windows' without knowing whether a list it read spared the neutral
+    (``RecordedGrading.listed_unknown``).
     """
     mechanism_by_id = {m.ionization_mechanism_id: m for m in mechanisms}
     data = []
@@ -363,11 +377,13 @@ def _scored_entries(
             m0_by_ion=m0_rows,
             sample_peak_id=sample_peak_id,
             unanchored=unanchored,
+            evidence=grading.evidence,
         )
         entry = {
             "alternative_index": index,
             "assigned_formula": formula,
-            "plausibility": round(float(formula_plausibility(formula)), 4),
+            "plausibility": round(grading.plausibility(formula), 4),
+            "listed_unknown": grading.listed_unknown(formula),
             "adducts_tried": len(mechanism_by_id),
         }
         if not candidates:
@@ -392,7 +408,8 @@ def _scored_entries(
             {
                 "alternative_index": index,
                 "assigned_formula": formula,
-                "plausibility": round(float(formula_plausibility(formula)), 4),
+                "plausibility": round(grading.plausibility(formula), 4),
+                "listed_unknown": grading.listed_unknown(formula),
                 "adducts_tried": 0,
                 "blocked_reason": (
                     f"This peak has more alternatives than one request measures "

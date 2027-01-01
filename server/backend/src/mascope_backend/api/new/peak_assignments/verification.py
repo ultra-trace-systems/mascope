@@ -167,8 +167,8 @@ async def _derived_target(
     found = await fold_member(session, sample_item_id, batch_peak_id)
     if not found:
         return None
-    with (await row_grading(session, found[0].peak_assignment_id)).graded():
-        return verification_target(*found)
+    grading = await row_grading(session, found[0].peak_assignment_id)
+    return verification_target(*found, evidence=grading.evidence)
 
 
 @api_controller()
