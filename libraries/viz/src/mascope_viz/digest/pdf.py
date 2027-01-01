@@ -810,8 +810,18 @@ def appendix(ctx: _Context) -> list[tuple[Page, Any]]:
     for name in others:
         writer.text(name, indent=0.15, hanging="- ")
     if figures:
+        # The forms as the sections' files list them: .png, .svg, .html, .json
+        forms = list(
+            dict.fromkeys(
+                Path(name).suffix
+                for entry in ctx.manifest["sections"]
+                for name in entry.get("files") or []
+                if name.startswith("figures/")
+            )
+        )
+        listed_forms = " and ".join(filter(None, [", ".join(forms[:-1]), *forms[-1:]]))
         writer.text(
-            "figures/<section>.png, .svg and .html for " + ", ".join(figures),
+            f"figures/<section>{listed_forms} for " + ", ".join(figures),
             indent=0.15,
             hanging="- ",
         )

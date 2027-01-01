@@ -102,6 +102,9 @@ def _missing(text: str, summary=SUMMARY) -> list[str]:
         "read by mascope 0.6.0",
         "C13H26O and C10H16O3H+ and ion:ti0007",
         "1. First.\n2. Second.\n10) Tenth.",
+        "over 2026-06-03..2026-06-03",
+        "at hours 1..14",
+        "24 x 10^0 of them",
     ],
 )
 def test_a_number_summary_json_holds_within_rounding_passes(text):
@@ -128,6 +131,12 @@ def test_a_number_summary_json_holds_within_rounding_passes(text):
         ("in 2025", ["2025"]),
         # A true value beside an invented one
         ("4,320 samples, 17 of them flagged", ["17"]),
+        # A window's end, after ..
+        ("over 2026-06-03..2026-06-07", ["2026-06-07"]),
+        ("at hours 1..17", ["17"]),
+        # No ^, no power of ten: 24 and 1000, not 24 x 10^0
+        ("24 x 1000 bins", ["1000"]),
+        ("1.96 x 106", ["1.96", "106"]),
     ],
 )
 def test_a_number_summary_json_does_not_hold_is_listed(text, missing):
@@ -317,6 +326,18 @@ def test_attaching_again_replaces_the_findings(copy):
     assert [p["kind"] for p in manifest["report"]["pages"]].count("findings") == 1
 
 
+def test_attaching_the_bundles_own_findings_again_keeps_one_head(copy):
+    findings.attach(copy, "The series shows 4,320 samples.\n", "A. Author")
+    heads = (copy / "dashboard.html").read_text().count(findings.HEADING)
+    edited = (copy / "findings.md").read_text().replace("4,320", "4320")
+    findings.attach(copy, edited, "B. Author")
+    written = (copy / "findings.md").read_text()
+    assert written == findings.document("The series shows 4320 samples.", "B. Author")
+    page = (copy / "dashboard.html").read_text()
+    assert page.count(findings.HEADING) == heads and "A. Author" not in page
+    assert page.count("Authored by") == 1
+
+
 @pytest.mark.skipif(shutil.which("pdftotext") is None, reason="no poppler")
 def test_the_reports_findings_page_names_the_author(copy):
     findings.attach(copy, "The series shows 4,320 samples.\n", "A. Author")
@@ -391,6 +412,9 @@ def test_a_bundle_without_its_figure_documents_is_refused_and_left_alone(copy):
         (None, "A. Author", "not text"),
         ("Text.", "", "empty"),
         ("Text.", "a\nb", "line"),
+        ("Text.", "a\tb", "control character"),
+        ("Text.", "a\x1bb", "control character"),
+        ("Text.", "a\x7fb", "control character"),
     ],
 )
 def test_attaching_refuses_what_it_cannot_take(copy, text, author, message):
