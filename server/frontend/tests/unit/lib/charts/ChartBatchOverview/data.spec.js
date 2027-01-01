@@ -58,7 +58,7 @@ vi.mock('@/stores', () => ({
 
 import { api } from '@/api'
 import { useChartData } from '@/lib/charts/ChartBatchOverview/data'
-import { ink } from '@/lib/charts/colors.js'
+import { TIC_LEGEND_RANK, ink } from '@/lib/charts/colors.js'
 
 /** Series record as returned by POST /match/records/ion/series */
 const seriesRecord = (ionId, series, extra = {}) => ({
@@ -151,6 +151,36 @@ describe('chart.batch.overview data store', () => {
     expect(ionTrace.marker.symbol).toBe('square') // max category 2
     expect(ticTrace.name).toBe('TIC')
     expect(ticTrace.y).toEqual([1000, 2000, 3000])
+  })
+
+  it('lists the TIC first in the legend but keeps it the last trace (MAS-1720)', async () => {
+    // Plotly lists traces in array order at its default rank of 1000, so with
+    // many ions the TIC's entry fell below the legend's fold. The rank moves
+    // only the entry: the click handler reads traces[curveNumber] and the ion
+    // colours go by index, so the array order must stay as it was.
+    api.http.post.mockResolvedValue(
+      ['ion-1', 'ion-2', 'ion-3'].map((id) =>
+        seriesRecord(id, {
+          sample_item_ids: ['s1'],
+          sample_peak_intensity_sums: [5],
+          match_categories: [1]
+        })
+      )
+    )
+
+    mockApp.data.match.ion.selectedIds = ['ion-1', 'ion-2', 'ion-3']
+    await flushAsync()
+
+    expect(store.traces.map((t) => t.matchData?.target_ion_id ?? t.name)).toEqual([
+      'ion-1',
+      'ion-2',
+      'ion-3',
+      'TIC'
+    ])
+    const tic = store.traces.at(-1)
+    expect(tic.legendrank).toBe(TIC_LEGEND_RANK)
+    expect(TIC_LEGEND_RANK).toBeLessThan(1000)
+    for (const ion of store.traces.slice(0, -1)) expect(ion.legendrank).toBeUndefined()
   })
 
   it("draws the TIC in its theme's colour, and recolours it when the theme changes", async () => {
