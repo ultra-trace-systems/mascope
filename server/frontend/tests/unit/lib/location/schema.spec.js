@@ -64,6 +64,14 @@ describe('location schema', () => {
     )
   })
 
+  it("keeps the open batch peak's card, and reads none without it", () => {
+    expect(normalizeLocation({ batch: 'b1', batchPeak: 'bp1' }).batchPeak).toBe('bp1')
+    expect(normalizeLocation({ batch: 'b1', batchPeak: 7 }).batchPeak).toBe(null)
+    expect(normalizeLocation({ batch: 'b1' }).batchPeak).toBe(null)
+    expect(emptyLocation().batchPeak).toBe(null)
+    expect(isEmptyLocation({ batchPeak: 'bp1' })).toBe(false)
+  })
+
   it('treats a chain-only location as non-empty', () => {
     expect(isEmptyLocation({ workspace: 'w1' })).toBe(false)
     expect(isEmptyLocation({ ions: ['i1'] })).toBe(false)

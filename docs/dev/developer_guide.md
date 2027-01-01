@@ -2520,19 +2520,24 @@ is" into one value and drives the stores back to it. Four files:
 - `schema.js` - the `Location` shape, versioned (`v: 1`): the chain of focused
   ids (`workspace`, `dataset`, `batch`, `samples[]`, `peak`, `collection`,
   `ions[]`), the `visualizedIon` and `isotope` of the open match visualization,
-  and the active `tab`. `LOCATION_LEVELS` maps each level to the store that
+  the `batchPeak` whose card is open over the batch, and the active `tab`.
+  `LOCATION_LEVELS` maps each level to the store that
   owns it (a dotted path under `app.data`) and its record key, and is the one
   place that knows the chain order; `normalizeLocation` coerces anything parsed
   from storage or a URL into a valid location and drops what it does not know.
 - `url.js` - the codec between a location and query parameters
-  (`?w=&d=&b=&s=a,b&p=&c=&i=&vi=&iso=&tab=`). Only the chain and the tab
-  travel; splits and the theme are personal presentation and stay out.
+  (`?w=&d=&b=&s=a,b&p=&c=&i=&vi=&iso=&bp=&tab=`). Only the chain, the open
+  visualization and batch peak card, and the tab travel; splits and the theme are personal presentation and stay out.
 - `index.js` - the `app.location` store. `read()` derives the location from the
   live stores. `apply(loc)` seeds each level's store with its target ids
   through `useSelection`'s lazy-focus path, so the chain converges as data
   arrives instead of being awaited level by level; restores the match
   visualization once its sample, collection and ion are loaded (giving up
-  after 30 s); and re-asserts a restored tab until the chain settles, so a
+  after 30 s); restores the batch peak's card
+  (`PaneBrowserMatch/stores/batchPeakCard.js`, `restore`) once the batch's
+  Batch peaks ledger has loaded that batch's rows, only when they list it,
+  with the assignment ledgers shown and no focus moved, and never without the
+  peak-assignment feature; and re-asserts a restored tab until the chain settles, so a
   late data-driven tab switch cannot win. `shareUrl()` and `copyShareLink()`
   back the *Copy link to this view* button (`LocationShareButton.vue`), which
   copies the address bar when it carries the current location and a link built
@@ -2572,7 +2577,8 @@ tab was, and two tabs show two addresses:
   the address is not written again. While an applied location converges
   (`hydrating`, from `apply()` on) nothing is written, so a restore does not
   write the half-built chain it reads toward. The hold ends when the chain
-  resolves the location, or stops short of it (nothing loading at two polls
+  resolves the location and the batch peak card it names is restored or
+  dropped, or stops short of it (nothing loading at two polls
   in a row, 700 ms apart), or at 20 s; what the chain settled on is then
   written into the same entry at once. It also ends when a level that had
   reached its target leaves it, an empty target included: the reader went
@@ -2582,10 +2588,12 @@ tab was, and two tabs show two addresses:
   each change of the chain, and only for the levels above the shallowest one
   loading.
 - **Push or replace.** `isNewPlace` decides: another workspace, dataset, batch
-  or match collection, samples opened or closed, or another peak in place of
-  the focused one in the same samples, is a new entry; another sample in
-  place of the open one, the first peak focused or the peak cleared, the ion
-  selection or a tab rewrites the current one, so Back steps between places
+  or match collection, samples opened or closed, another peak in place of
+  the focused one in the same samples, or another batch peak's card in place
+  of the open one in the same samples, is a new entry; another sample in
+  place of the open one, the first peak focused or the peak cleared, the
+  first card opened or the card closed, the ion selection or a tab rewrites
+  the current one, so Back steps between places
   and the peaks a reader browsed, and not through every click. Samples count
   as opened or closed, not by which, so a sample opened under a focused
   collection is a step and the next sample is not. A peak counts only within
@@ -2616,7 +2624,16 @@ tab was, and two tabs show two addresses:
   to the entry's address, then the ledger's adds the row to reveal, whether
   or not the sample is still open by then. Where the entry's address names
   another sample than the ledger's mark (the reader opened another sample in
-  place, and the mirror rewrote the address alone), the address wins.
+  place, and the mirror rewrote the address alone), the address wins. The
+  one exception is a sample card's *Open the batch peak*
+  (`openFromSample`): it opens the card, then goes Back to the ledger's entry,
+  whose address names the card open when the reader left the ledger, or
+  none. The card's store hands the card it opened to the location's handler
+  (`takeCarried`), which applies the entry with that card in place of the
+  entry's, and the hold's end rewrites the entry to name it. The card's
+  store, which makes the ledger's, is made at the location store's first
+  read, after the location's `popstate` handler is added, so that handler
+  still runs first.
 - **Sign-out.** The mirror stops, and the location is taken out of the
   address: the sign-in screen keeps the address, and the next sign-in in the
   tab would apply a location it finds there as a shared link, for an account

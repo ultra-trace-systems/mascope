@@ -121,6 +121,28 @@ describe('batchPeak ledger store: the run its rows are of', () => {
   })
 })
 
+describe('batchPeak ledger store: the batch its rows are of', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  // The location restores a batch peak's card against it (lib/location).
+  it('is the one read, and not the focused one, until that one loads', async () => {
+    get.mockResolvedValue([{ batch_peak_id: 'bp-1' }])
+    const store = useBatchPeakLedger()
+    await store.load('test')
+    expect(store.rowsBatch).toBe('sb-1')
+
+    let settle
+    get.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)))
+    batchState.focusedId = 'sb-2'
+    await flush()
+    expect(store.pending).toBe(true)
+    expect(store.rowsBatch).toBe('sb-1')
+    settle([{ batch_peak_id: 'bp-2' }])
+    await flush()
+    expect(store.rowsBatch).toBe('sb-2')
+  })
+})
+
 describe('batchPeak ledger store: the groups served beside the rows', () => {
   const GROUP = {
     group_id: 'channels:C6H10O4',

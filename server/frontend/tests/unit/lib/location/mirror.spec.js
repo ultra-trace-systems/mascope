@@ -21,6 +21,9 @@ vi.mock('@/stores/auth', () => ({
   })
 }))
 vi.mock('@/lib/clipboard', () => ({ copyText: vi.fn(async () => true) }))
+// Without the peak-assignment feature, as a default deployment: no batch peak
+// card rides in the address (mirror-stores.spec.js has it on).
+vi.mock('@/lib/features', () => ({ peakAssignmentEnabled: false }))
 
 import { copyText } from '@/lib/clipboard'
 import { useLocation, isNewPlace, loadedPart, writeEntry } from '@/lib/location'
@@ -1069,6 +1072,35 @@ describe('isNewPlace', () => {
   it('is no new place when nothing was shown before', () => {
     expect(isNewPlace(null, batch)).toBe(false)
   })
+
+  it("is a new place for another batch peak's card in place of the open one", () => {
+    expect(isNewPlace({ ...batch, batchPeak: 'bp1' }, { ...batch, batchPeak: 'bp2' })).toBe(true)
+    const sample = { ...batch, samples: ['s1'] }
+    expect(isNewPlace({ ...sample, batchPeak: 'bp1' }, { ...sample, batchPeak: 'bp2' })).toBe(true)
+  })
+
+  it('is the same place for the first card opened, or the card closed', () => {
+    expect(isNewPlace(batch, { ...batch, batchPeak: 'bp1' })).toBe(false)
+    expect(isNewPlace({ ...batch, batchPeak: 'bp1' }, batch)).toBe(false)
+    expect(isNewPlace({ ...batch, batchPeak: 'bp1' }, { ...batch, batchPeak: 'bp1' })).toBe(false)
+  })
+
+  it('reads another card only in the same samples, with the batch loaded', () => {
+    // Another sample in place carries the card along: the samples decide.
+    expect(
+      isNewPlace(
+        { ...batch, samples: ['s1'], batchPeak: 'bp1' },
+        { ...batch, samples: ['s2'], batchPeak: 'bp2' }
+      )
+    ).toBe(false)
+    // The batch still loading: the card held was the batch's being left.
+    expect(
+      isNewPlace({ ...batch, batchPeak: 'bp1' }, { ...batch, batchPeak: 'bp2' }, { depth: 2 })
+    ).toBe(false)
+    expect(
+      isNewPlace({ ...batch, batchPeak: 'bp1' }, { ...batch, batchPeak: 'bp2' }, { depth: 3 })
+    ).toBe(true)
+  })
 })
 
 describe('loadedPart', () => {
@@ -1109,6 +1141,14 @@ describe('loadedPart', () => {
     const window = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
     expect(loadedPart({ ...full, window }, 3).window).toEqual(window)
     expect(loadedPart({ ...full, window }, 2).window).toBeNull()
+  })
+
+  it("cuts the batch peak's card with the batch level, and only with it", () => {
+    const carded = { ...full, batchPeak: 'bp1' }
+    expect(loadedPart(carded, 7).batchPeak).toBe('bp1')
+    expect(loadedPart(carded, 3).batchPeak).toBe('bp1')
+    expect(loadedPart(carded, 2)).toMatchObject({ batch: null, batchPeak: null })
+    expect(loadedPart(carded, 0).batchPeak).toBeNull()
   })
 })
 

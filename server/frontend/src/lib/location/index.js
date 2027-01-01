@@ -2,7 +2,9 @@ import { getCurrentScope, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { copyText } from '@/lib/clipboard'
+import { peakAssignmentEnabled } from '@/lib/features'
 import { makeLogger } from '@/lib/logging'
+import { useBatchPeakCard } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js'
 import { useApp } from '@/stores'
 import { useAuth } from '@/stores/auth'
 
@@ -172,6 +174,13 @@ export const useLocation = defineStore('app.location', () => {
    */
   const hydrating = ref(false)
   let holdToken = 0
+  // Set while an applied location's batch peak card waits for its ledger
+  // (restoreBatchPeak): the hold waits for it as for a level still loading,
+  // so the entry is written once, with the card.
+  const cardRestoring = ref(false)
+  // Ends the newest apply's card restore: a newer apply ends the one before,
+  // and so does the reader leaving the place before the chain got there.
+  let stopCardRestore = () => {}
   // The tab store's hold for the newest apply that set one (see restoreTab).
   let tabToken = 0
 
@@ -201,15 +210,23 @@ export const useLocation = defineStore('app.location', () => {
     return index === -1 ? LOCATION_LEVELS.length : index
   }
 
-  // What the hold watches: each level's ids, and whether it is loading.
+  // The batch peak card's store, without the peak-assignment feature none:
+  // there is no card. Made at its first use, after this store's popstate
+  // handler is added, so that handler still runs before the ledger's way
+  // back (batchLedgerReturn.js), which the card's store makes.
+  const batchPeakCard = () => (peakAssignmentEnabled ? useBatchPeakCard() : null)
+
+  // What the hold watches: each level's ids, and whether it is loading, and
+  // whether the card still waits.
   const chainState = () => {
     const { data } = useApp()
-    return JSON.stringify(
-      LOCATION_LEVELS.map((level) => [
+    return JSON.stringify([
+      ...LOCATION_LEVELS.map((level) => [
         currentLevelIds(data, level),
         Boolean(resolveStore(data, level.path)?.pending)
-      ])
-    )
+      ]),
+      cardRestoring.value
+    ])
   }
 
   // Drop the targets a restore queued for levels still loading: the reader
@@ -261,6 +278,7 @@ export const useLocation = defineStore('app.location', () => {
       hydrating.value = false
       if (!inPlace) {
         dropQueuedTargets()
+        stopCardRestore()
         endTabHold()
       }
       replaceNext = inPlace
@@ -285,13 +303,14 @@ export const useLocation = defineStore('app.location', () => {
         else if (reached.has(level.field)) left = true
       }
       if (left) end({ inPlace: false })
-      else if (!firstUnresolved(data, loc)) end({ inPlace: true })
+      else if (!firstUnresolved(data, loc) && !cardRestoring.value) end({ inPlace: true })
     }
     const poll = () => {
       if (over()) return
       check()
       if (over()) return
-      idlePolls = loadingFrom() < LOCATION_LEVELS.length ? 0 : idlePolls + 1
+      const waiting = loadingFrom() < LOCATION_LEVELS.length || cardRestoring.value
+      idlePolls = waiting ? 0 : idlePolls + 1
       if (idlePolls >= 2 || Date.now() >= deadline) {
         end({ inPlace: true })
         return
@@ -322,18 +341,79 @@ export const useLocation = defineStore('app.location', () => {
     raw.visualizedIon = data.match.visualized.ion?.target_ion_id ?? null
     raw.isotope = data.match.visualized.isotopeSelected?.target_isotope_id ?? null
     raw.window = ui.scope.active
+    raw.batchPeak = batchPeakCard()?.openId ?? null
     raw.tab = ui.tab.active
     raw.destination = ui.destination.active
     return normalizeLocation(raw)
   }
 
   /**
+   * The batch peak's card is not a data store either: restore it once the
+   * batch's Batch peaks ledger has loaded, and only when the ledger lists it.
+   * An address that names no card closes the one open, and so does one that
+   * names another, while the ledger it is looked up in loads. A card the
+   * ledger does not list is dropped: it stays closed, and the mirror writes
+   * the entry without it. The hold waits for it (`cardRestoring`), and ends
+   * it when the reader leaves the place first (holdUntilSettled); a ledger
+   * that never lands ends it at CONVERGE_TIMEOUT_MS.
+   */
+  const restoreBatchPeak = (loc) => {
+    stopCardRestore()
+    stopCardRestore = () => {}
+    const card = batchPeakCard()
+    if (!card) return
+    const id = loc.batchPeak
+    if (card.openId !== id) card.restore(null)
+    if (!id || !loc.batch) return
+
+    const { data } = useApp()
+    // Null while the ledger does not hold the batch's rows yet, else whether
+    // it lists the card.
+    const listed = () => {
+      const ledger = data.batchPeak
+      if (data.batch.focusedId !== loc.batch || !ledger) return null
+      if (ledger.pending || ledger.rowsBatch !== loc.batch) return null
+      return ledger.list.some((bp) => bp.batch_peak_id === id)
+    }
+    let timeout = null
+    let stop = () => {}
+    const check = () => {
+      const result = listed()
+      if (result == null) return
+      if (result) logger.debug('restoring batch peak card', { data: { id } })
+      card.restore(result ? id : null)
+      end()
+    }
+    let ended = false
+    const end = () => {
+      if (ended) return
+      ended = true
+      cardRestoring.value = false
+      stop()
+      clearTimeout(timeout)
+    }
+    cardRestoring.value = true
+    timeout = setTimeout(end, CONVERGE_TIMEOUT_MS)
+    stopCardRestore = end
+    // First read once the stores' own watchers have started the loads the
+    // apply sets off: before that, a ledger that emptied as its batch closed
+    // still names that batch, and reads as loaded. Then at each change, so at
+    // once when the ledger is there already (an in-session Back), else as it
+    // lands.
+    nextTick(() => {
+      if (ended) return
+      stop = scope?.run(() => watch(listed, check)) ?? (() => {})
+      check()
+    })
+  }
+
+  /**
    * Drive the stores to converge on a target location: the sidebar's
-   * destination and the window, the chain, then the visualization, then the
-   * active tab. The destination is set at once: it needs nothing loaded, and a
-   * link to Raw files opens on it while the chain behind it converges. So is
-   * the window, held with the batch the location names, so it is the scope as
-   * soon as that batch is open.
+   * destination and the window, the chain, then the visualization and the
+   * batch peak's card, then the active tab. The destination is set at once:
+   * it needs nothing loaded, and a link to Raw files opens on it while the
+   * chain behind it converges. So is the window, held with the batch the
+   * location names, so it is the scope as soon as that batch is open.
    */
   const apply = (input) => {
     const loc = normalizeLocation(input)
@@ -349,6 +429,7 @@ export const useLocation = defineStore('app.location', () => {
     }
 
     restoreVisualization(data, loc)
+    restoreBatchPeak(loc)
     restoreTab(loc)
   }
 
@@ -602,14 +683,24 @@ export const useLocation = defineStore('app.location', () => {
   // link goes, unless the stores are there already and no restore is under
   // way (one would still take them to the entry left: two quick Backs). A
   // write still waiting was for the entry left behind, and is dropped.
+  //
+  // A sample card's *Open the batch peak* opens the card, then takes this
+  // Back to the batch ledger's entry (batchPeakCard.js, `openFromSample`).
+  // That entry names the card open when the reader left the ledger, or none:
+  // the card asked for stays open in its place, and the entry is rewritten
+  // to name it.
   const onPopState = () => {
+    const carried = batchPeakCard()?.takeCarried() ?? null
     if (!mirroring) return
     clearTimeout(timer)
     timer = null
-    const loc = locationFromQuery(window.location.search)
+    let loc = locationFromQuery(window.location.search)
     remember(loc)
     if (!hasLocationQuery(window.location.search)) return
-    if (!hydrating.value && locationsEqual(loc, read())) return
+    // The card carried is applied whatever the stores show: the apply's hold
+    // then rewrites the entry to name it.
+    if (carried) loc = { ...loc, batchPeak: carried }
+    else if (!hydrating.value && locationsEqual(loc, read())) return
     logger.log('applying the location of a history entry')
     apply(loc)
   }
@@ -638,12 +729,16 @@ export const useLocation = defineStore('app.location', () => {
     // End a hold still running: there is nothing left to converge for.
     holdToken += 1
     hydrating.value = false
+    stopCardRestore()
     if (hasLocationQuery(window.location.search)) {
       const { pathname, hash } = window.location
       writeEntry(`${pathname}${hash}`)
     }
   }
 
+  // Added before the first read below, which makes the card's store, and
+  // with it the ledger's way back and its own popstate handler.
+  window.addEventListener('popstate', onPopState)
   watch(() => locationToQuery(read()).toString(), schedule)
   watch(
     () => loadingFrom() < LOCATION_LEVELS.length,
@@ -657,7 +752,6 @@ export const useLocation = defineStore('app.location', () => {
       if (!signedIn) stopMirror()
     }
   )
-  window.addEventListener('popstate', onPopState)
   onScopeDispose(() => {
     clearTimeout(timer)
     window.removeEventListener('popstate', onPopState)
