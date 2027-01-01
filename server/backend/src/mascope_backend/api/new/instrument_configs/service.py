@@ -49,6 +49,7 @@ async def get_instrument_configs(
     order: str | None = None,
     page: int | None = None,
     limit: int | None = None,
+    allowed_instruments: set[str] | None = None,
 ) -> dict:
     """
     Retrieves a paginated list of instrument configs, optionally filtered by instrument and sorted by a specified column.
@@ -69,6 +70,8 @@ async def get_instrument_configs(
     :param order: Sorting order ('asc' for ascending, 'desc' for descending).
     :param page: Page number for pagination, defaults to None (no pagination).
     :param limit: Number of items per page, defaults to None (no pagination).
+    :param allowed_instruments: The instruments the caller may read
+        (``accessible_acquisition_instruments``); None lists every instrument's.
     :return: A dictionary containing total results count and a list of instrument functions.
     """
     # Validate pagination parameters
@@ -103,6 +106,16 @@ async def get_instrument_configs(
                 InstrumentConfig.datetime_utc == latest_subq.c.max_datetime_utc,
             ),
         )
+
+        # -- Keep what the caller may read --
+        # Matched as the workspace is, on the trimmed lower case: a function
+        # recorded as "orbihel" belongs to "Acquisitions OrbiHel" too.
+        if allowed_instruments is not None:
+            stmt = stmt.where(
+                func.lower(func.trim(InstrumentConfig.instrument)).in_(
+                    {name.strip().lower() for name in allowed_instruments}
+                )
+            )
 
         # -- Apply filters if provided --
         if instrument:

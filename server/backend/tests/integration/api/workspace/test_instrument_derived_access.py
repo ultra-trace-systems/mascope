@@ -7,11 +7,15 @@ workspace, whatever the account's global role:
 
 - ``GET /api/calibration/mz_calibration?instrument=``: guest
 - ``POST /api/instrument_configs/fit``: admin, as reprocessing the file takes
+- the instrument configs, each fitted on a file: guest to read one, editor to
+  add one, admin to delete one
 - the announcement of a new instrument: sent to the accounts that may read the
   instrument, not to everyone signed in, and again to an account added to them
 
 The calibration trend and the lender have tests of their own
-(``test_calibration_trend.py``, ``test_instrument_lender_access.py``).
+(``test_calibration_trend.py``, ``test_instrument_lender_access.py``), and so
+has the converter, which reads and adds the configs
+(``test_converter_instrument_access.py``).
 
 Fixtures used:
 - ``acquisitions_workspace``, the ``test-orbion`` instrument workspace, with
@@ -19,17 +23,25 @@ Fixtures used:
   each is named for; the standard test users are not members
 """
 
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select, text
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, select, text, update
 
 from mascope_backend.api.controllers.dataset.acquisition import service
+from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.instrument_configs import routes as config_routes
+from mascope_backend.api.new.instrument_configs.service import get_instrument_configs
 from mascope_backend.api.new.workspaces import service as workspaces_service
+from mascope_backend.app.fast import fast
 from mascope_backend.db import (
     Dataset,
+    Instrument,
+    InstrumentFunction,
     Sample,
     SampleFile,
     User,
@@ -40,7 +52,8 @@ from mascope_backend.db.id import gen_id
 
 
 _MZ_CALIBRATION = "/api/calibration/mz_calibration"
-_FIT = "/api/instrument_configs/fit"
+_CONFIGS = "/api/instrument_configs"
+_FIT = f"{_CONFIGS}/fit"
 
 
 @pytest.fixture
@@ -159,6 +172,312 @@ async def test_a_fit_is_started_by_the_instruments_admin(
 
     assert resp.status_code == 202, resp.text
     fit.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# The instrument configs
+# ---------------------------------------------------------------------------
+
+
+def _config(instrument: str, **fields) -> dict:
+    return {
+        "instrument": instrument,
+        "datetime_utc": datetime(2026, 1, 1, tzinfo=timezone.utc),
+        "method_file": "a method",
+        "peakshape": {"x": [-1.0, 0.0, 1.0], "y": [0.1, 1.0, 0.1]},
+        "resolution_function": [1.0],
+        **fields,
+    }
+
+
+@pytest_asyncio.fixture
+async def configs(async_session_factory, acquisitions_workspace, sample_file):
+    """An instrument config of ``test-orbion``, one of it in another spelling,
+    and one of an instrument nobody here is a member of.
+
+    :return: Their ids as ``own``, ``cased`` and ``other``; ``own`` is that of
+        ``sample_file``, whose name is ``filename``.
+    """
+    ids = SimpleNamespace(own=gen_id(32), cased=gen_id(32), other=gen_id(32))
+    ids.other_instrument = f"other-orbi-{gen_id(6)}"
+    async with async_session_factory() as session:
+        for config_id, instrument in (
+            (ids.own, "test-orbion"),
+            (ids.cased, " Test-Orbion "),
+            (ids.other, ids.other_instrument),
+        ):
+            session.add(
+                InstrumentFunction(
+                    instrument_function_id=config_id, **_config(instrument)
+                )
+            )
+        await session.flush()
+        ids.filename = await session.scalar(
+            update(SampleFile)
+            .where(SampleFile.sample_file_id == sample_file)
+            .values(instrument_function_id=ids.own)
+            .returning(SampleFile.filename)
+        )
+        await session.commit()
+
+    yield ids
+
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(InstrumentFunction).where(
+                InstrumentFunction.instrument_function_id.in_(
+                    [ids.own, ids.cased, ids.other]
+                )
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("client", ["guest", "editor"])
+@pytest.mark.parametrize("named", ["instrument", "filename"])
+async def test_an_instruments_configs_are_refused_outside_it(
+    clients, configs, client, named
+):
+    """A filename asks for the instrument it starts with."""
+    params = {"instrument": "test-orbion", "filename": configs.filename}
+
+    resp = await clients[client].get(_CONFIGS, params={named: params[named]})
+
+    assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("client", ["acq_guest", "admin"])
+@pytest.mark.parametrize("named", ["instrument", "filename"])
+async def test_an_instruments_configs_are_listed_inside_it(
+    clients, configs, client, named
+):
+    params = {"instrument": "test-orbion", "filename": configs.filename}
+
+    resp = await clients[client].get(_CONFIGS, params={named: params[named]})
+
+    assert resp.status_code == 200, resp.text
+    assert configs.own in {row["instrument_function_id"] for row in resp.json()["data"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client, seen",
+    [
+        ("guest", set()),
+        ("editor", set()),
+        ("acq_guest", {"own", "cased"}),
+        ("admin", {"own", "cased", "other"}),
+    ],
+)
+async def test_the_list_holds_the_instruments_the_caller_may_read(
+    clients, configs, client, seen
+):
+    """Asked for no instrument, and counted as it is listed."""
+    resp = await clients[client].get(_CONFIGS)
+
+    assert resp.status_code == 200, resp.text
+    listed = {row["instrument_function_id"] for row in resp.json()["data"]}
+    assert {
+        name for name in ("own", "cased", "other") if getattr(configs, name) in listed
+    } == seen
+    assert resp.json()["results"] == len(resp.json()["data"])
+
+
+@pytest.mark.asyncio
+async def test_the_list_takes_a_workspaces_spelling_of_its_instrument(configs):
+    """The name a workspace was made with may differ from its files'."""
+    listed = await get_instrument_configs(allowed_instruments={"TEST-Orbion "})
+
+    assert {configs.own, configs.cased} <= {
+        row["instrument_function_id"] for row in listed["data"]
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client, status", [("guest", 403), ("editor", 403), ("acq_guest", 200)]
+)
+async def test_a_config_is_read_by_id_inside_the_instrument(
+    clients, configs, client, status
+):
+    resp = await clients[client].get(f"{_CONFIGS}/by_id/{configs.own}")
+
+    assert resp.status_code == status, resp.text
+    other = await clients[client].get(f"{_CONFIGS}/by_id/{configs.other}")
+    assert other.status_code == 403, other.text
+
+
+@pytest.mark.asyncio
+async def test_a_config_is_read_by_filename_as_the_file_is(
+    clients, outsider_client, configs, alpha_item
+):
+    """By a guest of the instrument, or of a workspace with a sample of the
+    file; an outsider is in neither."""
+    url = f"{_CONFIGS}/by_filename/{configs.filename}"
+
+    for client in ("acq_guest", "guest", "admin"):
+        resp = await clients[client].get(url)
+        assert resp.status_code == 200, (client, resp.text)
+        assert resp.json()["data"]["instrument_function_id"] == configs.own
+    resp = await outsider_client.get(url)
+    assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_borrowed_config_names_its_lender_inside_the_instrument_only(
+    async_session_factory, clients, configs, alpha_item
+):
+    """The lender is another file, which a sample of this one does not open."""
+    lender = {
+        "sample_file_id": gen_id(32),
+        "filename": "test-orbion_lender",
+        "instrument_function_id": gen_id(32),
+        "gap_s": 60.0,
+        "reason": "own_fit_failed",
+        "width_ratio": None,
+    }
+    async with async_session_factory() as session:
+        await session.execute(
+            update(InstrumentFunction)
+            .where(InstrumentFunction.instrument_function_id == configs.own)
+            .values(borrowed_from=lender)
+        )
+        await session.commit()
+
+    for client, told in (("acq_guest", lender), ("admin", lender), ("guest", None)):
+        resp = await clients[client].get(f"{_CONFIGS}/by_filename/{configs.filename}")
+        assert resp.status_code == 200, (client, resp.text)
+        config = resp.json()["data"]
+        assert config["borrowed_from"] == told, client
+        assert config["peakshape"] and config["resolution_function"], client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by", ["by_id", "by_filename"])
+async def test_what_does_not_exist_is_refused_as_a_foreign_one_is(
+    clients, acquisitions_workspace, by
+):
+    """Only who may read every instrument is told that it does not exist."""
+    url = f"{_CONFIGS}/{by}/{gen_id(32)}"
+
+    assert (await clients["acq_guest"].get(url)).status_code == 403
+    assert (await clients["admin"].get(url)).status_code == 404
+
+
+@pytest_asyncio.fixture
+async def added(async_session_factory):
+    """The instruments a test adds configs of, cleared after it."""
+    names = [f"added-orbi-{gen_id(6)}"]
+    yield names
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(InstrumentFunction).where(
+                InstrumentFunction.instrument.in_(names),
+                InstrumentFunction.method_file == "added here",
+            )
+        )
+        await session.execute(
+            delete(Instrument).where(
+                Instrument.name.in_(names), Instrument.name != "test-orbion"
+            )
+        )
+        await session.commit()
+
+
+def _body(instrument: str) -> dict:
+    return _config(
+        instrument, method_file="added here", datetime_utc="2026-01-01T00:00:00Z"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client, status", [("editor", 403), ("acq_editor", 201), ("admin", 201)]
+)
+async def test_a_config_is_added_by_the_instruments_editor(
+    clients, acquisitions_workspace, added, client, status
+):
+    added.append("test-orbion")
+
+    resp = await clients[client].post(_CONFIGS, json=_body("test-orbion"))
+
+    assert resp.status_code == status, resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_global_editor_who_is_the_instruments_guest_adds_none(
+    async_session_factory,
+    acquisitions_workspace,
+    account,
+    create_jwt_auth_token,
+    added,
+):
+    added.append("test-orbion")
+    user_id = await account("editor")
+    async with async_session_factory() as session:
+        session.add(
+            WorkspaceMember(
+                workspace_member_id=gen_id(16),
+                workspace_id=acquisitions_workspace,
+                user_id=user_id,
+                workspace_role="guest",
+            )
+        )
+        await session.commit()
+        token = create_jwt_auth_token(await session.get(User, user_id))
+
+    async with AsyncClient(
+        transport=ASGITransport(app=fast),
+        base_url="http://test",
+        cookies={auth_settings.COOKIE_NAME: token},
+    ) as client:
+        resp = await client.post(_CONFIGS, json=_body("test-orbion"))
+
+    assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_new_instruments_first_config_is_let_through(editor_client, added):
+    resp = await editor_client.post(_CONFIGS, json=_body(added[0]))
+
+    assert resp.status_code == 201, resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("instrument", ["no_such name", None])
+async def test_a_config_names_an_instrument_an_upload_could(
+    async_session_factory, admin_client, editor_client, added, instrument
+):
+    if instrument is not None:
+        added.append(instrument)
+    for client in (editor_client, admin_client):
+        resp = await client.post(_CONFIGS, json=_body(instrument))
+        assert 400 <= resp.status_code < 500, resp.text
+    async with async_session_factory() as session:
+        assert (
+            await session.scalar(
+                select(Instrument.name).where(Instrument.name == instrument)
+            )
+            is None
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client, status",
+    [("editor", 403), ("acq_editor", 403), ("acq_admin", 200), ("admin", 200)],
+)
+async def test_a_config_is_deleted_by_the_instruments_admin(
+    async_session_factory, clients, configs, client, status
+):
+    resp = await clients[client].delete(f"{_CONFIGS}/{configs.own}")
+
+    assert resp.status_code == status, resp.text
+    async with async_session_factory() as session:
+        left = await session.get(InstrumentFunction, configs.own)
+    assert (left is None) == (status == 200)
 
 
 # ---------------------------------------------------------------------------
@@ -371,3 +690,16 @@ async def test_ionization_modes_stay_readable_outside_the_instrument(
     resp = await guest_client.get("/api/ionization/modes")
 
     assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_the_list_of_instruments_stays_open(
+    guest_client, acquisitions_workspace, sample_file
+):
+    """Each instrument's name and class, which the ionization mode screen and
+    the upload checks need; the ones the caller may not read are marked."""
+    resp = await guest_client.get("/api/instruments")
+
+    assert resp.status_code == 200, resp.text
+    (row,) = [r for r in resp.json()["data"] if r["instrument"] == "test-orbion"]
+    assert row["disabled"] is True

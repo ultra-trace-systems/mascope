@@ -350,14 +350,18 @@ def converted(shape: str, filestore: Path) -> Iterator[SimpleNamespace]:
 
 
 @contextmanager
-def convert(source: Path, filestore: Path) -> Iterator[SimpleNamespace]:
+def convert(
+    source: Path, filestore: Path, access_token: str | None = None
+) -> Iterator[SimpleNamespace]:
     """Run the backend's converter over the raw file ``source`` into ``filestore``.
 
     The converter as it runs on an upload - the properties and the census,
     the filestore directory and its copy of the file, the instrument-function
     fit and peak detection - with the two calls to the server answered here:
     the instrument config gets the id ``"instrument-config"``, and the
-    sample-file record is recorded instead of made. The file is read as it
+    sample-file record is recorded instead of made. Given an
+    ``access_token``, the converter makes both calls itself, with that token.
+    The file is read as it
     reads while this is entered: a presentation entered around it, a shape of
     this fixture or another reading of a committed file, is what the
     converter reads.
@@ -366,6 +370,8 @@ def convert(source: Path, filestore: Path) -> Iterator[SimpleNamespace]:
 
     :param source: The raw file to convert.
     :param filestore: An empty directory to stand for the filestore.
+    :param access_token: The uploader's token, for a converter that calls the
+        server; None answers its calls here.
     :return: ``props`` (the extracted ``SampleFileProps``), ``sample_dir``
         and ``records``: the record the converter asked the server for, as
         ``(props, instrument_function_id)``.
@@ -385,29 +391,30 @@ def convert(source: Path, filestore: Path) -> Iterator[SimpleNamespace]:
         for module in ("mascope_file.name", "mascope_file.io"):
             runtime = stack.enter_context(patch(f"{module}.runtime"))
             runtime.filestore = in_filestore
-        stack.enter_context(
-            patch.object(
-                base_processor,
-                "create_instrument_config_db_record",
-                lambda *args, **kwargs: "instrument-config",
+        if access_token is None:
+            stack.enter_context(
+                patch.object(
+                    base_processor,
+                    "create_instrument_config_db_record",
+                    lambda *args, **kwargs: "instrument-config",
+                )
             )
-        )
-        stack.enter_context(
-            patch.object(
-                base_processor,
-                "create_sample_file_db_record",
-                lambda props, function_id, **kwargs: records.append(
-                    (props, function_id)
-                ),
+            stack.enter_context(
+                patch.object(
+                    base_processor,
+                    "create_sample_file_db_record",
+                    lambda props, function_id, **kwargs: records.append(
+                        (props, function_id)
+                    ),
+                )
             )
-        )
         processor = RawProcessor(
             socket_client=None, file_queue=Queue(), shutdown_event=Event()
         )
         processor.file_to_process = str(source)
         processor._emit_progress_notification = lambda progress: None
         processor._get_file_context = lambda: SimpleNamespace(
-            access_token="token", device_id=None
+            access_token=access_token or "token", device_id=None
         )
         props = processor._get_sample_file_props()
         processor._process_file(props, str(source))
