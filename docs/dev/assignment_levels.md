@@ -400,8 +400,9 @@ chain (`seeded_scoring.score_seeds`), at the measurement model the run
 recorded, a decoy on its arm's moved axis. The shipped score of those lines
 is the stored fit on 99.998 % of the 623,426 rows: to the four decimals a
 control run stores, and exactly on a decoy arm's. `fit_report.py` makes the
-tables; a CLI test holds the shipped scorer to `score_pattern_v2` and to the
-stored fit of rows sampled from a private copy of the nitrate sets.
+tables, and counts the rows that differ (14 here) and those that could not be
+read (none here). A CLI test holds the shipped scorer to `score_pattern_v2` and
+to the stored fit of rows sampled from a private copy of the nitrate sets.
 
 The rows are those of develop's baseline card of 2027-01-01 (commit
 `eb9a8d99a`, with the decoy arms), all six sets, read by the plan owner on
@@ -520,8 +521,16 @@ bands.
   their own before their shares could be compared. The AUC does not depend on
   a band.
 
-Not measured: a scorer between these, such as the shipped mean with a censored
-absent line, and bands fitted to the alternatives. The choice the readings
+**The shipped fit chose the rows.** In the control and in every decoy arm, the
+run gave each peak its formula by the shipped fit. The untargeted search, which
+made 92 % of the rows, elects on the fit and then on the closest mass
+(`heuristic_filter._candidate_rank_key`); Stage A elects on the fit times the
+formula's plausibility (`engine.invert_matches_to_peak_assignments`). So the
+three scorers are compared on the shipped score's own picks. Whether another
+scorer would have picked a better formula for a peak was not measured.
+
+Also not measured: a scorer between these, such as the shipped mean with a
+censored absent line, and bands fitted to the alternatives. The choice the readings
 leave is MAS-1956: keep the score and say so on the method page, or change it,
 and to which scorer. A change moves every band the level reads, so it would
 wait for MAS-1634 and MAS-1636.
