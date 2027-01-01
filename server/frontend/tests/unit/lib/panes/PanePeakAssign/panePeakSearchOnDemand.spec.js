@@ -233,6 +233,9 @@ describe('PanePeakSearch embedded beside the peak browser', () => {
     expect(search).toHaveBeenCalledTimes(1)
     expect(wrapper.vm.results).toHaveLength(0)
     expect(wrapper.vm.resultsPeakId).toBeNull()
+    // The counts went with the rows: the header never reads the last
+    // search's numbers under the new peak's m/z.
+    expect(wrapper.find('.search-sub').text()).toMatch(/showing\s+0 \/ 0\s+compounds/)
     expect(wrapper.find('[data-testid="search-on-demand"]').exists()).toBe(true)
     expect(searchButton(wrapper).attributes('disabled')).toBeUndefined()
   })
@@ -248,6 +251,58 @@ describe('PanePeakSearch embedded beside the peak browser', () => {
     expect(wrapper.vm.loading).toBe(false)
     await finishLastSearch(PEAK_A)
     expect(wrapper.vm.results).toHaveLength(0)
+  })
+
+  it('can be pressed again after the launch was refused', async () => {
+    search.mockImplementationOnce(() => Promise.reject(new Error('refused')))
+    const wrapper = await mountPane()
+
+    await searchButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.loading).toBe(false)
+    expect(searchButton(wrapper).attributes('disabled')).toBeUndefined()
+
+    await searchButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(searchedMz()).toEqual([PEAK_A.mz, PEAK_A.mz])
+  })
+
+  it('can be pressed again after the search reported an error', async () => {
+    const wrapper = await mountPane()
+    await searchButton(wrapper).trigger('click')
+    await flushPromises()
+    const { headers } = await search.mock.results.at(-1).value
+
+    handlers.get('match_compositions_by_mz')({
+      status: 'error',
+      process_id: headers['process-id']
+    })
+    await flushPromises()
+    expect(wrapper.vm.loading).toBe(false)
+    expect(searchButton(wrapper).attributes('disabled')).toBeUndefined()
+
+    await searchButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(searchedMz()).toEqual([PEAK_A.mz, PEAK_A.mz])
+  })
+
+  // An error from a search the pane has moved on from says nothing of the
+  // rows on screen now.
+  it("keeps a finished search's button state when an old search errs", async () => {
+    const wrapper = await mountPane()
+    await searchButton(wrapper).trigger('click')
+    await flushPromises()
+    const first = (await search.mock.results.at(-1).value).headers['process-id']
+    await focus(PEAK_B)
+    await searchButton(wrapper).trigger('click')
+    await flushPromises()
+    await finishLastSearch(PEAK_B)
+
+    handlers.get('match_compositions_by_mz')({ status: 'error', process_id: first })
+    await flushPromises()
+
+    expect(wrapper.vm.results).toHaveLength(1)
+    expect(searchButton(wrapper).attributes('disabled')).toBeDefined()
   })
 
   it('offers no search button with no peak focused', async () => {
