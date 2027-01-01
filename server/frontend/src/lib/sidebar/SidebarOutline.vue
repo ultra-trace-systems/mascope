@@ -71,6 +71,13 @@ const countLabel = (n) => `${n} batch${n === 1 ? '' : 'es'}`
 const datasetCount = (dataset) =>
   dataset.dataset_id === app.data.dataset.focusedId ? batchesOf(dataset) : null
 
+// A batch built from a filter says how many new samples match it, in the
+// filled badge, until they are added. Only a batch with something new has one,
+// and there it stays in sight: the row's end does not give way to the name.
+// Such a batch is never in an acquisition workspace, so never under a month.
+const newSamplesLabel = (n) =>
+  n === 1 ? "1 new sample matches the batch's filter" : `${n} new samples match the batch's filter`
+
 // The section's "+", and the empty space under the datasets: the dataset
 // level's menu with no row, which offers the pastes that make a dataset.
 const createDataset = () => {
@@ -116,6 +123,7 @@ const batchNode = (batch, label = batch.sample_batch_name) => ({
   key: `batch:${batch.sample_batch_id}`,
   batch,
   label,
+  newSamples: outline.newSamplesOf(batch),
   state: nodeState('batch', batch.sample_batch_id, focus.value),
   select: () => outline.pick(batch)
 })
@@ -333,7 +341,7 @@ const onKeydown = (event) => {
             icon="ph-hash"
             :label="item.label"
             :tip="item.batch.sample_batch_description || null"
-            endYields
+            :endYields="!item.newSamples"
             :state="item.state"
             :menuSubject="`batch ${item.batch.sample_batch_name}`"
             :menuBlocked="menuBlockedBy(item.batch)"
@@ -341,6 +349,14 @@ const onKeydown = (event) => {
             @menu="(event) => batchMenu.onClick({ data: item.batch, originalEvent: event })"
           >
             <template #end>
+              <BaseCountBadge
+                v-if="item.newSamples"
+                v-tooltip.right="newSamplesLabel(item.newSamples)"
+                fresh
+                class="new-samples"
+                :value="item.newSamples"
+                :label="newSamplesLabel(item.newSamples)"
+              />
               <BaseStatusIcon
                 :status="item.batch.status"
                 :config="batchStatus.config"
@@ -397,6 +413,10 @@ const onKeydown = (event) => {
   padding: 0;
   width: 22px;
   height: 22px;
+}
+
+.new-samples {
+  margin-right: var(--space-1);
 }
 
 /* A status icon is a small button of its own; keep it to the row. */
