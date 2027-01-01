@@ -119,6 +119,7 @@ from mascope_tools.composition.envelope_tolerance import (
     FORM_CENTRE_WIDTH,
     LEVEL_OWN,
 )
+from mascope_tools.composition.formula_shape import graded_in
 from mascope_tools.composition.heuristic_filter import formula_plausibility
 from mascope_tools.composition.measurement_model import MeasurementModel
 from mascope_tools.composition.profiles import INSTRUMENT_FALLBACK_SIGMA_PPM
@@ -797,6 +798,50 @@ async def test_an_alternative_is_measured_on_the_sample_and_nothing_is_written(
     s1 = members[anchor["s1"]]
     assert resolve_candidate(bp.candidates, s1.candidate)["formula"] == "C6H12O6"
     assert s1.fit_score == pytest.approx(0.95)
+
+
+async def test_the_members_current_reading_is_graded_as_its_run_graded_it(
+    async_session_factory, guest_client, anchor, stubbed_scorer, assignment_enabled
+):
+    # MAS-1313: what S1 reads now is weighed as S1's run weighed it, in the
+    # windows its record names (an O/C window glucose's 1.0 falls out of); the
+    # identity measured beside it is a person's choice, graded in none.
+    windows = {"O/C": (0.0, 0.5)}
+    async with async_session_factory() as session:
+        run = (
+            await session.execute(
+                select(PeakAssignmentRun).where(
+                    PeakAssignmentRun.sample_item_id == anchor["s1"]
+                )
+            )
+        ).scalar_one()
+        run.config = {
+            "resolved_profile": {
+                "ratio_windows": {k: list(w) for k, w in windows.items()},
+                "nox_skeleton": False,
+            },
+            "tiering": {"formula_shape_version": 1},
+        }
+        await session.commit()
+    with graded_in(windows):
+        in_the_run = evidence_for(0.95, "C6H12O6")
+    assert in_the_run < evidence_for(0.95, "C6H12O6")
+
+    response = await guest_client.get(
+        _measure_url(anchor),
+        params={
+            "batch_peak_id": anchor["batch_peak_id"],
+            "candidate": anchor["other"],
+            "sample_item_id": anchor["s1"],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    [entry] = response.json()["data"]
+    assert entry["current"]["evidence"] == pytest.approx(in_the_run)
+    assert entry["plausibility"] == pytest.approx(
+        formula_plausibility("C7H14O7"), abs=1e-4
+    )
 
 
 async def test_the_pin_writes_what_was_measured_and_records_it(

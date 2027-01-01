@@ -150,11 +150,16 @@ def evidence_for(fit_score: float | None, formula: str | None) -> float | None:
     the formula string would be a second, divergeable source of the same number.
 
     Plausibility is recomputed from the formula rather than read off whatever the
-    row carries: it is a function of the formula (Seven Golden Rules), and inside a
-    run's block of its windows (``formula_shape.graded_in``), so nothing is gained
-    by trusting a number a caller could have made up, and an imported row is checked
-    without asking its author to declare one. It never decides whether a write
-    happens: an unparsable formula fails open at plausibility 1.0, the fit alone.
+    row carries, so nothing is gained by trusting a number a caller could have made
+    up, and an imported row is checked without asking its author to declare one.
+    It depends on the formula (Seven Golden Rules) and on the block it is asked
+    in: inside a run's (``formula_shape.graded_in``), also on the run's chemistry
+    context's ratio windows, its organonitrate skeleton and the neutrals its
+    reference lists named, which the windows leave out; outside any, on the
+    universal bands alone. A reader of a run's rows at request time enters the
+    block the run recorded (``model_readers.recorded_grading``), so it reads the
+    evidence the run weighed. It never decides whether a write happens: an
+    unparsable formula fails open at plausibility 1.0, the fit alone.
 
     :param fit_score: The row's fit score, or None.
     :param formula: The committed neutral formula, or None.

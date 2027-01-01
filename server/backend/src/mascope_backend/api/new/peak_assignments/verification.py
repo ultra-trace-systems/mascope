@@ -39,12 +39,14 @@ from mascope_backend.api.new.peak_assignments.confidence_served import (
 )
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.fold_view import (
+    VerificationTarget,
     fold_id_target,
     fold_member,
     is_fold_id,
     verification_target,
 )
 from mascope_backend.api.new.peak_assignments.ledger_reads import _ledger_run
+from mascope_backend.api.new.peak_assignments.model_readers import row_grading
 from mascope_backend.api.new.peak_assignments.recalibration import (
     _instrument_class,
     _label_profile,
@@ -152,6 +154,23 @@ async def served_verdicts(session, records: list[dict]) -> list[dict]:
 # -------------------------------------------------------------------
 
 
+async def _derived_target(
+    session, sample_item_id: str, batch_peak_id: str
+) -> VerificationTarget | None:
+    """A derived row's verification snapshot (``fold_view.verification_target``),
+    or None where the sample holds no member of the anchor.
+
+    Its evidence graded as the run the member was folded from graded it
+    (``model_readers.row_grading``): the score the confidence calibration
+    pairs with the verdict is the one the run weighed.
+    """
+    found = await fold_member(session, sample_item_id, batch_peak_id)
+    if not found:
+        return None
+    with (await row_grading(session, found[0].peak_assignment_id)).graded():
+        return verification_target(*found)
+
+
 @api_controller()
 async def create_verification(
     sample_item_id: str,
@@ -196,10 +215,9 @@ async def create_verification(
             # A derived row: the member carries the identity and the score the
             # snapshot needs, and the row-level links stay NULL - as they do
             # for a verdict whose run was pruned afterwards.
-            found = await fold_member(
+            assignment = await _derived_target(
                 session, sample_item_id, fold_id_target(peak_assignment_id)
             )
-            assignment = verification_target(*found) if found else None
         else:
             assignment = await session.get(PeakAssignment, peak_assignment_id)
         if assignment is None or assignment.sample_item_id != sample_item_id:

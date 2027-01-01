@@ -43,6 +43,7 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_member,
     is_fold_id,
 )
+from mascope_backend.api.new.peak_assignments.model_readers import row_grading
 from mascope_backend.api.new.peak_assignments.monoisotopic import (
     monoisotopic_row,
 )
@@ -197,6 +198,27 @@ def _envelope(entry: dict, sample_name: str) -> dict:
     }
 
 
+async def _measured_member(session, sample_item_id: str, found: tuple):
+    """The member a derived row is measured through, and how its run graded it.
+
+    An isotopologue names its owner, and the owner's member is what is scored.
+    Graded as the run the member was folded from graded it
+    (``model_readers.row_grading``); a member with no run row behind it, on
+    the universal bands.
+
+    :param session: An open session.
+    :param sample_item_id: The sample.
+    :param found: The row's member and its anchor (``fold_view.fold_member``).
+    :return: The member, its anchor and the grading.
+    """
+    member, anchor = found
+    if member.owner_batch_peak_id:
+        owner = await fold_member(session, sample_item_id, member.owner_batch_peak_id)
+        if owner is not None:
+            member, anchor = owner
+    return member, anchor, await row_grading(session, member.peak_assignment_id)
+
+
 @api_controller()
 async def measure_derived_assignment(
     sample_item_id: str,
@@ -236,13 +258,7 @@ async def measure_derived_assignment(
                 f"Assignment '{peak_assignment_id}' not found for sample "
                 f"'{sample.sample_item_name}'"
             )
-        member, anchor = found
-        if member.owner_batch_peak_id:
-            owner = await fold_member(
-                session, sample_item_id, member.owner_batch_peak_id
-            )
-            if owner is not None:
-                member, anchor = owner
+        member, anchor, grading = await _measured_member(session, sample_item_id, found)
         identity = resolve_candidate(anchor.candidates, member.candidate)
         entry: dict[str, Any] = {
             "peak_assignment_id": fold_assignment_id(anchor.batch_peak_id),
@@ -265,8 +281,9 @@ async def measure_derived_assignment(
     if not formula:
         entry["blocked_reason"] = "the peak carries no formula to measure"
         return _envelope(entry, sample.sample_item_name)
-    entry["plausibility"] = round(float(formula_plausibility(formula)), 4)
-    entry["evidence"] = evidence_for(member.fit_score, formula)
+    with grading.graded():
+        entry["plausibility"] = round(float(formula_plausibility(formula)), 4)
+        entry["evidence"] = evidence_for(member.fit_score, formula)
     if not mechanism_id:
         entry["blocked_reason"] = (
             "the assignment names no adduct, and the ion is built from one"
@@ -289,7 +306,8 @@ async def measure_derived_assignment(
     entry["measured_fit_score"] = score_or_none(fit_by_ion.get(str(ion_id)))
     if entry["fit_score"] is None and entry["measured_fit_score"] is not None:
         entry["fit_score"] = entry["measured_fit_score"]
-        entry["evidence"] = evidence_for(entry["fit_score"], formula)
+        with grading.graded():
+            entry["evidence"] = evidence_for(entry["fit_score"], formula)
     ion_formula = ion_rows["target_ion_formula"].iloc[0] if len(ion_rows) else None
     if isinstance(ion_formula, str) and ion_formula:
         entry["ion_formula"] = ion_formula

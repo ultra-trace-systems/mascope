@@ -191,6 +191,7 @@ class TestAlternativeScoresRoute:
             sample_peak_id="p0",
             assigned_formula="CHBr3",
             alternatives=[{"assigned_formula": FORMULA}],
+            provenance=None,
         )
         session = AsyncMock()
         session.get = AsyncMock(

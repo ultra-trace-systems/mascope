@@ -169,10 +169,13 @@ def tier_coherence_error(
     ``tier_bands`` is still one threshold per tier, but the numbers are now on
     the EVIDENCE scale (fit x plausibility), and each row's tier must agree with
     the evidence of the formula it commits. There is deliberately no new field to
-    supply. Plausibility is a pure function of the formula, so the server derives
-    the evidence itself from ``fit_score`` and ``assigned_formula`` rather than
-    trusting a number the payload could assert - the same reason manual curation
-    recomputes it. An importer that only has a fit score therefore has nothing
+    supply. Outside a run's chemistry context plausibility is a function of the
+    formula alone, and an import is checked outside one: its config is its
+    client's own and records no context this server resolved, and the check is
+    decided from the payload alone, so an importer can reproduce it. The server
+    therefore derives the evidence itself from ``fit_score`` and
+    ``assigned_formula`` on the universal bands rather than trusting a number the
+    payload could assert - the same reason manual curation recomputes it. An importer that only has a fit score therefore has nothing
     extra to compute either: it declares evidence-scale bands, and its tiers are
     checked against a product the server can always reconstruct.
 

@@ -7,6 +7,7 @@ against - that the identity profile leaves a run exactly as it was before
 profiles existed.
 """
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -30,6 +31,7 @@ from mascope_backend.api.new.peak_assignments.profiles import (
     SOURCE_FITTED_WIDTH,
     SOURCE_PROFILE,
     NamedContext,
+    ResolvedProfile,
     SampleChemistry,
     preview_resolutions,
     resolve_profile,
@@ -38,6 +40,7 @@ from mascope_backend.api.new.peak_assignments.profiles import (
 )
 from mascope_backend.api.new.peak_assignments.schemas import ProfilePreviewQueryParams
 from mascope_tools.composition import profiles as presets
+from mascope_tools.composition.formula_shape import GradedRun, graded_run
 from mascope_tools.composition.heuristic_filter import formula_plausibility
 from mascope_tools.composition.mass_accuracy import MassTrend, unwiden_sigma_ppm
 from mascope_tools.composition.measurement_model import MeasurementModel
@@ -465,6 +468,49 @@ class TestTheWindowsGrade:
         with tof.graded():
             as_written = formula_plausibility(dinitrate)
         assert on_the_skeleton > as_written
+
+    @pytest.mark.parametrize("nox_skeleton", [False, True])
+    @pytest.mark.parametrize("context", sorted(presets.CHEMISTRY_CONTEXTS))
+    def test_a_reader_grades_in_the_block_the_run_recorded(self, context, nox_skeleton):
+        # MAS-1313: a reader outside the run rebuilds the run's block from
+        # the snapshot the run stored, as JSON, and grades exactly as it did.
+        resolved = replace(
+            resolve_profile(
+                PeakAssignmentConfig(),
+                self.NITRATE,
+                instrument_type="orbi",
+                polarity="-",
+            ),
+            context=presets.get_chemistry_context(context),
+            nox_skeleton=nox_skeleton,
+        )
+        stored = json.loads(json.dumps(resolved.snapshot()))
+        with resolved.graded():
+            in_the_run = graded_run()
+        with ResolvedProfile.graded_as(stored):
+            read_back = graded_run()
+        assert read_back == in_the_run
+        assert read_back.windows == tuple(
+            sorted(presets.get_chemistry_context(context).ratio_windows().items())
+        )
+        assert read_back.nox_skeleton is nox_skeleton
+
+    @pytest.mark.parametrize("snapshot", [None, {}, {"ratio_windows": {}}])
+    def test_a_snapshot_recording_no_windows_grades_on_the_universal_bands(
+        self, snapshot
+    ):
+        with ResolvedProfile.graded_as(snapshot):
+            assert graded_run() == GradedRun()
+            assert formula_plausibility("C10H4O2") == 1.0
+
+    def test_a_reader_spares_the_neutrals_it_is_told_were_listed(self):
+        stored = resolve_profile(
+            PeakAssignmentConfig(), self.NITRATE, instrument_type="tof", polarity="-"
+        ).snapshot()
+        with ResolvedProfile.graded_as(stored):
+            assert formula_plausibility("C10H4O2") == pytest.approx(0.4244, abs=1e-4)
+        with ResolvedProfile.graded_as(stored, listed=["C10H4O2"]):
+            assert formula_plausibility("C10H4O2") == 1.0
 
 
 class TestOverrides:

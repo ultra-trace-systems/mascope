@@ -6,6 +6,7 @@ real: the derived row and its family resolved off the batch ledger, the
 stored fit kept as the fit, and the response shape the inspector reads.
 """
 
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -18,14 +19,20 @@ from mascope_backend.api.new.peak_assignments import derived_evidence
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
 )
+from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.engine import evidence_for
 from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_assignment_id,
     fold_run_id,
 )
+from mascope_backend.api.new.peak_assignments.profiles import resolve_profile
 from mascope_backend.db import (
+    AssignmentVerification,
     BatchPeak,
+    BatchPeakOccurrence,
     IonizationMechanism,
+    PeakAssignment,
+    PeakAssignmentRun,
     SampleBatch,
     SampleFile,
     SampleItem,
@@ -38,8 +45,10 @@ pytestmark = pytest.mark.asyncio
 M0_ID = gen_id(32)
 
 
-def _rows(sample_item_id):
-    """Glucose at 181 with its M+1 at 182, and an unassigned 250."""
+def _rows(sample_item_id, formula="C6H12O6", ion_formula="C6H13O6+", fit=0.9):
+    """Glucose at 181 with its M+1 at 182, and an unassigned 250; ``formula``
+    and its ``ion_formula`` in glucose's place where a test names another, and
+    the M0's ``fit``."""
     run_id = fold_run_id(sample_item_id)
     shared = dict(
         peak_assignment_run_id=run_id,
@@ -58,12 +67,12 @@ def _rows(sample_item_id):
             sample_peak_mz=181.0707,
             sample_peak_intensity=9000.0,
             role="M0",
-            assigned_formula="C6H12O6",
-            ion_formula="C6H13O6+",
+            assigned_formula=formula,
+            ion_formula=ion_formula,
             ionization_mechanism_id="mech-h",
             source="database",
             tier="assigned",
-            fit_score=0.9,
+            fit_score=fit,
             mz_error_ppm=0.4,
             owner_peak_assignment_id=None,
             **shared,
@@ -74,8 +83,8 @@ def _rows(sample_item_id):
             sample_peak_mz=182.0741,
             sample_peak_intensity=700.0,
             role="iso_child",
-            assigned_formula="C6H12O6",
-            ion_formula="C6H13O6+",
+            assigned_formula=formula,
+            ion_formula=ion_formula,
             ionization_mechanism_id="mech-h",
             source="database",
             tier="assigned",
@@ -106,6 +115,12 @@ def _rows(sample_item_id):
 @pytest_asyncio.fixture
 async def derived_sample(async_session_factory, pa_test_data):
     """A batch of its own with one sample folded without a run."""
+    return await _fold(async_session_factory, pa_test_data)
+
+
+async def _fold(async_session_factory, pa_test_data, **rows):
+    """A batch of its own with one sample folded without a run, its rows
+    :func:`_rows` with ``rows``."""
     now = datetime.now(timezone.utc)
     batch_id, sample_file_id, sample_item_id = gen_id(), gen_id(), gen_id()
     async with async_session_factory() as session:
@@ -158,7 +173,7 @@ async def derived_sample(async_session_factory, pa_test_data):
         await session.commit()
     assert (
         await fold_sample_into_batch_peaks(
-            sample_item_id, rows=_rows(sample_item_id), persisted=False
+            sample_item_id, rows=_rows(sample_item_id, **rows), persisted=False
         )
         == batch_id
     )
@@ -380,3 +395,207 @@ async def test_a_runs_own_row_and_an_unknown_derived_row(
     missing = await guest_client.get(_url(sample_item_id, fold_assignment_id("nope")))
     assert missing.status_code == 404
     assert stubbed_scorer == []
+
+
+# -- Graded as the run the member was folded from (MAS-1313).
+
+#: Out of ambient air's DBE/C window: 0.42 in an ambient-air run, 1.0 outside.
+OUT_OF_WINDOW = "C10H4O2"
+
+
+def ambient_air_config():
+    """An in-app run's stored config under ambient air, from the formula-shape
+    table on: its resolved profile and the table's version in its tiering."""
+    resolved = resolve_profile(
+        PeakAssignmentConfig(context="ambient-air"),
+        ["[M+NO3]-", "[M-H]-"],
+        instrument_type="tof",
+        polarity="-",
+    )
+    return {
+        "resolved_profile": json.loads(json.dumps(resolved.snapshot())),
+        "tiering": {"version": 23, "formula_shape_version": 1},
+    }
+
+
+async def _link_to_run(async_session_factory, derived, *, provenance=None):
+    """Give the 181's member a run row of an ambient-air run behind it, as a
+    member folded from a run has (``BatchPeakOccurrence.peak_assignment_id``)."""
+    now = datetime.now(timezone.utc)
+    run_id, row_id = gen_id(), gen_id(32)
+    async with async_session_factory() as session:
+        session.add(
+            PeakAssignmentRun(
+                peak_assignment_run_id=run_id,
+                sample_item_id=derived["sample_item_id"],
+                engine_version="0.1.0-test",
+                status="completed",
+                config=ambient_air_config(),
+                peak_assignment_run_utc_created=now,
+                peak_assignment_run_utc_completed=now,
+            )
+        )
+        session.add(
+            PeakAssignment(
+                peak_assignment_id=row_id,
+                peak_assignment_run_id=run_id,
+                sample_item_id=derived["sample_item_id"],
+                sample_peak_id="p1",
+                sample_peak_mz=181.0707,
+                sample_peak_intensity=9000.0,
+                role="M0",
+                assigned_formula=OUT_OF_WINDOW,
+                ion_formula="C10H5O2+",
+                ionization_mechanism_id="mech-h",
+                isotope_label="M0",
+                source="database",
+                fit_score=0.9,
+                tier="assigned",
+                provenance=provenance,
+            )
+        )
+        await session.flush()
+        member = (
+            await session.execute(
+                select(BatchPeakOccurrence).where(
+                    BatchPeakOccurrence.batch_peak_id == derived["anchors"][181],
+                    BatchPeakOccurrence.sample_item_id == derived["sample_item_id"],
+                )
+            )
+        ).scalar_one()
+        member.peak_assignment_id = row_id
+        await session.commit()
+
+
+@pytest.mark.parametrize(
+    ("linked", "provenance", "plausibility"),
+    [
+        (True, None, 0.4244),
+        # The run's row says a list named the neutral: the run spared it.
+        (True, {"reference_identities": [{"name": "a listed compound"}]}, 1.0),
+        # No run row behind the member: nothing recorded a context.
+        (False, None, 1.0),
+    ],
+    ids=["its run's windows", "a listed neutral", "no run behind it"],
+)
+async def test_a_derived_row_reads_the_plausibility_its_run_graded_it_at(
+    guest_client,
+    async_session_factory,
+    pa_test_data,
+    stubbed_scorer,
+    linked,
+    provenance,
+    plausibility,
+):
+    derived = await _fold(
+        async_session_factory,
+        pa_test_data,
+        formula=OUT_OF_WINDOW,
+        ion_formula="C10H5O2+",
+    )
+    if linked:
+        await _link_to_run(async_session_factory, derived, provenance=provenance)
+
+    response = await guest_client.get(
+        _url(derived["sample_item_id"], fold_assignment_id(derived["anchors"][181]))
+    )
+
+    assert response.status_code == 200, response.text
+    entry = response.json()["data"][0]
+    assert entry["assigned_formula"] == OUT_OF_WINDOW
+    assert entry["plausibility"] == pytest.approx(plausibility, abs=1e-4)
+    assert entry["evidence"] == pytest.approx(0.9 * plausibility, abs=2e-4)
+
+
+@pytest.fixture
+def assignment_enabled(monkeypatch):
+    monkeypatch.setenv("MASCOPE_PEAK_ASSIGNMENT", "1")
+
+
+@pytest.mark.parametrize(
+    ("linked", "plausibility"),
+    [(True, 0.4244), (False, 1.0)],
+    ids=["its run's windows", "no run behind it"],
+)
+async def test_a_verdict_on_a_derived_row_snapshots_the_evidence_its_run_weighed(
+    editor_client,
+    async_session_factory,
+    pa_test_data,
+    assignment_enabled,
+    linked,
+    plausibility,
+):
+    # The verdict's evidence is the score the confidence calibration pairs
+    # with it: the run's, graded in the run's windows.
+    derived = await _fold(
+        async_session_factory,
+        pa_test_data,
+        formula=OUT_OF_WINDOW,
+        ion_formula="C10H5O2+",
+    )
+    if linked:
+        await _link_to_run(async_session_factory, derived)
+    sample_item_id = derived["sample_item_id"]
+
+    response = await editor_client.post(
+        f"/api/peak-assignments/sample/{sample_item_id}/verify",
+        json={
+            "peak_assignment_id": fold_assignment_id(derived["anchors"][181]),
+            "verdict": "rejected",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    async with async_session_factory() as session:
+        evidence = await session.scalar(
+            select(AssignmentVerification.evidence).where(
+                AssignmentVerification.sample_item_id == sample_item_id
+            )
+        )
+    assert evidence == pytest.approx(0.9 * plausibility, abs=2e-4)
+
+
+async def test_a_derived_row_with_no_stored_fit_weighs_the_measured_one_so_too(
+    guest_client, async_session_factory, pa_test_data, monkeypatch
+):
+    # A member stored without a fit takes the measurement's, and its evidence
+    # is graded in the run's windows as the stored fit's would be.
+    async def match_params(sample_item_id):
+        return SimpleNamespace(isotope_abundance_threshold=0.01)
+
+    async def seeded(sample, seeds, params):
+        scored = pd.DataFrame(
+            [
+                {
+                    "target_ion_id": "ion-x",
+                    "mz": 181.0707,
+                    "target_isotope_formula": "C10H5O2+",
+                    "relative_abundance": 1.0,
+                    "sample_peak_id": "p1",
+                    "match_mz_error": 0.4,
+                    "match_abundance_error": 0.02,
+                    "target_ion_formula": "C10H5O2+",
+                }
+            ]
+        )
+        return {(OUT_OF_WINDOW, "mech-h"): "ion-x"}, {"ion-x": 0.85}, {}, scored
+
+    monkeypatch.setattr(derived_evidence, "default_match_params", match_params)
+    monkeypatch.setattr(derived_evidence, "score_seeds", seeded)
+    derived = await _fold(
+        async_session_factory,
+        pa_test_data,
+        formula=OUT_OF_WINDOW,
+        ion_formula="C10H5O2+",
+        fit=None,
+    )
+    await _link_to_run(async_session_factory, derived)
+
+    response = await guest_client.get(
+        _url(derived["sample_item_id"], fold_assignment_id(derived["anchors"][181]))
+    )
+
+    assert response.status_code == 200, response.text
+    entry = response.json()["data"][0]
+    assert entry["fit_score"] == 0.85
+    assert entry["evidence"] == pytest.approx(0.85 * 0.4244, abs=2e-4)

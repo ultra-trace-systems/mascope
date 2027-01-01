@@ -22,6 +22,7 @@ later, after the presets have been revised or a mode's mechanisms edited.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 
@@ -299,9 +300,41 @@ class ResolvedProfile:
         reference lists name are left out once the run has read its lists
         (``formula_shape.spare_listed``, decision MAS-1280).
 
+        Read off the run's own :meth:`snapshot` (:meth:`graded_as`), which the
+        run records: a reader outside the run enters the block the run graded
+        in from that record, and the two cannot grade one formula two ways.
+
         :return: The block's context manager.
         """
-        return graded_in(self.context.ratio_windows(), self.nox_skeleton)
+        return self.graded_as(self.snapshot())
+
+    @staticmethod
+    def graded_as(
+        snapshot: Mapping | None, listed: Iterable[str] = ()
+    ) -> AbstractContextManager[None]:
+        """Grade formulas inside the block as the run that recorded ``snapshot``.
+
+        The one way a run's grading is built, for the run itself
+        (:meth:`graded`) and for a reader of its rows at request time
+        (``model_readers.recorded_grading``): the ratio windows and the
+        organonitrate skeleton the snapshot records, which are the ones the
+        run graded in. None, or a snapshot recording no windows, grades on the
+        universal bands alone, as the identity context ``none`` does.
+
+        :param snapshot: A run's :meth:`snapshot`, or None.
+        :param listed: The formula identities of the neutrals its reference
+            lists named, which the windows leave out
+            (``formula_shape.GradedRun.listed``).
+        :return: The block's context manager.
+        """
+        recorded = snapshot.get("ratio_windows") if snapshot else None
+        windows = {
+            str(key): (float(window[0]), float(window[1]))
+            for key, window in (recorded or {}).items()
+        }
+        return graded_in(
+            windows, bool(snapshot.get("nox_skeleton")) if snapshot else False, listed
+        )
 
     def search_config(self, notations: list[str]) -> CompositionSearchConfig:
         """The finder's configuration for this run.

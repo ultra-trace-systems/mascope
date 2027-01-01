@@ -107,6 +107,7 @@ from mascope_backend.api.new.peak_assignments.engine import (
     evidence_for,
 )
 from mascope_backend.api.new.peak_assignments.level_codes import restore_level
+from mascope_backend.api.new.peak_assignments.model_readers import row_grading
 from mascope_backend.api.new.peak_assignments.monoisotopic import (
     monoisotopic_row,
 )
@@ -434,16 +435,24 @@ async def validate_curation(
     return {"formula": entry.get("formula"), "mz": anchor.mz}
 
 
-def _reading_of(member: Any, anchor: Any) -> dict:
-    """What a member reads now, in the measurement's terms."""
+async def _reading_of(session, member: Any, anchor: Any) -> dict:
+    """What a member reads now, in the measurement's terms.
+
+    Its evidence graded as the run it was folded from graded it
+    (``model_readers.row_grading``), so the member reads as its sample's run
+    weighed it; the identity a pin measures beside it is a person's choice,
+    graded in no context.
+    """
     identity = resolve_candidate(anchor.candidates, member.candidate)
     formula = identity.get("formula")
+    with (await row_grading(session, member.peak_assignment_id)).graded():
+        evidence = evidence_for(member.fit_score, formula) if formula else None
     return {
         "assigned_formula": formula,
         "ion_formula": identity.get("ion_formula"),
         "ionization_mechanism_id": identity.get("ionization_mechanism_id"),
         "fit_score": member.fit_score,
-        "evidence": evidence_for(member.fit_score, formula) if formula else None,
+        "evidence": evidence,
         "tier": tier_name(member.tier),
     }
 
@@ -581,7 +590,7 @@ async def measure_batch_peak_candidate(
             await _check_monoisotopic(session, anchor, entry)
         except IsotopeLineException as refused:
             refusal = refused.detail
-        current = _reading_of(member, anchor)
+        current = await _reading_of(session, member, anchor)
         sample_peak_id = str(member.sample_peak_id)
         carried = member.candidate == candidate
     measurement: dict[str, Any] = {

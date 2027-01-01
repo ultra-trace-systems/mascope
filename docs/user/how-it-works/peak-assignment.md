@@ -903,6 +903,11 @@ each candidate's **chemical plausibility** on `[0, 1]` from the **Seven Golden R
    weigh how a run chose between readings, and your choice is asked only what the spectrum
    says. The windows used to reject a formula outside them, which under the wrong context
    removed real compounds, glycerol among them.
+   A peak's alternatives in the inspector are graded in the chemistry context of the
+   run the peak comes from, as that run graded them, and so are a peak read from the
+   batch ledger, a batch peak member's current reading and the evidence a verdict
+   records. A run made before v1.17.0, an imported run and a peak no run stands
+   behind are graded without the windows, as those runs were.
 
 Plausibility is **conservative and fail-open**: it *grades* candidates rather than
 hard-rejecting them, and unusual-but-real chemistry (radicals, exotic elements) is never

@@ -620,12 +620,17 @@ async def test_an_unlikely_formula_is_measured_on_its_evidence_not_its_fit():
     assert out["tier"] == "below_assignability"
 
 
-def test_the_current_reading_carries_the_members_evidence():
+@pytest.mark.asyncio
+async def test_the_current_reading_carries_the_members_evidence():
     anchor = SimpleNamespace(candidates=[ENTRY, UNLIKELY])
+    # No run row behind the member: nothing recorded a context to grade in.
     member = SimpleNamespace(
-        candidate=1, fit_score=0.9, tier=tier_code("below_assignability")
+        candidate=1,
+        fit_score=0.9,
+        tier=tier_code("below_assignability"),
+        peak_assignment_id=None,
     )
-    current = _reading_of(member, anchor)
+    current = await _reading_of(None, member, anchor)
     assert current["assigned_formula"] == "C2H8N8"
     assert current["ion_formula"] == "C2H9N8+"
     assert current["fit_score"] == pytest.approx(0.9)
@@ -634,10 +639,13 @@ def test_the_current_reading_carries_the_members_evidence():
     assert current["tier"] == "below_assignability"
 
 
-def test_an_unassigned_member_reads_no_evidence():
+@pytest.mark.asyncio
+async def test_an_unassigned_member_reads_no_evidence():
     anchor = SimpleNamespace(candidates=[ENTRY])
-    member = SimpleNamespace(candidate=None, fit_score=None, tier=None)
-    current = _reading_of(member, anchor)
+    member = SimpleNamespace(
+        candidate=None, fit_score=None, tier=None, peak_assignment_id=None
+    )
+    current = await _reading_of(None, member, anchor)
     assert current["assigned_formula"] is None
     assert current["evidence"] is None
     assert current["tier"] is None
