@@ -3149,7 +3149,8 @@ class _AskedClient(_Client):
 
 def test_the_reference_s_levels_are_kept_by_run_and_read_once(served, tmp_path):
     """MAS-1741: a level read through the detail route is kept by its run, the
-    next read takes it from there, and a read that failed is asked again."""
+    next read takes it from there, and a read that failed or answered with no
+    level is asked again (MAS-1746)."""
     _AskedClient.asked = asked = []
     _Client.details = {
         "pb-2": {"engine_provenance": {"evidence_level": "4c"}},
@@ -3168,38 +3169,116 @@ def test_the_reference_s_levels_are_kept_by_run_and_read_once(served, tmp_path):
     failed = [False, False, False, True, False, False, False]
     assert first["engine_level"].tolist() == levels
     assert first[compare_runs.LEVEL_READ_FAILED].tolist() == failed
-    # A read that answered with no level is kept as read; the failed one not.
+    # Only a read that answered with a level is kept: not pb-3's, with none,
+    # nor the failed pb-4's.
     stored = json.loads((folder / "rb1.json").read_text())
-    assert stored == {
-        "run": "rb1",
-        "levels": {"pb-2": "4c", "pb-3": None, "pb-5": "NA"},
-    }
-    assert (kept.kept, kept.read, kept.failed) == (0, 4, 1)
+    assert stored == {"run": "rb1", "levels": {"pb-2": "4c", "pb-5": "NA"}}
+    assert (kept.kept, kept.read, kept.failed, kept.empty) == (0, 4, 1, 1)
 
-    # The next card, in a process of its own: only the failed row is asked.
+    # The next card, in a process of its own: the rows with no level kept
+    # are asked again.
     asked.clear()
     again = compare_runs.KeptLevels(folder)
     second = compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", again)
-    assert asked == ["pb-4"]
+    assert sorted(asked) == ["pb-3", "pb-4"]
     assert second["engine_level"].tolist() == levels
     assert second[compare_runs.LEVEL_READ_FAILED].tolist() == failed
-    assert (again.kept, again.read, again.failed) == (3, 1, 1)
+    assert (again.kept, again.read, again.failed, again.empty) == (2, 2, 1, 1)
     assert again.summary() == (
-        "reference levels: 3 kept, 1 read through the detail route, 1 of those failed"
+        "reference levels: 2 kept, 2 read through the detail route, 1 of those "
+        "failed, 1 answered with no level and are asked again"
     )
 
-    # Once it answers, it is kept beside the others and nothing is asked.
+    # Once they answer with a level, they are kept beside the others and
+    # nothing is asked.
+    _Client.details["pb-3"] = {"engine_provenance": {"evidence_level": "3b"}}
     _Client.details["pb-4"] = {"engine_provenance": {"evidence_level": "4a"}}
     compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", again)
     asked.clear()
     third = compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", again)
     assert asked == []
-    assert third["engine_level"].tolist()[3] == "4a"
+    assert third["engine_level"].tolist()[2:4] == ["3b", "4a"]
     assert not third[compare_runs.LEVEL_READ_FAILED].any()
 
     # Another run's rows are its own: none of rb1's levels is taken for it.
     compare_runs.reference_levels(client, "s1", _level_ledger(), "rb2", again)
     assert sorted(asked) == ["pb-2", "pb-3", "pb-4", "pb-5"]
+
+
+def test_a_first_read_with_no_provenance_keeps_nothing(served, tmp_path):
+    """MAS-1746: a first card whose ref serves no provenance in the detail
+    route, or an empty body, keeps no level, and the next card, on a backend
+    that serves them, reads the right ones."""
+    _AskedClient.asked = asked = []
+    _Client.details = {
+        "pb-2": {},
+        "pb-3": {},
+        "pb-4": {},
+        "pb-5": {},
+    }
+    folder = tmp_path / "levels"
+    kept = compare_runs.KeptLevels(folder)
+    client = _AskedClient("w")
+    broken = compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", kept)
+    assert broken["engine_level"].tolist() == ["2c", None, None, None, None, None, None]
+    # Not failed reads: the card counts them as answered with no level.
+    assert not broken[compare_runs.LEVEL_READ_FAILED].any()
+    assert (kept.kept, kept.read, kept.failed, kept.empty) == (0, 4, 0, 4)
+    assert not (folder / "rb1.json").exists()
+
+    # develop's card: every row is asked again and takes its level.
+    _Client.details = {
+        "pb-2": {"engine_provenance": {"evidence_level": "4c"}},
+        "pb-3": {"engine_provenance": {"evidence_level": "4b"}},
+        "pb-4": {"engine_provenance": {"evidence_level": "5a"}},
+        "pb-5": {"engine_provenance": {"evidence_level": "NA"}},
+    }
+    asked.clear()
+    later = compare_runs.KeptLevels(folder)
+    read = compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", later)
+    assert sorted(asked) == ["pb-2", "pb-3", "pb-4", "pb-5"]
+    expected = ["2c", "4c", "4b", "5a", "NA", None, None]
+    assert read["engine_level"].tolist() == expected
+    assert (later.kept, later.read, later.failed, later.empty) == (0, 4, 0, 0)
+    # And the card after it takes them from the file.
+    asked.clear()
+    third = compare_runs.KeptLevels(folder)
+    again = compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", third)
+    assert asked == []
+    assert again["engine_level"].tolist() == expected
+
+
+def test_a_null_kept_before_is_read_again(served, tmp_path):
+    """A file written before MAS-1746 holds nulls: they are taken as not
+    kept, asked again, and replaced once they answer with a level."""
+    _AskedClient.asked = asked = []
+    _Client.details = {
+        "pb-2": {"engine_provenance": {"evidence_level": "4c"}},
+        "pb-3": {"engine_provenance": {"evidence_level": "4b"}},
+    }
+    folder = tmp_path / "levels"
+    folder.mkdir()
+    (folder / "rb1.json").write_text(
+        json.dumps(
+            {
+                "run": "rb1",
+                "levels": {"pb-2": None, "pb-3": None, "pb-4": "5a", "pb-5": "NA"},
+            }
+        )
+    )
+    kept = compare_runs.KeptLevels(folder)
+    assert kept.load("rb1") == {"pb-4": "5a", "pb-5": "NA"}
+    read = compare_runs.reference_levels(
+        _AskedClient("w"), "s1", _level_ledger(), "rb1", kept
+    )
+    assert sorted(asked) == ["pb-2", "pb-3"]
+    assert read["engine_level"].tolist() == ["2c", "4c", "4b", "5a", "NA", None, None]
+    assert json.loads((folder / "rb1.json").read_text())["levels"] == {
+        "pb-2": "4c",
+        "pb-3": "4b",
+        "pb-4": "5a",
+        "pb-5": "NA",
+    }
 
 
 def test_kept_levels_fall_back_to_the_detail_route(served, tmp_path):
@@ -3276,13 +3355,15 @@ def test_a_second_card_reads_no_reference_level_through_the_detail_route(
             ]
             assert (
                 "reference levels: 0 kept, 2 read through the detail route, "
-                "1 of those failed" in capsys.readouterr().out
+                "1 of those failed, 0 answered with no level and are asked again"
+                in capsys.readouterr().out
             )
     # The failed read is asked again; the one kept is not.
     assert [a for a in asked if a.startswith("pb-")] == ["pb-p3"]
     assert (
         "reference levels: 1 kept, 1 read through the detail route, "
-        "1 of those failed" in capsys.readouterr().out
+        "1 of those failed, 0 answered with no level and are asked again"
+        in capsys.readouterr().out
     )
     assert cards[0]["columns"] == cards[1]["columns"]
     readings = cards[1]["columns"]["A"]["readings"]

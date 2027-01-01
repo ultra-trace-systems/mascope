@@ -2410,9 +2410,13 @@ class KeptLevels:
     A completed run's rows do not change, so the level a reference row stated
     in its provenance is read through the detail route once and kept, and
     every later card takes it from here. ``<run id>.json`` holds
-    ``{"run": <run id>, "levels": {<assignment id>: <level or null>}}``: null
-    where the read answered with no level, which is a read too. A row whose
-    read failed is never kept, so the next card asks for it again. A file is
+    ``{"run": <run id>, "levels": {<assignment id>: <level>}}``. Only a read
+    that answered with a level is kept (MAS-1746): the first card's read goes
+    through the backend of the ref it is for, and one that served no level
+    there would otherwise hide every later card's real read. A read that
+    answered with none, and one that failed, are never kept, so the next card
+    asks for them again; a null in a file written before is taken as not
+    kept. A file is
     written whole and swapped in, so a card stopped mid-write leaves the one
     before; one that cannot be read is taken as empty and written again.
 
@@ -2422,6 +2426,8 @@ class KeptLevels:
     :ivar kept: Rows whose level a card took from a kept file.
     :ivar read: Rows read through the detail route for their level.
     :ivar failed: Of those, the reads that failed.
+    :ivar empty: Of those, the reads that answered with no level, which the
+        next card asks again.
     """
 
     def __init__(self, folder: Path | str | None):
@@ -2429,6 +2435,7 @@ class KeptLevels:
         self.kept = 0
         self.read = 0
         self.failed = 0
+        self.empty = 0
 
     def path(self, run_id) -> Path | None:
         """The run's file, or None where nothing is kept for it."""
@@ -2437,8 +2444,9 @@ class KeptLevels:
             return None
         return self.folder / f"{text}.json"
 
-    def load(self, run_id) -> dict[str, str | None]:
-        """The run's kept levels by assignment id; empty where none are."""
+    def load(self, run_id) -> dict[str, str]:
+        """The run's kept levels by assignment id; empty where none are. A
+        null a file holds is left out, so its row is read again."""
         path = self.path(run_id)
         if path is None or not path.exists():
             return {}
@@ -2449,11 +2457,13 @@ class KeptLevels:
             return {}
         if not isinstance(levels, dict):
             return {}
-        return {str(k): _level_text(v) for k, v in levels.items()}
+        return {str(k): _level_text(v) for k, v in levels.items() if _level_text(v)}
 
     def keep(self, run_id, levels: dict[str, str | None]) -> None:
-        """Add ``levels`` to the run's file, beside those it holds."""
+        """Add ``levels`` to the run's file, beside those it holds; a row
+        with no level is not kept."""
         path = self.path(run_id)
+        levels = {k: v for k, v in levels.items() if _level_text(v)}
         if path is None or not levels:
             return
         merged = {**self.load(run_id), **levels}
@@ -2468,7 +2478,8 @@ class KeptLevels:
     def summary(self) -> str:
         return (
             f"reference levels: {self.kept} kept, {self.read} read through the "
-            f"detail route, {self.failed} of those failed"
+            f"detail route, {self.failed} of those failed, {self.empty} "
+            f"answered with no level and are asked again"
         )
 
 
@@ -2488,7 +2499,9 @@ def reference_levels(
     (:func:`read_provenance`) where none is: it takes the level its engine
     wrote in its provenance (:data:`ENGINE_PROVENANCE_LEVEL`), so a run
     published before the import took the reference's scale needs no new
-    publish, and that level is kept for the next card. The level is taken as
+    publish, and that level is kept for the next card. A read that answers
+    with no level leaves the row with none and is not kept, so the next card
+    asks for it again (MAS-1746). The level is taken as
     written, the card maps it onto Mascope's scale
     (``metrics.reference_level``); a read that fails leaves the row with no
     level and marks it (:data:`LEVEL_READ_FAILED`), which the card counts, and
@@ -2535,6 +2548,7 @@ def reference_levels(
         kept.kept += int(held.sum())
         kept.read += len(provenance)
         kept.failed += len(failed)
+        kept.empty += sum(1 for level in read.values() if level is None)
     return ledger
 
 
