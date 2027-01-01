@@ -713,8 +713,8 @@ const engineChipTooltip = (row) =>
 
         <!-- Ion: what tells two channels of one neutral apart. A scope's #ion
              slot marks its text `ion-text`, with the full ion as its hover:
-             under a lens on a narrow ledger ./narrow.css cuts that text, never
-             the xN pill beside it. -->
+             on a narrow ledger ./narrow.css cuts that text, never the xN pill
+             beside it. -->
         <Column :field="fields.ion" sortable style="min-width: 5rem">
           <template #header>
             <span v-tooltip.top="headers.ion">Ion</span>
@@ -900,8 +900,14 @@ const engineChipTooltip = (row) =>
 
         <!-- The row's actions: shown on hover, on focus within the row and on
              the selected row (the style below), so a keyboard user reaches
-             them without selecting the row first. -->
-        <Column v-if="$slots.actions" style="width: 2.5rem; white-space: nowrap">
+             them without selecting the row first. Its width is ./narrow.css's
+             (col-actions), for the two buttons a scope puts in it. -->
+        <Column
+          v-if="$slots.actions"
+          headerClass="col-actions"
+          bodyClass="col-actions"
+          style="white-space: nowrap"
+        >
           <template #header>
             <span class="sr-only">Actions</span>
           </template>

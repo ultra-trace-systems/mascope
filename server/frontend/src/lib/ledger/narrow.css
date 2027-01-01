@@ -27,12 +27,14 @@
  * channel lens's column measured on the demo with its labels alone (91 px; a
  * series lens's Step column took 65). The order is the same. The note under a
  * label that differs from its group (`.lens-differs`) shortens to its word
- * "differs" from the first step, its hover giving the rest, and at the last
- * step the label itself is cut, its full text on hover. A lens has one step
- * of its own, which drops nothing: from 698 px the Ion cell's text is cut,
- * its full ion on hover, the xN pill beside it whole (MAS-1537). The rules for
- * a ledger with no lens are the ones before, untouched: the `:not(.under-lens)`
- * ones only stand aside where a lens has a rule of its own.
+ * "differs" from the first step, its hover giving the rest, and with the
+ * intensity's bar the label itself is cut, its full text on hover.
+ *
+ * The widths are measured on the demo's two batches: each step comes where the
+ * widest row with the cells still shown, its two action buttons included, no
+ * longer fits. Past the bar no cell is left to drop, so the cells narrow: the
+ * Ion's text first, then the padding, the formula and a list's name. With that
+ * the row fits from a 1280 px window up (MAS-1791).
  *
  * Plain CSS in a file of its own, so the unit spec reads these rules
  * themselves (tests/unit/lib/ledger/narrow.spec.js): jsdom evaluates no
@@ -45,6 +47,10 @@
   min-width: 7rem;
 }
 
+.ledger .col-actions {
+  min-width: 5rem;
+}
+
 .ledger .col-lens {
   min-width: 5rem;
 }
@@ -53,32 +59,32 @@
   max-width: 15rem;
 }
 
-/* Above 900 px, not from 901: a ledger's width is fractional, and at
-   900.5 px neither 900's rule (the Level column, below) nor a 901 one would
+/* Above 1060 px, not from 1061: a ledger's width is fractional, and at
+   1060.5 px neither 1060's rule (the Level column, below) nor a 1061 one would
    hold, so a row would show its level twice. */
-@container ledger (width > 900px) {
+@container ledger (width > 1060px) {
   .ledger:not(.under-lens) .tier-level {
     display: none;
   }
 }
 
-@container ledger (width > 996px) {
+@container ledger (width > 1156px) {
   .ledger.under-lens .tier-level {
     display: none;
   }
 }
 
 /* The Intensity header's short label, shown only where its full one goes
-   from sight (below). Above 560 px, not from 561: a ledger's width is
-   fractional, and at 560.5 px neither 560's rule nor a 561 one would hold,
+   from sight (below). Above 680 px, not from 681: a ledger's width is
+   fractional, and at 680.5 px neither 680's rule nor a 681 one would hold,
    so the header would show both labels. */
-@container ledger (width > 560px) {
+@container ledger (width > 680px) {
   .ledger:not(.under-lens) .intensity-label-short {
     display: none;
   }
 }
 
-@container ledger (width > 656px) {
+@container ledger (width > 776px) {
   .ledger.under-lens .intensity-label-short {
     display: none;
   }
@@ -87,34 +93,51 @@
 /* The Tier header's provisional mark in short, an asterisk, shown only where
    its word goes from sight (below), at the step that takes the tier chips'
    words: the header then holds the column no wider than its cells. */
-@container ledger (width > 680px) {
+@container ledger (width > 720px) {
   .ledger:not(.under-lens) .provisional-short {
     display: none;
   }
 }
 
-@container ledger (width > 776px) {
+@container ledger (width > 816px) {
   .ledger.under-lens .provisional-short {
     display: none;
   }
 }
 
-@container ledger (max-width: 900px) {
+@container ledger (max-width: 1060px) {
   .ledger .col-level {
     display: none;
   }
 }
 
-@container ledger (max-width: 780px) {
+@container ledger (max-width: 960px) {
   .ledger .col-samples {
     display: none;
   }
 }
 
-@container ledger (max-width: 680px) {
+@container ledger (max-width: 880px) {
   .ledger .col-across {
     display: none;
   }
+  /* The copy button beside a formula, hidden until the formula is hovered,
+     held 34 px of every row. It lies over what follows it instead, next to
+     the formula, so the pointer reaches it without leaving the formula.
+     `!important`, since the button's ripple sets its position inline. */
+  .ledger .compound-formula .field > .p-button {
+    position: absolute !important;
+    left: 100%;
+    z-index: 1;
+    margin-left: 0;
+    background: var(--p-content-background);
+  }
+  .ledger .compound-formula .field {
+    position: relative;
+  }
+}
+
+@container ledger (max-width: 720px) {
   /* The tier's word leaves the eye, not the page: it stays the chip's
      accessible name, and the chip's hover names the tier first. A role chip
      has no dot and keeps its word (BaseTierTag marks only a tier's). */
@@ -141,7 +164,7 @@
   }
 }
 
-@container ledger (max-width: 560px) {
+@container ledger (max-width: 680px) {
   .ledger .intensity-bar {
     display: none;
   }
@@ -160,9 +183,53 @@
   }
 }
 
+/* The Ion cell's text is cut, its full ion on hover, so the column narrows to
+   its own 5 rem and no further (the Column's inline minimum width, which no
+   query lowers; the cell's 4 rem is that less the cell's padding, measured on
+   the demo). The text is the scope's `ion-text`; the xN pill beside it stays
+   whole. */
+@container ledger (max-width: 630px) {
+  .ledger .ion-cell {
+    display: inline-flex;
+    align-items: baseline;
+    max-width: 4rem;
+  }
+  .ledger .ion-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* The last step drops nothing: every cell's side padding narrows, the formula
+   is set at the Ion's size and cut past about 13 characters, and a list's name
+   under it is cut sooner. The hover gives either whole, and the actions keep
+   the width their buttons take. Measured on the demo: with it the ledger fits
+   its 483 px in a 1280 px window. */
+@container ledger (max-width: 550px) {
+  .ledger .p-datatable-tbody > tr > td,
+  .ledger .p-datatable-thead > tr > th {
+    padding-inline: 0.15rem;
+  }
+  .ledger .col-actions {
+    min-width: 0;
+  }
+  .ledger .compound-formula .formula {
+    font-size: 0.82rem;
+  }
+  .ledger .compound-formula .field > span {
+    max-width: 6.75rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ledger .compound-listing {
+    max-width: 8rem;
+  }
+}
+
 /* Under a lens: the same steps, each 96 px sooner, in the same order. */
 
-@container ledger (max-width: 996px) {
+@container ledger (max-width: 1156px) {
   .ledger.under-lens .col-level {
     display: none;
   }
@@ -173,20 +240,13 @@
   }
 }
 
-@container ledger (max-width: 876px) {
+@container ledger (max-width: 1056px) {
   .ledger.under-lens .col-samples {
     display: none;
   }
 }
 
-/* A lens's own step, which drops nothing: the Ion cell's text is cut, its
-   full ion on hover, so the column narrows to its own 5 rem and no further
-   (the Column's inline minimum width, which no query lowers; the cell's
-   4 rem is that less the cell's padding, measured on the demo). The text is
-   the scope's `ion-text`; the xN pill beside it stays whole. A channel lens
-   lists a neutral's long adduct ions, which pushed the row past the ledger's
-   edge from 698 px (measured on the demo, MAS-1537). */
-@container ledger (max-width: 698px) {
+@container ledger (max-width: 726px) {
   .ledger.under-lens .ion-cell {
     display: inline-flex;
     align-items: baseline;
@@ -199,10 +259,23 @@
   }
 }
 
-@container ledger (max-width: 776px) {
+@container ledger (max-width: 976px) {
   .ledger.under-lens .col-across {
     display: none;
   }
+  .ledger.under-lens .compound-formula .field > .p-button {
+    position: absolute !important;
+    left: 100%;
+    z-index: 1;
+    margin-left: 0;
+    background: var(--p-content-background);
+  }
+  .ledger.under-lens .compound-formula .field {
+    position: relative;
+  }
+}
+
+@container ledger (max-width: 816px) {
   .ledger.under-lens .tier-cell .tier-word {
     position: absolute;
     width: 1px;
@@ -224,7 +297,7 @@
   }
 }
 
-@container ledger (max-width: 656px) {
+@container ledger (max-width: 776px) {
   .ledger.under-lens .intensity-bar {
     display: none;
   }
@@ -239,7 +312,7 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* The last step cuts the label itself, its full text on hover. */
+  /* This step cuts the label itself, its full text on hover. */
   .ledger.under-lens .col-lens {
     min-width: 0;
   }
@@ -248,5 +321,26 @@
     max-width: 4.5rem;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+}
+
+@container ledger (max-width: 646px) {
+  .ledger.under-lens .p-datatable-tbody > tr > td,
+  .ledger.under-lens .p-datatable-thead > tr > th {
+    padding-inline: 0.15rem;
+  }
+  .ledger.under-lens .col-actions {
+    min-width: 0;
+  }
+  .ledger.under-lens .compound-formula .formula {
+    font-size: 0.82rem;
+  }
+  .ledger.under-lens .compound-formula .field > span {
+    max-width: 6.75rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ledger.under-lens .compound-listing {
+    max-width: 8rem;
   }
 }

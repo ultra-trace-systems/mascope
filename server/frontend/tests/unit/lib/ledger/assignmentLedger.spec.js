@@ -334,12 +334,12 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(head.find('.provisional').attributes('data-collapsible')).toBe('true')
   })
 
-  // At 560 px and below the Intensity header shows its short label, the full
+  // At 680 px and below the Intensity header shows its short label, the full
   // one kept for its name and its hover; above, the full label alone.
   it.each([
     [300, 'Int.'],
-    [560, 'Int.'],
-    [561, 'Intensity'],
+    [680, 'Int.'],
+    [681, 'Intensity'],
     [1200, 'Intensity']
   ])('at %i px heads the Intensity column %j', (width, seen) => {
     const wrapper = mountLedger(scope, { props: { intensityLabel: 'Intensity' } })
@@ -370,7 +370,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(head.find('[data-tooltip]').attributes('data-tooltip')).toBe(tip)
   })
 
-  // At 680 px and below the tier chip shows its dot alone: its word goes from
+  // At 720 px and below the tier chip shows its dot alone: its word goes from
   // sight but stays on the page, the chip's accessible name. Its cap mark
   // stays, and a role chip, which has no dot, keeps its word.
   describe('the tier chip at a width', () => {
@@ -393,7 +393,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
       })
     const within = (wrapper, selector) => cell(wrapper, 'tierRank', 'a').find(selector)
 
-    it.each([300, 560, 600, 680])('at %i px shows the dot alone, the word kept', (width) => {
+    it.each([300, 560, 600, 720])('at %i px shows the dot alone, the word kept', (width) => {
       const wrapper = mountChips()
       const word = within(wrapper, '.tier .tier-word')
       expect(word.text()).toBe('assigned')
@@ -407,7 +407,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
       expect(seenAt(role.element, width)).toBe(true)
     })
 
-    it.each([681, 900, 1200])('at %i px shows the word', (width) => {
+    it.each([721, 900, 1200])('at %i px shows the word', (width) => {
       const word = within(mountChips(), '.tier .tier-word')
       expect(seenAt(word.element, width)).toBe(true)
     })
@@ -447,9 +447,9 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     it.each([
       [600, ['tier']],
       [800, ['tier']],
-      [900, ['tier']],
-      [901, ['level']],
-      [1000, ['level']]
+      [1060, ['tier']],
+      [1061, ['level']],
+      [1200, ['level']]
     ])('at %i px shows the level in %j', (width, places) => {
       const wrapper = mountLevels()
       expect(placesAt(wrapper, '.own-level', width)).toEqual(places)
@@ -461,7 +461,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     // does at a narrow width, beside its own in the Tier cell.
     it.each([
       [600, ['tier']],
-      [1000, ['level']]
+      [1100, ['level']]
     ])("at %i px shows the engine's level in %j", (width, places) => {
       const wrapper = mountLevels({ engineReadings: true })
       expect(placesAt(wrapper, '.engine-level', width)).toEqual(places)
@@ -476,8 +476,8 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     // 2026-11-30): after the level wherever the level shows.
     it.each([
       [600, 'tier'],
-      [900, 'tier'],
-      [901, 'level'],
+      [1060, 'tier'],
+      [1061, 'level'],
       [1200, 'level']
     ])("at %i px shows the row's mark once, last, in the %s cell", (width, place) => {
       const wrapper = mountLevels({ engineReadings: true })
@@ -1043,7 +1043,7 @@ describe('AssignmentLedger, groups', () => {
     expect(label.attributes('data-tooltip')).toBe('+1 CH2')
   })
 
-  // A narrow ledger under a lens cuts the Ion cell's text (MAS-1537): the
+  // A narrow ledger cuts the Ion cell's text (MAS-1537, MAS-1791): the
   // ledger's own text carries the full ion as its hover, as a scope's does.
   it.each(['sample', 'batch'])('names the ion in full on hover, %s scope', (scope) => {
     const wrapper = mountLedger(scope, {
@@ -1060,10 +1060,10 @@ describe('AssignmentLedger, groups', () => {
 
   // The cut takes the text and no more: the xN pill beside it, a button that
   // opens the channel lens, is in sight, whole and clickable at every width,
-  // and no narrow rule styles it. The text is cut under a lens at the step's
-  // width and below, and never without a lens.
+  // and no narrow rule styles it. The text is cut at the step's width and
+  // below, which comes sooner under a lens.
   describe('the Ion cell at a width', () => {
-    const ION_STEP = 698
+    const ionStep = (lens) => (lens ? 726 : 630)
     const opened = vi.fn()
     const mountIon = (lens) =>
       mountLedger('sample', {
@@ -1081,39 +1081,37 @@ describe('AssignmentLedger, groups', () => {
     const cutBy = (text, width) =>
       rulesOn(text.element, width).filter((rule) => rule.declarations['text-overflow'])
 
-    it('cuts the text under a lens at the step and below, the pill never', async () => {
-      const wrapper = mountIon(LENS)
-      const ionCell = cell(wrapper, 'mech', 'a')
-      const text = ionCell.find('.ion-text')
-      const pill = ionCell.find('.channel-pill')
-      for (let width = 300; width <= 1600; width += 0.5) {
-        const at = `at ${width} px`
-        const cut = cutBy(text, width)
-        expect(cut.length > 0, at).toBe(width <= ION_STEP)
-        for (const rule of cut) expect(rule.declarations, at).toMatchObject({ overflow: 'hidden' })
-        expect(rulesOn(pill.element, width), at).toEqual([])
-        expect(seenAt(pill.element, width), at).toBe(true)
+    it.each([[LENS], [null]])(
+      'cuts the text at the step and below, the pill never, lens %j',
+      async (lens) => {
+        opened.mockClear()
+        const wrapper = mountIon(lens)
+        const ionCell = cell(wrapper, 'mech', 'a')
+        const text = ionCell.find('.ion-text')
+        const pill = ionCell.find('.channel-pill')
+        for (let width = 300; width <= 1600; width += 0.5) {
+          const at = `at ${width} px`
+          const cut = cutBy(text, width)
+          expect(cut.length > 0, at).toBe(width <= ionStep(lens))
+          for (const rule of cut)
+            expect(rule.declarations, at).toMatchObject({ overflow: 'hidden' })
+          expect(rulesOn(pill.element, width), at).toEqual([])
+          expect(seenAt(pill.element, width), at).toBe(true)
+        }
+        await pill.trigger('click')
+        expect(opened).toHaveBeenCalledTimes(1)
       }
-      await pill.trigger('click')
-      expect(opened).toHaveBeenCalledTimes(1)
-    })
-
-    it('leaves the text whole without a lens', () => {
-      const text = cell(mountIon(null), 'mech', 'a').find('.ion-text')
-      for (let width = 300; width <= 1600; width += 0.5) {
-        expect(rulesOn(text.element, width), `at ${width} px`).toEqual([])
-      }
-    })
+    )
 
     // A lens's own row for an absent channel holds its ion too, and one
     // uncut ion would keep the whole column at its width: it is cut as a
-    // member's is, with the full ion on hover, and never without a lens.
+    // member's is, with the full ion on hover.
     it.each([
-      ['sample', LENS, true],
-      ['batch', LENS, true],
-      ['sample', null, false],
-      ['batch', null, false]
-    ])("cuts an absent channel's ion, %s scope, lens %j", (scope, lens, under) => {
+      ['sample', LENS],
+      ['batch', LENS],
+      ['sample', null],
+      ['batch', null]
+    ])("cuts an absent channel's ion, %s scope, lens %j", (scope, lens) => {
       const ion = SCOPES[scope].fields.ion
       const absent = {
         id: 'absent',
@@ -1138,12 +1136,12 @@ describe('AssignmentLedger, groups', () => {
       for (let width = 300; width <= 1600; width += 0.5) {
         const at = `at ${width} px`
         const cut = cutBy(text, width)
-        expect(cut.length > 0, at).toBe(under && width <= ION_STEP)
+        expect(cut.length > 0, at).toBe(width <= ionStep(lens))
         for (const rule of cut) expect(rule.declarations, at).toMatchObject({ overflow: 'hidden' })
         const capped = rulesOn(text.element.parentElement, width).filter(
           (rule) => rule.declarations['max-width']
         )
-        expect(capped.length > 0, at).toBe(under && width <= ION_STEP)
+        expect(capped.length > 0, at).toBe(width <= ionStep(lens))
       }
     })
   })
@@ -1151,10 +1149,10 @@ describe('AssignmentLedger, groups', () => {
   // Under a lens the Level column drops 96 px sooner, and the level moves to
   // the Tier cell with it, so the level stays in view and shows once.
   it.each([
-    [LENS, 996, ['tier']],
-    [LENS, 997, ['level']],
-    [null, 900, ['tier']],
-    [null, 901, ['level']]
+    [LENS, 1156, ['tier']],
+    [LENS, 1157, ['level']],
+    [null, 1060, ['tier']],
+    [null, 1061, ['level']]
   ])('under the lens %j at %i px shows the level in %j', (lens, width, places) => {
     const levelled = [{ id: 'a', ...row('batch', { formula: 'C2H6', intensity: 500 }) }]
     const wrapper = mountLedger('batch', {

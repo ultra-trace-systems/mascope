@@ -4712,7 +4712,8 @@ describe('PaneBrowserAssignment reagent families', () => {
 
     const cells = wrapper.findAll('.copyable')
     expect(cells.map((cell) => cell.text())).toEqual(['Br2-', 'C6H12O6'])
-    expect(cells[1].attributes('data-tooltip')).toBeUndefined()
+    // A narrow ledger can cut a long formula: its hover gives it whole.
+    expect(cells[1].attributes('data-tooltip')).toBe('C6H12O6')
     expect(cells[0].attributes('data-tooltip')).toMatch(/assigned to an ion, not to a compound/)
   })
 

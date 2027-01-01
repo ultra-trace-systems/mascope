@@ -180,46 +180,50 @@ list read. The content is a component of its own, for the batch row's card to re
   the brightest sample's intensity. A sort the user picked is remembered per scope, as
   `ledgerSort.js` does now.
 - Narrow columns drop cells in order, by container query on the ledger's own width,
-  the least needed first: the Level column (900 px or less), then Samples (780 px),
-  then Across the batch (680 px), then Intensity's bar (560 px). The m/z, the compound,
+  the least needed first: the Level column (1060 px or less), then Samples (960 px),
+  then Across the batch (880 px), then Intensity's bar (680 px). The m/z, the compound,
   the ion, the number, the tier and the level stay in every width.
 - Two cells narrow rather than drop (the plan owner, 2026-11-27, MAS-1310):
-  - at 680 px, with Across the batch, a tier chip shows its dot alone. The word leaves
+  - at 720 px, after Across the batch, a tier chip shows its dot alone. The word leaves
     sight only: it stays the chip's accessible name, and the chip's hover names the tier
     first. The Tier column's 7 rem minimum width goes with it. A role chip has no dot
     and keeps its word; the cap mark, the hand and isotopologue marks and the level's
     chips stay;
-  - at 680 px too, the Tier header's *provisional* mark shows an asterisk in place of
+  - at 720 px too, the Tier header's *provisional* mark shows an asterisk in place of
     its word (the plan owner, 2026-11-28), the word kept as its accessible name and the
     hover explaining it, so the header holds the column no wider than its cells;
-  - at 560 px, with the bar, the Intensity column's 7 rem minimum width goes, and its
+  - at 680 px, with the bar, the Intensity column's 7 rem minimum width goes, and its
     header shows *Int.*, the full label kept as its accessible name and its hover, so
     the column is as narrow as its number. Measured on the demo: the minimum width held
     the sample scope's column, the header *Max intensity* the batch scope's, and once
     the minimum went the header held both.
   Both minimum widths are in `lib/ledger/narrow.css` beside the rules that lower them:
   an inline style cannot be lowered by a container query.
+- The row fits its pane, its actions in full, in a window of 1280 px and up at the usual
+  split (the plan owner, 2027-01-01, MAS-1791). The widths above are measured for it on
+  the demo's two batches, the actions column holding two buttons. At 1280 px the ledger
+  is 483 px wide, and with every cell above gone the row still took 631, so more gives
+  way without a cell dropping:
+  - from 880 px the copy button beside a formula, hidden until the formula is hovered,
+    holds no width of its own (34 px a row);
+  - from 630 px the **Ion** cell's text is cut with an ellipsis, its full ion on hover,
+    down to the column's own 5 rem minimum width. The `×N` pill beside it stays whole;
+  - from 550 px the cells' side padding narrows, the formula is set at the ion's size and
+    cut past about 13 characters, and a list's name is cut at 8 rem, each whole on hover.
 - Under a lens (3.5) the ledger's first column is the lens's **Channel** or **Step**,
   and every step above comes 96 px sooner, in the same order: the Level column at
-  996 px, Samples at 876, Across the batch and the tier's word at 776, the bar at 656
-  (MAS-1498). 96 px is the channel lens's column measured on the demo with its labels
+  1156 px, Samples at 1056, Across the batch at 976, the tier's word at 816, the bar at
+  776 (MAS-1498). 96 px is the channel lens's column measured on the demo with its labels
   alone (91 px; a series lens's Step column took 65). The lens column comes before
-  any of them: from 996 px the note under a label that differs from its group shows
-  only *differs*, its hover giving the rest, and at 656 px the label itself is cut
+  any of them: from 1156 px the note under a label that differs from its group shows
+  only *differs*, its hover giving the rest, and at 776 px the label itself is cut
   with an ellipsis, its full text on hover, and the column's 5 rem minimum width goes.
   `.ledger` carries `under-lens` while a lens is open, so these rules stay in
   `narrow.css`; without a lens the widths are the ones above.
-- A lens has one step of its own, which drops nothing (the plan owner, 2026-12-04,
-  MAS-1537): from 698 px the **Ion** cell's text is cut with an ellipsis, its full
-  ion on hover, down to the column's own 5 rem minimum width and no narrower. The
-  `×N` pill beside it stays whole and clickable. 698 px is measured on the demo: the
-  widest ledger at which a channel lens's long adduct ions pushed the row past its
-  edge (sample scope, a C10H12 channel lens; the batch scope's lens on that neutral,
-  whose ions are shorter, passed it by less, 8 px at 680 px). It comes between the badges' step and the bar's, whose order is
-  unchanged. A recorded limit: at 560 px that lens still clips about 15 px of the row
-  actions, which show on hover, on focus and on the selected row only; the verdict,
-  the tier and the level stay in view. Hiding the row actions, or cutting the ion
-  further, was set aside.
+- Under a lens the ion's cut, decided first for it (the plan owner, 2026-12-04, MAS-1537),
+  comes at 726 px and the last step at 646. A recorded limit: in a 1280 px window a channel
+  lens still takes 30 to 42 px more than its pane; from 1440 px it fits. Hiding the row
+  actions, or cutting the ion further, was set aside.
 - The level leaves with the tier, never first. It is what a reader may state of a row,
   and the tier alone is not a result (the plan owner, 2026-11-24). So where the Level
   column drops, its chips show compact beside the tier chip in the Tier cell, the

@@ -209,6 +209,36 @@ test.describe('the assignment ledger', () => {
       page.getByRole('button', { name: /Record a verdict|Verification verdict/ }).first()
     ).toBeVisible()
   })
+
+  // The ledger fits its pane at the usual window widths (section 3.3), so its
+  // row actions show in full and nothing scrolls sideways under a popover,
+  // which PrimeVue hides when a scroll parent of its target scrolls.
+  test('fits its pane, and a popover opened from a row action stays open', async ({ page }) => {
+    const overflow = () =>
+      page
+        .locator('.ledger .p-virtualscroller')
+        .evaluate((scroller) => scroller.scrollWidth - scroller.clientWidth)
+    const add = page.getByRole('button', { name: /^Add .+ to a collection$/ }).first()
+    await openLedger(page, target)
+    for (const width of [1920, 1600, 1280]) {
+      await page.setViewportSize({ width, height: 900 })
+      await add.waitFor({ state: 'attached', timeout: 30_000 })
+      await expect.poll(overflow, { message: `at ${width} px` }).toBe(0)
+    }
+
+    await add.click()
+    const popover = page.locator('.p-popover').filter({ hasText: 'Add to collection' })
+    await expect(popover).toBeVisible()
+    // Long enough for a scroll the click made to have closed it.
+    await page.waitForTimeout(1_000)
+    await expect(popover).toBeVisible()
+
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await openLedger(page, target, { sample: true })
+    await add.waitFor({ state: 'attached', timeout: 30_000 })
+    await expect.poll(overflow, { message: "the sample's, at 1600 px" }).toBe(0)
+  })
+
   // The columns and rows (docs/dev/assignment_ledger_and_card.md, sections 3.2
   // and 3.3): the batch ledger opens sorted by its max intensity, brightest
   // first, and a family's caret unfolds its isotopologue lines under it.

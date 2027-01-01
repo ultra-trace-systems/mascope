@@ -1581,7 +1581,7 @@ const HEADERS = {
         v-if="formulaOf(data)"
         class="formula"
         :field="formulaOf(data)"
-        :tooltip="data.assigned_formula ? null : ION_TOOLTIP"
+        :tooltip="data.assigned_formula || ION_TOOLTIP"
       />
       <!-- An isotope line standing on its own: which line of the formula. -->
       <span
@@ -1595,7 +1595,7 @@ const HEADERS = {
 
     <!-- The mechanism, and the xN pill where the sample's rows read the same
          neutral through N channels: it opens the channels together. The text is
-         the ledger's `ion-text`: cut under a lens on a narrow ledger, its hover
+         the ledger's `ion-text`: cut on a narrow ledger, its hover
          the full ion (lib/ledger/narrow.css). -->
     <template #ion="{ data }">
       <span class="mech ion-text" v-tooltip.top="data.mech || null">{{ data.mech || '' }}</span>
