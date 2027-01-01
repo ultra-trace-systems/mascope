@@ -49,6 +49,8 @@ Three ways to fill the **Compounds** tab, mix and match freely:
   paste with a malformed InChIKey or InChI is refused and names the cell.
 - **Import existing.** In the *Add compounds* panel, pick a source — another
   collection, or *All compounds* — search, and tick the compounds you want.
+  The checkbox in the table's header ticks or unticks every compound the
+  search shows, and leaves the ones it hides as they were.
   Compounds are shared reference data, so reusing beats recreating.
 - **Create new.** Switch the toggle to *Create new* and enter a **Formula**
   (required) and a **Name**. Open the *Structure* group to give the CAS

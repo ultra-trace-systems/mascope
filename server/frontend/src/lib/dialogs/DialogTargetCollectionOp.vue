@@ -367,16 +367,31 @@ const allBatchesSelected = computed({
 })
 
 /**
- * Writable boolean tracking whether all currently-loaded compounds are
+ * The loaded compounds that match the search: the rows the Add compounds
+ * table shows, and the ones its select-all checkbox covers.
+ */
+const shownCompounds = computed(() => {
+  const query = selected.search.toLowerCase()
+  return compounds.loaded.filter((comp) =>
+    [comp.target_compound_name, comp.target_compound_formula, comp.cas_number, comp.inchikey].some(
+      (value) => value?.toLowerCase().includes(query)
+    )
+  )
+})
+
+/**
+ * Writable boolean tracking whether all compounds the table shows are
  * present in compounds.selected.
  *
- * Getter: derives from compounds.loaded + compounds.selected, so the
+ * Getter: derives from shownCompounds + compounds.selected, so the
  * checkbox stays in sync with row-level toggles, programmatic changes,
- * and source/collection switches.
+ * the search, and source/collection switches.
  *
  * Setter:
- *   - true  -> append every loaded compound missing from compounds.selected
- *   - false -> remove every loaded compound from compounds.selected
+ *   - true  -> append every shown compound missing from compounds.selected
+ *   - false -> remove every shown compound from compounds.selected
+ *
+ * A compound the search hides is neither added nor removed.
  *
  * Compounds are matched by target_compound_id, as the row handlers match
  * them: every row of compounds.loaded is a stored compound and has one, and
@@ -385,11 +400,10 @@ const allBatchesSelected = computed({
  */
 const allCompoundsSelected = computed({
   get() {
+    const ids = new Set(compounds.selected.map((c) => c.target_compound_id))
     return (
-      compounds.loaded.length > 0 &&
-      compounds.loaded.every((c) =>
-        compounds.selected.some((s) => s.target_compound_id === c.target_compound_id)
-      )
+      shownCompounds.value.length > 0 &&
+      shownCompounds.value.every((c) => ids.has(c.target_compound_id))
     )
   },
   set(select) {
@@ -397,10 +411,10 @@ const allCompoundsSelected = computed({
       const ids = new Set(compounds.selected.map((c) => c.target_compound_id))
       take([
         ...compounds.selected,
-        ...compounds.loaded.filter((l) => !ids.has(l.target_compound_id))
+        ...shownCompounds.value.filter((l) => !ids.has(l.target_compound_id))
       ])
     } else {
-      const ids = new Set(compounds.loaded.map((c) => c.target_compound_id))
+      const ids = new Set(shownCompounds.value.map((c) => c.target_compound_id))
       compounds.selected = compounds.selected.filter((s) => !ids.has(s.target_compound_id))
     }
   }
@@ -1670,18 +1684,7 @@ watch(
                     dataKey="target_compound_id"
                     :selection="compounds.selected"
                     @update:selection="take"
-                    :value="
-                      compounds.loaded.filter((comp) => {
-                        const query = selected.search.toLowerCase()
-                        const nameMatch = comp.target_compound_name?.toLowerCase().includes(query)
-                        const formulaMatch = comp.target_compound_formula
-                          ?.toLowerCase()
-                          .includes(query)
-                        const casMatch = comp.cas_number?.toLowerCase().includes(query)
-                        const inchikeyMatch = comp.inchikey?.toLowerCase().includes(query)
-                        return nameMatch || formulaMatch || casMatch || inchikeyMatch
-                      })
-                    "
+                    :value="shownCompounds"
                     sortField="mz"
                     scrollable
                     scrollHeight="310px"
@@ -1695,7 +1698,7 @@ watch(
                         <Checkbox
                           :binary="true"
                           v-model="allCompoundsSelected"
-                          :disabled="compounds.loaded.length == 0"
+                          :disabled="shownCompounds.length == 0"
                           inputClass="custom"
                         />
                       </template>
