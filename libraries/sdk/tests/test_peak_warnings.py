@@ -642,8 +642,13 @@ class TestComputePeakTimeseries:
 
         assert server.requests == [["q0", "q1", "q2"], ["q3", "q4", "q5"]]
         (line,) = logged
-        assert line.startswith("Stopped at peak 'q3' with 3 of 7 timeseries computed")
-        assert "pass peak_ids without that one" in line
+        assert line.startswith(
+            "A chunk of 3 peak(s) from peak 'q3' failed, "
+            "with 3 of 7 timeseries computed."
+        )
+        assert "Call it again to go on" in line
+        # The chunk failed whole: no one peak of it is the one to leave out
+        assert "without that one" not in line
 
         server.failing = set()
         server.posts.clear()
@@ -674,7 +679,10 @@ class TestComputePeakTimeseries:
 
         assert server.requests == [["q0", "q1"], ["q2", "q3"]]
         (line,) = logged
-        assert line.startswith("Stopped at peak 'q2' with 2 of 5 timeseries computed")
+        assert line.startswith(
+            "A chunk of 2 peak(s) from peak 'q2' failed, "
+            "with 2 of 5 timeseries computed."
+        )
 
     def test_an_unknown_peak_is_raised_after_the_others_are_computed(
         self, samples, server

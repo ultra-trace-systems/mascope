@@ -803,16 +803,19 @@ class SamplesResource(BaseResource):
         This asks for the time series of each peak that has none, so that a
         time-ranged read made afterwards includes it. Peaks that have one
         already are not asked for, which also makes it safe to call again
-        after an interruption: it goes on where it stopped. A peak that fails
-        every time stops it at the same place each time; pass ``peak_ids``
-        without that peak to compute the rest.
+        after an interruption: it goes on where it stopped.
 
         The peaks are sent in chunks of up to 500, and the server computes
-        each chunk in one pass over the sample's data file. A server that
-        predates that route is asked one peak per request instead, with one
-        pass each, which is much slower on a sample with many peaks missing:
-        give ``peak_ids``, or an m/z range, to compute only what the analysis
-        needs.
+        each chunk in one pass over the sample's data file. A chunk computes
+        whole or fails whole, so a failure is the chunk's, not known to be any
+        one peak's: the log line names the chunk and how far it got.
+
+        A server that predates that route is asked one peak per request
+        instead, with one pass each, which is much slower on a sample with
+        many peaks missing: give ``peak_ids``, or an m/z range, to compute only
+        what the analysis needs. There a peak that fails every time stops it
+        at the same place each time; pass ``peak_ids`` without that peak to
+        compute the rest.
 
         :param sample_id: The ID of the sample.
         :type sample_id: str
@@ -930,10 +933,10 @@ class SamplesResource(BaseResource):
                         "timeseries/compute; computing one peak per request"
                     )
                     return None, []
-                self._stopped_at(chunk[0], computed, len(missing))
+                self._chunk_failed(chunk, computed, len(missing))
                 raise
             except BaseException:
-                self._stopped_at(chunk[0], computed, len(missing))
+                self._chunk_failed(chunk, computed, len(missing))
                 raise
             data = data or {}
             computed += int(data.get("computed", 0))
@@ -966,10 +969,35 @@ class SamplesResource(BaseResource):
         return computed
 
     @staticmethod
-    def _stopped_at(peak_id: str, computed: int, total: int) -> None:
-        """Say where a run of :meth:`compute_peak_timeseries` stopped.
+    def _chunk_failed(chunk: Sequence[str], computed: int, total: int) -> None:
+        """Say where a chunked run of :meth:`compute_peak_timeseries` stopped.
 
-        :param peak_id: The first peak of the request that failed.
+        The server computes a chunk in one pass and fails it whole, so no peak
+        of it is named as the cause: leaving its first peak out would only
+        move the same failure to the next one.
+
+        :param chunk: The peaks of the request that failed, in order.
+        :param computed: How many time series were computed before it.
+        :param total: How many were to be computed.
+        """
+        # WARNING: a long run that stops must say where, or the caller cannot
+        # tell a finished sample from a tenth of one
+        logger.warning(
+            "A chunk of {} peak(s) from peak {!r} failed, with {} of {} "
+            "timeseries computed. Call it again to go on: the ones computed "
+            "are not asked for twice.",
+            len(chunk),
+            chunk[0],
+            computed,
+            total,
+        )
+
+    @staticmethod
+    def _stopped_at(peak_id: str, computed: int, total: int) -> None:
+        """Say where a run of :meth:`compute_peak_timeseries` stopped, on a
+        server asked one peak per request.
+
+        :param peak_id: The peak of the request that failed.
         :param computed: How many time series were computed before it.
         :param total: How many were to be computed.
         """
