@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Optional
 
-from sqlalchemy import String, any_, bindparam, select, text
+from sqlalchemy import String, any_, bindparam, func, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 
 from mascope_backend.api.lib.api_features import api_controller
@@ -49,6 +49,7 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     engine_tier_filters,
     resolve_run,
     snapshot_anchor_meta,
+    snapshot_member_engines,
     snapshot_partition_samples,
     snapshot_rows,
     snapshot_series,
@@ -279,6 +280,68 @@ async def _with_member_levels(session, data: list[dict], rows) -> list[dict]:
         )
         record["member_level"] = members_level(found)
     return data
+
+
+async def _with_member_engines(
+    session, data: list[dict], rows, *, snapshot: bool = False
+) -> list[dict]:
+    """Put on each anchor how many of its members each engine read:
+    ``member_engines``, engine name -> members, over the members that name an
+    engine (``BatchPeakOccurrence.engine``, MAS-1438). A member folded from a
+    run names the run's engine, one folded with no run the in-app engine, and
+    one a batch import re-pointed the importing engine; one a batch stage
+    rewrote names the in-app engine. None where no member
+    names one: each was written before the engine was kept.
+
+    A live anchor's members are read in one grouped statement over the served
+    anchors (:func:`_member_engines`); a snapshot's ride in its member arrays,
+    and one taken before the members kept their engine serves None.
+
+    :param session: An open async session.
+    :param data: The served records, one per row, modified in place.
+    :param rows: The live anchors or the snapshot rows they were built from.
+    :param snapshot: Whether ``rows`` are a run's snapshot rows.
+    :return: ``data``.
+    """
+    if snapshot:
+        counts = {row.batch_peak_id: snapshot_member_engines(row) for row in rows}
+    else:
+        counts = await _member_engines(session, [row.batch_peak_id for row in rows])
+    for record in data:
+        record["member_engines"] = counts.get(record["batch_peak_id"])
+    return data
+
+
+async def _member_engines(
+    session, batch_peak_ids: list[str]
+) -> dict[str, Optional[dict[str, int]]]:
+    """Each anchor's members per engine, in name order, as
+    :func:`~mascope_backend.api.new.peak_assignments.batch_runs.engine_counts`
+    counts a snapshot's: one grouped read, the ids as one array parameter, as
+    :func:`_member_targets` reads. An anchor no member of which names an
+    engine is not in it."""
+    if not batch_peak_ids:
+        return {}
+    query = (
+        select(
+            BatchPeakOccurrence.batch_peak_id,
+            BatchPeakOccurrence.engine,
+            func.count(),
+        )
+        .where(
+            BatchPeakOccurrence.batch_peak_id
+            == any_(bindparam("anchors", batch_peak_ids, type_=ARRAY(String))),
+            BatchPeakOccurrence.engine.is_not(None),
+        )
+        .group_by(BatchPeakOccurrence.batch_peak_id, BatchPeakOccurrence.engine)
+    )
+    await session.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
+    rows = (await session.execute(query)).all()
+    await session.execute(text("SET LOCAL plan_cache_mode = DEFAULT"))
+    found: dict[str, dict[str, int]] = defaultdict(dict)
+    for batch_peak_id, engine, n in rows:
+        found[batch_peak_id][engine] = n
+    return {anchor: dict(sorted(counts.items())) for anchor, counts in found.items()}
 
 
 async def _with_consensus_targets(
@@ -547,6 +610,7 @@ async def _snapshot_ledger(
     )
     data = [snapshot_anchor_meta(row, sample_batch_id) for row in rows]
     await _with_consensus_targets(session, data, rows, snapshot=True)
+    await _with_member_engines(session, data, rows, snapshot=True)
     # The groups span the whole snapshot, whatever the rows' filters.
     filtered = bool(tier or engine_tier or tier_disagrees is not None) or (
         bool(min_n_present) and min_n_present > 1
@@ -621,6 +685,9 @@ async def get_batch_peak_ledger(
     anchor's members for its consensus formula, each by its run's row or, with
     none behind it, by the batch (:func:`_with_member_levels`): one grouped
     read over the served rows' members. None on an earlier run's snapshot.
+
+    ``member_engines`` is how many of the anchor's members each engine read,
+    engine name -> members, where a member names one (:func:`_with_member_engines`).
     """
     async with async_session() as session:
         # An earlier run's ledger comes off its snapshot, in the same shape.
@@ -647,6 +714,7 @@ async def get_batch_peak_ledger(
         data = [_batch_peak_meta(bp) for bp in bp_rows]
         await _with_consensus_targets(session, data, bp_rows)
         await _with_member_levels(session, data, bp_rows)
+        await _with_member_engines(session, data, bp_rows)
         # The groups span the whole batch, whatever the rows' filters: a
         # sample's detail row reads the same (``batch_series.batch_groups``).
         groups = await read_batch_groups(session, sample_batch_id)

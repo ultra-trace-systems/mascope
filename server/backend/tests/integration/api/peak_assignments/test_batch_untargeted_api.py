@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, update
 from stage_stubs import stub_seeded_scorer  # the tests root, on sys.path
 
 from mascope_backend.api.new.peak_assignments import (
@@ -53,6 +53,9 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
     recompute_batch_consensus,
+)
+from mascope_backend.api.new.peak_assignments.batch_peaks_records import (
+    get_batch_peak_ledger,
 )
 from mascope_backend.api.new.peak_assignments.batch_runs import (
     ACTION_SEARCH,
@@ -466,6 +469,37 @@ async def test_the_search_runs_on_the_brightest_member_and_annotates_the_anchor(
     assert role_name(s1["p2"].role) == "iso_child"
     assert s1["p2"].owner_batch_peak_id == glucose.batch_peak_id
     assert s1["p3"].candidate is None
+
+
+async def test_what_the_search_reads_in_another_engines_samples_is_this_servers(
+    async_session_factory, folded_batch, stubbed_engine
+):
+    """MAS-1438: both samples were folded from another engine's runs, which
+    left these peaks unassigned. The formula the search then reads on them
+    counts as this server's on the ledger row, in the searched sample and in
+    the one it was measured in; a peak the search found nothing for keeps the
+    engine that read it."""
+    batch_id = folded_batch["batch_id"]
+    async with async_session_factory() as s:
+        await s.execute(
+            update(BatchPeakOccurrence)
+            .where(
+                BatchPeakOccurrence.sample_item_id.in_(
+                    list(folded_batch["samples"].values())
+                )
+            )
+            .values(engine="peaky")
+        )
+        await s.commit()
+
+    await run_batch_untargeted_search(batch_id, PeakAssignmentConfig())
+
+    ledger = await get_batch_peak_ledger(sample_batch_id=batch_id, min_n_present=1)
+    rows = {int(row["mz"]): row for row in ledger["data"]}
+    assert rows[181]["consensus_formula"] == "C6H12O6"
+    assert rows[181]["member_engines"] == {"mascope": 2}
+    assert rows[250]["consensus_formula"] is None
+    assert rows[250]["member_engines"] == {"peaky": 2}
 
 
 async def test_a_secondary_channel_the_mode_declares_is_searched_once(

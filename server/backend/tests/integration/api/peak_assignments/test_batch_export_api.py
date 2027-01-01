@@ -625,8 +625,10 @@ async def test_a_ledger_without_levels_serves_none(guest_client, ledger):
 def _member_level_reads(async_engine):
     """Collect the grouped reads over the occurrence table sent while the
     block runs, each as its parameters: the member-level read, which groups by
-    level, and the member-target read, which groups by the members' own target
-    (``_member_targets``). A ``plan_cache_mode`` setting sent is collected too,
+    level, the member-target read, which groups by the members' own target
+    (``_member_targets``), and the member-engine read, which groups by the
+    members' engine (``_member_engines``). A ``plan_cache_mode`` setting sent
+    is collected too,
     as the statement itself, so its place around each read shows."""
     reads: list = []
 
@@ -639,6 +641,8 @@ def _member_level_reads(async_engine):
                 reads.append(("level", tuple(parameters)))
             elif "batch_peak_occurrence.target_compound_id" in grouped:
                 reads.append(("target", tuple(parameters)))
+            elif "batch_peak_occurrence.engine" in grouped:
+                reads.append(("engine", tuple(parameters)))
 
     return reads, capture
 
@@ -680,9 +684,10 @@ async def test_a_filtered_ledger_reads_only_its_rows_members(
     # they are.
     custom = "SET LOCAL plan_cache_mode = force_custom_plan"
     back = "SET LOCAL plan_cache_mode = DEFAULT"
-    assert reads == [custom, reads[1], back, custom, reads[4], back]
-    assert [kind for kind, _ in (reads[1], reads[4])] == ["target", "level"]
-    for _, read in (reads[1], reads[4]):
+    grouped = (reads[1], reads[4], reads[7])
+    assert reads == [step for read in grouped for step in (custom, read, back)]
+    assert [kind for kind, _ in grouped] == ["target", "level", "engine"]
+    for _, read in grouped:
         assert [p for p in read if isinstance(p, list)] == [[glucose["batch_peak_id"]]]
 
 

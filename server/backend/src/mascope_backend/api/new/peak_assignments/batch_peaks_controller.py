@@ -103,6 +103,7 @@ from mascope_backend.api.new.peak_assignments.batch_staleness import (
 from mascope_backend.api.new.peak_assignments.calibrated_window import (
     calibrated_window_record_of,
 )
+from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.continuity import run_batch_continuity
 from mascope_backend.api.new.peak_assignments.listing import reference_listing
 from mascope_backend.api.new.peak_assignments.member_levels import (
@@ -132,8 +133,9 @@ from mascope_backend.runtime import runtime
 from mascope_tools.composition.utils import formula_identity
 
 
-async def _latest_completed_run_id(session, sample_item_id: str) -> str | None:
-    """The run a sample folds from: its latest completed one that is no decoy.
+async def _latest_completed_run(session, sample_item_id: str):
+    """The run a sample folds from: its latest completed one that is no decoy,
+    as its id and its ``engine``, or None.
 
     A decoy run is the sample read with its chemistry made wrong on purpose
     (``PeakAssignmentConfig.decoy``); folded, it would put that reading on the
@@ -141,7 +143,7 @@ async def _latest_completed_run_id(session, sample_item_id: str) -> str | None:
     """
     return (
         await session.execute(
-            select(PeakAssignmentRun.peak_assignment_run_id)
+            select(PeakAssignmentRun.peak_assignment_run_id, PeakAssignmentRun.engine)
             .where(
                 PeakAssignmentRun.sample_item_id == sample_item_id,
                 PeakAssignmentRun.status == "completed",
@@ -150,7 +152,35 @@ async def _latest_completed_run_id(session, sample_item_id: str) -> str | None:
             .order_by(PeakAssignmentRun.peak_assignment_run_utc_created.desc())
             .limit(1)
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
+
+
+async def _latest_completed_run_id(session, sample_item_id: str) -> str | None:
+    """The id of the run a sample folds from (:func:`_latest_completed_run`)."""
+    run = await _latest_completed_run(session, sample_item_id)
+    return None if run is None else run.peak_assignment_run_id
+
+
+async def _latest_run_rows(session, sample_item_id: str) -> tuple[str, list] | None:
+    """The engine of the run a sample folds from and that run's rows, every
+    observed peak of it, assigned or not, so no m/z is dropped from the batch
+    view; None where the sample has no such run (:func:`_latest_completed_run`).
+    """
+    run = await _latest_completed_run(session, sample_item_id)
+    if run is None:
+        return None
+    rows = (
+        (
+            await session.execute(
+                select(PeakAssignment).where(
+                    PeakAssignment.peak_assignment_run_id == run.peak_assignment_run_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return run.engine, rows
 
 
 def _tolerance_fn(resolution_func):
@@ -311,12 +341,15 @@ def _owner_anchor(row, anchor_of_assignment: dict[str, str]) -> str | None:
     return anchor_of_assignment.get(row.owner_peak_assignment_id)
 
 
-def _fold_level(row, persisted: bool) -> dict:
+def _fold_level(row, persisted: bool, engine: str) -> dict:
     """The level a folded member keeps: the one the fold stated, on a member
-    with no run's row to read it off (``member_levels``)."""
+    with no run's row to read it off (``member_levels``). And the engine that
+    read it, which the member keeps whatever becomes of the run (MAS-1438):
+    the run's, or the in-app engine's for a fold with no run."""
     if persisted:
-        return {}
-    return level_fields_of({"role": row.role, "provenance": row.provenance}, BY_FOLD)
+        return {"engine": engine}
+    level = level_fields_of({"role": row.role, "provenance": row.provenance}, BY_FOLD)
+    return {**level, "engine": engine}
 
 
 async def fold_sample_into_batch_peaks(
@@ -350,7 +383,8 @@ async def fold_sample_into_batch_peaks(
     :param rows: The sample's assignment rows to fold, in place of the latest
         completed run's. The run-less ingest path hands the fold what the
         stage list's ingest fold judged in memory (``pipeline.INGEST_FOLD``),
-        shaped as ledger rows (attribute access), and no run is consulted.
+        shaped as ledger rows (attribute access), and no run is consulted:
+        its members name the in-app engine (``engine``).
     :param persisted: Whether ``rows`` exist as ``peak_assignment`` rows. False
         for rows that were never written: the members then link to no ledger
         row, while the ids the rows carry still resolve the family link among
@@ -375,23 +409,13 @@ async def fold_sample_into_batch_peaks(
         )
         filename = sample.filename
 
+        # Rows handed in are the in-app engine's, judged with no run.
+        engine = IN_APP_ENGINE
         if rows is None:
-            run_id = await _latest_completed_run_id(session, sample_item_id)
-            if run_id is None:
+            latest = await _latest_run_rows(session, sample_item_id)
+            if latest is None:
                 return None
-            # Every observed peak of the run (assigned or not) folds into a
-            # batch peak, so no m/z is dropped from the batch view.
-            rows = (
-                (
-                    await session.execute(
-                        select(PeakAssignment).where(
-                            PeakAssignment.peak_assignment_run_id == run_id
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            engine, rows = latest
         if not rows:
             return None
 
@@ -421,7 +445,7 @@ async def fold_sample_into_batch_peaks(
         # anchor read, the mint, and the insert have to be one indivisible step or
         # concurrent folds duplicate anchors. Waiting here cannot invalidate what
         # was read above: no fold of ANOTHER sample can touch this run, its rows
-        # or this sample's offset. A fold of this same sample can leave `run_id`
+        # or this sample's offset. A fold of this same sample can leave the run read
         # stale, but that is older than this lock and self-corrects -- the next
         # fold of that sample replaces its occurrences wholesale.
         #
@@ -591,7 +615,7 @@ async def fold_sample_into_batch_peaks(
                     role=role_code(r.role),
                     owner_batch_peak_id=_owner_anchor(r, anchor_of_assignment),
                     p_correct=provenance.get("p_correct"),
-                    **_fold_level(r, persisted),
+                    **_fold_level(r, persisted, engine),
                 )
             )
             touched.add(f.batch_peak_id)

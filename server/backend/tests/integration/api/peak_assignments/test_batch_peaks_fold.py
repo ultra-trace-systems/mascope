@@ -945,6 +945,155 @@ async def test_the_consensus_stands_without_the_ledger_rows(
     assert after == before
 
 
+async def _member_engines(session_factory, batch_peak_id) -> dict[str, str | None]:
+    async with session_factory() as s:
+        rows = (
+            await s.execute(
+                select(
+                    BatchPeakOccurrence.sample_item_id, BatchPeakOccurrence.engine
+                ).where(BatchPeakOccurrence.batch_peak_id == batch_peak_id)
+            )
+        ).all()
+    return dict(rows)
+
+
+async def test_a_member_names_the_engine_its_sample_was_read_by(
+    async_session_factory, seeded
+):
+    """A sample folded from a run another engine published counts as that
+    engine's on the batch peaks it joins, beside one the in-app engine read,
+    and the ledger row serves the count per engine (MAS-1438). The member
+    keeps its engine when the run is deleted and the consensus recomputed:
+    retention deleting a run is a normal event, and the engine outlives it."""
+    batch, samples = seeded
+    async with async_session_factory() as s:
+        await s.execute(
+            update(PeakAssignmentRun)
+            .where(PeakAssignmentRun.sample_item_id == samples["B"])
+            .values(engine="peaky")
+        )
+        await s.commit()
+    await fold_sample_into_batch_peaks(samples["A"])
+    await fold_sample_into_batch_peaks(samples["B"])
+
+    anchors = await _batch_peaks(async_session_factory, batch)
+    shared = next(p.batch_peak_id for p in anchors if p.n_present == 2)
+    expected = {samples["A"]: "mascope", samples["B"]: "peaky"}
+    assert await _member_engines(async_session_factory, shared) == expected
+
+    rows = {
+        r["batch_peak_id"]: r
+        for r in (await get_batch_peak_ledger(sample_batch_id=batch, min_n_present=1))[
+            "data"
+        ]
+    }
+    assert rows[shared]["member_engines"] == {"mascope": 1, "peaky": 1}
+    # A batch peak only B holds is wholly the other engine's, one only A holds
+    # wholly the in-app engine's.
+    only_b = next(p.batch_peak_id for p in anchors if p.consensus_formula == "C12H10")
+    only_a = next(p.batch_peak_id for p in anchors if p.consensus_formula == "C10H8O")
+    assert rows[only_b]["member_engines"] == {"peaky": 1}
+    assert rows[only_a]["member_engines"] == {"mascope": 1}
+
+    async with async_session_factory() as s:
+        await s.execute(
+            delete(PeakAssignmentRun).where(
+                PeakAssignmentRun.sample_item_id == samples["B"]
+            )
+        )
+        await s.commit()
+    async with async_session_factory() as s:
+        await batch_peaks_controller._recompute_consensus(
+            s, {p.batch_peak_id for p in anchors}, datetime.now(timezone.utc)
+        )
+        await s.commit()
+    assert await _member_engines(async_session_factory, shared) == expected
+    rows = {
+        r["batch_peak_id"]: r
+        for r in (await get_batch_peak_ledger(sample_batch_id=batch))["data"]
+    }
+    assert rows[shared]["member_engines"] == {"mascope": 1, "peaky": 1}
+
+
+async def test_a_ledger_row_of_members_written_before_the_engine_counts_none(
+    async_session_factory, seeded
+):
+    """A member written before the column names no engine, and is left out of
+    the count: a batch peak none of whose members names one serves None, and
+    one with a member that does counts that member alone."""
+    batch, samples = seeded
+    await fold_sample_into_batch_peaks(samples["A"])
+    await fold_sample_into_batch_peaks(samples["B"])
+    anchors = await _batch_peaks(async_session_factory, batch)
+    shared = next(p.batch_peak_id for p in anchors if p.n_present == 2)
+    async with async_session_factory() as s:
+        await s.execute(
+            update(BatchPeakOccurrence)
+            .where(
+                BatchPeakOccurrence.batch_peak_id.in_(
+                    [p.batch_peak_id for p in anchors]
+                )
+            )
+            .values(engine=None)
+        )
+        await s.execute(
+            update(BatchPeakOccurrence)
+            .where(
+                BatchPeakOccurrence.batch_peak_id == shared,
+                BatchPeakOccurrence.sample_item_id == samples["B"],
+            )
+            .values(engine="peaky")
+        )
+        await s.commit()
+
+    rows = (await get_batch_peak_ledger(sample_batch_id=batch, min_n_present=1))["data"]
+    engines = {r["batch_peak_id"]: r["member_engines"] for r in rows}
+    assert engines.pop(shared) == {"peaky": 1}
+    assert set(engines.values()) == {None}
+
+
+async def test_an_earlier_runs_ledger_counts_its_members_engines(
+    async_session_factory, seeded
+):
+    """A run's snapshot keeps each member's engine, so the ledger as that run
+    left it counts them as the live one did; the live one moves on."""
+    batch, samples = seeded
+    await fold_sample_into_batch_peaks(samples["A"])
+    await fold_sample_into_batch_peaks(samples["B"])
+    anchors = await _batch_peaks(async_session_factory, batch)
+    shared = next(p.batch_peak_id for p in anchors if p.n_present == 2)
+    # The next run snapshots the fold's ledger; B is then read by another
+    # engine and folded again.
+    run_id = await start_run(batch, ACTION_SEARCH)
+    await complete_run(batch, run_id, {})
+    async with async_session_factory() as s:
+        fold_run = (
+            await s.execute(
+                select(BatchPeakRun.batch_peak_run_id).where(
+                    BatchPeakRun.sample_batch_id == batch,
+                    BatchPeakRun.batch_peak_run_id != run_id,
+                )
+            )
+        ).scalar_one()
+        await s.execute(
+            update(PeakAssignmentRun)
+            .where(PeakAssignmentRun.sample_item_id == samples["B"])
+            .values(engine="peaky")
+        )
+        await s.commit()
+    await fold_sample_into_batch_peaks(samples["B"])
+
+    def engines_of(res):
+        return {r["batch_peak_id"]: r["member_engines"] for r in res["data"]}
+
+    then = engines_of(
+        await get_batch_peak_ledger(sample_batch_id=batch, batch_peak_run_id=fold_run)
+    )
+    assert then[shared] == {"mascope": 2}
+    live = engines_of(await get_batch_peak_ledger(sample_batch_id=batch))
+    assert live[shared] == {"mascope": 1, "peaky": 1}
+
+
 async def test_members_name_their_identity_in_the_anchors_registry(
     async_session_factory, seeded
 ):
@@ -1817,6 +1966,8 @@ async def test_a_fold_from_rows_in_memory_links_no_ledger_row(
         )
     assert len(members) == 3
     assert all(m.peak_assignment_id is None for m in members)
+    # Judged in memory by this server: the in-app engine read them.
+    assert {m.engine for m in members} == {"mascope"}
     # Two assigned members name a registry entry; the unassigned one names none.
     assert sorted(m.candidate is not None for m in members) == [False, True, True]
     anchors = await _batch_peaks(async_session_factory, batch)

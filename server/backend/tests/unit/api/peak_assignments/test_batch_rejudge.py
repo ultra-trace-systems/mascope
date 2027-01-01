@@ -66,7 +66,7 @@ _REGISTRY = [
 
 class TestTheMark:
     def test_it_keeps_the_stage_its_version_and_what_the_member_read(self):
-        member = _member()
+        member = _member(engine="peaky")
         token = STAGE_VERSION.set(4)
         try:
             mark = batch_mark(member, "series")
@@ -83,7 +83,18 @@ class TestTheMark:
             "role": role_code("M0"),
             "owner_batch_peak_id": None,
             "p_correct": None,
+            "engine": "peaky",
         }
+
+    def test_a_stages_member_names_this_server_a_pins_keeps_its_engine(self):
+        """MAS-1438: a stage's reading is this server's, whichever engine's
+        run the member was folded from. A person's pin leaves the engine."""
+        member = _member(engine="peaky")
+        mark_member(member, None)
+        assert member.engine == "peaky"
+        mark_member(member, "search")
+        assert member.engine == "mascope"
+        assert batch_mark_of(member)["before"]["engine"] == "peaky"
 
     def test_outside_a_pass_it_carries_no_version(self):
         assert batch_mark(_member(), "search")["version"] is None
@@ -163,6 +174,29 @@ class TestTheWithdrawal:
         )
         # The earlier stage's mark is the member's again.
         assert batch_mark_of(member)["stage"] == "search"
+
+    def test_its_engine_is_the_one_before_the_claim(self):
+        """MAS-1438: under two claims, the later one's withdrawal leaves the
+        earlier one's reading, this server's; the first's gives the member
+        back to the engine it was folded from, or to none."""
+        member = _member(engine="peaky")
+        mark_member(member, "search")
+        mark_member(member, "known_species")
+        assert restore_marked(member, "known_species")
+        assert member.engine == "mascope"
+        assert restore_marked(member, "search")
+        assert member.engine == "peaky"
+        member = _member(engine=None)
+        mark_member(member, "search")
+        assert restore_marked(member, "search")
+        assert member.engine is None
+        # A mark made before the engine was kept says nothing of it.
+        member = _member(engine="peaky")
+        mark_member(member, "search")
+        member.batch_written["before"].pop("engine")
+        member.engine = "peaky"
+        assert restore_marked(member, "search")
+        assert member.engine == "peaky"
 
     def test_a_member_another_stage_wrote_is_left(self):
         member = _member()

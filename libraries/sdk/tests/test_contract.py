@@ -2565,6 +2565,24 @@ class TestBatchLedgerContract:
         assert set(members["batch_peak_id"]) <= set(listed["batch_peak_id"])
         assert set(members["sample_item_id"]) <= set(ledgers)
 
+    def test_a_batch_ledger_row_counts_the_engines_its_members_were_read_by(
+        self, scratch, assigned_copy
+    ):
+        batch_id, ledgers = assigned_copy
+        if not ledgers:
+            pytest.skip("no sample of the demo batch could be assigned")
+        listed = scratch.client.batch_peaks.list(batch_id, min_n_present=1)
+        assert listed is not None and not listed.empty
+        # The server serves the column; the frame takes it as it comes.
+        _skip_unless_column(listed, "member_engines")
+        counted = [c for c in listed["member_engines"] if isinstance(c, dict)]
+        # The copy's samples were assigned here and folded from their runs, so
+        # every batch peak counts its members as the in-app engine's.
+        assert counted
+        for counts in counted:
+            assert set(counts) == {"mascope"}
+            assert all(isinstance(n, int) and n > 0 for n in counts.values())
+
     def test_batch_peak_series_are_the_ledgers_members(self, scratch, assigned_copy):
         _skip_unless_attr(scratch.client.batch_peaks, "series")
         batch_id, ledgers = assigned_copy

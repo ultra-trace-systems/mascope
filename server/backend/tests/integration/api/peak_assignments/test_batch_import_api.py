@@ -318,6 +318,13 @@ async def test_the_engines_identity_lands_on_every_member_of_the_matched_anchor(
         assert members["p1"].role == role_code(ROLE_M0)
         assert members["p1"].owner_batch_peak_id is None
         assert members["p2"].candidate is None
+        # The member the import re-pointed is the engine's reading; the one it
+        # left keeps the engine of its fold, this server's (MAS-1438).
+        assert members["p1"].engine == "peaky"
+        assert members["p2"].engine == "mascope"
+    ledger = await _ledger(batch_id)
+    assert ledger[181]["member_engines"] == {"peaky": 2}
+    assert ledger[182]["member_engines"] == {"mascope": 2}
 
 
 async def test_a_mixed_batch_lands_a_row_on_the_anchor_of_each_instrument_type(
@@ -537,8 +544,12 @@ async def test_the_import_is_a_run_and_the_ledger_before_it_stays_readable(
         batch_id, min_n_present=1, batch_peak_run_id=fold.batch_peak_run_id
     )
     assert {row["consensus_formula"] for row in before["data"]} == {None}
+    # So does what read its members: the in-app fold, before the import.
+    assert [row["member_engines"] for row in before["data"]] == [{"mascope": 2}] * 3
     live = await get_batch_peak_ledger(batch_id, min_n_present=1)
     assert "C6H12O6" in {row["consensus_formula"] for row in live["data"]}
+    glucose = next(r for r in live["data"] if r["consensus_formula"] == "C6H12O6")
+    assert glucose["member_engines"] == {"peaky": 2}
 
 
 async def test_the_route_opens_a_run_and_refuses_what_it_cannot_honour(

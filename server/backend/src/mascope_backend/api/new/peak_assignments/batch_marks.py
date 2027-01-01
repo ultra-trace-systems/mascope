@@ -5,7 +5,7 @@ withdrawn decision can put it back (:func:`restore_marked`).
 
 Split from ``batch_peaks``, which re-exports every public name here, so
 ``from ...batch_peaks import mark_member`` keeps working. Of its five modules
-this one imports ``batch_peak_terms`` alone.
+this one imports only ``batch_peak_terms``, ``config`` and ``level_codes``.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from mascope_backend.api.new.peak_assignments.batch_peak_terms import (
     DEFAULT_DRIFT_MARGIN_PPM,
     _member,
 )
+from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.level_codes import (
     level_state,
     restore_level,
@@ -78,8 +79,8 @@ def batch_mark_of(member: Any) -> Optional[dict]:
 def batch_mark(member: Any, stage: str) -> dict:
     """The mark a batch stage leaves on a member it is about to rewrite: the
     stage, the version it writes at, and what the member read before - its
-    own fields, with the mark an earlier stage left nested inside - so a
-    withdrawn decision can put it back.
+    own fields, the engine that read it (``engine``), and the mark an earlier
+    stage left nested inside - so a withdrawn decision can put it back.
 
     It lives on the member, not on the batch peak's record of the decision,
     so it outlives that record (MAS-891): a later stage tells the batch's
@@ -87,6 +88,7 @@ def batch_mark(member: Any, stage: str) -> dict:
     """
     before = member_state(member)
     before.pop("sample_item_id", None)
+    before["engine"] = _member(member, "engine")
     earlier = batch_mark_of(member)
     if earlier is not None:
         before["batch_written"] = earlier
@@ -108,8 +110,17 @@ def mark_member(member: Any, stage: Optional[str]) -> None:
     member is read as one folded before it kept a target, off its new
     identity's registry entry (``fold_view.member_target_id``). Its stated
     level comes off and goes back too.
+
+    A stage's reading is this server's, whichever engine's run the member was
+    folded from, so the member names the in-app engine (``engine``, MAS-1438)
+    until the claim is withdrawn. A pin leaves the engine as it is, and an
+    import writes its own (``batch_propagation``).
     """
-    member.batch_written = None if stage is None else batch_mark(member, stage)
+    if stage is None:
+        member.batch_written = None
+    else:
+        member.batch_written = batch_mark(member, stage)
+        member.engine = IN_APP_ENGINE
     member.target_compound_id = None
     member.target_read = False
     restore_level(member, {})
@@ -139,6 +150,9 @@ def restore_marked(member: Any, stage: str) -> bool:
         setattr(member, key, before.get(key))
     # A mark made before the flag holds none: the member reads as it did then.
     member.target_read = bool(before.get("target_read"))
+    # One made before the engine was kept leaves the member's as it is.
+    if "engine" in before:
+        member.engine = before["engine"]
     restore_level(member, before)
     member.batch_written = before.get("batch_written")
     return True

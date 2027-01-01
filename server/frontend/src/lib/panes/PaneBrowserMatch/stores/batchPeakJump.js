@@ -74,7 +74,8 @@ export function measuredMembers(record) {
  * @returns {{consensus_formula: string|null, consensus_ion_formula: string|null,
  *   consensus_tier: string|null, consensus_role: string|null,
  *   support_fraction: number|null, n_present: number|null, n_assigned: number|null,
- *   n_winner: number|null, is_ambiguous: boolean, tier_reasons: Array|null}}
+ *   n_winner: number|null, is_ambiguous: boolean, tier_reasons: Array|null,
+ *   member_engines: Object<string, number>|null}}
  */
 export function batchReading(row) {
   return {
@@ -90,7 +91,9 @@ export function batchReading(row) {
     n_winner: row?.n_winner ?? null,
     is_ambiguous: Boolean(row?.is_ambiguous),
     // What the batch's own rules hold its tier down on, for the chip's mark.
-    tier_reasons: row?.tier_reasons ?? null
+    tier_reasons: row?.tier_reasons ?? null,
+    // How many members each engine read: the card names another engine's.
+    member_engines: row?.member_engines ?? null
   }
 }
 

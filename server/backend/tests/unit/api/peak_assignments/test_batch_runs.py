@@ -19,10 +19,12 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     MEMBER_FIELDS,
     anchor_snapshot_row,
     consensus_counts,
+    engine_counts,
     member_arrays,
     run_record,
     runs_to_prune,
     snapshot_anchor_meta,
+    snapshot_member_engines,
     snapshot_partition_samples,
     snapshot_series,
 )
@@ -96,6 +98,8 @@ def test_member_arrays_are_parallel_and_in_sample_order():
     assert arrays["target_compound_ids"] == [None, "tc-2"]
     # And whether the fold read it; a member without the flag reads false.
     assert arrays["target_reads"] == [False, True]
+    # The engine that read each, None where a member names none.
+    assert arrays["engines"] == [None, None]
     assert {len(v) for v in arrays.values()} == {2}
 
 
@@ -119,6 +123,33 @@ def test_a_snapshot_serves_the_member_targets_the_live_ledger_did():
     assert consensus_target_id(candidates, "C6H12O6", served) is None
     del row.members["target_compound_ids"]
     assert _snapshot_member_targets(row) == [(0, None, False), (0, None, False)]
+
+
+def test_the_members_engines_are_counted_over_those_that_name_one():
+    """MAS-1438: engine name -> members, in name order, leaving out a member
+    written before the engine was kept; None where no member names one."""
+    assert engine_counts(["peaky", "mascope", None, "peaky"]) == {
+        "mascope": 1,
+        "peaky": 2,
+    }
+    assert list(engine_counts(["zeta", "alpha"])) == ["alpha", "zeta"]
+    assert engine_counts([None, None]) is None
+    assert engine_counts([]) is None
+
+
+def test_a_snapshot_counts_the_engines_its_members_were_read_by():
+    members = [
+        _member("s1", "p1", engine="mascope"),
+        _member("s2", "p2", engine="peaky"),
+        _member("s3", "p3", engine=None),
+    ]
+    row = SimpleNamespace(members=member_arrays(members))
+    assert row.members["engines"] == ["mascope", "peaky", None]
+    assert snapshot_member_engines(row) == {"mascope": 1, "peaky": 1}
+    # One taken before the members kept their engine counts none.
+    del row.members["engines"]
+    assert snapshot_member_engines(row) is None
+    assert snapshot_member_engines(SimpleNamespace(members=None)) is None
 
 
 def test_the_snapshot_row_carries_the_consensus_the_registry_and_the_members():

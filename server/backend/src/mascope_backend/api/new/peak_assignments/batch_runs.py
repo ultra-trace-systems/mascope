@@ -47,6 +47,7 @@ recorded ``cancelled``, never current, as a failed one.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import datetime as dt
 from datetime import timezone
@@ -167,6 +168,7 @@ MEMBER_FIELDS = (
     "fit_scores",
     "p_corrects",
     "owner_batch_peak_ids",
+    "engines",
 )
 
 #: Rows inserted per statement when a snapshot is written.
@@ -215,6 +217,7 @@ def member_arrays(members: Iterable[Any]) -> dict[str, list]:
         "fit_scores": [_get(m, "fit_score") for m in rows],
         "p_corrects": [_get(m, "p_correct") for m in rows],
         "owner_batch_peak_ids": [_get(m, "owner_batch_peak_id") for m in rows],
+        "engines": [_get(m, "engine") for m in rows],
     }
 
 
@@ -286,6 +289,22 @@ def consensus_counts(provenance: Any) -> dict:
         return value if isinstance(value, int) and not isinstance(value, bool) else None
 
     return {"n_assigned": count("n_assigned"), "n_winner": count("n_winner")}
+
+
+def engine_counts(engines: Iterable[Optional[str]]) -> Optional[dict[str, int]]:
+    """How many members each engine read, over the members that name one
+    (``BatchPeakOccurrence.engine``), keyed by engine name in name order; None
+    where none names one: every member was written before the engine was
+    kept, or the anchor has no member."""
+    counts = Counter(engine for engine in engines if engine)
+    return dict(sorted(counts.items())) if counts else None
+
+
+def snapshot_member_engines(row: Any) -> Optional[dict[str, int]]:
+    """:func:`engine_counts` for a run's snapshot row, off its member arrays:
+    None on a snapshot taken before the members kept their engine."""
+    arrays = row.members if isinstance(row.members, dict) else {}
+    return engine_counts(arrays.get("engines") or [])
 
 
 def snapshot_consensus_counts(row: Any) -> dict:
@@ -565,6 +584,7 @@ async def _snapshot(session, run: BatchPeakRun) -> int:
                     BatchPeakOccurrence.fit_score,
                     BatchPeakOccurrence.p_correct,
                     BatchPeakOccurrence.owner_batch_peak_id,
+                    BatchPeakOccurrence.engine,
                 )
                 .join(
                     BatchPeak,
@@ -971,6 +991,7 @@ __all__ = [
     "close_shielded",
     "complete_run",
     "current_run",
+    "engine_counts",
     "engine_tier_filters",
     "ensure_current_run",
     "fail_run",
@@ -983,6 +1004,7 @@ __all__ = [
     "running_run",
     "runs_to_prune",
     "snapshot_anchor_meta",
+    "snapshot_member_engines",
     "snapshot_partition_samples",
     "snapshot_rows",
     "snapshot_series",

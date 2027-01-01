@@ -3458,6 +3458,18 @@ class BatchPeakOccurrence(Base):
     level_by: Mapped[Optional[int]] = mapped_column(SmallInteger)
     level_evidence: Mapped[Optional[str]] = mapped_column(Text)
     level_lift: Mapped[Optional[str]] = mapped_column(Text)
+    # The engine that read this member, as the run it was folded from names
+    # itself (``PeakAssignmentRun.engine``): the in-app engine's name for an
+    # in-app run and for a fold with no run, an importing engine's for a run
+    # it published, and a batch import's for a member that import re-pointed
+    # (MAS-1438). A batch stage that rewrites the member puts the in-app
+    # engine's name here, and a withdrawn claim puts back the one before
+    # (``batch_marks.mark_member``). It outlives the run, which retention may
+    # delete. NULL only on a member written before the column and neither
+    # backfilled nor rewritten since. Served as a
+    # count per engine on the batch peak's ledger row (``member_engines``);
+    # no tier, vote or consensus reads it.
+    engine: Mapped[Optional[str]] = mapped_column(String(64))
 
     # Relationships. Two foreign keys point at batch_peak (membership and the
     # family link), so the membership relationship names its own.

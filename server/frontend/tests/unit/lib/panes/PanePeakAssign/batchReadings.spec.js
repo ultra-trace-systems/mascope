@@ -6,6 +6,7 @@ import {
   batchDecisions,
   batchMembers,
   batchWhyNotes,
+  enginesLine,
   holdingMarks,
   memberName,
   otherReadings,
@@ -28,6 +29,38 @@ const member = (id, formula, extra = {}) => ({
   assigned: Boolean(formula),
   unstated: null,
   ...extra
+})
+
+describe('enginesLine', () => {
+  it('counts the samples another engine read, out of those that hold the peak', () => {
+    expect(enginesLine({ mascope: 7, peaky: 3 }, 10)).toBe('3 of 10 samples read by peaky')
+    expect(enginesLine({ peaky: 1 }, 1)).toBe('1 of 1 sample read by peaky')
+    // Out of every sample that holds it, those whose member names no engine
+    // included.
+    expect(enginesLine({ mascope: 2, peaky: 1 }, 5)).toBe('1 of 5 samples read by peaky')
+  })
+
+  it('names the larger of two other engines first', () => {
+    expect(enginesLine({ mascope: 5, alpha: 2, beta: 3 }, 10)).toBe(
+      '3 of 10 samples read by beta, 2 by alpha'
+    )
+    // A tie reads in name order.
+    expect(enginesLine({ beta: 2, alpha: 2 }, 4)).toBe('2 of 4 samples read by alpha, 2 by beta')
+  })
+
+  it("says nothing where only this deployment's engines read the peak", () => {
+    expect(enginesLine({ mascope: 10 }, 10)).toBe('')
+    // The reserved names, as the server reserves them: case-insensitively.
+    expect(enginesLine({ Mascope: 2, 'mascope-copy': 1, batch: 1 }, 4)).toBe('')
+    expect(enginesLine({ peaky: 0 }, 4)).toBe('')
+    // A row from a server that predates the count, or whose members predate it.
+    expect(enginesLine(null, 4)).toBe('')
+    expect(enginesLine(undefined, 4)).toBe('')
+  })
+
+  it('counts out of the members that name an engine where the samples are unknown', () => {
+    expect(enginesLine({ mascope: 2, peaky: 1 })).toBe('1 of 3 samples read by peaky')
+  })
 })
 
 describe('agreementLine', () => {

@@ -284,7 +284,9 @@ newest completed runs per sample *and engine*, and deletes that engine's
 older ones. An engine that publishes again therefore pushes out its own older
 runs, never Mascope's. Across all engines a sample keeps at most twelve runs,
 not counting the runs of Mascope's own engine. To make a published run the
-latest one again, publish it again.
+latest one again, publish it again. The batch ledger still says which engine
+read each batch peak's samples after the run is deleted: `member_engines` on
+its rows counts them per engine.
 
 **A partial import is allowed, and the batch ledger then holds only its rows
 for the sample.** A run may cover some of the sample's peaks, and the ledger

@@ -1126,7 +1126,22 @@ Each step is its own PR, and each leaves the system shippable:
    with it, so the engine is visible on the auto-selected run without opening
    the list. The declared `tier_bands` ride on the engine chip's tooltip. The
    SDK needed no plumbing - `list_runs` is a passthrough - only its documented
-   column list.
+   column list. **The batch surface carries it per member too** (MAS-1438,
+   #1882): a run's fold-in writes its `engine` on every batch member it writes
+   (`batch_peak_occurrence.engine`; the in-app name for an in-app run and for
+   a fold with no run), a batch import writes its own on the members it
+   re-points, and a batch stage (the search, the series and the others) writes
+   the in-app name on the members it rewrites, which a withdrawn claim undoes.
+   Each batch ledger row serves `member_engines`, engine name -> members. The
+   member keeps it when retention deletes the run. So the
+   step's gate - a user knows which engine produced what they read before
+   trusting a tier - reaches the batch consensus, where the inspector card's
+   batch line names another engine's share ("3 of 10 samples read by X").
+   Members folded before that revision name none, except those still linked
+   to an imported run's row that no stage had rewritten, which its migration
+   backfilled. A batch import leaves a member's run link as it was, so the
+   members of one made before that revision name its engine only once the
+   result is imported again.
 5. **SDK triggering + verification + fit** - `assign` / `verify` /
    `list_verifications` / `fit_aggregate`, the polling helper, hermetic unit
    tests. **Shipped**, the polling helper as `wait_for_run`.

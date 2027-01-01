@@ -2635,6 +2635,8 @@ boxes read *—* with the reason under them, and it has no isotope pattern secti
   not counted against the batch. Where every sample's run reads one, the line says *2 of
   the 3 agree*, or *all 3 agree*. Where no sample's run reads a formula, as on a formula
   pinned by hand that no sample's run reads, the line gives the number of samples alone.
+  Where another engine made the reading in some of those samples, the line adds how many,
+  as in *3 of 10 samples read by peaky* (see [Assignment runs](#assignment-runs)).
   The tier chip on the line carries the same cap mark as the ledger's chip, where the
   batch's own rules hold the tier down. The formula that heads the card is the sample's own run's, which
   may not be the batch's: the line then says *This sample's run assigned* that formula. It
@@ -3079,6 +3081,22 @@ The in-app engine's name is reserved, so the chip cannot be forged. Verification
 recorded against an imported run are kept and shown, but stay out of the
 instrument-wide confidence calibration, whose labels come only from runs this
 server computed.
+
+A published run also counts in its sample's batch: its readings vote on the formula and
+tier of each batch peak beside Mascope's own. Where another engine made the reading in
+some of a batch peak's samples, the peak inspector, opened from that batch peak, says how
+many, as in *3 of 10 samples read by peaky*. A batch result imported from another engine
+counts the same way. A reading that one of Mascope's own batch steps made, such as the
+batch search, counts as Mascope's, even in a sample whose run came from another engine.
+The count stays after the published run is deleted.
+
+Two kinds of reading made before your server was upgraded to keep this count are missing
+from it:
+
+- Those of a published run deleted before the upgrade. The sample is counted once you
+  publish a run for it again.
+- Those of a batch result imported before the upgrade. It is counted once you import it
+  again.
 
 ### Decoy runs
 

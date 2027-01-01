@@ -175,6 +175,15 @@ class BatchPeaksResource(BaseResource):
                  them carry, a tie read as the weaker, and the count per
                  level; null where no such member states one, on an earlier
                  run's ledger, and absent from a server that predates them),
+                 ``member_engines`` (how many of the batch peak's members
+                 each engine read, engine name to count: the run a member
+                 was folded from names its engine, ``mascope`` for this
+                 server's own, a batch import names itself on the members
+                 it re-points, and a member this server's batch steps
+                 rewrote counts as ``mascope``; null where no member names
+                 one, every member having been folded before the server
+                 kept it,
+                 and absent from a server that predates it),
                  ``level``, ``level_evidence``, ``level_lift`` and
                  ``identification_level`` (the batch peak's own
                  identification level, read off its members' runs and the
