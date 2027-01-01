@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 
 from mascope_backend.api.lib.api_features import api_route
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
@@ -13,7 +13,7 @@ from mascope_backend.api.new.cheminfo.service import (
     retrieve_compositions_by_mz,
 )
 from mascope_backend.api.new.workspaces.dependencies import require_sample_role
-from mascope_backend.db import User
+from mascope_backend.db import User, release_request_session
 from mascope_backend.db.id import gen_id
 
 
@@ -23,7 +23,7 @@ cheminfo_router = APIRouter(prefix="/api/cheminfo", tags=["cheminfo"])
 @cheminfo_router.post("/mz/query")
 @api_route(token_access=True)
 async def retrieve_compositions_by_mz_route(
-    body: CheminfoQueryBody, user=Depends(guest_user)
+    request: Request, body: CheminfoQueryBody, user=Depends(guest_user)
 ) -> dict:
     """
     Find molecular compositions matching a given m/z value.
@@ -32,13 +32,27 @@ async def retrieve_compositions_by_mz_route(
     that match the provided m/z value within the specified precision. Results can be
     filtered by formula ranges and ionization mechanisms.
 
+    The search ends when the client closes the request.
+
+    :param request: The request, watched for the client going away.
+    :type request: Request
     :param body: Query parameters including m/z value, precision, formula ranges, and
         ionization mechanisms
     :type body: CheminfoQueryBody
     :return: List of potential molecular formulas matching the m/z value
     :rtype: dict
     """
-    return await retrieve_compositions_by_mz(**body.model_dump())
+    # The search may run long, or wait for another: not with a database permit.
+    await release_request_session(request)
+
+    async def client_gone() -> None:
+        # The body is read, so the next message is the disconnect.
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    return await retrieve_compositions_by_mz(
+        **body.model_dump(), client_gone=client_gone
+    )
 
 
 @cheminfo_router.post("/mz/match/sample/{sample_item_id}")

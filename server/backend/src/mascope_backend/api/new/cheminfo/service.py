@@ -1,4 +1,7 @@
+import asyncio
 import math
+import threading
+from collections.abc import Awaitable, Callable
 
 import numpy as np
 import pandas as pd
@@ -15,6 +18,7 @@ from mascope_backend.api.lib.api_features import (
     api_controller,
     api_controller_background_task,
 )
+from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
 from mascope_backend.api.new.cheminfo.config import cheminfo_config
 from mascope_backend.api.new.cheminfo.match_results import save_match_result
 from mascope_backend.api.new.cheminfo.utils import (
@@ -38,6 +42,7 @@ from mascope_backend.db import (
 from mascope_backend.runtime import runtime
 from mascope_match.params import BaseMatchParams
 from mascope_tools.composition import CompositionSearchConfig
+from mascope_tools.composition.exceptions import CompositionSearchStopped
 from mascope_tools.composition.finder import find_compositions
 from mascope_tools.composition.heuristic_filter import formula_plausibility
 from mascope_tools.composition.utils import (
@@ -47,6 +52,16 @@ from mascope_tools.composition.utils import (
     to_hill_order,
 )
 
+
+# One composition search at a time per worker, the others waiting here on the
+# event loop. The walk is CPU-bound Python: two at once in one process share the
+# interpreter and finish no sooner than one after the other, and searches let
+# into the thread pool freely could take every thread the filestore reads need.
+_composition_search_lock = asyncio.Lock()
+
+# The status of an answer to a client that is no longer there to read it: nginx's
+# "client closed request". It reaches the access log only.
+_CLIENT_CLOSED_REQUEST = 499
 
 # Columns ion_score_v2 needs on a candidate's isotope frame.
 _FIT_COLS = frozenset({"relative_abundance", "match_mz_error", "sample_peak_intensity"})
@@ -226,6 +241,54 @@ def _one_reading_per_ion(readings: list[tuple[dict, bool]]) -> list[dict]:
     return [result for index, (result, _) in enumerate(readings) if index in kept]
 
 
+async def _search_compositions(
+    mz: float,
+    config: CompositionSearchConfig,
+    isotopologue_floor: float | None,
+    client_gone: Callable[[], Awaitable[None]] | None,
+) -> list[dict]:
+    """Run the composition finder off the event loop, when its turn comes.
+
+    The search ends early when its client goes away or the call is cancelled. A
+    search whose client left while it waited ends as soon as it starts.
+
+    :param mz: The m/z searched.
+    :param config: The search's configuration.
+    :param isotopologue_floor: See `find_compositions`.
+    :param client_gone: Returns once nobody waits for the answer. None for a
+        search with no client to lose, which runs to its end.
+    :raises ApiException: (499) The client went away before the search ended.
+    :return: The finder's results.
+    """
+    stop = threading.Event()
+
+    async def stop_when_gone() -> None:
+        await client_gone()
+        stop.set()
+
+    watch = asyncio.create_task(stop_when_gone()) if client_gone else None
+    try:
+        async with _composition_search_lock:
+            return await asyncio.to_thread(
+                find_compositions,
+                mz,
+                config,
+                isotopologue_floor=isotopologue_floor,
+                should_stop=stop.is_set,
+            )
+    except CompositionSearchStopped as e:
+        raise ApiException(
+            "The composition search was stopped: its request was closed",
+            tech_message=None,
+            status_code=_CLIENT_CLOSED_REQUEST,
+        ) from e
+    finally:
+        # A cancelled call leaves its thread running; this is what ends it.
+        stop.set()
+        if watch is not None:
+            watch.cancel()
+
+
 @api_controller()
 async def retrieve_compositions_by_mz(
     mz: float,
@@ -234,6 +297,7 @@ async def retrieve_compositions_by_mz(
     formula_ranges: str = cheminfo_config.DEFAULT_FORMULA_RANGE,
     known_only: bool = False,
     isotopologues: bool = False,
+    client_gone: Callable[[], Awaitable[None]] | None = None,
 ) -> dict:
     """
     Find molecular compositions for a given m/z value using Mascope Tools.
@@ -271,6 +335,9 @@ async def retrieve_compositions_by_mz(
         not only its monoisotopic line. Defaults to False, the search as it
         always was.
     :type isotopologues: bool
+    :param client_gone: Returns once the client that asked has gone away, which
+        ends the search. None when there is no such client.
+    :type client_gone: None | Callable[[], Awaitable[None]]
     :return: Metadata and a result array of records containing the following fields:
         - target_compound_formula
         - target_compound_unsaturation
@@ -322,12 +389,13 @@ async def retrieve_compositions_by_mz(
         max_unsaturation=10000.0,
         max_result_rows=1000,
     )
-    composition_results = find_compositions(
+    composition_results = await _search_compositions(
         mz,
         config,
         isotopologue_floor=(
             cheminfo_config.ISOTOPOLOGUE_FLOOR if isotopologues else None
         ),
+        client_gone=client_gone,
     )
 
     # Map Mascope Tools results to the expected response format, each with

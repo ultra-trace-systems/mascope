@@ -286,6 +286,31 @@ class TestHandlersOffloadTheirBlockingWork:
 
         assert controller._sync_load_sample_file_peaks in to_thread_spy
 
+    @pytest.mark.asyncio
+    async def test_composition_search_offloads(
+        self, to_thread_spy, monkeypatch, test_ionization_mechanisms
+    ):
+        """The walk of the element box is CPU-bound and can run for minutes."""
+        from mascope_backend.api.new.cheminfo import service
+
+        searched_on: list[threading.Thread] = []
+
+        def finder(*args, **kwargs):
+            searched_on.append(threading.current_thread())
+            return []
+
+        monkeypatch.setattr(service, "find_compositions", finder)
+
+        await service.retrieve_compositions_by_mz(
+            mz=180.1,
+            ionization_mechanism_ids=[
+                test_ionization_mechanisms[0].ionization_mechanism_id
+            ],
+        )
+
+        assert finder in to_thread_spy
+        assert searched_on and searched_on[0] is not threading.current_thread()
+
 
 class _StubCalibrationHandler:
     """A handler with the real locking, and a body that only counts itself.
