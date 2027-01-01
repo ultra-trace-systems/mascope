@@ -19,7 +19,8 @@ TOF H's nitrate files keep their stored fits: no refit on the site's node holds 
 axis (MAS-948).
 Site B's sets were screened at their low end too, and all five are kept (MAS-1676). Of the node's changes (milestone 2), the record that says what a fit was made on (MAS-182), the
 three-parameter model (MAS-183) and the search that finds the calibrants however far the acquisition
-axis drifts (MAS-951) are in; the rest are still to come. How the existing data is re-calibrated is
+axis drifts (MAS-951) are in; the rest are still to come. The node fits mode 2 but keeps mode 0 for
+every file since MAS-1805 (section 3, "The fit"). How the existing data is re-calibrated is
 decided (MAS-192, section 6), which stored files a refit can read is counted (MAS-193, section 6),
 and the runner that refits them is built (MAS-195, section 6). Sites are named by letter and
 instruments by neutral labels (TOF H, TOF M, B1–B3) throughout, as everywhere in this repository.
@@ -742,11 +743,29 @@ least-squares solution of `i` against `√m`. The record is `{"mode": 0, "par": 
 
 Since MAS-183 it also fits mode 2, `i = p1·m^p3 + p2`, started from the mode-0 solution and
 p3 = 0.5 under the same loss, with its steps scaled per parameter (`MODE2_P3_SCALE`). The node
-selects the calibrants under mode 0, then fits mode 2 to the ones it kept, and keeps mode 2 when
-its mean error at each calibrant ion left out of the fit, in turn, is more than 0.5 ppm below mode
-0's (`TOF_MODE2_MIN_GAIN_PPM`), on four ions or more (`TOF_MODE2_MIN_IONS`). An ion is left out with
-all its lines, since a bromide ion's two lines 2 Th apart read the axis at one place. A mode-2 fit
-whose offset p2 is at or past index 0 is not kept: mode 2 gives the samples before it no mass.
+selects the calibrants under mode 0, then fits mode 2 to the ones it kept, and reads each model's
+mean error at each calibrant ion left out of the fit, in turn, on four ions or more
+(`TOF_MODE2_MIN_IONS`). An ion is left out with all its lines, since a bromide ion's two lines 2 Th
+apart read the axis at one place. A mode-2 fit whose offset p2 is at or past index 0 has no error:
+mode 2 gives the samples before it no mass.
+
+Node versions 2 and 3 kept mode 2 when its held-out error was more than 0.5 ppm below mode 0's
+(MAS-181). Since MAS-1805 (node version 4) the node keeps mode 0 for every file and records both
+errors (`quality.model.compared`), the evidence for a later rule per instrument. The choice was made
+file by file, on calibrants that end at 188 Th (nitrate) and about 240 Th (bromide) on B1, and it
+decided the axis to 700 Th. The `recalibrate_tof` dry runs at sites A and B on v1.18.2 kept mode 2
+on 805 of 9,034 B1 nitrate fits and 1,282 of 9,008 B1 bromide fits, moving 300–500 Th by a median
+−46 and −27 ppm. On one B1 nitrate day 27 of 48 files took mode 2; at 300–500 Th those sat 25 to 76
+ppm from their neighbours in time, against 2 to 12 ppm on their stored axes. 93 % of the fits were
+`ok`, so neither the bar nor the `extrapolated` check flagged them. Against known NO3− adducts on 102
+of the B1 nitrate files, mode 0 reads high above 240 Th (+6 ppm at 248 Th to +38 ppm at 371 Th) and
+mode 2 overcorrects (−10 to −19 ppm at 248–355 Th): the curvature is real, and an exponent fitted
+per file on the calibrants alone overshoots it. Asking mode 2 to win at the highest calibrant left out still split the
+same files (55 of 102 nitrate, 63 of 89 bromide). Given up: TOF H at 41–58 Th goes back from about
+−4 to −8 ppm (MAS-181's measurement), and B1 nitrate at 108–125 Th from about +1 to −6 ppm. Version
+4 puts every version-3 record off the re-calibration's target, so the stored mode-2 fits are refit;
+until then they apply and lend to a transfer like any other. The audit reproduces a record of
+versions 2 and 3 by their rule (`gain_rule`, `GAIN_RULE_MIN_GAIN_PPM` in `tof_calibration_audit`).
 
 A fit needs at least three matched points; fewer leaves the file with the warning "Not enough
 calibration peaks". A fit in one model alone, as the audit makes, takes one point more than the
@@ -806,7 +825,8 @@ Since MAS-183 the `model` also lists each model's held-out error (`compared`, nu
 four ions) and the gain mode 2 needs (`min_gain_ppm`), and the node is version 2. Since MAS-951 the
 block also has `search`: the window the winning axis was found in (`window_ppm`, 250 or 500) and
 how many lines and ions it held (`n_lines`, `n_ions`), and the node is version 3. `refine_window`
-is still recorded, and no longer limits a TOF search.
+is still recorded, and no longer limits a TOF search. Since MAS-1805 the node keeps mode 0 for
+every file and the `model` block has no `min_gain_ppm`; with MAS-1810's search, the node is version 4.
 A record fitted before then keeps only the counts and means. Two other kinds of record
 exist: the converter's `{"mode": 0, "par": [...]}` with the acquisition software's coefficients,
 stamped `status: "unfitted"` since 2026-09-18 and recognised without the stamp before that
@@ -1333,6 +1353,12 @@ the answers.
 - **When the TOF fit uses three parameters** (MAS-181). *Decided:* fit both, and keep mode 2 only
   when it lowers the leave-one-out residual by more than a threshold (0.5 ppm proposed), with at
   least four retained calibrants; the comparison goes into the quality block. No new setting.
+  *Changed* (2027-01-01, MAS-1805): the node keeps mode 0 for every file, and the comparison stays
+  in the quality block. Chosen file by file on calibrants that end at 188–240 Th, mode 2 put files
+  minutes apart on axes 25 to 76 ppm apart at 300–500 Th, and overcorrected the curvature mode 0
+  leaves there (section 3, "The fit"). The low-end losses are accepted. Open, and not a decision
+  yet: following the curvature another way, such as one exponent per instrument, which needs a
+  measurement of its own.
 - **What calibrates files whose mode has no calibrants** (site B ambient and zero, about 16,000
   files) (MAS-178). Options: (a) a calibrant list per such mode from ions ambient or zero spectra
   reliably show (NO3−, HSO4− and their clusters), which needs the customer's chemistry and measured
@@ -1504,8 +1530,9 @@ How it does each, as built:
   (2,171 fits over eight TOFs) five fits needed a wider tolerance, and all five missed the bar on
   `residual`. In four of them a peak 101 ppm from a labelled calibrant the files did not carry
   passed as it at 120 ppm. Now a TOF file gets one attempt, at the mode's tolerance, in ingest
-  and in the dry run alike. The node version stays 3: a fit made at the first attempt is the same
-  as before, and a new version would put every re-calibrated file off target.
+  and in the dry run alike. That change kept node version 3: a fit made at the first attempt is the
+  same as before, and a new version would put every re-calibrated file off target. Node version 4
+  came with MAS-1810's search and MAS-1805, which keeps mode 0 for every file (section 3).
 - **A rollback is bit for bit** whatever the old record was. An applied fit gives its axes back by
   itself. The converter's record does not: its coefficients count samples from the start of the raw
   file's axis, which the converter cut, so the stored axes are the record's from the index the cut

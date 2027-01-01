@@ -36,7 +36,7 @@ A peak that overlaps a neighbour within one FWHM by the instrument's resolution 
 A TOF peak is 110 to about 430 ppm wide, so on a TOF file the overlap test looks for the neighbour no further than 100 ppm: as far as it looked when only the peaks within the 100 ppm refine window reached it.
 Each line keeps its eight strongest remaining peaks in the window, by time-averaged peak area, and the search below decides which of them is the calibrant.
 A fit needs at least three matched points; fewer leaves the file with the warning *Not enough calibration peaks*.
-The three-parameter model below is tried only where the points kept come from four ions or more.
+The three-parameter model below is compared with the square-root model only where the points kept come from four ions or more. The fit itself is always the square-root model's.
 The residual rule that keeps or drops a point in the fit below is 15 ppm, and a fit whose mean post-fit residual exceeds 15 ppm, or whose points all come from one ion, warns *Calibration inaccurate*.
 
 ### How a TOF file's calibrants are found
@@ -254,8 +254,11 @@ $$m = \left( \frac{\text{TOF} - p_1}{p_0} \right)^{1/p_2}$$
 The square-root model is this one at $p_2 = 0.5$.
 The fit starts from the square-root fit's coefficients and $p_2 = 0.5$, and uses the same soft $L_1$ loss.
 
+The pipeline fits it beside the square-root model and records how well each one predicts the calibrants.
+It keeps the square-root fit for every file.
+
 With a parameter more, the three-parameter model always fits the calibrants at least as closely, so its own residuals cannot say whether it reads the axis better.
-The pipeline judges it by leave-one-out cross-validation ([Stone, 1974](https://doi.org/10.1111/j.2517-6161.1974.tb00994.x)):
+The pipeline measures each model by leave-one-out cross-validation ([Stone, 1974](https://doi.org/10.1111/j.2517-6161.1974.tb00994.x)):
 
 ```mermaid
 flowchart TD
@@ -263,15 +266,22 @@ flowchart TD
   B -- no --> K0[Keep the square-root fit]
   B -- yes --> C[Fit each model without one ion, in turn]
   C --> D[Read each model's error at the ion left out]
-  D --> E{"Three-parameter error lower by more than 0.5 ppm?"}
-  E -- yes --> K2[Keep the three-parameter fit]
-  E -- no --> K0
+  D --> R[Record both errors]
+  R --> K0
 ```
 
 - The calibrants are those the square-root fit keeps, by the rules above.
 - Each model is fitted on the lines of every calibrant ion but one, in turn, and its error is read at the lines of the ion left out. An ion's lines are left out together: the two lines of a bromide ion lie 2 Th apart and read the axis at one place.
-- The three-parameter fit is kept when its mean held-out error is more than 0.5 ppm below the square-root model's. Otherwise the square-root fit is kept, as it is when the calibrants come from fewer than four ions.
-- A three-parameter fit whose offset $p_1$ lies at or past the first time-of-flight sample is not kept either: it would give the samples before the offset no mass.
+- The record keeps both mean held-out errors. The square-root fit is kept whatever they are.
+- A three-parameter fit whose offset $p_1$ lies at or past the first time-of-flight sample has no error in the record: it would give the samples before the offset no mass.
+
+**Why the square-root model is kept.** Versions 2 and 3 of the calibration step kept the three-parameter fit where its mean held-out error was more than 0.5 ppm below the square-root model's.
+That choice was made file by file, on the calibrants alone, and on most negative-ion TOFs the calibrants end at 188 to 240 Th.
+The model chosen then decided the axis far above them: on one instrument, 27 of one day's 48 files took the three-parameter model, and at 300 to 500 Th they sat 25 to 76 ppm from the files recorded beside them.
+Against known compounds on 102 such files, the square-root model does read high above 240 Th, by up to +38 ppm, so the curvature is real; the three-parameter fits overcorrected it, to about −19 ppm at 294 to 355 Th.
+So every file is now fitted with the same model, and the recorded errors are the evidence for a later rule per instrument.
+This gives back some accuracy at the low end: on one TOF, 41 to 58 Th reads about −8 ppm instead of −4 ppm, and on another, 108 to 125 Th reads about −6 ppm instead of +1 ppm.
+A file fitted in the three-parameter model keeps its record, which applies and lends to a [transfer](#modes-without-calibrants-a-calibration-transferred-from-neighbouring-files) as before, until it is fitted again.
 
 #### What a TOF record says
 
@@ -283,9 +293,9 @@ Beside its parameters and the counts and mean errors of its quality block, a TOF
 - **Strong peaks**: how far the file's strong peaks reach: those of the fit's polarity with a signal-to-noise ratio of 20 or more, read at the fifth lowest and the fifth highest, so that a stray peak at the end of the axis does not decide it. The record keeps their count beside it. The [verification](#verification) holds this reach against the span.
 - **Lines**: how many distinct lines the collection offered above the abundance floor, matched or not. A line two ions share counts once. A line of an optional anchor counts only where the fit kept it; the record keeps the count of those it left out beside it (`n_optional_lines`).
 - **Collection**: the calibration collection, and a hash of the isotopes it offered under the mode's ionization mechanisms: their formulas, exact m/z and abundances. Editing the collection's compounds changes the hash, so files fitted on different versions of one collection can be told apart. The hash is the same on every server.
-- **Model**: the model kept, by Tofwerk's number: 0 for the square-root model, 2 for the three-parameter one. Its equation is in Tofwerk's names, `i = p1*sqrt(m) + p2` or `i = p1*m^p3 + p2`: `i` is the time-of-flight index, `p1` and `p2` are $p_0$ and $p_1$ above, and `p3` is $p_2$. Beside it, `compared` lists each model's mean held-out error in ppm, and `min_gain_ppm` the 0.5 ppm the three-parameter model has to gain. `compared` is empty (`null`) when the calibrants came from fewer than four ions, and a model whose fits failed has no error in it.
+- **Model**: the model kept, by Tofwerk's number: 0 for the square-root model, which every fit keeps since node version 4; 2 for the three-parameter one, which a fit of version 2 or 3 could keep. Its equation is in Tofwerk's names, `i = p1*sqrt(m) + p2` or `i = p1*m^p3 + p2`: `i` is the time-of-flight index, `p1` and `p2` are $p_0$ and $p_1$ above, and `p3` is $p_2$. Beside it, `compared` lists each model's mean held-out error in ppm. `compared` is empty (`null`) when the calibrants came from fewer than four ions, and a model whose fits failed has no error in it. A record of version 2 or 3 also has `min_gain_ppm`, the 0.5 ppm the three-parameter model then had to gain to be kept.
 - **Search**: how the calibrants were found: the window the winning axis was found in, in ppm (`window_ppm`): 250, or 500 where the search had to look further, and how many lines, of how many ions, the winning axis held within the tolerance (`n_lines`, `n_ions`). The record keeps the refinement window it was given as well, which no longer limits a TOF search.
-- **Node version**: the version of the calibration step that made the fit. Version 1 fitted the square-root model alone; version 2 also tries the three-parameter one; version 3 finds the calibrants by the search above, where versions 1 and 2 matched each within the refinement window of where the file's axis put it; version 4 ranks the axes by the ions no other line contradicts first, and counts those ions to take an axis from the 500 ppm window.
+- **Node version**: the version of the calibration step that made the fit. Version 1 fitted the square-root model alone; version 2 also fits the three-parameter one, and keeps it where it predicts the calibrants better; version 3 finds the calibrants by the search above, where versions 1 and 2 matched each within the refinement window of where the file's axis put it; version 4 ranks the axes by the ions no other line contradicts first, counts those ions to take an axis from the 500 ppm window, and keeps the square-root model for every file, still recording the comparison. A [re-calibration](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#re-calibrating-a-tof-instruments-stored-files) fits again every file an earlier version fitted.
 - **Acquisition axis** (`acquisition_axis`): the axis the acquisition software wrote, as the file converter read it from the TofDaq file: its Tofwerk mode and parameters, and how many samples of the raw axis the stored one starts after (`raw_index_offset`; the converter leaves out the samples below 10 Th). A fit replaces the converter's record, and a refit observes its lines on the axis the fit before set, so without this a refitted file could no longer say how far off it was acquired. Every record a fit or a [transfer](#modes-without-calibrants-a-calibration-transferred-from-neighbouring-files) writes keeps it: from the record it replaces when that has it, from the converter's record on a file's first fit, and otherwise from the TofDaq file, read again (its calibration attributes and the length of its axis, a few milliseconds a file).
 - **Acquisition offsets** (`acquisition_offsets`): where neither gives the axis, a file fitted before records kept it and whose TofDaq file is not in the filestore, the per-line offsets its record knew, each line's exact m/z and its offset in ppm, kept and handed on from refit to refit. A record that was itself a refit's, one whose acquisition drift was carried from the fit before it, observed its lines on a moved axis: it hands on no offsets, and the new record carries its acquisition drift as records did before. A record never ends with less of the acquisition axis than the one it replaces.
 - **Fitted at** (`fitted_at`): when the record was written, in UTC.

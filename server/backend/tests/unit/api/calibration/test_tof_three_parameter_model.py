@@ -1,19 +1,25 @@
 """
-When the TOF node fits Tofwerk's three-parameter mode 2 instead of mode 0.
+The TOF node's two models: it keeps mode 0, and compares mode 2 beside it.
 
 The node selects its calibrants under mode 0 as it always did - the 15 ppm
 residual rule, the exact subset search for five matches or fewer - and then
-fits mode 2, ``i = p1*m^p3 + p2``, to the calibrants it kept as well. It
-keeps mode 2 only where mode 2 predicts each calibrant ion, fitted on the
-others, better than mode 0 does by more than 0.5 ppm on average, and only
-on four ions or more: the two lines of a bromide ion read the axis at one
-place, and one left in would hold it where the other is read. The record
-says which model it kept and what each one's held-out error was.
+fits Tofwerk's three-parameter mode 2, ``i = p1*m^p3 + p2``, to the
+calibrants it kept as well. It reads each model at each calibrant ion left
+out of its fit, in turn, on four ions or more: the two lines of a bromide
+ion read the axis at one place, and one left in would hold it where the
+other is read. The record keeps both models' held-out errors.
 
-A fit in one model alone, as the calibration audit asks for, selects its
-calibrants under that model too, and a model never takes as few calibrants
-as it has parameters: it would fit them exactly, and the subset search,
-which keeps the set that agrees with itself best, would keep any such set.
+Since node version 4 (MAS-1805) the node keeps mode 0 for every file,
+however the two compare. Versions 2 and 3 kept mode 2 where its held-out
+error was the lower by more than 0.5 ppm (MAS-181): a choice made file by
+file on the calibrants alone, which put files minutes apart on axes tens of
+ppm apart above them. The calibration audit still chooses that way to
+reproduce their records (``gain_rule``), and its rule is tested here too.
+
+A fit in one model alone, as the audit asks for, selects its calibrants
+under that model too, and a model never takes as few calibrants as it has
+parameters: it would fit them exactly, and the subset search, which keeps
+the set that agrees with itself best, would keep any such set.
 
 The files are the audit's synthetic TOF file (``tof_audit_support``), with
 the peaks on a mode-2 axis bent away from a square root by as much as a
@@ -21,6 +27,7 @@ TOF's axis bends across its calibrants: a few ppm.
 """
 
 import os
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import numpy as np
@@ -32,10 +39,14 @@ import xarray as xr
 import mascope_file.io as m_io
 import mascope_file.name as m_name
 from mascope_backend.api.controllers.calibration.lib import calibration_mz_fit
+from mascope_backend.api.controllers.calibration.lib import (
+    tof_calibration_audit as audit,
+)
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
-    TOF_MODE2_MIN_GAIN_PPM,
+    TOF_CALIBRATION_NODE_VERSION,
     TofCalibrationHandler,
 )
+from mascope_backend.db.scripts import recalibrate_tof
 from mascope_tofwerk.calibration import mz_calibrate, tof_to_mass
 
 
@@ -51,6 +62,9 @@ FIVE = support.CALIBRANTS
 FOUR = ["NO3", "HN2O6", "Br"]
 #: Three lines of three ions: the nitrate series alone.
 THREE = ["NO3", "HN2O6", "H2N3O9"]
+#: Four lines of four ions, as a nitrate mode's calibrants: NO3- at 61.99
+#: Th, NO3-.H2O at 80.00, NO3-.HNO3 at 124.98 and NO3-.(HNO3)2 at 187.98.
+NITRATE = ["NO3", "H2NO4", "HN2O6", "H2N3O9"]
 
 #: A bend that mode 0 leaves as a bow of about 3 ppm across the lines, and
 #: misses each of the seven by 2.3 ppm on average when fitted on the other
@@ -102,6 +116,21 @@ async def _fit(filename, formulas, model=None) -> TofCalibrationHandler:
     return handler
 
 
+async def _fit_as_version_3(filename, formulas) -> audit.AuditCalibrationHandler:
+    """The audit's handler, fitted on the file as node version 3 fitted it:
+    the node's own fit, the model chosen by the gain rule."""
+    handler = audit.AuditCalibrationHandler(
+        audit.read_stored_peaks(filename),
+        support.params(),
+        support.isotopes(formulas),
+        support.resolution,
+        model=None,
+        gain_rule=True,
+    )
+    await handler.fit()
+    return handler
+
+
 def _held_out(handler) -> dict[int, float | None]:
     return {
         entry["mode"]: entry["held_out_ppm"]
@@ -116,87 +145,97 @@ def _rows(handler) -> list[dict]:
     return rows
 
 
-# --- The node's choice ---
+#: The columns of a line's reading and its residual under the fit.
+READ = ["mz", "sample_peak_tof", "calibration_mz", "calibration_mz_error"]
+
+
+def _same_fit(handler, alone) -> None:
+    """Two fits of one file alike: parameters, and every line's reading
+    and residual (the isotopes' ids are new with each fit)."""
+    assert handler.fit_result == alone.fit_result
+    pd.testing.assert_frame_equal(
+        pd.DataFrame(handler.stats)[READ], pd.DataFrame(alone.stats)[READ]
+    )
+
+
+# --- The node keeps mode 0 ---
 
 
 @pytest.mark.asyncio
-async def test_a_bent_axis_is_fitted_in_mode_2(filestore):
-    axis = support.bent_axis(BENT)
-    filename = _write(filestore, SEVEN, axis)
+async def test_a_bent_axis_keeps_mode_0_and_records_both_errors(filestore):
+    """Mode 2 predicts the seven lines of a bent axis far better than mode 0
+    does, and the node keeps mode 0 all the same: the fit mode 0 alone
+    makes, with both models' held-out errors in the record."""
+    filename = _write(filestore, SEVEN, support.bent_axis(BENT))
 
     handler = await _fit(filename, SEVEN)
+    alone = await _fit(filename, SEVEN, model=0)
 
     assert handler.warning is None
-    assert handler.fit_result["mode"] == 2
-    np.testing.assert_allclose(handler.fit_result["par"], axis, rtol=1e-6)
-    # Its own residuals are the stats, not mode 0's
-    rows = _rows(handler)
-    assert len(rows) == 7
-    assert max(abs(row["calibration_mz_error"]) for row in rows) < 1e-3
-    assert abs(handler.stats[-1]["calibration_mz_error"]) < 1e-3
-    assert max(abs(p["residual_ppm"]) for p in handler.fitted_on["points"]) < 1e-3
-    # The record says which won and by how much
+    assert handler.fit_result["mode"] == 0
+    _same_fit(handler, alone)
+    assert len(_rows(handler)) == 7
+    # Mode 0's bow across the lines
+    assert max(abs(row["calibration_mz_error"]) for row in _rows(handler)) > 1.0
     model = handler.fitted_on["model"]
-    assert model["mode"] == 2
-    assert model["equation"] == "i = p1*m^p3 + p2"
-    assert model["min_gain_ppm"] == TOF_MODE2_MIN_GAIN_PPM == 0.5
+    assert model == {
+        "mode": 0,
+        "equation": "i = p1*sqrt(m) + p2",
+        "compared": model["compared"],
+    }
     held_out = _held_out(handler)
     assert list(held_out) == [0, 2]
     assert held_out[0] == pytest.approx(2.29, abs=0.01)
     assert held_out[2] < 1e-3
+    assert handler.fitted_on["node_version"] == TOF_CALIBRATION_NODE_VERSION == 4
+
+
+#: A nitrate file of one instrument, as its mode-0 fit read it: each line's
+#: residual in ppm, by its m/z to whole Th. Mode 2 misses each ion, fitted on
+#: the other three, by 7.0 ppm on average, and mode 0 by 11.8: nodes of
+#: version 2 and 3 fitted the file in mode 2, beside neighbours they fitted
+#: in mode 0.
+NITRATE_RESIDUALS = {62: 7.9, 80: -4.9, 125: -5.1, 188: 2.9}
+
+
+@pytest.mark.asyncio
+async def test_a_file_mode_2_predicts_better_is_fitted_in_mode_0(filestore):
+    filename = _write(filestore, NITRATE, off=NITRATE_RESIDUALS)
+
+    handler = await _fit(filename, NITRATE)
+    version_3 = await _fit_as_version_3(filename, NITRATE)
+
+    assert handler.warning is None
+    assert handler.fit_result["mode"] == 0
+    assert handler.fitted_on["model"]["mode"] == 0
+    residuals = {
+        round(point["target_mz"]): point["residual_ppm"]
+        for point in handler.fitted_on["points"]
+    }
+    assert residuals == pytest.approx(NITRATE_RESIDUALS, abs=0.1)
+    assert all(point["retained"] for point in handler.fitted_on["points"])
+    held_out = _held_out(handler)
+    assert held_out[0] == pytest.approx(11.8, abs=0.05)
+    assert held_out[2] == pytest.approx(7.0, abs=0.05)
+    # Version 3 kept the curve
+    assert version_3.fit_result["mode"] == 2
+    assert version_3.model_comparison == handler.model_comparison
 
 
 @pytest.mark.asyncio
 async def test_a_square_root_axis_keeps_mode_0(filestore):
-    """Mode 2 predicts the lines of a square-root axis no better, and the
-    node keeps mode 0 as it was."""
+    """Mode 2 predicts the lines of a square-root axis no better."""
     filename = _write(filestore, SEVEN)
 
     handler = await _fit(filename, SEVEN)
     alone = await _fit(filename, SEVEN, model=0)
 
-    assert handler.fit_result == alone.fit_result
     assert handler.fit_result["mode"] == 0
-    # Every line's reading and residual alike (the isotopes' ids are new
-    # with each fit)
-    read = ["mz", "sample_peak_tof", "calibration_mz", "calibration_mz_error"]
-    pd.testing.assert_frame_equal(
-        pd.DataFrame(handler.stats)[read], pd.DataFrame(alone.stats)[read]
-    )
+    _same_fit(handler, alone)
     held_out = _held_out(handler)
     assert held_out[0] < 1e-3
     assert held_out[2] < 1e-3
     assert handler.fitted_on["model"]["mode"] == 0
-
-
-@pytest.mark.asyncio
-async def test_mode_2_is_kept_only_for_more_than_the_gain(filestore):
-    filename = _write(filestore, SEVEN, support.bent_axis(BENT))
-    handler = await _fit(filename, SEVEN)
-    held_out = _held_out(handler)
-    gain = held_out[0] - held_out[2]
-
-    with patch.object(calibration_mz_fit, "TOF_MODE2_MIN_GAIN_PPM", gain - 0.01):
-        assert (await _fit(filename, SEVEN)).fit_result["mode"] == 2
-    with patch.object(calibration_mz_fit, "TOF_MODE2_MIN_GAIN_PPM", gain):
-        assert (await _fit(filename, SEVEN)).fit_result["mode"] == 0
-    with patch.object(calibration_mz_fit, "TOF_MODE2_MIN_GAIN_PPM", gain + 0.01):
-        kept = await _fit(filename, SEVEN)
-    assert kept.fit_result["mode"] == 0
-    # Compared all the same
-    assert _held_out(kept) == held_out
-
-
-@pytest.mark.asyncio
-async def test_a_slight_bend_keeps_mode_0(filestore):
-    """Mode 2 would gain 0.4 ppm on these seven lines: less than 0.5."""
-    filename = _write(filestore, SEVEN, support.bent_axis(SLIGHT))
-
-    handler = await _fit(filename, SEVEN)
-
-    held_out = _held_out(handler)
-    assert 0.3 < held_out[0] - held_out[2] < TOF_MODE2_MIN_GAIN_PPM
-    assert handler.fit_result["mode"] == 0
 
 
 @pytest.mark.asyncio
@@ -206,8 +245,10 @@ async def test_four_ions_are_enough_to_compare(filestore):
     handler = await _fit(filename, FIVE)
 
     assert len(_rows(handler)) == 5
-    assert handler.fit_result["mode"] == 2
-    assert _held_out(handler)[0] > 2.0
+    assert handler.fit_result["mode"] == 0
+    held_out = _held_out(handler)
+    assert held_out[0] > 2.0
+    assert held_out[2] < 1e-3
 
 
 @pytest.mark.parametrize(
@@ -216,8 +257,8 @@ async def test_four_ions_are_enough_to_compare(filestore):
 @pytest.mark.asyncio
 async def test_three_ions_are_not_compared(filestore, formulas):
     """Left one ion out of three, mode 2 would have its three parameters to
-    fit at two places on the axis: the node keeps mode 0 and the record
-    compares nothing, however bent the axis."""
+    fit at two places on the axis: the record compares nothing, however bent
+    the axis."""
     filename = _write(filestore, formulas, support.bent_axis(BENT))
 
     handler = await _fit(filename, formulas)
@@ -225,7 +266,7 @@ async def test_three_ions_are_not_compared(filestore, formulas):
     assert len(_rows(handler)) == len(lines(formulas))
     assert handler.fit_result["mode"] == 0
     assert handler.fitted_on["model"]["compared"] is None
-    assert handler.fitted_on["model"]["min_gain_ppm"] == 0.5
+    assert "min_gain_ppm" not in handler.fitted_on["model"]
 
 
 #: Five bromide ions, Br-.(H2O)n for n = 0 to 4: ten lines in pairs 2 Th
@@ -239,7 +280,8 @@ async def test_an_ion_is_held_out_with_both_its_lines(filestore):
     scatter of peaks reads. Leaving out one line of a pair would read the
     axis where its partner, still fitted, holds it, and mode 2 would seem to
     predict the pair better than it does: held out by the line, it gains
-    0.5 ppm here. Held out by the ion, it predicts them worse than mode 0."""
+    more than version 3's 0.5 ppm here. Held out by the ion, it predicts
+    them worse than mode 0, and version 3 kept mode 0 too."""
     off = {}
     for formula, ppm in zip(BROMIDE, [-2.7, -0.9, 2.6, 1.7, 0.3]):
         for mz in lines([formula]):
@@ -247,41 +289,18 @@ async def test_an_ion_is_held_out_with_both_its_lines(filestore):
     filename = _write(filestore, BROMIDE, off=off)
 
     handler = await _fit(filename, BROMIDE)
+    version_3 = await _fit_as_version_3(filename, BROMIDE)
 
     assert len(_rows(handler)) == 10
     held_out = _held_out(handler)
     assert held_out[2] > held_out[0]
     assert handler.fit_result["mode"] == 0
+    assert version_3.fit_result == handler.fit_result
 
     retained = pd.DataFrame(_rows(handler))
     by_line = retained.assign(target_ion_id=[f"line-{i}" for i in range(10)])
     line_held_out = {mode: handler._held_out_error(by_line, mode) for mode in (0, 2)}
-    assert line_held_out[0] - line_held_out[2] > TOF_MODE2_MIN_GAIN_PPM
-
-
-@pytest.mark.asyncio
-async def test_the_calibrants_are_those_mode_0_selects(filestore):
-    """HSO4-.H2SO4 at 195 Th 40 ppm off: the search finds no peak of it on
-    the axis the other six lines agree on under mode 0, and mode 2 is fitted
-    and compared on those six."""
-    filename = _write(filestore, SEVEN, support.bent_axis(BENT), off={195: 40.0})
-
-    handler = await _fit(filename, SEVEN)
-
-    assert handler.fit_result["mode"] == 2
-    assert [round(row["mz"]) for row in _rows(handler)] == [62, 79, 81, 97, 125, 188]
-    points = handler.fitted_on["points"]
-    assert [point["retained"] for point in points] == [True] * 6
-    np.testing.assert_allclose(
-        handler.fit_result["par"],
-        mz_calibrate(
-            [row["sample_peak_tof"] for row in _rows(handler)],
-            [row["sample_peak_mz"] for row in _rows(handler)],
-            [row["mz"] for row in _rows(handler)],
-            mode=2,
-        )[0]["par"],
-        rtol=1e-12,
-    )
+    assert line_held_out[0] - line_held_out[2] > audit.GAIN_RULE_MIN_GAIN_PPM
 
 
 @pytest.mark.parametrize(
@@ -295,13 +314,13 @@ async def test_the_calibrants_are_those_mode_0_selects(filestore):
     ],
 )
 @pytest.mark.asyncio
-async def test_a_fit_that_fails_keeps_mode_0(
+async def test_a_fit_that_fails_costs_the_comparison_only(
     filestore, failing_mode, held_out_fit, every
 ):
-    """A least-squares failure in the comparison costs mode 2 its chance,
-    not the file its fit: mode 0's, made before it, stays. One held-out fit
-    that fails is enough: the model is not judged on the ions whose fits
-    did not fail."""
+    """A least-squares failure in the comparison costs the model its
+    held-out error, not the file its fit: mode 0's, made before it, stays.
+    One held-out fit that fails is enough: the model is not judged on the
+    ions whose fits did not fail."""
     filename = _write(filestore, FIVE, support.bent_axis(BENT))
     alone = await _fit(filename, FIVE, model=0)
     calls = []
@@ -356,26 +375,53 @@ def _calibrants(axis: list[float], mz: np.ndarray) -> pd.DataFrame:
     )
 
 
-@pytest.mark.parametrize("offset, kept", [(-150.0, 2), (150.0, 0)])
-def test_mode_2_is_kept_only_where_the_axis_starts_after_its_offset(offset, kept):
+def _no_file_as_version_3() -> audit.AuditCalibrationHandler:
+    """The audit's handler under the gain rule, for a call that reads no
+    file."""
+    stored = audit.StoredPeaks(
+        filename="file", peaks=xr.Dataset(), scan_times=np.array([])
+    )
+    return audit.AuditCalibrationHandler(
+        stored,
+        support.params(),
+        support.isotopes(),
+        support.resolution,
+        model=None,
+        gain_rule=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "offset, version_3_kept", [(-150.0, 2), (150.0, 0)], ids=["before", "past"]
+)
+def test_mode_2_has_an_error_only_where_the_axis_starts_after_its_offset(
+    offset, version_3_kept
+):
     """An offset p2 past index 0 leaves the first samples of the axis with
-    no mass under mode 2: such a fit is not kept, however it compares."""
+    no mass under mode 2: such a fit has no held-out error, and version 3
+    did not keep it, however it compared. The node keeps mode 0 either
+    way."""
     mz = np.array([41.039, 59.073, 86.096, 148.144, 228.196])
     axis = [2832.0, offset, 0.4995]
     retained = _calibrants(axis, mz)
-    handler = TofCalibrationHandler("file", support.params())
-    mode0, _ = handler._fit_matches(retained)
+    node = TofCalibrationHandler("file", support.params())
+    version_3 = _no_file_as_version_3()
+    mode0, _ = node._fit_matches(retained)
 
-    fit, chosen, compared = handler._choose_model(mode0, retained)
+    fit, chosen, compared = node._choose_model(mode0, retained)
+    kept, kept_chosen, kept_compared = version_3._choose_model(mode0, retained)
 
-    assert fit["mode"] == kept
+    assert fit is mode0
+    assert chosen is retained
     held_out = {entry["mode"]: entry["held_out_ppm"] for entry in compared}
     assert held_out[0] > 1.0
-    assert (held_out[2] is None) == (kept == 0)
-    if kept == 2:
-        assert chosen.calibration_mz_error.abs().max() < 1e-3
+    assert (held_out[2] is None) == (offset > 0)
+    assert kept_compared == compared
+    assert kept["mode"] == version_3_kept
+    if version_3_kept == 2:
+        assert kept_chosen.calibration_mz_error.abs().max() < 1e-3
     else:
-        assert chosen is retained
+        assert kept_chosen is retained
 
 
 @pytest.mark.parametrize(
@@ -390,6 +436,114 @@ def test_mode_2_is_kept_only_where_the_axis_starts_after_its_offset(offset, kept
 )
 def test_a_mode_2_axis_starts_after_its_offset(par, whole):
     assert calibration_mz_fit._axis_starts_after_its_offset({"par": par}) is whole
+
+
+# --- Node versions 2 and 3's choice, as the audit reproduces it ---
+
+
+@pytest.mark.asyncio
+async def test_version_3_fitted_a_bent_axis_in_mode_2(filestore):
+    axis = support.bent_axis(BENT)
+    filename = _write(filestore, SEVEN, axis)
+
+    version_3 = await _fit_as_version_3(filename, SEVEN)
+    node = await _fit(filename, SEVEN)
+
+    assert version_3.warning is None
+    assert version_3.fit_result["mode"] == 2
+    np.testing.assert_allclose(version_3.fit_result["par"], axis, rtol=1e-6)
+    # Its own residuals are the stats, not mode 0's
+    rows = _rows(version_3)
+    assert len(rows) == 7
+    assert max(abs(row["calibration_mz_error"]) for row in rows) < 1e-3
+    assert abs(version_3.stats[-1]["calibration_mz_error"]) < 1e-3
+    assert max(abs(p["residual_ppm"]) for p in version_3.fitted_on["points"]) < 1e-3
+    assert version_3.fitted_on["model"]["mode"] == 2
+    assert version_3.fitted_on["model"]["equation"] == "i = p1*m^p3 + p2"
+    # Chosen on the comparison the node records
+    assert version_3.model_comparison == node.model_comparison
+
+
+@pytest.mark.asyncio
+async def test_version_3_kept_mode_2_only_for_more_than_the_gain(filestore):
+    filename = _write(filestore, SEVEN, support.bent_axis(BENT))
+    held_out = _held_out(await _fit(filename, SEVEN))
+    gain = held_out[0] - held_out[2]
+    assert audit.GAIN_RULE_MIN_GAIN_PPM == 0.5
+
+    with patch.object(audit, "GAIN_RULE_MIN_GAIN_PPM", gain - 0.01):
+        assert (await _fit_as_version_3(filename, SEVEN)).fit_result["mode"] == 2
+    with patch.object(audit, "GAIN_RULE_MIN_GAIN_PPM", gain):
+        assert (await _fit_as_version_3(filename, SEVEN)).fit_result["mode"] == 0
+    with patch.object(audit, "GAIN_RULE_MIN_GAIN_PPM", gain + 0.01):
+        kept = await _fit_as_version_3(filename, SEVEN)
+    assert kept.fit_result["mode"] == 0
+    # Compared all the same
+    assert _held_out(kept) == held_out
+
+
+@pytest.mark.asyncio
+async def test_version_3_kept_mode_0_on_a_slight_bend(filestore):
+    """Mode 2 would gain 0.4 ppm on these seven lines: less than 0.5."""
+    filename = _write(filestore, SEVEN, support.bent_axis(SLIGHT))
+
+    version_3 = await _fit_as_version_3(filename, SEVEN)
+
+    held_out = _held_out(version_3)
+    assert 0.3 < held_out[0] - held_out[2] < audit.GAIN_RULE_MIN_GAIN_PPM
+    assert version_3.fit_result["mode"] == 0
+
+
+@pytest.mark.asyncio
+async def test_version_3_compared_on_four_ions(filestore):
+    filename = _write(filestore, FIVE, support.bent_axis(BENT))
+
+    version_3 = await _fit_as_version_3(filename, FIVE)
+
+    assert len(_rows(version_3)) == 5
+    assert version_3.fit_result["mode"] == 2
+
+
+@pytest.mark.asyncio
+async def test_version_3_fitted_mode_2_to_the_calibrants_mode_0_selects(filestore):
+    """HSO4-.H2SO4 at 195 Th 40 ppm off: the search finds no peak of it on
+    the axis the other six lines agree on under mode 0, and mode 2 is fitted
+    and compared on those six."""
+    filename = _write(filestore, SEVEN, support.bent_axis(BENT), off={195: 40.0})
+
+    version_3 = await _fit_as_version_3(filename, SEVEN)
+
+    assert version_3.fit_result["mode"] == 2
+    rows = _rows(version_3)
+    assert [round(row["mz"]) for row in rows] == [62, 79, 81, 97, 125, 188]
+    points = version_3.fitted_on["points"]
+    assert [point["retained"] for point in points] == [True] * 6
+    np.testing.assert_allclose(
+        version_3.fit_result["par"],
+        mz_calibrate(
+            [row["sample_peak_tof"] for row in rows],
+            [row["sample_peak_mz"] for row in rows],
+            [row["mz"] for row in rows],
+            mode=2,
+        )[0]["par"],
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("model", [0, 2])
+def test_the_gain_rule_chooses_only_the_node_own_model(model):
+    stored = audit.StoredPeaks(
+        filename="file", peaks=xr.Dataset(), scan_times=np.array([])
+    )
+    with pytest.raises(ValueError, match=f"mode {model} was asked for alone"):
+        audit.AuditCalibrationHandler(
+            stored,
+            support.params(),
+            support.isotopes(),
+            support.resolution,
+            model=model,
+            gain_rule=True,
+        )
 
 
 # --- A fit in one model alone ---
@@ -501,12 +655,13 @@ def _on_disk(filename) -> dict:
 @pytest.mark.asyncio
 async def test_a_mode_2_record_applies_and_a_mode_0_one_takes_it_back(filestore):
     """A TOF fit is absolute: the axis is recomputed from the TOF index on
-    every apply, whatever the model. A mode-2 record sets the axis it says,
-    once or twice alike, and a mode-0 record applied after it sets the axis
-    it would have set had mode 2 never been applied."""
+    every apply, whatever the model. A mode-2 record, as node version 3
+    fitted the file, sets the axis it says, once or twice alike, and a
+    mode-0 record applied after it sets the axis it would have set had mode
+    2 never been applied."""
     filename = _applicable(filestore)
     fresh = _applicable(filestore, "AuditTof_2026.10.20_13h00m00s_fresh")
-    mode2 = (await _fit(filename, SEVEN)).fit_result
+    mode2 = (await _fit_as_version_3(filename, SEVEN)).fit_result
     assert mode2["mode"] == 2
     mode0 = (await _fit(filename, SEVEN, model=0)).fit_result
     tofs = m_io.load_coord(filename, "peak_timeseries", "tof")
@@ -536,3 +691,49 @@ async def test_a_mode_2_record_applies_and_a_mode_0_one_takes_it_back(filestore)
         np.testing.assert_array_equal(back[key], direct[key])
     assert back["range"] == direct["range"]
     assert back["record"] == mode0
+
+
+#: The collection a fit's record names, as the re-calibration's target does.
+COLLECTION = {"id": "collection", "isotopes_sha256": "abc"}
+
+
+@pytest.mark.asyncio
+async def test_a_version_3_curve_is_off_target_and_refitted_in_mode_0(filestore):
+    """The record a version-3 node stored for the bent file, in mode 2, is
+    off the re-calibration's target by its node version alone, and the
+    refit the run would apply is mode 0's, stamped with this version, with
+    both models compared."""
+    filename = _applicable(filestore)
+    version_3 = await _fit_as_version_3(filename, SEVEN)
+    record = {
+        **version_3.fit_result,
+        "status": "ok",
+        "verified": True,
+        "quality": {"collection": COLLECTION, "node_version": 3},
+    }
+    target = {"collection": COLLECTION, "node_version": TOF_CALIBRATION_NODE_VERSION}
+    assert record["mode"] == 2
+    assert not recalibrate_tof.on_target(record, target)
+    assert recalibrate_tof.on_target(
+        {**record, "quality": {**record["quality"], "node_version": 4}}, target
+    )
+
+    mode = recalibrate_tof.ModeTarget(
+        mode=SimpleNamespace(ionization_mode_polarity="-"),
+        params=support.params(),
+        isotopes=support.isotopes(SEVEN),
+        target=target,
+    )
+    candidate = SimpleNamespace(filename=filename)
+    with patch.object(
+        recalibrate_tof,
+        "read_instrument_functions",
+        AsyncMock(return_value=({}, support.resolution)),
+    ):
+        refit = await recalibrate_tof.dry_fit(candidate, mode)
+
+    alone = await _fit(filename, SEVEN, model=0)
+    assert refit.fit == {"mode": 0, "par": alone.fit_result["par"]}
+    assert refit.quality["node_version"] == TOF_CALIBRATION_NODE_VERSION
+    assert refit.quality["model"]["mode"] == 0
+    assert refit.quality["model"]["compared"] == version_3.model_comparison

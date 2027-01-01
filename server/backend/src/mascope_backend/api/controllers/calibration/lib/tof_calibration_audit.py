@@ -29,6 +29,9 @@ put it up to its version 2, and the audit can match that way too
 series where the file's axis puts each member. Its version 3 searched without
 weighing a candidate against the other lines of its ion, and the audit can
 search that way too (``mark_contradicted``), to reproduce a fit of that node.
+Versions 2 and 3 kept mode 2 where it predicted the calibrants better, which
+the node no longer does, and the audit can choose that way too
+(``gain_rule``), to reproduce their fits.
 
 A TOF fit is absolute (the m/z of a peak is ``tof_to_mass`` of its stored TOF
 index), so any fit can be evaluated on any file's peaks after the fact: an
@@ -72,9 +75,16 @@ from mascope_tools.composition.utils import composition_mass, parse_composition
 
 #: The calibration models an audit can fit: each Tofwerk mode the node fits,
 #: alone, by its number - the calibrants selected under it and fitted in it -
-#: and None for the node's own fit, which selects them under mode 0 and keeps
-#: mode 0 or mode 2 (``TofCalibrationHandler``).
+#: and None for the node's own fit, which selects and fits them under mode 0
+#: and compares mode 2 beside it (``TofCalibrationHandler``).
 MODELS: tuple[int | None, ...] = (*TOF_MODEL_EQUATIONS, None)
+
+#: How much lower mode 2's held-out error had to be than mode 0's, in ppm,
+#: for node versions 2 and 3 to keep mode 2 (MAS-181), as ``min_gain_ppm`` in
+#: their records says. Version 4 keeps mode 0 for every file (MAS-1805); the
+#: audit chooses by this rule to reproduce a record of the two
+#: (:class:`AuditCalibrationHandler`'s ``gain_rule``).
+GAIN_RULE_MIN_GAIN_PPM = 0.5
 
 #: Default mass bands, as edges in Th: ``[40, 100)``, ..., ``[500, inf)``,
 #: and what lies below the first edge as a band of its own.
@@ -196,6 +206,11 @@ class AuditCalibrationHandler(TofCalibrationHandler):
     :param mark_contradicted: Weigh each candidate of the search against the
         other lines of its ion, as the node does since its version 4; False
         counts every candidate alike, as its version 3 did.
+    :param gain_rule: Keep mode 2 where its held-out error is below mode
+        0's by more than :data:`GAIN_RULE_MIN_GAIN_PPM`, as the node did in
+        its versions 2 and 3, instead of mode 0 for every file. Only for the
+        node's own fit, ``model`` None.
+    :raises ValueError: When ``gain_rule`` is asked for a model alone.
     """
 
     def __init__(
@@ -207,13 +222,20 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         model: int | None = 0,
         windowed: bool = False,
         mark_contradicted: bool = True,
+        gain_rule: bool = False,
     ):
         super().__init__(stored.filename, params, notification=None, model=model)
+        if gain_rule and model is not None:
+            raise ValueError(
+                f"The gain rule chooses the node's own model; mode {model} "
+                "was asked for alone."
+            )
         self._stored = stored
         self._isotopes = isotopes
         self._resolution_function = resolution_function
         self._windowed = windowed
         self._mark_contradicted = mark_contradicted
+        self._gain_rule = gain_rule
         #: Every reading that passed the node's match filters, retained by
         #: the fit or not: what presence and held-out accuracy are read from.
         self.good_matches: pd.DataFrame | None = None
@@ -270,6 +292,31 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         if self._windowed:
             return BaseCalibrationHandler._overlap_reach_ppm.fget(self)
         return super()._overlap_reach_ppm
+
+    def _choose_model(
+        self, fit: dict, retained: pd.DataFrame
+    ) -> tuple[dict, pd.DataFrame, list[dict] | None]:
+        """The node's model, or, under ``gain_rule``, the one node versions 2
+        and 3 kept: mode 2 where the comparison the record keeps puts its
+        held-out error below mode 0's by more than
+        :data:`GAIN_RULE_MIN_GAIN_PPM`. Mode 2 has no error there where its
+        fit failed or left the start of the axis without a mass, and is not
+        kept."""
+        fit, retained, comparison = super()._choose_model(fit, retained)
+        if not self._gain_rule or comparison is None:
+            return fit, retained, comparison
+        held_out = {entry["mode"]: entry["held_out_ppm"] for entry in comparison}
+        if (
+            held_out[0] is None
+            or held_out[2] is None
+            or held_out[0] - held_out[2] <= GAIN_RULE_MIN_GAIN_PPM
+        ):
+            return fit, retained, comparison
+        mode2, _ = self._fit_matches(retained, mode=2)
+        evaluated = self._build_calibration_df(
+            retained, self._evaluate_fit(retained, mode2)
+        )
+        return mode2, evaluated, comparison
 
     def _peaks_to_match(self, stream: str | None = None):
         return self._stored.peaks
@@ -383,15 +430,18 @@ async def refit(
     model: int | None = 0,
     windowed: bool = False,
     mark_contradicted: bool = True,
+    gain_rule: bool = False,
 ) -> Refit:
     """Fit one file under one calibrant set and model, as the node would.
 
     :param model: One of :data:`MODELS`: a Tofwerk mode alone, or None for
-        the node's own choice.
+        the node's own fit.
     :param windowed: Match as the node did up to its version 2
         (:class:`AuditCalibrationHandler`).
     :param mark_contradicted: False to search as the node did in its
         version 3 (:class:`AuditCalibrationHandler`).
+    :param gain_rule: Choose the model as the node did in its versions 2
+        and 3 (:class:`AuditCalibrationHandler`); with ``model`` None only.
     """
     handler = AuditCalibrationHandler(
         stored,
@@ -401,6 +451,7 @@ async def refit(
         model=model,
         windowed=windowed,
         mark_contradicted=mark_contradicted,
+        gain_rule=gain_rule,
     )
     await handler.fit()
     good = handler.good_matches

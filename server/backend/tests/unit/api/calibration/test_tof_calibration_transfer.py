@@ -84,6 +84,16 @@ def test_a_node_fit_that_cleared_the_bar_is_a_source():
     assert transfer.is_transfer_source(
         {**FIT, "mode": 2, "par": [10850.0, -31300.0, 0.4999]}
     )
+    # A curve of node version 3, which version 4 no longer fits, lends until
+    # a refit replaces it
+    assert transfer.is_transfer_source(
+        {
+            **FIT,
+            "mode": 2,
+            "par": [10850.0, -31300.0, 0.4999],
+            "quality": {"n_points": 5, "model": {"mode": 2}, "node_version": 3},
+        }
+    )
 
 
 def test_a_fit_below_the_bar_only_by_extrapolating_is_a_source():
