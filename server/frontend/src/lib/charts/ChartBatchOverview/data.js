@@ -353,11 +353,18 @@ export const useChartData = defineStore('chart.batch.overview', () => {
     const xFieldName = xField.value?.field || 'index'
 
     // Generate x-values based on selected xField
-    const xValues = samples.value.map(
-      xFieldName === 'time_of_day'
-        ? (sample) => `1970-01-01T${sample.datetime.split('T')[1].split('.')[0]}`
-        : (sample) => sample[xFieldName]
-    )
+    const readX = () => {
+      if (xFieldName === 'time_of_day') {
+        return (sample) => `1970-01-01T${sample.datetime.split('T')[1].split('.')[0]}`
+      }
+      // An annotation is read by its kind, not its name: its label may equal
+      // the name of a field of the sample itself.
+      if (xField.value?.kind === 'custom') {
+        return (sample) => sample.sample_item_attributes?.[xFieldName]
+      }
+      return (sample) => sample[xFieldName]
+    }
+    const xValues = samples.value.map(readX())
 
     // Shared per-sample arrays and lookups, built once per recompute
     const customdata = samples.value.map((sample) => [sample.datetime, 'counts/s'])

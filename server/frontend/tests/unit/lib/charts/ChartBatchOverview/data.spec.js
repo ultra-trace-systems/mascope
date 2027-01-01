@@ -318,6 +318,48 @@ describe('chart.batch.overview data store', () => {
       expect(store.xField).toMatchObject({ field: 'datetime', kind: 'standard' })
     })
 
+    it('plots a picked annotation, with no x for a sample that lacks it', async () => {
+      api.http.post.mockResolvedValue([
+        seriesRecord('ion-1', {
+          sample_item_ids: ['s1'],
+          sample_peak_intensity_sums: [5],
+          match_categories: [1]
+        })
+      ])
+      const [s1, s2, s3] = originalSamples
+      mockApp.data.sample.list = [
+        { ...s1, sample_item_attributes: { operator: 'a' } },
+        { ...s2, sample_item_attributes: null },
+        { ...s3, sample_item_attributes: { operator: 'b' } }
+      ]
+      mockApp.data.match.ion.selectedIds = ['ion-1']
+      await flushAsync()
+      pick('operator', 'custom')
+
+      expect(store.traces).toHaveLength(2) // ion-1 + TIC
+      for (const trace of store.traces) expect(trace.x).toEqual(['a', undefined, 'b'])
+    })
+
+    it('tells an annotation from a sample field of the same name', async () => {
+      reload({}, { length: 'short' })
+      await nextTick()
+
+      pick('length', 'custom')
+      expect(store.traces.at(-1).x).toEqual(['short', 'short', 'short'])
+
+      pick('length', 'standard')
+      expect(store.traces.at(-1).x).toEqual([2, 2, 2])
+    })
+
+    it('plots the time of day on a dummy date', () => {
+      pick('time_of_day', 'custom')
+      expect(store.traces.at(-1).x).toEqual([
+        '1970-01-01T10:00:00',
+        '1970-01-01T11:00:00',
+        '1970-01-01T12:00:00'
+      ])
+    })
+
     it('keeps a picked annotation when the sample list reloads with it', async () => {
       reload({}, { operator: 'a' })
       await nextTick()
