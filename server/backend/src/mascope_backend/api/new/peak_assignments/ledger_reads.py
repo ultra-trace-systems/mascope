@@ -811,8 +811,9 @@ async def _with_batch_readings(
     (:func:`_with_batch_counts`). All are about the batch peak, whatever the
     row reads its peak as, and None where the peak sits in none.
 
-    Four reads whatever the groups hold: the batch's anchors, the members'
-    mechanisms, the sample's peaks at them and the partition's samples.
+    Six reads whatever the groups hold: three of the anchors that decide them
+    (``batch_groups.member_group_rows``), the members' mechanisms, the
+    sample's peaks at them and the partition's samples.
     """
 
     await _with_batch_counts(session, row, anchor)

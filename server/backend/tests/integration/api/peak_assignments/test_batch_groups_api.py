@@ -14,9 +14,10 @@ steps up alone.
 What is proven: a sample's detail row serves the four readings the ledger
 serves and every group its batch peak is in, each member with the sample's own
 peak where it holds it; a step with no batch peak is no member; the read takes
-the same number of queries whatever the groups hold; and the batch-peaks read,
-live and off a run's snapshot, serves the same groups. See
-``batch_series.batch_groups``.
+the same number of queries whatever the groups hold; it loads the batch peaks
+that decide its groups rather than the batch, and serves for each what the
+whole batch's groups hold; and the batch-peaks read, live and off a run's
+snapshot, serves the same groups. See ``batch_series.batch_groups``.
 """
 
 import contextlib
@@ -27,6 +28,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import event, select
 
+from mascope_backend.api.new.peak_assignments import batch_groups as groups_module
 from mascope_backend.api.new.peak_assignments.batch_peaks import tier_code
 from mascope_backend.api.new.peak_assignments.batch_runs import (
     ACTION_SERIES,
@@ -123,9 +125,18 @@ ANCHORS = {
 }
 
 
-async def seed_group_batch(async_session_factory, pa_test_data, *, extra_steps=()):
+async def seed_group_batch(
+    async_session_factory, pa_test_data, *, extra_steps=(), unrelated=0, tangled=False
+):
     """The fixture batch (module docstring); ``extra_steps`` adds series
-    members that many CH2 steps from the root, which the second sample holds."""
+    members that many CH2 steps from the root, which the second sample holds.
+
+    ``unrelated`` adds that many batch peaks of other neutrals, each with a
+    series and a co-variation record of its own naming the next one.
+    ``tangled`` adds what a batch's own records leave behind: a second series
+    record over the same members from another root, a one-way co-variation
+    record, a stale record, and a record of a reading the row no longer holds.
+    """
     now = datetime.now(timezone.utc)
     batch_id = gen_id()
     ids = {name: gen_id() for name in ANCHORS}
@@ -139,6 +150,20 @@ async def seed_group_batch(async_session_factory, pa_test_data, *, extra_steps=(
             194.0 + 14.0 * step,
         )
         ids[name] = gen_id()
+    for n in range(unrelated):
+        name = f"unrelated_{n}"
+        anchors[name] = (
+            f"C{20 + n}H30S1",
+            f"C{20 + n}H29S1-",
+            DEPROTONATED,
+            400.0 + 14.0 * n,
+        )
+        ids[name] = gen_id()
+    if tangled:
+        anchors["one_way"] = ("C9H9N3", "C9H8N3-", DEPROTONATED, 158.07)
+        anchors["stale"] = ("C9H9N5", "C9H8N5-", DEPROTONATED, 186.08)
+        anchors["moved"] = ("C9H9N7", "C9H8N7-", DEPROTONATED, 214.08)
+        ids.update({name: gen_id() for name in ("one_way", "stale", "moved")})
     samples = {"x": gen_id(), "y": gen_id()}
     rows = {}
     async with async_session_factory() as session:
@@ -207,6 +232,32 @@ async def seed_group_batch(async_session_factory, pa_test_data, *, extra_steps=(
                 record = _series(anchors[name][0], int(name.split("_")[1]))
                 record["root_batch_peak_id"] = ids["root"]
                 provenance[name]["series"] = record
+        for n in range(unrelated):
+            name, other = f"unrelated_{n}", f"unrelated_{(n + 1) % unrelated}"
+            record = _series(anchors[name][0], 1)
+            record["ionization_mechanism_id"] = DEPROTONATED
+            record["root_formula"] = "C19H28S1"
+            record["root_batch_peak_id"] = ids[other]
+            provenance[name]["series"] = record
+            provenance[name]["co_variation"] = _co_variation(
+                anchors[name][0], DEPROTONATED, ids[other], DEPROTONATED
+            )
+        if tangled:
+            # Another root of the same members: one group of the two.
+            record = _series(anchors["down"][0], -1)
+            record["root_batch_peak_id"] = ids["three"]
+            record["root_formula"] = anchors["three"][0]
+            provenance["down"]["series"] = record
+            # Each names "three", whose own records name none of them.
+            for name, formula, extra in (
+                ("one_way", anchors["one_way"][0], {}),
+                ("stale", anchors["stale"][0], {"stale": True}),
+                ("moved", "C9H9N9", {}),
+            ):
+                provenance[name]["co_variation"] = {
+                    **_co_variation(formula, DEPROTONATED, ids["three"], NITRATE),
+                    **extra,
+                }
         provenance["up"]["co_variation"] = _co_variation(
             "C6H10O4", NITRATE, ids["up_other"], DEPROTONATED
         )
@@ -541,6 +592,63 @@ async def test_the_detail_takes_a_fixed_number_of_queries(
     [large_series] = [g for g in large_row["batch_groups"] if g["kind"] == "series"]
     assert len(large_series["members"]) == len(small_series["members"]) + 6
     assert large_count == small_count
+
+
+async def test_each_batch_peak_reads_the_groups_the_whole_batch_gives_it(
+    async_session_factory, pa_test_data
+):
+    batch = await seed_group_batch(
+        async_session_factory,
+        pa_test_data,
+        extra_steps=(4, 5),
+        unrelated=4,
+        tangled=True,
+    )
+    async with async_session_factory() as session:
+        whole = await groups_module.read_batch_groups(session, batch.batch_id)
+        for name, batch_peak_id in batch.ids.items():
+            assert await groups_module.read_batch_groups(
+                session, batch.batch_id, member=batch_peak_id
+            ) == groups_module.groups_of(whole, batch_peak_id), name
+        assert (
+            await groups_module.read_batch_groups(
+                session, batch.batch_id, member="in no batch"
+            )
+            == []
+        )
+    # The cases the fixture is there for are in it.
+    three = groups_module.groups_of(whole, batch.ids["three"])
+    assert [group["kind"] for group in three] == ["series", "co_variation"]
+    assert _members(three[1]) == [batch.ids["one_way"], batch.ids["three"]]
+    assert groups_module.groups_of(whole, batch.ids["unrelated_0"])
+
+
+async def test_the_detail_loads_no_batch_peak_outside_its_groups(
+    guest_client, async_session_factory, pa_test_data, monkeypatch
+):
+    loaded = []
+    real = groups_module.batch_groups
+
+    def recording(rows, notation_by_id):
+        rows = list(rows)
+        loaded.append({row["batch_peak_id"] for row in rows})
+        return real(rows, notation_by_id)
+
+    async def whole_batch(*_args):
+        raise AssertionError("a detail read loads the whole batch")
+
+    monkeypatch.setattr(groups_module, "batch_groups", recording)
+    monkeypatch.setattr(groups_module, "live_group_rows", whole_batch)
+    batch = await seed_group_batch(async_session_factory, pa_test_data, unrelated=30)
+    for name in ("up", "root"):
+        row = await _detail(guest_client, batch.samples["x"], batch.rows[name])
+        assert row["batch_groups"]
+    unrelated = {
+        key for name, key in batch.ids.items() if name.startswith("unrelated_")
+    }
+    assert len(loaded) == 2
+    for rows in loaded:
+        assert not rows & unrelated
 
 
 async def test_the_batch_peaks_read_serves_the_same_groups(guest_client, group_batch):
