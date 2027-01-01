@@ -273,7 +273,11 @@ inside a tag or between an icon and its label, 8px between a header's
 controls and a row's cells, 16px between form fields and as pane padding, 24px
 as dialog content padding (departure 4). MAS-160 wrote these as `--space-1`
 to `--space-4` (4, 8, 16 and 24px) beside the type tokens; the rem literals
-move onto them as their files are touched. The spec of section 1 counts the
+move onto them as their files are touched. One step lies below them:
+`--space-tight` (1px) is the side padding of a ledger's cells at its last
+narrow step (`lib/ledger/narrow.css`), and of nothing else. There the ledger
+has 468px in a 1280px window; 4px a side makes it up to 30px too wide, 2px up
+to 10px, and 1px fits. The spec of section 1 counts the
 spacing literals the same way: a `margin`, `padding` (with their sided and
 logical forms), `gap`, `row-gap` or `column-gap` declaration whose value holds
 a px, rem or em length counts once; `0`, `auto`, a percentage and tokens alone
@@ -451,7 +455,7 @@ damping that followed it) or from this note's own reading of the code.
 | 1 | Body 16px, captions 12px, code labels 11px | Base 13px, small 11px, large 15px | A data UI shows a thousand ledger rows at once; the guide's scale is the website's. The 11px floor is kept. |
 | 2 | Neutrals are the Grey 050 to 900 ramp; do not invent greys | Generated off-white and charcoal sweeps | Eight of ten steps agree within dE 2; adopting the ramp recolours every surface in both themes and waits for its own swatches and sign-off. |
 | 3 | Charts follow the five-series palette in order | Glasbey for many-category charts; the five series where a chart has five or fewer | Dozens of simultaneous categories cannot be told apart with five colours. |
-| 4 | An 8px spacing scale with 24px card padding | 4/8/16/24px, the 4px half step inside tags and between icon and label | Dense tables need the half step; everything else lands on the guide's steps. |
+| 4 | An 8px spacing scale with 24px card padding | 4/8/16/24px, the 4px half step inside tags and between icon and label; 1px beside the cells of a ledger at its narrowest | Dense tables need the half step, and a ledger in a 1280px window fits only with the 1px step (section 4); everything else lands on the guide's steps. |
 | 5 | Safety Orange `#FF6700` is the accent on dark | The damped sweep of the same hue, `#dd743b` | Full-chroma orange over a whole interface on near-black tires over a session; damping at a fixed lightness is contrast-neutral (5.4:1 either way). dE 8 from Safety Orange is the cost. |
 
 Two more things are not departures but gaps in the guide, fed back with the

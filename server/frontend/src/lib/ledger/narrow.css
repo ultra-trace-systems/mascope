@@ -202,20 +202,21 @@
 }
 
 /* The last step drops nothing: every cell's side padding narrows, the formula
-   is set at the Ion's size and cut past about 13 characters, and a list's name
+   is set at `--text-sm` and cut past about 13 characters, and a list's name
    under it is cut sooner. The hover gives either whole, and the actions keep
    the width their buttons take. Measured on the demo: with it the ledger fits
-   its 483 px in a 1280 px window. */
+   its 468 px in a 1280 px window, which it does not with `--space-1`. Under a
+   lens the same step comes closest, and the ledger still scrolls sideways. */
 @container ledger (max-width: 550px) {
   .ledger .p-datatable-tbody > tr > td,
   .ledger .p-datatable-thead > tr > th {
-    padding-inline: 0.15rem;
+    padding-inline: var(--space-tight);
   }
   .ledger .col-actions {
     min-width: 0;
   }
   .ledger .compound-formula .formula {
-    font-size: 0.82rem;
+    font-size: var(--text-sm);
   }
   .ledger .compound-formula .field > span {
     max-width: 6.75rem;
@@ -343,13 +344,13 @@
 @container ledger (max-width: 646px) {
   .ledger.under-lens .p-datatable-tbody > tr > td,
   .ledger.under-lens .p-datatable-thead > tr > th {
-    padding-inline: 0.15rem;
+    padding-inline: var(--space-tight);
   }
   .ledger.under-lens .col-actions {
     min-width: 0;
   }
   .ledger.under-lens .compound-formula .formula {
-    font-size: 0.82rem;
+    font-size: var(--text-sm);
   }
   .ledger.under-lens .compound-formula .field > span {
     max-width: 6.75rem;
