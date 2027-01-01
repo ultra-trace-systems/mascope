@@ -16,8 +16,9 @@ once the credential has been checked, the agent queues:
 
 Each is waited on to be complete, as a new file is, and then goes to the
 uploader. A file the record does not know but the server already holds -
-after a reinstall, or one uploaded from another machine - is sent, and the
-server refuses it as a file it holds.
+on a new PC, with the state file deleted, at the first start after the
+upgrade that brought the record in, or one uploaded from another machine -
+is sent, and the server refuses it as a file it holds.
 
 The look is bounded, because an acquisition folder can hold years of files
 on a network share: by the two settings, and by :data:`LOOK_TIME_BUDGET`,

@@ -219,11 +219,15 @@ Entries older than `catch_up_days` are dropped, so the record stays small.
   does not hold up the start. A warning says when it stopped early. The
   files it did not reach are not uploaded: upload them in Raw files, or move
   them out of the watched folder and back in.
-- After a reinstall, or with `state.json` deleted, the agent does not know
-  what it uploaded before. It sends the files in the look again, and the
-  server keeps the copy it already has of each. A damaged `state.json` is
-  treated the same way, with a warning, and never keeps the agent from
-  starting.
+- Without `state.json` the agent does not know what it uploaded before.
+  That is the case on a new PC, with `state.json` deleted, and at the first
+  start after upgrading to the version that brought the catch-up in, since
+  older versions kept no record. It then sends the files in the look again:
+  up to `catch_up_files` from the last `catch_up_days`. The server keeps the
+  copy it already has of each, and reports each file it refuses as a failed
+  upload. A damaged `state.json` is treated as a missing one, with a
+  warning, and never keeps the agent from starting. A reinstall keeps
+  `state.json`, as it keeps the configuration.
 - A file overwritten in place while the agent runs is not uploaded again:
   the agent sees new files only.
 
