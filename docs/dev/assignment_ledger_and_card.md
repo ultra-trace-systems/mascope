@@ -202,14 +202,14 @@ list read. The content is a component of its own, for the batch row's card to re
 - The row fits its pane, its actions in full, in a window of 1280 px and up at the usual
   split (the plan owner, 2027-01-01, MAS-1791). The widths above are measured for it on
   the demo's two batches, the actions column holding two buttons. At 1280 px the ledger
-  is 483 px wide, and with every cell above gone the row still took 631, so more gives
+  was 483 px wide (468 in the ledger-first main area), and with every cell above gone the row still took 631, so more gives
   way without a cell dropping:
   - from 880 px the copy button beside a formula, hidden until the formula is hovered,
     holds no width of its own (34 px a row);
   - from 630 px the **Ion** cell's text is cut with an ellipsis, its full ion on hover,
     down to the column's own 5 rem minimum width. The `×N` pill beside it stays whole;
-  - from 550 px the cells' side padding narrows, the formula is set at the ion's size and
-    cut past about 13 characters, and a list's name is cut at 8 rem, each whole on hover.
+  - from 550 px the cells' side padding narrows to `--space-tight`, the formula is set at
+    `--text-sm` and cut past about 13 characters, and a list's name is cut at 8 rem, each whole on hover.
     With listed names written in full the name has those 8 rem to itself: its list is
     left to the hover.
 - Under a lens (3.5) the ledger's first column is the lens's **Channel** or **Step**,

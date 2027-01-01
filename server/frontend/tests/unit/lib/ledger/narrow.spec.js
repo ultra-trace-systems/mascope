@@ -412,9 +412,9 @@ describe('the narrow ledger', () => {
       ).toEqual(
         last
           ? [
-              '0.15rem',
-              '0.15rem',
-              '0.82rem',
+              'var(--space-tight)',
+              'var(--space-tight)',
+              'var(--text-sm)',
               '8rem',
               'none',
               '1000',

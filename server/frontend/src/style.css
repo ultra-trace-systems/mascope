@@ -38,10 +38,12 @@
     --text-sm: 0.85rem;
   }
 
-  /* Spacing, the guide's 8px steps with a 4px half step for inside a tag
+  /* Spacing, the guide's 8px steps with a 4px half step for inside a tag and
+     a 1px step for the cells of a ledger at its narrowest
      (frontend_design_system.md, section 4), and the one height pane headers
      share. */
   :root {
+    --space-tight: 1px;
     --space-1: 4px;
     --space-2: 8px;
     --space-3: 16px;
