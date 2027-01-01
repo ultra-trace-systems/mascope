@@ -49,7 +49,7 @@ const SelectStub = {
 }
 const MultiSelectStub = {
   props: ['modelValue', 'options'],
-  emits: ['update:modelValue', 'hide'],
+  emits: ['update:modelValue', 'show', 'hide'],
   template: '<div class="multiselect">{{ options.join("|") }}</div>'
 }
 
@@ -170,6 +170,77 @@ describe('the editor', () => {
     await picker.vm.$emit('hide')
     await flushPromises()
     expect(mocks.metadata.write).toHaveBeenCalledWith(SAMPLE, FIELDS[4], ['forest', 'coast'])
+  })
+
+  it('writes nothing when Enter saves what it opened with', async () => {
+    const wrapper = mountCell('site')
+    await wrapper.find('.metadata-edit').trigger('click')
+    wrapper
+      .findComponent(InputTextStub)
+      .vm.$emit('keydown', new KeyboardEvent('keydown', { key: 'Enter' }))
+    await flushPromises()
+    expect(mocks.metadata.write).not.toHaveBeenCalled()
+    expect(wrapper.find('.editor').exists()).toBe(false)
+  })
+
+  it('keeps the sub-second part of a datetime it opened on and left alone', async () => {
+    // The editor shows minutes; writing it back would drop the 250 ms.
+    const sample = {
+      ...SAMPLE,
+      acquisition_metadata: { sampled: '2026-06-01T12:00:00.250+00:00' }
+    }
+    const wrapper = mountCell('sampled', { sample })
+    await wrapper.find('.metadata-edit').trigger('click')
+    expect(wrapper.find('.editor').element.value).toBe('2026-06-01 12:00')
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(mocks.metadata.write).not.toHaveBeenCalled()
+    expect(wrapper.find('.editor').exists()).toBe(false)
+
+    // An edit is written.
+    await wrapper.find('.metadata-edit').trigger('click')
+    await wrapper.find('.editor').setValue('2026-06-01 12:30')
+    await wrapper.vm.save()
+    await flushPromises()
+    expect(mocks.metadata.write).toHaveBeenCalledWith(sample, FIELDS[2], '2026-06-01 12:30')
+  })
+
+  it('writes nothing when the tags list closes unchanged', async () => {
+    const wrapper = mountCell('env')
+    await wrapper.find('.metadata-edit').trigger('click')
+    const picker = wrapper.findComponent(MultiSelectStub)
+    await picker.vm.$emit('show')
+    await picker.vm.$emit('hide')
+    await flushPromises()
+    expect(mocks.metadata.write).not.toHaveBeenCalled()
+    expect(wrapper.find('.multiselect').exists()).toBe(false)
+  })
+
+  it('leaves the tags as they were when Escape closes the list', async () => {
+    const wrapper = mountCell('env')
+    await wrapper.find('.metadata-edit').trigger('click')
+    const picker = wrapper.findComponent(MultiSelectStub)
+    await picker.vm.$emit('show')
+    await picker.vm.$emit('update:modelValue', ['forest', 'coast'])
+    // The picker stops Escape where it lands, as PrimeVue's does.
+    const target = document.createElement('input')
+    target.addEventListener('keydown', (event) => event.stopPropagation())
+    document.body.appendChild(target)
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    target.remove()
+    await picker.vm.$emit('hide')
+    await flushPromises()
+    expect(mocks.metadata.write).not.toHaveBeenCalled()
+    expect(wrapper.find('.multiselect').exists()).toBe(false)
+
+    // The next time, closing the list on a change writes it.
+    await wrapper.find('.metadata-edit').trigger('click')
+    const again = wrapper.findComponent(MultiSelectStub)
+    await again.vm.$emit('show')
+    await again.vm.$emit('update:modelValue', ['coast'])
+    await again.vm.$emit('hide')
+    await flushPromises()
+    expect(mocks.metadata.write).toHaveBeenCalledWith(SAMPLE, FIELDS[4], ['coast'])
   })
 
   it('takes a date and time in UTC, as the cell shows it', async () => {
