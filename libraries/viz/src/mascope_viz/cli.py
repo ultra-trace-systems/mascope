@@ -98,7 +98,7 @@ _TAKES = {
     "coverage": ("cadence", "min_gap", "window"),
     "composition": ("keys", "period", "by", "normalise", "window"),
     "spectrum": ("keys", "normalise", "window", "other"),
-    "top": ("keys", "count", "by", "period", "normalise", "window"),
+    "top": ("keys", "count", "by", "period", "min_present", "normalise", "window"),
 }
 
 #: Each of those options as the command line spells it.
@@ -111,6 +111,7 @@ _SPELLED = {
     "period": "--period",
     "count": "-n",
     "min_gap": "--min-gap",
+    "min_present": "--min-present",
     "window": "--window-from/--window-to",
     "other": "--other-from/--other-to",
 }
@@ -248,6 +249,22 @@ def _number(value: Any) -> str:
         return f"{int(value):,}"
     value = float(value)
     return f"{value:.4g}" if math.isfinite(value) else "-"
+
+
+def _share(value: Any) -> str:
+    """A share from 0 to 1 as a percentage, rounded down: a share under a
+    floor never reads as the floor."""
+    if value is None or not math.isfinite(float(value)):
+        return "-"
+    return f"{math.floor(float(value) * 100 + 1e-9):d}%"
+
+
+#: What ``top`` holds a key's presence to, by what it ranks by.
+_PRESENT_IN = {
+    "median": "the window's samples",
+    "ratio": "each of the first and last periods' samples",
+    "new": "the last period's samples",
+}
 
 
 def _when(moment: Any, zone: str | None = None) -> str:
@@ -1134,7 +1151,8 @@ def _summary(
         entries = frame.loc[order, columns].to_dict("records")
     else:
         columns = ["rank", "key", "name", "formula", "value", "median", "first"]
-        entries = frame[[*columns, "last", "ratio", "new"]].to_dict("records")
+        columns += ["last", "ratio", "new", "n", "n_samples", "presence"]
+        entries = frame[columns].to_dict("records")
         # Named as series names them: the view's own names have no TIC
         names = _species(store, [entry["key"] for entry in entries])
         for entry in entries:
@@ -1231,6 +1249,12 @@ def _view_lines(name: str, payload: dict[str, Any], status: StoreStatus) -> list
             f"{_when(attrs.get('first_period'))}, last "
             f"{_when(attrs.get('last_period'))}"
         )
+        floor = attrs.get("min_present")
+        if floor is not None:
+            lines.append(
+                f"  present in at least {float(floor) * 100:g}% of "
+                f"{_PRESENT_IN.get(attrs.get('by'), 'the samples compared')}"
+            )
     if name == "spectrum":
         for window in ("period", "other"):
             bounds = attrs.get(window)
@@ -1322,7 +1346,8 @@ def _view_lines(name: str, payload: dict[str, Any], status: StoreStatus) -> list
         )
     elif name == "top":
         lines += _table(
-            ["RANK", "KEY", "NAME", "VALUE", "MEDIAN", "FIRST", "LAST", "NEW"],
+            ["RANK", "KEY", "NAME", "VALUE", "MEDIAN", "FIRST", "LAST", "NEW"]
+            + ["PRESENT"],
             [
                 [
                     _number(entry["rank"]),
@@ -1333,6 +1358,8 @@ def _view_lines(name: str, payload: dict[str, Any], status: StoreStatus) -> list
                     _number(entry["first"]),
                     _number(entry["last"]),
                     _number(entry["new"]),
+                    f"{_share(entry['presence'])} "
+                    f"({_number(entry['n'])}/{_number(entry['n_samples'])})",
                 ]
                 for entry in entries
             ],
@@ -1466,6 +1493,18 @@ def view(
         Optional[int],
         typer.Option("-n", "--count", min=1, help="top: how many keys (10)."),
     ] = None,
+    min_present: Annotated[
+        Optional[float],
+        typer.Option(
+            "--min-present",
+            min=0,
+            max=1,
+            help="top: rank only the keys present in at least this share of "
+            "the samples compared, from 0 to 1 (the view's default, 0.5): "
+            "over the window by median, in each of the first and last "
+            "periods by ratio, in the last period by new.",
+        ),
+    ] = None,
     min_gap: Annotated[
         Optional[str],
         typer.Option(
@@ -1537,6 +1576,7 @@ def view(
         "by": by is not None,
         "period": period is not None,
         "count": count is not None,
+        "min_present": min_present is not None,
         "min_gap": min_gap is not None,
         "window": window_from is not None or window_to is not None,
         "other": other_from is not None or other_to is not None,
@@ -1599,6 +1639,8 @@ def view(
                 by or "median",
                 keys=keys or None,
                 period=period or "week",
+                # Not given, the view's own default applies
+                **({} if min_present is None else {"min_present": min_present}),
                 **shared,
                 **window,
             )
