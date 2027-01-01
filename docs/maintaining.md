@@ -788,7 +788,8 @@ The scan also finds files the converter could not read, whose uploader was
 told why at the time, so the pane says under each file how it was found.
 Upload a lost file again from the instrument, or from `failed_files`, and
 then delete it from the folder; a file that could not be read needs looking
-at first.
+at first. A TOF `.h5` file that uses HDF5 features referencing other files
+is always refused and kept in `failed_files`, whatever else it holds.
 
 ## Backups
 

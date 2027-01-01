@@ -15,6 +15,55 @@ class NoScansRecordedError(ValueError):
     """A TofDaq file whose ``BufTimes`` holds no recorded scan at all."""
 
 
+class ExternalReferenceError(ValueError):
+    """An HDF5 file that takes some of its contents from another file.
+
+    An external link, a dataset whose data is stored outside the file, or a
+    virtual dataset: HDF5 resolves each of them by opening another path when
+    it is read. A TofDaq file uses none of them, and an uploaded file is read
+    only for what it holds itself, so :func:`open_h5_file` refuses it before
+    anything is read. The converter fails the file with this message, which
+    names the first such object it found.
+    """
+
+
+def refuse_external_references(h5_file) -> None:
+    """
+    Refuse a file that refers to data in another file.
+
+    Walks every link in the file without following any. A soft link stays
+    allowed: it names a path inside the same file. The walk descends only
+    through hard links, so every path it yields resolves inside the file and
+    the dataset behind it can be opened to read its storage layout, which
+    reads no data.
+
+    :param h5_file: An open HDF5 file.
+    :raises ExternalReferenceError: At the first external link, externally
+        stored dataset or virtual dataset.
+    """
+    found = []
+
+    def visit(name, link):
+        if isinstance(link, h5py.ExternalLink):
+            found.append(f"an external link at /{name}")
+        elif isinstance(link, h5py.HardLink):
+            obj = h5_file[name]
+            if isinstance(obj, h5py.Dataset):
+                if obj.is_virtual:
+                    found.append(f"a virtual dataset at /{name}")
+                elif obj.external:
+                    found.append(f"a dataset stored outside the file at /{name}")
+        # Returning a value other than None stops the walk at the first find.
+        return True if found else None
+
+    h5_file.visititems_links(visit)
+    if found:
+        raise ExternalReferenceError(
+            f"The file refers to data in another file ({found[0]}); "
+            "Mascope reads only files that hold all their data themselves."
+        )
+
+
 def recorded_scan_times(buf_times) -> np.ndarray:
     """
     Scan start times actually recorded, with the unwritten tail trimmed off.
@@ -90,6 +139,8 @@ def open_h5_file(datafile_path: str):
     :param datafile_path: Path to the Tofwerk HDF5 file (.h5) containing the data.
     :type datafile_path: str
     :yield: h5py File object
+    :raises ExternalReferenceError: When the file refers to data in another
+        file (:func:`refuse_external_references`).
     """
     # Only the open is wrapped: exceptions raised inside the caller's `with`
     # body must propagate unchanged instead of being relabelled as a failure
@@ -101,6 +152,9 @@ def open_h5_file(datafile_path: str):
         err_message = f"Failed to open the file {Path(datafile_path).name}: {e}"
         raise Exception(err_message) from e
     try:
+        # Before the caller reads anything: a read is what would open the
+        # other file.
+        refuse_external_references(h5_file)
         yield h5_file
     finally:
         h5_file.close()
