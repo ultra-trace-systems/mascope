@@ -416,3 +416,43 @@ describe('the column list with the real Listbox', () => {
     })
   })
 })
+
+// The shared acquisition metadata fields are offered from the registry, typed,
+// beside the batch annotations: one nobody has filled in can be shown to fill
+// it in. The samples' `acquisition_metadata` object is no column of its own.
+describe('shared acquisition metadata columns in the customizer', () => {
+  const FIELDS = [
+    { key: 'site', label: 'Site', type: 'text' },
+    { key: 'depth', label: 'Depth', type: 'number', unit: 'm' },
+    { key: 'old', label: 'Old', type: 'text', retired: true }
+  ]
+  const WITH_METADATA = [
+    {
+      index: 1,
+      sample_item_name: 'Run',
+      sample_item_attributes: { site: 'annotation' },
+      acquisition_metadata: { depth: 2 }
+    }
+  ]
+
+  it('offers every field the registry has, typed, beside an annotation of the same name', async () => {
+    mocks.app.data.metadataField = { list: FIELDS }
+    const wrapper = await mountCustomizer(WITH_METADATA)
+    const options = wrapper.findComponent(ListboxStub).props('options')
+    const shared = options.filter(({ kind }) => kind === 'metadata')
+    expect(shared).toEqual([
+      { field: 'acquisition_metadata.site', kind: 'metadata', label: 'Site', type: 'text' },
+      { field: 'acquisition_metadata.depth', kind: 'metadata', label: 'Depth (m)', type: 'number' }
+    ])
+    expect(options.find(({ field, kind }) => field === 'site' && kind === 'custom')).toBeTruthy()
+    expect(options.find(({ field }) => field === 'acquisition_metadata')).toBeUndefined()
+  })
+
+  it('offers a key a sample carries as text where the registry lacks it', async () => {
+    const wrapper = await mountCustomizer(WITH_METADATA)
+    const options = wrapper.findComponent(ListboxStub).props('options')
+    expect(options.filter(({ kind }) => kind === 'metadata')).toEqual([
+      { field: 'acquisition_metadata.depth', kind: 'metadata', label: 'depth', type: 'text' }
+    ])
+  })
+})

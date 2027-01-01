@@ -3,6 +3,12 @@ import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
 import { sampleUnit } from '@/lib/intensityUnits'
+import {
+  METADATA_KIND,
+  metadataAxis,
+  metadataColumns,
+  metadataXValue
+} from '@/lib/acquisitionMetadata'
 import { useApp } from '@/stores'
 import { TIC_LEGEND_RANK, chartInk, glasbey } from '../colors.js'
 import { useXFieldPick } from '../xField.js'
@@ -312,14 +318,31 @@ export const useChartData = defineStore('chart.batch.overview', () => {
       )
     ].map((field) => ({ field, kind: 'custom' }))
 
-    return [...standard, { field: 'time_of_day', kind: 'custom' }, ...custom]
-      .map(({ field, kind }) => ({
+    // The shared acquisition metadata fields the batch's samples carry,
+    // typed by the registry: a number field gets a linear axis and a datetime
+    // field a date axis, where a batch annotation is always read as text.
+    const shared = metadataColumns(app.data.metadataField?.list, samples.value)
+      .filter(({ key }) => samples.value.some((sample) => metadataXValue(sample, key) !== null))
+      .map(({ field, kind, key, label, type }) => ({
         field,
         kind,
-        label: beautifySnakeCase(field),
-        type: kind === 'custom' ? 'string' : inferType(field)
+        key,
+        label,
+        type,
+        axis: metadataAxis(type)
       }))
-      .filter(({ type }) => type !== 'object')
+
+    return [
+      ...[...standard, { field: 'time_of_day', kind: 'custom' }, ...custom]
+        .map(({ field, kind }) => ({
+          field,
+          kind,
+          label: beautifySnakeCase(field),
+          type: kind === 'custom' ? 'string' : inferType(field)
+        }))
+        .filter(({ type }) => type !== 'object'),
+      ...shared
+    ]
   })
 
   const xField = useXFieldPick(xFields)
@@ -339,9 +362,11 @@ export const useChartData = defineStore('chart.batch.overview', () => {
     )
 
     const xFieldName = xField.value?.field || 'index'
+    const metadataKey = xField.value?.kind === METADATA_KIND ? xField.value.key : null
 
     // Generate x-values based on selected xField
     const readX = () => {
+      if (metadataKey) return (sample) => metadataXValue(sample, metadataKey)
       if (xFieldName === 'time_of_day') {
         return (sample) => `1970-01-01T${sample.datetime.split('T')[1].split('.')[0]}`
       }
