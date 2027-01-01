@@ -1896,7 +1896,9 @@ flowchart TD
   label alone is no fact (the hand-over's final run sets `label_alone_4b`): such a row
   reads 4b. A 4a whose formula permits one structure reads 2c. A pinned split whose
   formula has exactly one compound in the reference lists, named by a list that may name
-  it, reads 3c; on a TOF only with a positive fact. The lists' name universe needs every
+  it, reads 3c; on a TOF only with a positive fact. A batch peak in a CH2 series of four
+  or more, itself included, reads no 3c by its name: one of a series of homologues, its
+  one listed compound stays a candidate. The lists' name universe needs every
   source its roles require; while one is missing (the MCM species list awaits its
   terms), no formula is evaluated, and the row says *not evaluated* in its 3c line.
 - **The urea cluster partner.** On a uronium Orbitrap batch, a urea cluster whose split

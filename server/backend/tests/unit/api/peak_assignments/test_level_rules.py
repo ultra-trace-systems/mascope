@@ -727,6 +727,21 @@ def test_a_tof_3c_needs_a_positive_fact():
     assert as_orbitrap.level == scale.LEVEL_3C
 
 
+def test_a_member_of_a_ch2_series_reads_no_3c_by_its_name():
+    # One named compound of a homologous series says which member it is, not
+    # which isomer (§7.0): from four members on the name stays a candidate.
+    level = decide(pair(universe=NAMED, ch2_series=4))
+    assert level.level == scale.LEVEL_4B
+    assert level.rule_3c_why.startswith("CH2 series member (4 members")
+    assert "name candidate, not 3c (CH2 series member): pinonic acid" in level.tags
+    assert decide(pair(universe=NAMED, ch2_series=3)).level == scale.LEVEL_3C
+    off = Options(series_name_hold=False)
+    assert decide(pair(universe=NAMED, ch2_series=4), off).level == scale.LEVEL_3C
+    # The hold is the name's: the one structure of a 4a stands.
+    one = pair(universe=NAMED, ch2_series=4, lines=frozenset({"C"}), structures=1)
+    assert decide(one).level == scale.LEVEL_2C
+
+
 def test_the_engine_states_no_3a_and_no_code_only_a_review_reaches():
     for code in ("1", "2a", "2b", "3a", "3d", "3b"):
         with pytest.raises(ValueError):

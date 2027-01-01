@@ -32,8 +32,9 @@ the run measured:
   which molecule made it.
 - **3c** &mdash; a named candidate: the split is pinned and exactly one
   compound is known for the formula across the reference lists, named by a
-  list that may name it. While a list the rule needs is missing from the
-  install, no formula is evaluated and no row reads 3c.
+  list that may name it. A batch peak in a CH2 series of four or more is
+  left out: its name stays a candidate. While a list the rule needs is missing
+  from the install, no formula is evaluated and no row reads 3c.
 - **2c** &mdash; a 4a whose formula permits one structure, shown by
   enumeration (sulfuric acid, nitric acid).
 

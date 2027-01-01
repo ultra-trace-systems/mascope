@@ -47,7 +47,7 @@ import asyncio
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -933,6 +933,19 @@ def _chain_members(chain: dict, members: frozenset[str]) -> list[dict]:
     return sorted(kept, key=lambda m: m["k"])
 
 
+def ch2_series(chains: dict, members: frozenset[str]) -> int:
+    """The members of a pair's CH2 chain, itself included, that the pass does
+    not reject: what the name hold counts (§7.0), whichever unit is best."""
+    return 1 + max(
+        (
+            len(_chain_members(chain, members))
+            for chain in chains.get("chains") or []
+            if isinstance(chain, dict) and chain.get("unit") == "CH2"
+        ),
+        default=0,
+    )
+
+
 def series_out(
     chains: dict,
     names: Mapping[str, str],
@@ -1139,6 +1152,12 @@ def read_levels(
     windows = [standing_calibrated_window_record(by_id[i]) or {} for i in ids]
     member_ids = _unrejected(ids, decide_source(pairs, options=options)[0])
     held_ions = frozenset(str(by_id[i].consensus_ion_formula) for i in member_ids)
+    pairs = [
+        replace(
+            pair, ch2_series=ch2_series(found.get("series_chains") or {}, member_ids)
+        )
+        for pair, found in zip(pairs, windows)
+    ]
 
     def series(anchor_indexes: frozenset[int]) -> dict[int, frozenset[str]]:
         anchor_ids = frozenset(ids[k] for k in anchor_indexes)

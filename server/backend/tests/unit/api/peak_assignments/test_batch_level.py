@@ -31,6 +31,7 @@ from mascope_backend.api.new.peak_assignments.batch_level import (
 )
 from mascope_backend.api.new.peak_assignments.level_rules import (
     FINAL_RUN,
+    Options,
     PairFacts,
     Reading,
     decide,
@@ -853,6 +854,53 @@ def test_a_pair_only_its_own_line_pins_anchors_nothing():
     listed = homologues(curated_formulas=["C11H17ClO4", "C12H19ClO4"])
     assert listed["bp-a"]["level"] == scale.LEVEL_4A
     assert listed["bp-x"]["level"] == scale.LEVEL_4B
+
+
+# --- the name hold of a CH2 series (§7.0) ----------------------------------------------
+
+
+NAMED = {"evaluable": True, "n": 1, "lift": True, "name": "pinonic acid"}
+
+
+def a_named_series(unit="CH2", options=FINAL_RUN, **rejected):
+    """A batch peak one compound is named for, in a chain with three others."""
+    chain = chains(
+        [member(k, f"bp-{k}", two_routes=False, anchor_by=None) for k in (1, 2, 3)],
+        [],
+        unit,
+    )
+    target = anchor("bp-x", chains=chain)
+    others = [
+        anchor(f"bp-{k}", formula=f"C{10 + k}H{16 + 2 * k}O4", ion=f"ion-{k}")
+        for k in (1, 2, 3)
+    ]
+    anchors = [target, *others]
+    records = {
+        peak.batch_peak_id: own_split(peak.consensus_formula) for peak in anchors
+    }
+    held = {peak.batch_peak_id: members() for peak in others}
+    held["bp-x"] = members(facts={"name_universe": NAMED})
+    held |= {f"bp-{k[1:]}": members(**changes) for k, changes in rejected.items()}
+    read_levels(anchors, held, records, ORBITRAP, options=options)
+    return records["bp-x"]
+
+
+def test_one_named_compound_of_a_ch2_series_of_four_is_no_3c():
+    held = a_named_series()
+    assert held["level"] == scale.LEVEL_4B
+    assert held["rule_3c_why"].startswith("CH2 series member (4 members")
+    # A CF2 chain names no homologue, and the option takes the hold off.
+    assert a_named_series("CF2")["level"] == scale.LEVEL_3C
+    off = a_named_series(options=Options(series_name_hold=False))
+    assert off["level"] == scale.LEVEL_3C
+
+
+def test_a_member_the_pass_does_not_hold_is_none_of_the_series():
+    # Refuted by its mass, or under a ceiling: three are left.
+    assert a_named_series(k3={"mass_z": 7.0})["level"] == scale.LEVEL_3C
+    assert a_named_series(k3={"evidence": 0.5})["level"] == scale.LEVEL_3C
+    # And the chain does not run over it.
+    assert a_named_series(k1={"mass_z": 7.0})["level"] == scale.LEVEL_3C
 
 
 def test_the_record_carries_the_level_beside_the_members_own():
