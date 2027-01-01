@@ -20,11 +20,12 @@ The reads of that ledger are ``ledger_reads``; a person's verdicts on it,
 """
 
 import asyncio
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime as dt
 from datetime import timezone
 
-from sqlalchemy import insert, update
+from sqlalchemy import insert, select, update
 
 from mascope_backend.api.controllers.samples.lib.samples_fetch import fetch_sample
 from mascope_backend.api.lib.api_features import api_controller_background_task
@@ -38,6 +39,7 @@ from mascope_backend.api.new.peak_assignments.admission import (
     _sample_assignments_in_flight,
     assignment_claim,
     in_flight_run_id,
+    sample_run_slot,
 )
 from mascope_backend.api.new.peak_assignments.batch_decisions import (
     control_source_claims,
@@ -96,7 +98,12 @@ from mascope_backend.api.new.peak_assignments.sample_mechanisms import (
     fetch_mechanisms_by_notation,
     fetch_sample_mechanisms,
 )
-from mascope_backend.db import PeakAssignment, PeakAssignmentRun, async_session
+from mascope_backend.db import (
+    PeakAssignment,
+    PeakAssignmentRun,
+    SampleItem,
+    async_session,
+)
 from mascope_backend.db.id import gen_id
 from mascope_backend.db.retry import retry_on_connection_error
 from mascope_backend.runtime import runtime
@@ -273,6 +280,84 @@ async def _end_run(run: PeakAssignmentRun, sample, status: str, error: str) -> N
     await emit_batch_ledger_reload(sample.sample_batch_id)
 
 
+async def _end_unadopted_run(run_id: str, status: str, error: str) -> None:
+    """End a handed-over run its task never adopted, never raising.
+
+    The run the assign request created waits ``pending`` for its task: through
+    the worker's sample-run gate, the sample's claim, and the reads before
+    :func:`_adopt_run`. An error, a cancel or a refusal in that stretch would
+    leave it pending, and its sample refused to every later run, until the
+    startup reaper. Only a run still pending is ended: one the engine adopted
+    is the engine's to finalize (:func:`_assign_sample`), and the status it
+    wrote stays.
+
+    Then tells the batch's open views the run is over, as :func:`_end_run`
+    does.
+
+    :param run_id: The run handed to the task.
+    :param status: ``failed``, or ``cancelled`` for a cancelled task.
+    :param error: What stopped the task, recorded on the run.
+    """
+    completed = dt.now(timezone.utc)
+
+    async def _write() -> str | None:
+        """End the run if still pending; its batch's id, or None."""
+        async with async_session() as session:
+            sample_item_id = await session.scalar(
+                update(PeakAssignmentRun)
+                .where(
+                    PeakAssignmentRun.peak_assignment_run_id == run_id,
+                    PeakAssignmentRun.status == PENDING_RUN_STATUS,
+                )
+                .values(
+                    status=status,
+                    error=error,
+                    peak_assignment_run_utc_completed=completed,
+                )
+                .returning(PeakAssignmentRun.sample_item_id)
+            )
+            batch_id = None
+            if sample_item_id is not None:
+                batch_id = await session.scalar(
+                    select(SampleItem.sample_batch_id).where(
+                        SampleItem.sample_item_id == sample_item_id
+                    )
+                )
+            await session.commit()
+            return batch_id
+
+    try:
+        batch_id = await retry_on_connection_error(
+            _write, f"mark unadopted peak assignment run '{run_id}' {status}"
+        )
+    except Exception as write_error:  # noqa: BLE001 - logged, never raised
+        runtime.logger.error(
+            f"Peak assignment run '{run_id}' could not be marked {status}: "
+            f"{write_error!r}. It stays pending until the startup reaper or "
+            "retention reclaims it."
+        )
+        return
+    if batch_id is not None:
+        await emit_batch_ledger_reload(batch_id)
+
+
+async def _refuse_launch(sample_item_id: str, run_id: str | None) -> dict:
+    """The refusal of a sample with work on it, ending the run handed over.
+
+    A run handed over is refused by nothing but a holder that came after the
+    request created it - the run itself keeps every later run out - so it
+    would never be adopted.
+    """
+    if run_id is not None:
+        await _end_unadopted_run(
+            run_id,
+            "failed",
+            "Another request held the sample when the run was to start; "
+            "nothing was assigned.",
+        )
+    return await _already_running_result(sample_item_id, exclude_run_id=run_id)
+
+
 async def _refuse_adopted_run(run_id: str, sample, reason: str) -> None:
     """Fail an adopted run whose sample stopped being eligible, and tell the
     batch's open views it is over, as :func:`_end_run` tells them.
@@ -318,6 +403,19 @@ async def assign_sample_peaks(
     non-terminal by a process that died is released by the startup reaper, by
     the import abandon endpoint, or by retention's grace.
 
+    Runs of *different* samples are not refused but queued: past the worker's
+    sample-run slots (:func:`~.admission.sample_run_slot`) a run waits before
+    its claim, pending and holding no connection, and starts as an earlier one
+    ends. Every claim pins a pooled connection for its run's life, so an unbounded
+    number of them starved the runs and the requests of the pool
+    (mascope#4164). Only a run handed over (``run_id``) queues: its row shows
+    the wait and keeps other runs off the sample. Without one the run starts at
+    once, since a wait would be invisible and leave the sample open to others.
+
+    A run handed over (``run_id``) that the task stops before adopting - an
+    error, a cancel, a refusal - ends ``failed`` or ``cancelled`` here, rather
+    than staying pending until a restart (:func:`_end_unadopted_run`).
+
     :param sample_item_id: ID of the sample item to assign
     :param config: Optional run configuration; defaults are used when omitted
     :param independent_transaction: Flag for transaction handling
@@ -333,25 +431,26 @@ async def assign_sample_peaks(
     # Claimed before the first await: checking and adding either side of one would
     # let two concurrent requests both pass the check.
     if sample_item_id in _sample_assignments_in_flight:
-        return await _already_running_result(sample_item_id, exclude_run_id=run_id)
+        return await _refuse_launch(sample_item_id, run_id)
     _sample_assignments_in_flight.add(sample_item_id)
     try:
-        async with assignment_claim("sample", sample_item_id) as acquired:
+        # The slot before the claim: the claim's connection is what the slots
+        # bound, and a run waiting for one holds nothing.
+        async with (
+            sample_run_slot() if run_id is not None else nullcontext(),
+            assignment_claim("sample", sample_item_id) as acquired,
+        ):
             if not acquired:
                 # Another worker holds the claim - the same refusal, discovered
                 # one process further out.
-                return await _already_running_result(
-                    sample_item_id, exclude_run_id=run_id
-                )
+                return await _refuse_launch(sample_item_id, run_id)
             # Checked under the claim so the read and the run creation that
             # follows it cannot interleave with another worker's pair.
             if (
                 await in_flight_run_id(sample_item_id, exclude_run_id=run_id)
                 is not None
             ):
-                return await _already_running_result(
-                    sample_item_id, exclude_run_id=run_id
-                )
+                return await _refuse_launch(sample_item_id, run_id)
             return await _run_sample_assignment(
                 sample_item_id=sample_item_id,
                 config=config,
@@ -360,6 +459,18 @@ async def assign_sample_peaks(
                 parent_id=parent_id,
                 run_id=run_id,
             )
+    except asyncio.CancelledError:
+        # Shielded, as the engine's own cancel finalizer is: the task is
+        # cancelled, and its next await would raise again before the write.
+        if run_id is not None:
+            await asyncio.shield(
+                _end_unadopted_run(run_id, "cancelled", "Run was cancelled")
+            )
+        raise
+    except Exception as error:
+        if run_id is not None:
+            await _end_unadopted_run(run_id, "failed", str(error))
+        raise
     finally:
         _sample_assignments_in_flight.discard(sample_item_id)
 

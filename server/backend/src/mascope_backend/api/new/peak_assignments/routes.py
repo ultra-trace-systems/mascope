@@ -745,10 +745,10 @@ async def assign_sample_peaks_route(
     inside the background task would leave a headless client with nothing to read
     but a socket notification it cannot receive. Instead:
 
-    - **202** carries the id of the run this request created. The run exists
-      before the response does, so a client polls one known run rather than
-      diffing run sets to guess which of them is its own - and the engine adopts
-      that run instead of minting a second one.
+    - **202** carries the id of the run this request created. The run exists before the response
+      does, so a client polls one known run rather than diffing run sets to guess which is its own -
+      and the engine adopts that run instead of minting a second one. It reads ``pending`` until the
+      worker has room for it (as many runs as its pool allows), then ``running``.
     - **409** with code ``assignment_in_flight`` when the sample has work on it.
       A run still in flight is named, so a client can follow the run that is
       actually producing the ledger. The id is absent when the sample's claim is

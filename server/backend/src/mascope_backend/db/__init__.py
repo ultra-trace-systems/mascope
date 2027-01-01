@@ -57,7 +57,23 @@ db_cfg = cast(BackendConfig, runtime.config).database
 #
 # max(1, ...) keeps a max_overflow of 0 from producing a semaphore that admits
 # nobody. See #1845.
-_DB_SEMAPHORE_PERMITS = max(1, min(db_cfg.pool_size, db_cfg.max_overflow))
+
+
+def session_permits(pool_size: int, max_overflow: int) -> int:
+    """How many requests a worker's pool admits at once (the rule above).
+
+    Each holds up to two connections: its own, and the nested checkout its
+    dependencies make. The sample-run gate (``peak_assignments.admission``)
+    leaves them that much of the pool.
+
+    :param pool_size: The pool's ``pool_size``.
+    :param max_overflow: The pool's ``max_overflow``.
+    :return: The number of permits, at least one.
+    """
+    return max(1, min(pool_size, max_overflow))
+
+
+_DB_SEMAPHORE_PERMITS = session_permits(db_cfg.pool_size, db_cfg.max_overflow)
 db_semaphore = asyncio.Semaphore(_DB_SEMAPHORE_PERMITS)
 
 
