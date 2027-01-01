@@ -4,6 +4,7 @@ import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
 import { useApp } from '@/stores'
 import { chartInk, glasbey } from '../colors.js'
+import { useXFieldPick } from '../xField.js'
 
 export const useChartData = defineStore('chart.batch.overview', () => {
   const app = useApp()
@@ -319,22 +320,7 @@ export const useChartData = defineStore('chart.batch.overview', () => {
       .filter(({ type }) => type !== 'object')
   })
 
-  const xField = ref()
-
-  // Keep the user's pick when the sample list reloads: re-point it at the
-  // recomputed entry of the same field and kind (its type or label may have
-  // changed), and fall back to Datetime only when that field is gone.
-  watch(
-    xFields,
-    (fields) => {
-      const current = xField.value
-      const kept =
-        current &&
-        fields.find(({ field, kind }) => field === current.field && kind === current.kind)
-      xField.value = kept ?? fields.find(({ field }) => field === 'datetime')
-    },
-    { immediate: true }
-  )
+  const xField = useXFieldPick(xFields)
 
   /**
    * Build traces from per-ion series records (one trace per ion).
