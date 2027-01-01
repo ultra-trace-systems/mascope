@@ -201,6 +201,71 @@ const KEYLESS_C2H6O = {
   target_compound_name: 'Unknown alcohol'
 }
 
+// The select-all checkbox over the Add compounds table (#2605). Two stored
+// isomers share a formula, so it has to tell them apart by their ids. The
+// passthrough Column renders no header slot, so the tests read and set the
+// checkbox's model as its v-model does.
+describe('DialogTargetCollectionOp select-all of the loaded compounds', () => {
+  const DIMETHYL_ETHER = {
+    target_compound_id: 'tc-dimethyl-ether',
+    target_compound_formula: 'C2H6O',
+    target_compound_name: 'Dimethyl ether',
+    inchikey: DIMETHYL_ETHER_KEY
+  }
+  // A compound typed in and not stored yet: it has no id.
+  const PENDING = { target_compound_formula: 'C2H6O', target_compound_name: 'Typed in' }
+
+  afterEach(() => {
+    compoundList.splice(0)
+  })
+
+  async function open() {
+    compoundList.push({ ...ETHANOL }, { ...DIMETHYL_ETHER })
+    const wrapper = mount(DialogTargetCollectionOp, {
+      props: { action: null },
+      global: { plugins: [PrimeVue], stubs, directives: { tooltip: {} } }
+    })
+    await wrapper.setProps({ action: 'create' })
+    await flushPromises()
+    return wrapper
+  }
+  const table = (wrapper) => compoundTables(wrapper)[0]
+  const tick = async (wrapper, ...rows) => {
+    table(wrapper).vm.$emit('update:selection', rows)
+    await nextTick()
+  }
+  const state = (wrapper) => wrapper.vm.$.setupState
+  const selectedIds = (wrapper) =>
+    table(wrapper)
+      .props('selection')
+      .map((c) => c.target_compound_id ?? c.target_compound_name)
+
+  it('reads as unchecked with one of two stored isomers ticked', async () => {
+    const wrapper = await open()
+    await tick(wrapper, compoundList[0])
+    expect(state(wrapper).allCompoundsSelected).toBe(false)
+
+    await tick(wrapper, compoundList[0], compoundList[1])
+    expect(state(wrapper).allCompoundsSelected).toBe(true)
+  })
+
+  it('selects the other isomer too when one is already ticked', async () => {
+    const wrapper = await open()
+    await tick(wrapper, compoundList[0])
+    state(wrapper).allCompoundsSelected = true
+    await nextTick()
+    expect(selectedIds(wrapper)).toEqual(['tc-ethanol', 'tc-dimethyl-ether'])
+  })
+
+  it('deselects the loaded compounds and keeps a pending create of their formula', async () => {
+    const wrapper = await open()
+    await tick(wrapper, { ...PENDING }, compoundList[0], compoundList[1])
+    state(wrapper).allCompoundsSelected = false
+    await nextTick()
+    expect(selectedIds(wrapper)).toEqual(['Typed in'])
+  })
+})
+
 const METHANE = {
   cas: '74-82-8',
   inchikey: 'VNWKTOKETHGBQD-UHFFFAOYSA-N',
