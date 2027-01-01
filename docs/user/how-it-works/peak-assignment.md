@@ -249,11 +249,12 @@ the sample shows the same molecule: a row of either stage commits it at *candida
 better, after the mass gate's check, through one of the mode's own channels. That is the
 same test the opportunistic readings are settled by (*Auto*, above), and the cap reads it
 once, after they are settled and before the other caps. The reading's own isotope lines
-are not enough on their own. A 13C line proves how many
-carbons the ion holds, never which molecule clustered: benzene and methanol read through
-the carbonate channel reached *assigned* on that line alone. The lines still count for
-the reading as any line does, in its fit and as a second peak of its ion (*one peak
-only*, below). The row's verdict records whether it had them.
+are not enough on their own. A 13C line says roughly how many carbons the ion holds, since
+a line as far as 40 % off its share still counts as the ion's, and never which molecule
+clustered: benzene and methanol read through the carbonate channel reached *assigned* on
+that line alone. The lines still count for the reading as any line does, in its fit and as
+a second peak of its ion (*one peak only*, below). The row's verdict records whether it
+had them.
 
 **A list through the channels a run opens.** A reference list names a compound, not the
 channel it is seen through, so Stage A reads a list through the channels the run opened
@@ -326,10 +327,11 @@ A formula passes where either reading does. A row only that reading admits is he
 not what it stands behind.
 
 **Chlorine and bromine from their twin line.** A chlorine atom puts a second line 1.997
-Da above its own at a third of its height, a bromine atom one at nearly its full height
-[Meija et al. 2016][mei16]. No other element makes that pair, and the formula search
-cannot use it: no profile's grid holds chlorine or bromine, and on a 15N-nitrate run a
-chlorinated ion has the same mass as a nitrate cluster with two more carbons. So a
+Da above its own at a third of its height, a bromine atom one 1.998 Da above at nearly its
+full height [Meija et al. 2016][mei16]. No other element makes that pair, and the
+formula search cannot use it: no profile's grid holds chlorine or bromine, and on a
+15N-nitrate run a chlorinated ion has the same mass as a nitrate cluster with two more
+carbons. So a
 searched peak, unexplained or read as a formula with no halogen, whose twin sits
 unexplained within 2 ppm of that exact offset at about one atom's ratio is searched again
 over carbon, hydrogen, oxygen and one atom of that halogen. Its reading replaces the peak's only where it explains the twin as
@@ -463,9 +465,10 @@ Left to the stages:
   2021][dor21], and nitrite goes with it as its pair. On a bromide source no work found
   reads either as an analyte's, so there they are the air's;
 - formate, acetate and their clusters with their acids: formic and acetic acid
-  deprotonated, which is how an acetate source measures them [Veres et al. 2008][ver08],
-  [Bertram et al. 2011][ber11]. On a chamber's nitrate source they are the chamber's acids,
-  read through the deprotonation the mode declares;
+  deprotonated. An acetate source measures formic acid and other acids this way, and
+  acetate is that source's own reagent ion [Veres et al. 2008][ver08], [Bertram et al.
+  2011][ber11]. On a chamber's nitrate source they are the chamber's acids, read through
+  the deprotonation the mode declares;
 - trifluoroacetate, and CF3- and CF3O-, which ride with it: trifluoroacetic acid is an
   analyte a nitrate or iodide source measures, and a claim before the stages cannot ask
   whether it is in the sample. As its fragments the two would be claimed after the
@@ -607,18 +610,23 @@ per ion from its isotopologue peaks, and is deliberately:
 - **deterministic and reproducible** — the same spectrum always yields the same score.
 
 Rather than scoring the monoisotopic mass alone, the fit score scores the **whole isotope
-pattern**: each predicted isotopologue contributes a mass likelihood (a Gaussian in ppm,
-its width set by the instrument's *measured* mass accuracy — and widened for weak peaks,
-whose centroids are legitimately less precise — so the score is fair on both
-high-resolution Orbitrap and lower-resolution TOF instruments) and an intensity
-likelihood (its tolerance set by the peak's own signal-to-noise). A predicted peak that is
-**absent but should have been detectable** counts against the assignment; one that is
-below the noise is simply excluded. The per-peak likelihoods are combined as an
-abundance-weighted geometric mean. This construction follows the probabilistic
-isotope-pattern matching of **SIRIUS** ([Böcker et al. 2009][bo09]; [Dührkop et al.
-2019][du19]), adapted to centroided industrial spectra by adding detection-limit
-awareness. The full mathematical model is in the developer reference,
-`libraries/tools/docs/fit_score.md`.
+pattern**: each predicted isotopologue contributes a mass likelihood and an intensity
+likelihood. The mass likelihood is a Gaussian in ppm. Its width is the run's measured
+mass scatter, or the instrument class's where the run measured none, widened by a fixed
+0.5 ppm in quadrature: correct matches scatter wider than the anchors the width is
+measured on. It is widened again for weak peaks, whose centroids are legitimately less
+precise. So the score is fair on both high-resolution Orbitrap and lower-resolution TOF
+instruments. The intensity likelihood is a Gaussian on the line's share, its tolerance
+set by the peak's own signal-to-noise. A predicted peak that is **absent but should have
+been detectable** counts against the assignment at a fixed penalty; one that is below the
+noise is simply excluded. The per-peak likelihoods are combined as a geometric mean
+weighted by each line's predicted abundance, so the brightest lines carry most of the
+weight. This construction is inspired by the probabilistic isotope-pattern matching of
+**SIRIUS** ([Böcker et al. 2009][bo09]; [Dührkop et al. 2019][du19]), which multiplies
+its per-peak likelihoods unweighted and reads intensity errors on a log scale. The
+abundance weighting, the Gaussian on the linear share, the fixed penalty for a missing
+line and the detection-limit awareness are Mascope's own. The full mathematical model is
+in the developer reference, `libraries/tools/docs/fit_score.md`.
 
 The Gaussian's width and centre come from the run's **measurement model**: where the
 sample's masses sit and how widely they scatter, and how closely a line's height follows
@@ -658,7 +666,9 @@ model at two points.
   tie are read again at the second model, from its peak's rivals (*Arbitration*,
   below).
   Otherwise the run stays at the first. Either way a row's
-  fit score and its *mass z* are read at the same centre and width. Where the centre
+  fit score and its *mass z* are read at the same centre and width, but for one term: the
+  fit widens a weak peak's width for its signal-to-noise, and the *mass z* does not.
+  Where the centre
   follows the mass range, the width at a row's m/z is never under 0.03 mDa: below the
   lowest mass the centre was fitted on, it is held there and may be wrong by an amount
   nothing measured. On an Orbitrap that widens it below about m/z 50 only, and the fit
@@ -767,15 +777,16 @@ one line. What that line predicts depends on what the file's intensity is:
 
 - **On a TOF**, a peak's intensity is its area, which holds every line under the peak.
   The merged line is the sum of its members' shares, at their abundance-weighted m/z.
-- **On an Orbitrap**, a peak's intensity is its height, and the peak sits on its
-  brightest member. A member nearly half a peak width away is on that member's flank
-  and adds little to the top of the peak. So the merged line is its brightest
-  member: that member's m/z and share, plus the shares of members within a fifth of a
-  peak width of it, such as a 13C and a 17O line. The members further off are still
-  named on the line, and the peak is still theirs, but they add nothing to its
-  predicted height. On the demo's siloxanes, the `[30Si]` line with a `[29Si]2` line
-  0.44 peak widths above it measures 0.97 to 0.98 of the `[30Si]` member alone, and
-  0.81 to 0.85 of the two members' sum.
+- **On an Orbitrap**, a peak's intensity is its height, and the peak sits on its brightest
+  member. On a Gaussian peak shape, a member nearly half a peak width away would still add
+  more than half its own height to the top of the peak. The measured peaks hold far less
+  of it (below), and why is not established. The rule follows the measurement: the merged
+  line is its brightest member: that member's m/z and share, plus the shares of members
+  within a fifth of a peak width of it, such as a 13C and a 17O line. The members further
+  off are still named on the line, and the peak is still theirs, but they add nothing to
+  its predicted height. On the demo's siloxanes, the `[30Si]` line with a `[29Si]2` line
+  0.44 peak widths above it measures 0.97 to 0.98 of the `[30Si]` member alone, and 0.81
+  to 0.85 of the two members' sum.
 
 A line too faint to predict on its own still counts when it sits less than one peak
 width from a line that is predicted, since one peak that wide holds both. Two such
@@ -786,15 +797,19 @@ are bright enough together. Here too the two instrument types differ:
   abundance-weighted m/z. Two faint lines are predicted as one when their summed share
   clears the floor.
 - **On an Orbitrap**, the faint line is named on the predicted line and adds nothing
-  to its height or its m/z: it sits on the peak's flank. Two faint lines are predicted
+  to its height or its m/z, by the merge rule above. Two faint lines are predicted
   as one only when the height they make together clears the floor, which their members
   rarely do once they sit more than a fifth of a peak width apart.
 
 A file with no recorded resolving power is read one isotopologue per line.
 
-**A consequence users see:** a lone mass-only match (one peak, no isotopic corroboration)
-scores *low* by design, while a fully corroborated isotope envelope scores near 1.0. This
-is intentional — mass alone is weak evidence.
+**A consequence users see:** the fit score does not grow with the number of lines that
+agree. A lone peak whose isotope lines would sit under the noise is scored on its mass
+alone, and at an exact mass it scores 1.0, as high as a fully corroborated envelope. An
+isotope line that should have been seen and is absent, or sits off its height, lowers the
+score. What a lone peak lacks is carried by the caps instead: *one peak only* and *no
+isotope line read* (below) hold it at *candidate* unless a second channel or a series
+stands behind it.
 
 **M0, M+1, M+2.** Throughout Mascope, **M0** is the monoisotopic peak — the ion built from
 each element's most abundant isotope — and the offsets count from it, as in an isotope
@@ -813,9 +828,14 @@ Most mass-degenerate formulas are chemically impossible or implausible. Mascope 
 each candidate's **chemical plausibility** on `[0, 1]` from the **Seven Golden Rules**
 ([Kind & Fiehn 2007][kf07]), combining three referenced factors:
 
-1. **Valence feasibility (Lewis/Senior).** The ring-and-double-bond equivalents must be
-   non-negative and the atoms must be able to form a connected molecule; an over-saturated
-   formula (more hydrogens than any structure can carry) is driven to zero.
+1. **Valence feasibility (Senior's connectivity rule).** The atoms must be able to form
+   one connected molecule, with each element at the highest valence the formula's
+   electronegative atoms let it reach ([Senior 1951][sen51]). That is the same condition as
+   non-negative ring-and-double-bond equivalents. An over-saturated formula (more
+   hydrogens than any structure can carry) is driven to zero. This is one of Senior's
+   three conditions. The other two, the parity rule and the one on the largest valence,
+   are not applied, since they would reject real radicals and carbene-like species; nor
+   is any Lewis-structure check.
 2. **Element-ratio plausibility (Rules 4–5).** The ratios of H, N, O, P, S, halogens to
    carbon are graded against the *common / extended / extreme* ranges the paper derived
    from tens of thousands of real formulas (its Table 2).
@@ -828,25 +848,32 @@ each candidate's **chemical plausibility** on `[0, 1]` from the **Seven Golden R
    0.1 at half its width. Below three carbons the windows say nothing, and a formula
    without carbon is not judged by them. Neither is a compound a reference list the run
    read names: a cited list naming the compound is stronger evidence than the context's
-   idea of a typical shape. Dinitrophenol is one, its aromatic ring just outside the
-   ambient-air windows. A compound only your target library names is judged by them. A
-   formula you assign by hand, or pin as a batch's reading, is not: the windows weigh how
-   a run chose between readings, and your choice is asked only what the spectrum says.
-   The windows used to reject a formula outside them, which under the wrong context
+   idea of a typical shape. Dinitrophenol is one: its aromatic ring puts it just under the
+   ambient-air windows' hydrogen bound and well past their ring-and-double-bond bound,
+   which would grade it far down. A compound only your target library names is judged by
+   them. A formula you assign by hand, or pin as a batch's reading, is not: the windows
+   weigh how a run chose between readings, and your choice is asked only what the spectrum
+   says. The windows used to reject a formula outside them, which under the wrong context
    removed real compounds, glycerol among them.
 
 Plausibility is **conservative and fail-open**: it *grades* candidates rather than
 hard-rejecting them, and unusual-but-real chemistry (radicals, exotic elements) is never
-penalised — only the provably impossible is. No element ratio rejects a formula: a
-chlorine or bromine formula under twenty carbons, or a sulfur one under ten, is searched
-and graded like any other. The one hard limit is the structural rule (Rule 2). A formula
-with no carbon at all is searched too; the *carbon-free formula* cap below holds it at
-*candidate*.
+rejected — only the provably impossible is. Grading can still mark real chemistry down.
+The element-ratio ranges come from a database of larger molecules, so small acids such as
+formic and methanesulfonic acid, and perfluorinated compounds, grade below 1, and a
+reference list naming them spares them the context's windows but not these ranges. No
+element ratio rejects a formula: a chlorine or bromine formula under twenty carbons, or a
+sulfur one under ten, is searched and graded like any other. The one hard limit is the
+structural rule (Rule 2). A formula with no carbon at all is searched too; the
+*carbon-free formula* cap below holds it at *candidate*.
 
 ## Arbitration — competing the candidates
 
 For a single peak, the surviving candidates are competed by their combined **evidence =
 fit × plausibility**: a candidate must both fit the data *and* be chemically sensible.
+That is how Stage A chooses, how a searched formula takes a list compound's peak, and
+what the tier reads. The untargeted search elects its winner differently: on the fit
+alone, then on the closest mass, and plausibility decides only where both tie.
 Mascope reports, per candidate, a **confidence** (its evidence share among the peak's
 candidates) and is **honest about ties** — when two candidates are genuinely
 indistinguishable it says so rather than inventing a winner. On the reference dataset,
@@ -999,13 +1026,16 @@ whose truth is known.
 
 In practice:
 
-- **It is per instrument.** The same raw evidence means different things on an Orbitrap
-  (sub-ppm, high resolution) than on a lower-resolution TOF, so each instrument class has
-  its own curve. The label data comes from **confident identifications** — most strongly,
-  compounds confirmed by a **reference standard** (the basis of a Level‑1 identification,
-  [Schymanski et al. 2014][sch14]) — versus near-mass decoys. This is why calibration is
-  tied to your **reference dataset**, and why you can, in principle, **calibrate your own
-  instrument** by running known standards.
+- **It is per instrument class, not per instrument.** The same raw evidence means
+  different things on an Orbitrap (sub-ppm, high resolution) than on a lower-resolution
+  TOF, so each instrument class has its own curve. A sample's class is read from its data
+  file's type, not from the instrument that recorded it, so two Orbitraps share one curve.
+  The provisional curve that ships was fit on a reference set's winning assignments
+  against near-mass decoys. A refit reads your verdicts instead, confirmed rows against
+  rejected ones, with no decoys; the strongest are compounds confirmed by a **reference
+  standard** (the basis of a Level‑1 identification, [Schymanski et al. 2014][sch14]).
+  This is why calibration is tied to your **reference dataset**, and why you can, in
+  principle, **calibrate your own instrument class** by running known standards.
 - **An uncalibrated assignment carries no probability**, only its evidence: nothing is
   made up for an instrument without a curve, or for a formula the formula search or a
   person chose, which the curve never scored. Today one **provisional** Orbitrap curve
@@ -1500,7 +1530,8 @@ What caps a row at candidate:
 
 What a row that keeps its tier kept it on: **second channel** (the same neutral committed
 through two or more of the run's ionization channels that count: *When a second channel
-does not count*, below), **second line** (a line of its own isotope pattern committed with it, named with its m/z), **in a series** (a homologous
+does not count*, below. The other channel's row can stand at any tier, below
+assignability included, and come through any channel the run searched), **second line** (a line of its own isotope pattern committed with it, named with its m/z), **in a series** (a homologous
 series of the batch proposed the formula: *Detecting series*, below, which the reason
 names with its step and the assigned compound the series starts at), **on a list** (matched from a
 reference list, named with the list's compound; the formula search did not elect it. A
@@ -1640,8 +1671,9 @@ measurements the reasons read.
   setting across a reload. A lead is not shown there - it is looked up when a row is inspected.
 - ***mass z*** sits beside the m/z error. It is the row's distance from the centre of
   the run's measurement model at its m/z, counted in the model's widths: the centre and
-  width the row's fit score was read at too. Hovering it gives the run's centre and
-  width, and the distances at which *off calibration* caps a row.
+  width the row's fit score was read at too, but for the widening the fit adds for a
+  weak peak's signal-to-noise, which the *mass z* leaves out. Hovering it gives the run's
+  centre and width, and the distances at which *off calibration* caps a row.
   The value is marked when it is past the distance that caps a row at *candidate*.
 - ***Same ion, read another way*** sits under the reasons. It lists the other neutrals
   the committed ion reads as through the run's other channels, which *ambiguous
@@ -2967,8 +2999,10 @@ How well a run agrees with another engine, and how plausible its formulas look,
 says nothing about how many rows it would still call *assigned* if the sample's
 chemistry were wrong. A **decoy run** measures that. It is the engine run again
 on a sample it has already assigned, its *control*, with one thing made wrong
-on purpose, and what still reaches *assigned* there is a bound on what the
-engine assigns falsely. This is the target-decoy idea of large-scale mass
+on purpose, and what still reaches *assigned* there estimates what the engine
+assigns falsely. It is an estimate, not a bound: it holds as far as a decoy
+reading is as easy to pass as a real wrong one, and it is one rate for the whole
+run, not a rate for any one row. This is the target-decoy idea of large-scale mass
 spectrometry annotation ([Elias and Gygi 2007][eg07],
 [Scheubert et al. 2017][sch17]), applied to the whole run; the reference
 engine, peaky, checks each of its releases with the same arms.
@@ -3691,7 +3725,9 @@ samples of its ionization mode and instrument type:
   imported run before the marks, counts where the decision before this one counted it.
   So the batch's own claims never keep a species present.
 - **Present.** The species' peak is in two samples or more, in half the samples or more,
-  and one sample's own test held. The species is the batch's.
+  and one sample's own test held. The species is the batch's. One sample's test is
+  enough: these thresholds are the stage's own, set from two cases, and not yet measured
+  on a bench.
 - **Absent.** The peak is in enough samples, and no sample's own test held. The mass alone,
   at the batch's tolerance, does not say the peak is the species.
 - **Unpooled.** The peak is in fewer samples than that. A species seen in one sample is
@@ -4181,9 +4217,10 @@ against a null model has measured what it is worth as evidence. A pair running a
 each other demotes nothing either: a correct composition can be anti-correlated with its
 own parent channel when the source state moves, as an acid read as its radical anion
 beside its deprotonated ion is over a multi-day batch. On the same twenty batches, two
-channels of one compound read as co-varying about two and a half times as often as two
-unrelated peaks of the same prevalence do, which is a reason to look and not yet a
-reason to change a tier.
+channels of one compound read as co-varying between one and a half and two and a half
+times as often as two unrelated peaks of the same prevalence do, the most where the two
+share twenty to fifty spectra, which is a reason to look and not yet a reason to change a
+tier.
 
 Each batch peak of a pair records the reading, and the ledger shows it as a wave badge
 in its **Across the batch** column once a reading has run: green where the channels
@@ -4345,7 +4382,11 @@ Some things an ion's lines say hold only across a batch. The batch checks stage,
 batch checks*, reads three of them off what the ledger already holds: the
 lines *Stamp isotopologues* stamped, every batch peak's members, and the co-variation
 *Read co-variation* read. Both run before it in a pass; a fact whose source has not run is
-not read, and the run's summary says which.
+not read, and the run's summary says which. The same stage also reads the reference
+engine's batch isotope vetoes: a 13C line's carbon count, a heavy line the formula needs
+and the batch lacks, a line too tall for the formula, and on a 15N-nitrate batch the
+label's refutations of a 14N line. They are kept in the batch peak's record only: the
+ledger does not serve them, and no tier or level reads them yet.
 
 - **The halogen lock.** A compound holding chlorine or bromine carries its heavier
   isotope line two units up: one 37Cl atom at 32 % of a monochloride's height, one 81Br
