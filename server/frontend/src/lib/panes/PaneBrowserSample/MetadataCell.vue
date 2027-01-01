@@ -3,13 +3,18 @@
 // value of one registry field, typed, and an editor for someone who may write
 // the sample's file. The value lives on the raw file, so an edit here reaches
 // every sample of the file in every batch.
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
 
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import MultiSelect from 'primevue/multiselect'
 
-import { editorValue, formatMetadataValue, METADATA_FIELD } from '@/lib/acquisitionMetadata'
+import {
+  editorValue,
+  formatMetadataValue,
+  metadataWrite,
+  METADATA_FIELD
+} from '@/lib/acquisitionMetadata'
 import { useApp } from '@/stores'
 
 import { useAcquisitionMetadata } from './stores'
@@ -38,6 +43,8 @@ const editable = computed(
 
 const editing = ref(false)
 const draft = ref(null)
+// What the editor opened with: saving it unchanged writes nothing.
+let opened = null
 const problem = ref(null)
 const saving = ref(false)
 const input = ref(null)
@@ -55,6 +62,7 @@ const placeholder = computed(() => {
 async function open() {
   if (!editable.value || editing.value) return
   draft.value = editorValue(field.value, value.value)
+  opened = Array.isArray(draft.value) ? [...draft.value] : draft.value
   problem.value = null
   editing.value = true
   await nextTick()
@@ -68,8 +76,17 @@ function cancel() {
   problem.value = null
 }
 
+// The write the editor would make, to tell an edit from none. The editor
+// shows less than the value holds (a datetime without its sub-second part),
+// so writing an unchanged editor would change the value in every batch.
+const request = (input) => JSON.stringify(metadataWrite(field.value, input))
+
 async function save() {
   if (saving.value) return
+  if (request(draft.value) === request(opened)) {
+    cancel()
+    return
+  }
   saving.value = true
   try {
     problem.value = await metadata.write(props.sample, field.value, draft.value)
@@ -80,6 +97,27 @@ async function save() {
     saving.value = false
   }
 }
+
+// The tags picker saves when its list closes, and Escape closes it too: the
+// picker stops Escape's keydown before it reaches this cell, so a listener
+// on the document, in the capture phase, sees it first and the close cancels.
+let escaped = false
+function onEscapeCapture(event) {
+  if (event.key === 'Escape') escaped = true
+}
+function onTagsShow() {
+  escaped = false
+  document.addEventListener('keydown', onEscapeCapture, true)
+}
+function stopWatchingEscape() {
+  document.removeEventListener('keydown', onEscapeCapture, true)
+}
+function onTagsHide() {
+  stopWatchingEscape()
+  if (escaped) cancel()
+  else save()
+}
+onBeforeUnmount(stopWatchingEscape)
 
 defineExpose({ open, save, cancel, editing, draft, problem })
 </script>
@@ -114,7 +152,8 @@ defineExpose({ open, save, cancel, editing, draft, problem })
         display="comma"
         :invalid="!!problem"
         v-tooltip="problem"
-        @hide="save"
+        @show="onTagsShow"
+        @hide="onTagsHide"
         @keydown.escape="cancel"
       />
       <InputText

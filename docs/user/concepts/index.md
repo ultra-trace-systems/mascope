@@ -242,8 +242,9 @@ To change a value:
    appears where you may not write the file.
 2. Type or pick the value. A date and time is typed as `2026-06-01 12:00` and
    read as UTC. Empty the editor to remove the value.
-3. Press Enter to save, or Escape to leave the value as it was. A list or tags
-   field saves when you pick.
+3. Press Enter to save, or Escape to leave the value as it was. A list field
+   saves when you pick a value, and a tags field when its list closes; Escape
+   closes the list without saving.
 
 The new value shows on every sample of the file, in every batch.
 
