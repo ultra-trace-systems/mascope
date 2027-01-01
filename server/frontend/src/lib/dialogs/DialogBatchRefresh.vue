@@ -16,6 +16,7 @@ import { getApiErrorMessage } from '@/api/utils'
 import { BaseLoadError } from '@/lib/base'
 import { FilterChips, sampleCount } from '@/lib/finder'
 import { wallTime } from '@/lib/scope/window'
+import { useOutline } from '@/lib/sidebar/useOutline'
 import { useApp } from '@/stores'
 
 import BaseFormDialog from './BaseFormDialog.vue'
@@ -99,10 +100,12 @@ async function submit() {
 }
 
 // The filter is changed in the finder, where its samples are seen, and given
-// back to the batch with *Add to the open batch*.
+// back to the batch with *Add to the open batch*. So the batch is opened first:
+// the right-click this dialog came from opens no batch.
 function openInFinder() {
   app.data.finder.setFilter(preview.value.recipe.filter)
   visible.value = false
+  useOutline().pick(props.batch)
   app.ui.destination.go('find-samples')
 }
 </script>
@@ -190,7 +193,8 @@ function openInFinder() {
         <h4>{{ sampleCount(changed.length) }} copied under another chemistry</h4>
         <p class="note">
           Their chemistry was corrected after they were copied. A refresh leaves them as they are.
-          To replace one, delete it from the batch, then refresh and tick it above.
+          To replace one, delete it from the batch, then copy it in again from <b>Find samples</b>.
+          Look for it there under its new chemistry.
         </p>
         <ul class="samples">
           <li v-for="sample in changed" :key="sample.sample_item_id">
