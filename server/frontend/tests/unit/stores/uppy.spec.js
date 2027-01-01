@@ -324,3 +324,63 @@ describe('upload store: the zone an acquisition time is read in', () => {
     expect(store.get().getPlugin('Tus').opts.allowedMetaFields).toBe(true)
   })
 })
+
+describe('upload store: whether an upload is running', () => {
+  // Read when the socket reconnects, to hold back a reload that would abort it.
+  // The uploader is a stand-in that starts its files and leaves them there, so
+  // each test says how they end.
+  const start = async (...names) => {
+    const store = useUppy()
+    const uppy = store.get()
+    uppy.removePlugin(uppy.getPlugin('Tus'))
+    uppy.addUploader(async (ids) => {
+      uppy.emit('upload-start', uppy.getFilesByIds(ids))
+      await new Promise(() => {})
+    })
+    names.forEach((name) => add(store, name))
+    expect(store.uploading).toBe(false) // picked, not started
+    uppy.upload()
+    await vi.waitFor(() => expect(store.uploading).toBe(true))
+    return { store, uppy, files: uppy.getFiles() }
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    state.tokenless = true
+    state.pending = false
+  })
+
+  it('runs until the last file is up', async () => {
+    const { store, uppy, files } = await start('Orbi-1_a.raw', 'Orbi-1_b.raw')
+
+    uppy.emit('upload-success', files[0], { uploadURL: '' })
+    expect(store.uploading).toBe(true)
+    uppy.emit('upload-success', files[1], { uploadURL: '' })
+    expect(store.uploading).toBe(false)
+  })
+
+  it('is over when the file fails', async () => {
+    const { store, uppy, files } = await start('Orbi-1_a.raw')
+
+    uppy.emit('upload-error', files[0], new Error('refused'))
+
+    expect(store.uploading).toBe(false)
+  })
+
+  it('still runs while paused', async () => {
+    const { store, uppy } = await start('Orbi-1_a.raw')
+
+    uppy.pauseAll()
+
+    expect(store.uploading).toBe(true)
+  })
+
+  it('is over when cancelled', async () => {
+    const { store, uppy } = await start('Orbi-1_a.raw')
+
+    uppy.cancelAll()
+
+    expect(store.uploading).toBe(false)
+  })
+})

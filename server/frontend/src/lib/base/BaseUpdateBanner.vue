@@ -4,20 +4,23 @@ import { computed, ref } from 'vue'
 import Button from 'primevue/button'
 
 import { isBuildVersion, releaseNotesUrl } from '@/lib/about'
+import { useStale } from '@/lib/stale'
 import { useUpdate } from '@/lib/update'
 
 // A non-blocking notice that a newer build is available. Reloading is cheap
 // because the UI restores its location on load, so the user can reload at a
 // moment that suits them rather than being interrupted. It names the build when
 // the new index.html does, and links what changed, so "now or later" is an
-// informed choice.
+// informed choice. BaseStaleBanner, when it shows, stands in for this one: its
+// reload brings the new build too.
 const update = useUpdate()
+const stale = useStale()
 const dismissed = ref(false)
 const named = computed(() => isBuildVersion(update.version))
 </script>
 
 <template>
-  <div v-if="update.available && !dismissed" class="update-banner" role="status">
+  <div v-if="update.available && !dismissed && !stale.flagged" class="update-banner" role="status">
     <span class="ph ph-arrow-clockwise" />
     <span class="text">{{
       named ? `Mascope ${update.version} is available.` : 'A new version of Mascope is available.'

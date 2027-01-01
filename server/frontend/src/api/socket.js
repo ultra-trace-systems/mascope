@@ -3,6 +3,7 @@ import { Encoder, Decoder } from 'socket.io-parser'
 
 import { useApp } from '@/stores'
 import { runtime } from '@/lib/runtime.js'
+import { useStale } from '@/lib/stale'
 import { ref } from 'vue'
 
 // Custom parser to lift the decoder's attachment limit (default 10 in
@@ -22,6 +23,10 @@ const parser = {
 }
 
 const host = location.hostname
+
+// Whether any PrimeVue dialog is open. PrimeVue keeps no list of them, but it
+// puts one in the document only while it shows.
+const dialogOpen = () => document.querySelector('.p-dialog') !== null
 
 export async function initSocket() {
   // init socket in `/` namespace. In prod the socket is proxied by nginx on the
@@ -115,6 +120,13 @@ export async function initSocket() {
       // auto-fired request -> same bad payload -> parse error -> reload. Stay
       // up instead; subscriptions were already restored above.
       console.error('🐞 [api:sio] Reconnected after a payload decode failure, skipping page reload')
+      return
+    }
+    if (app.uppy.uploading || dialogOpen()) {
+      // A reload would abort the upload, or drop what was typed into the
+      // dialog. Say that the page may be out of date and leave the moment of
+      // the reload to the user (BaseStaleBanner).
+      useStale().flag()
       return
     }
     // Reload to refetch state that went stale while disconnected (missed

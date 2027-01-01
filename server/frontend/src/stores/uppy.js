@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 
 import Uppy from '@uppy/core'
 import Tus from '@uppy/tus'
@@ -144,6 +144,20 @@ export const useUppy = defineStore('app.uppy', () => {
     })
   })
 
+  // Uppy's own state is not reactive, so its files are mirrored here as it
+  // replaces them.
+  const files = shallowRef({})
+  uppy.on('state-update', (_previous, next) => {
+    files.value = next.files
+  })
+  // Whether a file is on its way to the server, or waits in a started upload
+  // for its turn. A paused one counts. One that failed does not.
+  const uploading = computed(() =>
+    Object.values(files.value).some(
+      ({ progress, error }) => progress.uploadStarted && !progress.uploadComplete && !error
+    )
+  )
+
   // Register event handlers to track upload progress
   let process_id
 
@@ -246,5 +260,5 @@ export const useUppy = defineStore('app.uppy', () => {
     }
   }
 
-  return { get, clearInvalid, addFromDialog, invalidFiles }
+  return { get, clearInvalid, addFromDialog, invalidFiles, uploading }
 })
