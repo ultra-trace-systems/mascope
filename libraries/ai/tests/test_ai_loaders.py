@@ -320,15 +320,28 @@ class TestOtherLoaders:
         assert note.where["stage"] == 1 and note.where["excluded_peaks"] is None
         assert note.error.startswith("No peak came back")
 
-    def test_stages_cap(self, kit, monkeypatch):
+    def test_stages_cap(self, kit, api, monkeypatch):
         monkeypatch.setattr(toolkit_module, "ROWS_PER_SAMPLE_ESTIMATE", 1)
         kit.max_workers = 1
+        stages = [(0, 5), (5, 10), (10, 15)]
 
         with pytest.raises(RowCapExceeded) as caught:
-            kit.load_peaks_by_stage("s21", [(0, 5), (5, 10), (10, 15)], max_rows=ROWS)
+            kit.load_peaks_by_stage("s21", stages, max_rows=ROWS)
 
         assert caught.value.unit == "stage" and caught.value.done == 2
-        assert [item["stage"] for item in caught.value.left] == [2]
+        # Which stages the count saw first is timing, even with one worker: it
+        # can read all three before the collecting thread starts, and
+        # as_completed hands back the futures already done in no set order.
+        # What the cap guarantees: one stage left, one of the three, and the
+        # two the count saw were read.
+        left = [item["stage"] for item in caught.value.left]
+        assert len(left) == 1 and left[0] in range(len(stages))
+        counted = [i for i in range(len(stages)) if i not in left]
+        read = {
+            (p["t_min"], p["t_max"])
+            for _, _, p, _ in api.requests_to(r"samples/s21/peaks")
+        }
+        assert {stages[i] for i in counted} <= read
 
     def test_stages_estimate(self, kit):
         with pytest.raises(RowCapExceeded) as caught:
