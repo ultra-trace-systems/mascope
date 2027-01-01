@@ -378,30 +378,30 @@ const allBatchesSelected = computed({
  *   - true  -> append every loaded compound missing from compounds.selected
  *   - false -> remove every loaded compound from compounds.selected
  *
- * Compounds are matched by target_compound_formula to match the existing
- * handler logic (covers both saved compounds and pre-save creates).
+ * Compounds are matched by target_compound_id, as the row handlers match
+ * them: every row of compounds.loaded is a stored compound and has one, and
+ * two stored isomers share a formula. A pending create in compounds.selected
+ * has no id, matches no loaded row, and is left as it is.
  */
 const allCompoundsSelected = computed({
   get() {
     return (
       compounds.loaded.length > 0 &&
       compounds.loaded.every((c) =>
-        compounds.selected.some((s) => s.target_compound_formula === c.target_compound_formula)
+        compounds.selected.some((s) => s.target_compound_id === c.target_compound_id)
       )
     )
   },
   set(select) {
     if (select) {
-      const formulas = new Set(compounds.selected.map((c) => c.target_compound_formula))
+      const ids = new Set(compounds.selected.map((c) => c.target_compound_id))
       take([
         ...compounds.selected,
-        ...compounds.loaded.filter((l) => !formulas.has(l.target_compound_formula))
+        ...compounds.loaded.filter((l) => !ids.has(l.target_compound_id))
       ])
     } else {
-      const formulas = new Set(compounds.loaded.map((c) => c.target_compound_formula))
-      compounds.selected = compounds.selected.filter(
-        (s) => !formulas.has(s.target_compound_formula)
-      )
+      const ids = new Set(compounds.loaded.map((c) => c.target_compound_id))
+      compounds.selected = compounds.selected.filter((s) => !ids.has(s.target_compound_id))
     }
   }
 })
