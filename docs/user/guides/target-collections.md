@@ -58,6 +58,18 @@ Three ways to fill the **Compounds** tab, mix and match freely:
   the compound already exists in Mascope, the button reads **Add compound**
   and reuses it.
 
+You can also add a compound straight from what a run found. In the
+**Assignments** view, a row of a sample's ledger or of the batch's **Batch
+peaks** ledger has an **Add to collection** button among the actions at its
+end; it shows when you point at the row. It opens a small form with the row's
+neutral formula. Where a reference list names the formula, the form also
+carries the list's first name for it and that name's InChIKey, so the compound
+keeps its structure. Pick one of the batch's collections under **Collection**
+and click **Create**, or **Add** when the compound already exists. A
+collection built from a reference list is not offered: its compounds are the
+list's. A compound with an InChIKey is matched by that key, or by its name and
+formula when the stored compound has no key, as in the next section.
+
 #### How a row is matched to a stored compound
 
 Each pasted or entered row either reuses a compound Mascope already holds or

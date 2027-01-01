@@ -4,7 +4,8 @@ import {
   assignedCopy,
   assignmentViewsShown,
   findAssignedSample,
-  findDemoSample
+  findDemoSample,
+  runsOf
 } from './fixtures/assignment'
 
 /**
@@ -384,5 +385,101 @@ test.describe('the assignment ledger', () => {
     await page.keyboard.press('Escape')
     await expect(bar).toHaveCount(0)
     await expect(count).toHaveText(/^[\d,]+ batch peaks?$/)
+  })
+
+  // Add to collection from a listed row (docs/dev/reference_lists_as_target_collections.md,
+  // section 5.4): the row's formula and the list's first identity become a
+  // target in a collection of the batch, with its InChIKey. Needs a row of
+  // the sample's run that a list names. The demo's lists carry no InChIKeys,
+  // so where the row's listing has none, the test gives it one on its way to
+  // the page: what it checks is that the key the row offers reaches the
+  // collection.
+  test('adds a listed row to a collection of the batch, with its InChIKey', async ({
+    page,
+    api
+  }) => {
+    test.setTimeout(120_000)
+    const sampleId = target.sample.sample_item_id
+    const run = (await runsOf(api, sampleId)).find((each) => each.status === 'completed')
+    const served = await api.get(
+      `/peak-assignments/sample/${sampleId}?peak_assignment_run_id=${run.peak_assignment_run_id}&limit=5000`
+    )
+    const rows = Array.isArray(served) ? served : (served?.data ?? [])
+    const analyte = (row) =>
+      row.assigned_formula &&
+      !['reagent', 'artifact', 'iso_child'].includes(row.role) &&
+      row.reference_listing?.name
+    const listed =
+      rows.find((row) => analyte(row) && row.reference_listing.inchikey) ?? rows.find(analyte)
+    test.skip(!listed, "No row of the sample's run is listed")
+    const formula = listed.assigned_formula
+    const name = listed.reference_listing.name
+    // Shaped as an InChIKey, and no compound's: a made-up key, removed with
+    // the collection.
+    const inchikey = listed.reference_listing.inchikey ?? 'TESTTESTTESTTE-ADDTOCOLLE-N'
+    if (!listed.reference_listing.inchikey) {
+      await page.route(
+        (url) => url.pathname === `/api/peak-assignments/sample/${sampleId}`,
+        async (route) => {
+          const response = await route.fetch()
+          const body = await response.json()
+          for (const row of (Array.isArray(body) ? body : body?.data) ?? []) {
+            // Every row of the formula, whichever channel and run the
+            // ledger shows first: the button picked is the first of them.
+            if (row.assigned_formula === formula && row.reference_listing?.name) {
+              row.reference_listing = { ...row.reference_listing, inchikey }
+            }
+          }
+          await route.fulfill({ response, json: body })
+        }
+      )
+    }
+
+    // A collection of the batch's own, removed after the test.
+    const collection = (
+      await api.post('/target/collections', {
+        target_collection_name: `e2e-add-${Math.random().toString(36).slice(2, 8)}`,
+        workspace_id: target.workspace.workspace_id,
+        target_collection_type: 'TARGETS',
+        sample_batch_ids: [target.batch.sample_batch_id]
+      })
+    ).data
+    try {
+      await openLedger(page, target, { sample: true })
+      await expect(page.getByTestId('ledger-count')).toHaveText(/^[\d,]+ peaks?$/, {
+        timeout: 30_000
+      })
+      await page.getByTestId('ledger-search').fill(formula)
+      const add = page.getByRole('button', { name: `Add ${formula} to a collection` }).first()
+      await add.hover()
+      await add.click()
+
+      const popover = page.locator('.p-popover').filter({ hasText: 'Add to collection' })
+      await expect(popover).toBeVisible()
+      await popover.getByTestId('add-compound-collection').click()
+      await page.getByRole('option', { name: collection.target_collection_name }).click()
+      await expect(popover.locator('#add-compound-formula')).toHaveValue(formula)
+      await expect(popover.locator('#add-compound-inchikey')).toHaveValue(inchikey)
+      if (!(await popover.locator('#add-compound-name').isDisabled())) {
+        await expect(popover.locator('#add-compound-name')).toHaveValue(name)
+      }
+      await popover.getByRole('button', { name: /^(Create|Add)$/ }).click()
+      await expect(popover).toBeHidden({ timeout: 30_000 })
+
+      // In the collection, with the structure the list gave.
+      await expect
+        .poll(
+          async () => {
+            const read = await api.get(`/target/collections/${collection.target_collection_id}`)
+            return ((read?.data ?? read)?.target_compounds ?? []).map((each) => each.inchikey)
+          },
+          { timeout: 30_000 }
+        )
+        .toContain(inchikey)
+    } finally {
+      await api.delete(
+        `/target/collections/${collection.target_collection_id}?delete_orphan_compounds=true`
+      )
+    }
   })
 })

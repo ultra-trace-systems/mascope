@@ -152,6 +152,37 @@ export function findExistingCompound(compoundList, searchCompound) {
 }
 
 /**
+ * Finds the stored compound a compound with an InChIKey is, as the backend
+ * does when it is sent one to create: the compound with that key, else one
+ * with no key of the same name and formula, case aside. A keyless compound of
+ * the formula under another name may be an isomer, so it is not this one.
+ *
+ * @param {Array} compoundList - List of existing compounds to search in
+ * @param {Object} searchCompound - `target_compound_formula`,
+ *   `target_compound_name` and `inchikey`
+ * @returns {Object|null} The stored compound, null when it is new or the
+ *   search compound has no key
+ */
+export function findCompoundByKey(compoundList, searchCompound) {
+  const key = inchikeyOf(searchCompound)
+  if (!key || !searchCompound?.target_compound_formula?.trim()) return null
+  const formula = norm(searchCompound.target_compound_formula, true)
+  const name = norm(searchCompound.target_compound_name ?? '', true)
+  return (
+    compoundList.find((comp) => inchikeyOf(comp) === key) ??
+    (name
+      ? compoundList.find(
+          (comp) =>
+            !inchikeyOf(comp) &&
+            norm(comp.target_compound_formula ?? '', true) === formula &&
+            norm(comp.target_compound_name ?? '', true) === name
+        )
+      : null) ??
+    null
+  )
+}
+
+/**
  * The compound of a list that has a compound's CAS number and another
  * InChIKey. One CAS number names one substance, so the two contradict each
  * other: the backend refuses to create such a compound, naming both.

@@ -8,6 +8,7 @@ import {
   listingSource,
   listingTags,
   listingTooltip,
+  rowIdentity,
   targetMore,
   targetName,
   targetOf,
@@ -307,5 +308,43 @@ describe('targetOf', () => {
     expect(first).toBe(targetTooltip(targetOf(flat, listing)))
     expect(second).toBe(listingTooltip(listing))
     expect(candidatesTooltip(null, listing)).toBe(listingTooltip(listing))
+  })
+})
+
+// What Add to collection prefills from a ledger row: the first identity the
+// run matched from a list, with its structure.
+describe('rowIdentity', () => {
+  const KEY = 'XMSXQFUHVRWGNA-UHFFFAOYSA-N'
+
+  it('offers the first name, its InChIKey and its list, however many more there are', () => {
+    expect(
+      rowIdentity({
+        name: 'decamethylcyclopentasiloxane',
+        source: 'cyclic-siloxanes',
+        inchikey: KEY,
+        tags: ['background'],
+        total: 3
+      })
+    ).toEqual({ name: 'decamethylcyclopentasiloxane', inchikey: KEY, source: 'cyclic-siloxanes' })
+  })
+
+  it('offers the name alone where the list gives no structure', () => {
+    expect(rowIdentity({ name: 'alpha-pinene', source: 'monoterpenes' })).toEqual({
+      name: 'alpha-pinene',
+      inchikey: null,
+      source: 'monoterpenes'
+    })
+  })
+
+  it('offers nothing for a row only its target names: that compound is a target already', () => {
+    expect(rowIdentity({ total: 0, target: { name: 'Pinene', inchikey: KEY } })).toBeNull()
+  })
+
+  it('offers nothing for a listing with neither a name nor a key', () => {
+    expect(rowIdentity({ name: '  ', source: 'monoterpenes' })).toBeNull()
+  })
+
+  it.each([null, undefined, 'D5'])('offers nothing for %s', (flat) => {
+    expect(rowIdentity(flat)).toBeNull()
   })
 })

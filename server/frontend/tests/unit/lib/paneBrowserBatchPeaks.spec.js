@@ -30,12 +30,32 @@ vi.mock('@/api', () => ({
 }))
 
 let app
+// What Add to collection's popover was opened with, one entry per opening.
+const collectionAddShows = []
 // Callbacks the compute store registered through app.ui.notification.on, by
 // type. The pane registers none of its own any more; the entry is kept because
 // mounting it creates that store, which does.
 let notificationHandlers
 
 vi.mock('@/stores', () => ({ useApp: () => app }))
+
+vi.mock('@/lib/dialogs', () => ({
+  PopoverTargetCompoundAdd: {
+    name: 'PopoverTargetCompoundAdd',
+    props: ['formula', 'name', 'inchikey', 'batchId', 'trigger', 'formulaEditable'],
+    methods: {
+      show() {
+        collectionAddShows.push({
+          formula: this.formula,
+          name: this.name,
+          inchikey: this.inchikey,
+          batchId: this.batchId
+        })
+      }
+    },
+    template: '<div class="collection-add-stub" />'
+  }
+}))
 
 // The scroll into view is the helper's business (lib/virtualScroll.spec.js);
 // here what matters is which display index the pane asks it for.
@@ -4444,6 +4464,42 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     spy.mockClear()
     wrapper.vm.openBrightest({ ...bright, n_present: 0 })
     expect(spy).not.toHaveBeenCalled()
+  })
+
+  // Add to collection: the consensus formula, with the identity its list
+  // gives it, to one of the batch's collections.
+  it("opens Add to collection with the consensus formula and the list's first identity", async () => {
+    const KEY = 'XMSXQFUHVRWGNA-UHFFFAOYSA-N'
+    await cellsOf('', [
+      peak('bp-listed', 'assigned', 0.9, {
+        consensus_formula: 'C10H30O5Si5',
+        reference_listing: { name: 'D5', source: 'cyclic-siloxanes', inchikey: KEY, total: 3 }
+      }),
+      peak('bp-plain', 'assigned', 0.8),
+      peak('bp-reagent', 'assigned', 0.7, {
+        consensus_formula: 'HNO3',
+        consensus_role: 'reagent',
+        consensus_ion_formula: 'NO3-'
+      })
+    ])
+    const actions = wrapper
+      .findAll('.column-stub')
+      .filter((col) => col.attributes('data-field') === undefined)
+      .at(-1)
+    const addOf = (id) => actions.find(`.stub-cell[data-row="${id}"] .collection-add-action`)
+
+    // An anchor a source role accounts for names an ion, not a compound.
+    expect(addOf('bp-reagent').exists()).toBe(false)
+
+    collectionAddShows.length = 0
+    await addOf('bp-listed').trigger('click')
+    await flushPromises()
+    await addOf('bp-plain').trigger('click')
+    await flushPromises()
+    expect(collectionAddShows).toEqual([
+      { formula: 'C10H30O5Si5', name: 'D5', inchikey: KEY, batchId: 'b-1' },
+      { formula: 'C6H12O6', name: null, inchikey: null, batchId: 'b-1' }
+    ])
   })
 
   it("unfolds one family from its caret, and Show's switch sets them all again", async () => {

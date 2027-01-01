@@ -261,6 +261,21 @@ vi.mock('@/lib/dialogs', () => ({
     methods: { commit: () => formCommits },
     template:
       '<div class="config-form-stub" :data-sample="sampleItemId" :data-batch="sampleBatchId" />'
+  },
+  PopoverTargetCompoundAdd: {
+    name: 'PopoverTargetCompoundAdd',
+    props: ['formula', 'name', 'inchikey', 'batchId', 'trigger', 'formulaEditable'],
+    methods: {
+      show() {
+        collectionAddShows.push({
+          formula: this.formula,
+          name: this.name,
+          inchikey: this.inchikey,
+          batchId: this.batchId
+        })
+      }
+    },
+    template: '<div class="collection-add-stub" />'
   }
 }))
 
@@ -276,6 +291,8 @@ vi.mock('@/api', () => ({
 }))
 // What the stubbed form's commit() answers: false is a range that does not parse.
 let formCommits = true
+// What Add to collection's popover was opened with, one entry per opening.
+const collectionAddShows = []
 // The row's verdict form has a spec of its own; here it only has to show
 // which row the cell opened it for.
 vi.mock('@/lib/ledger/LedgerVerdictPopover.vue', () => ({
@@ -4944,6 +4961,57 @@ describe('PaneBrowserAssignment rows and their actions', () => {
     // The peak is gone from the sample's list: a stale row opens nothing.
     expect(cellOf(wrapper, '', 'b').find('.curate-action').exists()).toBe(false)
     expect(cellOf(wrapper, '', 'u').find('.curate-action').exists()).toBe(false)
+  })
+
+  // Add to collection: the row's neutral formula, with the identity its list
+  // gives it, to one of the batch's collections.
+  it("opens Add to collection with the row's formula and the list's first identity", async () => {
+    FAMILY_A.parent.reference_listing = {
+      name: 'Tetralin-like',
+      source: 'some-list',
+      inchikey: 'CXWXQJXEFPUFDZ-UHFFFAOYSA-N',
+      total: 2
+    }
+    collectionAddShows.length = 0
+    try {
+      const wrapper = await renderedRows()
+      const action = cellOf(wrapper, '', 'a').find('.collection-add-action')
+      expect(action.exists()).toBe(true)
+      await action.trigger('click')
+      await flushPromises()
+      expect(collectionAddShows).toEqual([
+        {
+          formula: 'C10H12',
+          name: 'Tetralin-like',
+          inchikey: 'CXWXQJXEFPUFDZ-UHFFFAOYSA-N',
+          batchId: BATCH.sample_batch_id
+        }
+      ])
+    } finally {
+      delete FAMILY_A.parent.reference_listing
+    }
+  })
+
+  it('opens Add to collection with the formula alone for an unlisted row', async () => {
+    collectionAddShows.length = 0
+    const wrapper = await renderedRows()
+    await cellOf(wrapper, '', 'b').find('.collection-add-action').trigger('click')
+    await flushPromises()
+    expect(collectionAddShows).toEqual([
+      { formula: 'C2H6', name: null, inchikey: null, batchId: BATCH.sample_batch_id }
+    ])
+  })
+
+  it('offers Add to collection on no row that names no compound', async () => {
+    seed(
+      FAMILY_A,
+      family({ id: 'u', mz: 99.1, intensity: 5, formula: null, tier: 'unassigned' }),
+      family({ id: 'r', mz: 62.99, intensity: 9, formula: 'NO3', role: 'reagent' })
+    )
+    const wrapper = await renderedRows()
+    expect(cellOf(wrapper, '', 'a').find('.collection-add-action').exists()).toBe(true)
+    expect(cellOf(wrapper, '', 'u').find('.collection-add-action').exists()).toBe(false)
+    expect(cellOf(wrapper, '', 'r').find('.collection-add-action').exists()).toBe(false)
   })
 
   it('leaves the search closed when the peak is not in the list', async () => {

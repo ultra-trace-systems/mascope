@@ -19,7 +19,7 @@ import {
   BaseLoadError,
   BaseTierTag
 } from '@/lib/base'
-import { PeakAssignConfigForm } from '@/lib/dialogs'
+import { PeakAssignConfigForm, PopoverTargetCompoundAdd } from '@/lib/dialogs'
 import {
   PARAM_KEYS,
   batchSettingsModel,
@@ -68,6 +68,7 @@ import {
   runSearchWindow,
   sampleGroupSets,
   sampleLineLabel,
+  useCollectionAdd,
   useFamilyFold,
   useLedgerFilters,
   useLedgerLensStore,
@@ -565,6 +566,17 @@ const groupKeyOf = (row) =>
   row.assigned_formula && !ROLE_BUCKETS.includes(row.role) && row.role !== 'iso_child'
     ? neutralKey(row.assigned_formula)
     : ''
+
+// Add to collection: the row's neutral formula, with the identity a list
+// gives it, to one of the batch's collections. Only an analyte's formula names
+// a compound (`groupKeyOf`), so a source ion, a peak nothing explained and an
+// isotope line offer nothing.
+const {
+  popover: collectionAddPopover,
+  offer: collectionOffer,
+  open: openCollectionAdd
+} = useCollectionAdd()
+const addableFormula = (row) => (groupKeyOf(row) ? row.assigned_formula : null)
 
 // The Ion cell's pill: how many of the sample's own rows read the row's
 // neutral, through how many channels (section 3.2: `xN`, counted on the
@@ -1687,6 +1699,20 @@ const HEADERS = {
     <!-- Curate: the formula search for the row's peak, beside the inspector. -->
     <template #actions="{ data }">
       <Button
+        v-if="addableFormula(data)"
+        class="collection-add-action"
+        icon="pi ph ph-folder-simple-plus"
+        text
+        rounded
+        size="small"
+        severity="secondary"
+        :aria-label="`Add ${data.assigned_formula} to a collection`"
+        v-tooltip.top="
+          'Add to collection: this formula, with the name and structure a list gives it'
+        "
+        @click.stop="openCollectionAdd($event, addableFormula(data), data.reference_listing)"
+      />
+      <Button
         v-if="data.assigned_formula && !isStale(data)"
         class="curate-action"
         icon="pi ph ph-pencil-simple"
@@ -1711,6 +1737,15 @@ const HEADERS = {
           @done="verdictMenu?.hide()"
         />
       </Popover>
+      <PopoverTargetCompoundAdd
+        ref="collectionAddPopover"
+        :trigger="false"
+        :batch-id="app.data.batch.focusedId"
+        :formula="collectionOffer.formula"
+        :name="collectionOffer.name"
+        :inchikey="collectionOffer.inchikey"
+        :formula-editable="false"
+      />
     </template>
   </AssignmentLedger>
 </template>
