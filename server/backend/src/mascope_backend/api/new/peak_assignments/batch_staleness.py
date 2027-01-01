@@ -22,6 +22,7 @@ from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_f
 from mascope_backend.api.new.peak_assignments.batch_stage_records import reading_of
 from mascope_backend.db import BatchPeakStage, async_session
 from mascope_backend.runtime import runtime
+from mascope_runtime.logging import SENTRY_SKIP
 
 
 class BatchStage(StrEnum):
@@ -253,7 +254,9 @@ async def mark_left_behind(session, left: list[LeftBehind]) -> None:
             )
         )
         of_batch = [peak for peak in left if peak.sample_batch_id == sample_batch_id]
-        runtime.logger.warning(
+        # For whoever reads the log for a mark's cause: nobody acts on it, so
+        # it is kept out of monitoring.
+        runtime.logger.bind(**{SENTRY_SKIP: True}).warning(
             describe_left_behind(sample_batch_id, of_batch, running.all())
         )
         # A stage running now is left to its own end: a record its own run
