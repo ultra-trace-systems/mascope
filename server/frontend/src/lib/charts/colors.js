@@ -651,6 +651,15 @@ export const ink = Object.freeze({
 export const chartInk = (dark) => (dark ? ink.dark : ink.light)
 
 /**
+ * The legend rank of the two batch charts' TIC trace (MAS-1720). Plotly lists
+ * traces in array order at its default rank of 1000, so the TIC, pushed after
+ * every ion, fell below the legend's fold with about 27 series. A lower rank
+ * lists it first while the trace stays last in the array: click handlers look
+ * traces up by curve number, and the ion colours go by index.
+ */
+export const TIC_LEGEND_RANK = 1
+
+/**
  * How far into its theme's glasbey list a match chart's first isotope starts.
  * At 0 the first isotope on light is red `#d60000`, under the red target m/z
  * marker; at 2 it is `#b500ff` on light and `#00acc6` on dark, and the first

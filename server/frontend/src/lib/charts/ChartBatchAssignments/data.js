@@ -8,7 +8,7 @@ import { batchPeakLabel } from '@/lib/batchChart'
 import { blendOf, blendSummary } from '@/lib/batchBlend'
 import { bucketName, bucketOf, ROLE_BUCKETS } from '@/lib/tiers'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
-import { chartInk, glasbey } from '../colors.js'
+import { TIC_LEGEND_RANK, chartInk, glasbey } from '../colors.js'
 
 // Confidence tier -> Plotly marker symbol. Fill decreases with confidence, mirroring
 // the target overview's filled/open square encoding of match_category.
@@ -374,9 +374,11 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
       }
     })
 
-    // Always add a TIC reference trace.
+    // Always add a TIC reference trace: last in the array, so curve numbers
+    // and the by-index colours hold, but first in the legend by its rank.
     peakTraces.push({
       name: 'TIC',
+      legendrank: TIC_LEGEND_RANK,
       x: xValues,
       y: samples.value.map((sample) => sample.tic),
       customdata: samples.value.map((sample) => [sample.datetime, '']),
