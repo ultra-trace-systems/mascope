@@ -341,7 +341,12 @@ export const useLocation = defineStore('app.location', () => {
     raw.visualizedIon = data.match.visualized.ion?.target_ion_id ?? null
     raw.isotope = data.match.visualized.isotopeSelected?.target_isotope_id ?? null
     raw.window = ui.scope.active
-    raw.batchPeak = batchPeakCard()?.openId ?? null
+    // The card only while it is on screen: in Targets it stays open but
+    // hidden, and an address naming it would bring Assignments back. The
+    // store is made here in either mode (the first read makes it, after the
+    // popstate handler).
+    const openCard = batchPeakCard()?.openId ?? null
+    raw.batchPeak = ui.matchMode?.mode === 'assignments' ? openCard : null
     raw.tab = ui.tab.active
     raw.destination = ui.destination.active
     return normalizeLocation(raw)
@@ -354,8 +359,11 @@ export const useLocation = defineStore('app.location', () => {
    * names another, while the ledger it is looked up in loads. A card the
    * ledger does not list is dropped: it stays closed, and the mirror writes
    * the entry without it. The hold waits for it (`cardRestoring`), and ends
-   * it when the reader leaves the place first (holdUntilSettled); a ledger
-   * that never lands ends it at CONVERGE_TIMEOUT_MS.
+   * it when the reader leaves the place first (holdUntilSettled). A ledger
+   * that fails to load drops the card at once; one that never lands ends the
+   * restore at CONVERGE_TIMEOUT_MS. In Targets the card is hidden, not
+   * closed: the address leaves it out (`read`), and an address that names no
+   * card leaves it be.
    */
   const restoreBatchPeak = (loc) => {
     stopCardRestore()
@@ -363,17 +371,23 @@ export const useLocation = defineStore('app.location', () => {
     const card = batchPeakCard()
     if (!card) return
     const id = loc.batchPeak
-    if (card.openId !== id) card.restore(null)
+    // A card hidden in Targets is not in the address, and one that names
+    // none leaves it be: it shows again when the reader switches back.
+    const { data, ui } = useApp()
+    const hidden = !id && ui.matchMode?.mode !== 'assignments'
+    if (card.openId !== id && !hidden) card.restore(null)
     if (!id || !loc.batch) return
 
-    const { data } = useApp()
     // Null while the ledger does not hold the batch's rows yet, else whether
-    // it lists the card.
+    // it lists the card. A load that failed lists nothing: the card is
+    // dropped at once rather than held until the deadline. The error is
+    // the latest load's, for the focused batch: the next attempt clears it.
     const listed = () => {
       const ledger = data.batchPeak
       if (data.batch.focusedId !== loc.batch || !ledger) return null
-      if (ledger.pending || ledger.rowsBatch !== loc.batch) return null
-      return ledger.list.some((bp) => bp.batch_peak_id === id)
+      if (ledger.pending) return null
+      if (ledger.rowsBatch === loc.batch) return ledger.list.some((bp) => bp.batch_peak_id === id)
+      return ledger.error ? false : null
     }
     let timeout = null
     let stop = () => {}
