@@ -70,6 +70,7 @@ from mascope_backend.api.new.peak_assignments.batch_staleness import (
     LeftBehind,
     describe_left_behind,
     mark_batch_stale,
+    mark_left_behind,
 )
 from mascope_backend.api.new.peak_assignments.config import (
     PeakAssignmentConfig,
@@ -91,6 +92,7 @@ from mascope_backend.db.admin.peak_assignments.reset_running_runs import (
     reset_running_batch_peak_runs,
 )
 from mascope_backend.db.id import gen_id
+from mascope_runtime.logging import SENTRY_SKIP
 
 
 pytestmark = pytest.mark.asyncio
@@ -649,6 +651,20 @@ async def test_a_running_stage_is_left_to_its_own_end_by_a_recompute(
     assert (await _states(batch_id))["series"]["state"] == "current"
 
 
+@pytest.fixture
+def left_behind_records():
+    """The log records of the recomputes that left stage records stale."""
+    records: list[dict] = []
+    sink = batch_staleness.runtime.logger.add(
+        lambda message: records.append(message.record),
+        level="WARNING",
+        filter=lambda record: "left records stale" in record["message"],
+        enqueue=False,
+    )
+    yield records
+    batch_staleness.runtime.logger.remove(sink)
+
+
 async def _put_known_species(async_session_factory, batch_id, formula):
     """Store ``formula`` as the glucose anchor's reading, with a known-species
     record decided for it. The members still vote glucose, so the next
@@ -676,14 +692,14 @@ async def _put_known_species(async_session_factory, batch_id, formula):
 
 
 async def test_a_record_left_behind_is_logged_with_both_readings(
-    folded, stand_ins, async_session_factory, monkeypatch
+    folded, stand_ins, async_session_factory, left_behind_records
 ):
     """A later stage of the pass moves the reading known_species was decided
-    for: the line names the key, both readings and the stage then running."""
+    for: the line names the key, both readings and the stage then running. It
+    stays in the log: monitoring does not file it."""
     batch_id = folded["batch_id"]
     await _run(batch_id)
-    warnings, seen = [], {}
-    monkeypatch.setattr(batch_staleness.runtime.logger, "warning", warnings.append)
+    seen = {}
 
     async def moves_the_reading(call):
         seen["peak"] = await _put_known_species(
@@ -697,8 +713,10 @@ async def test_a_record_left_behind_is_logged_with_both_readings(
     anchor_id, old, new = seen["peak"]
     assert old["formula"] == "C7H14O6" and new["formula"] == "C6H12O6"
     assert old["role"] == "reagent" and new["role"] is None
-    (line,) = [w for w in warnings if "left records stale" in w]
-    assert line == describe_left_behind(
+    (record,) = left_behind_records
+    assert record["level"].name == "WARNING"
+    assert record["extra"].get(SENTRY_SKIP) is True
+    assert record["message"] == describe_left_behind(
         batch_id,
         [LeftBehind(batch_id, anchor_id, frozenset({"known_species"}), old, new)],
         ["series"],
@@ -708,9 +726,45 @@ async def test_a_record_left_behind_is_logged_with_both_readings(
     assert states["known_species"]["stale_reason"] == "consensus"
     assert states["series"]["state"] == "current"
     # A recompute that leaves nothing behind says nothing.
-    warnings.clear()
+    left_behind_records.clear()
     await recompute_batch_consensus(batch_id, {anchor_id})
-    assert warnings == []
+    assert left_behind_records == []
+
+
+async def test_each_batch_is_logged_with_its_own_stages_and_peaks(
+    folded, async_session_factory, left_behind_records
+):
+    """A recompute over two batches: each line names the stage running on its
+    own batch and the batch peaks of its own, never the other's."""
+    other_id = gen_id()
+    async with async_session_factory() as session:
+        batch = await session.get(SampleBatch, folded["batch_id"])
+        session.add(
+            SampleBatch(
+                sample_batch_id=other_id,
+                dataset_id=batch.dataset_id,
+                sample_batch_name=f"Batch stages {other_id}",
+                sample_batch_utc_created=datetime.now(timezone.utc),
+            )
+        )
+        await session.commit()
+    running = {folded["batch_id"]: "series", other_id: "co_variation"}
+    for batch_id, stage in running.items():
+        await begin_stage(batch_id, BatchStage(stage))
+    old, new = {"formula": "C7H14O6"}, {"formula": "C6H12O6"}
+    left = {
+        batch_id: LeftBehind(
+            batch_id, f"peak-{stage}", frozenset({"known_species"}), old, new
+        )
+        for batch_id, stage in running.items()
+    }
+    async with async_session_factory() as session:
+        await mark_left_behind(session, list(left.values()))
+        await session.commit()
+    assert sorted(record["message"] for record in left_behind_records) == sorted(
+        describe_left_behind(batch_id, [left[batch_id]], [stage])
+        for batch_id, stage in running.items()
+    )
 
 
 async def test_every_stale_record_outlives_the_next_recompute(
