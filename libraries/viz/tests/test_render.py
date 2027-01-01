@@ -867,7 +867,7 @@ def test_a_saved_month_names_its_days_under_the_first_tick(tmp_path):
         data=pd.DataFrame({"t": t, "v": np.arange(len(t), dtype=float)}),
         panels=[Panel("series", encodings={"x": "t", "y": "v"})],
     )
-    page = render.save(fig, tmp_path / "month.html").read_text()
+    page = render.save(fig, tmp_path / "month.html").read_text(encoding="utf-8")
     # plotly writes the layout as JSON, with "<" and ">" escaped.
     assert "\\u003cbr\\u003eOct 1 - 30, 2026" in page
     assert render.plotly(fig).layout.xaxis.ticktext[0].endswith("<br>Oct 1 - 30, 2026")
