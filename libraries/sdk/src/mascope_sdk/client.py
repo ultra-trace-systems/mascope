@@ -293,6 +293,10 @@ class MascopeClient:
         # False once the server has answered that it reads no batch's peak
         # lists in one request (load_peaks then reads each sample on its own)
         self._server_has_batch_peak_lists = True
+        # False once the server has answered that it computes no chunk of
+        # peak timeseries in one request (compute_peak_timeseries then asks
+        # for one peak per request)
+        self._server_has_bulk_compute = True
         # The first block received per deployment and build, which the loaders
         # stamp (see _stamp_for)
         self._stamps: dict[str, dict[str, Any]] = {}
