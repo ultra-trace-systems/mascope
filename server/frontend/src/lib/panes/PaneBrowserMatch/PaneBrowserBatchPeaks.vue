@@ -1077,14 +1077,14 @@ const HEADER_TOOLTIPS = {
     "m/z of the batch peak: the fixed m/z that each sample's peak of this species is matched " +
     "to, taken from the first peak seen. Click it to open the batch peak's card",
   formula:
-    "Consensus formula: an evidence-weighted vote over the samples' assignments of this " +
-    'peak. Under it, the name a reference list or a target gives it',
+    "Consensus formula: a vote over the samples' assignments of this peak, weighted by " +
+    "each sample's fit and intensity. Under it, the name a reference list or a target gives it",
   ion:
     'The ion of the batch peak: the consensus formula with its adduct and charge. Two ' +
     'ionization channels of one compound are two batch peaks',
   tier:
-    "Consensus tier: an evidence-weighted vote over the samples' tiers, " +
-    'assigned only when a weighted majority reach it',
+    "Consensus tier: a vote over the samples' tiers, weighted by each sample's fit and " +
+    'intensity, assigned only when a weighted majority reach it',
   level:
     'Identification level of the consensus formula across the batch, from 5 (a measured ' +
     'mass) to 1 (a confirmed structure). Click a level to see where it comes from. It does ' +
@@ -1095,7 +1095,7 @@ const HEADER_TOOLTIPS = {
   across:
     'Across the batch: one badge for each thing the batch stages found about this species, ' +
     'such as a series, co-variation, isotope lines or a probable blend. The badges that ' +
-    'limit its tier come first',
+    'hold it back come first',
   verdict:
     'Batch-level verdict: one judgment per species, covering every sample without a ' +
     'verdict of its own'

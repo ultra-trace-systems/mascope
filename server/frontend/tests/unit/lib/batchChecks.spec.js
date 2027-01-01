@@ -90,7 +90,8 @@ describe('batch checks tooltip', () => {
       'Halogen lock: its 37Cl line is at the exact spacing, and at the height expected for ' +
         '1 chlorine atom in 6 of the 6 samples with enough signal to test it ' +
         '(1 chlorine atom in the compound). ' +
-        'For information only: these checks do not change any tier.'
+        'These checks change no tier, but a halogen lock or a 14N twin can give the batch ' +
+        'peak a stronger identification level.'
     )
     expect(
       said({ halogen_lock: lock('locked', { element: 'Br', label: '81Br', n_neutral: 0 }) })

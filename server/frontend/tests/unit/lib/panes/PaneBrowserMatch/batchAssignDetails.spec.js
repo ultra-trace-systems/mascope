@@ -425,7 +425,7 @@ describe('BatchAssignDetails checklist', () => {
     expect(result('isotope_lines')).toBe(
       '38 rows moved under their compound as isotope lines, 14 isotope lines stamped'
     )
-    expect(result('series')).toBe('series kept for 3 repeat units, 17 batch peaks in a series')
+    expect(result('series')).toBe('3 series kept, 17 batch peaks in a series')
     expect(result('co_variation')).toBe('4 pairs of channels co-vary, 1 do not')
     expect(result('continuity')).toBe('12 pairs graded, 2 unstable')
     expect(result('batch_checks')).toBe('Nothing was checked')

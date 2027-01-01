@@ -563,7 +563,7 @@ describe('batchDecisions', () => {
     expect(pinned.known).toBe(false)
     expect(pinned.decisions).toEqual([])
     expect(pinned.uncounted).toEqual([
-      'A1 is pinned by hand for the batch. The samples a pin changes are not recorded, ' +
+      'A1 is pinned by hand for the batch. The samples a pin changes carry no mark of it, ' +
         'so they are not counted here.'
     ])
   })

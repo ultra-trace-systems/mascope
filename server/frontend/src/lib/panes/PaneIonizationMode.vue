@@ -455,7 +455,7 @@ defineExpose({
               severity="secondary"
               class="version"
               v-tooltip="{
-                value: `Version ${data.version}. Samples processed under an earlier version keep it until their batch is recalibrated or its matches are refreshed.`,
+                value: `Version ${data.version}. Samples processed under an earlier version keep it until they are re-matched, recalibrated or assigned again, or their raw file is re-processed.`,
                 showDelay: 300
               }"
             />

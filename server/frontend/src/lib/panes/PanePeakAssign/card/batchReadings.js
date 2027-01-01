@@ -461,7 +461,7 @@ export function batchDecisions(row, members, { known = true } = {}) {
   const uncounted = row?.curated
     ? [
         `${row.consensus_formula ?? 'A formula'} is pinned by hand for the batch. The samples ` +
-          'a pin changes are not recorded, so they are not counted here.'
+          'a pin changes carry no mark of it, so they are not counted here.'
       ]
     : []
   const byStage = new Map()
