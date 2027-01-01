@@ -334,3 +334,135 @@ describe('opening and closing the match', () => {
     expect(store.viewOpen).toBe(false)
   })
 })
+
+// `visualized.set` is debounced and the match loads after it, and
+// `visualized.clear` has nothing to clear until the match is there. So a match
+// asked for before a close still arrives, as `arrive` has it arrive.
+describe('a match that arrives after its open was cut short', () => {
+  const ENTRY = { disabled: false, sampleId: 's-1', ionId: 'ti-1', collectionId: 'tc-2' }
+  const OTHER = { disabled: false, sampleId: 's-1', ionId: 'ti-2', collectionId: 'tc-1' }
+  const matchOf = ({ sampleId, ionId }) => ({
+    target_ion_id: ionId,
+    match: { sample_item_id: sampleId }
+  })
+  const arrive = async (ion) => {
+    app.data.match.visualized.ion = ion
+    await nextTick()
+  }
+  const clear = () => app.data.match.visualized.clear
+
+  // Back to the assignment, or an m/z, while the view says Opening the match.
+  it('is dropped, so the view stays closed', async () => {
+    store.open(ENTRY)
+    store.close()
+    expect(store.viewOpen).toBe(false)
+
+    await arrive(matchOf(ENTRY))
+    expect(app.data.match.visualized.ion).toBeNull()
+    expect(store.viewOpen).toBe(false)
+  })
+
+  // Another match already open: the close clears that one at once, and the
+  // one still on its way is dropped when it lands.
+  it('is dropped where another match was open at the close', async () => {
+    store.open(OTHER)
+    await arrive(matchOf(OTHER))
+    store.open(ENTRY)
+    store.close()
+    expect(app.data.match.visualized.ion).toBeNull()
+
+    await arrive(matchOf(ENTRY))
+    expect(app.data.match.visualized.ion).toBeNull()
+    expect(store.viewOpen).toBe(false)
+  })
+
+  it('is dropped once no sample is focused', async () => {
+    store.open(ENTRY)
+    app.data.sample.focusedId = null
+    await nextTick()
+
+    await arrive(matchOf(ENTRY))
+    expect(app.data.match.visualized.ion).toBeNull()
+  })
+
+  // The match asked for is the previous sample's: the view closes on the
+  // card of the sample now focused, and that match does not cover it.
+  it('is dropped once the strip moves to another sample', async () => {
+    store.open(ENTRY)
+    app.data.sample.focusedId = 's-2'
+    await nextTick()
+    expect(store.viewOpen).toBe(false)
+
+    await arrive(matchOf(ENTRY))
+    expect(app.data.match.visualized.ion).toBeNull()
+    expect(store.viewOpen).toBe(false)
+  })
+
+  // A match cleared by another view is no match arriving: the one asked for
+  // is still waited for.
+  it('is still waited for where the match open before it is cleared', async () => {
+    store.open(OTHER)
+    await arrive(matchOf(OTHER))
+    store.open(ENTRY)
+    await arrive(null)
+    expect(store.viewOpen).toBe(true)
+
+    await arrive(matchOf(ENTRY))
+    expect(store.viewOpen).toBe(true)
+  })
+
+  it('is kept when Open match is clicked again before it arrives', async () => {
+    store.open(ENTRY)
+    store.close()
+    store.open(ENTRY)
+
+    await arrive(matchOf(ENTRY))
+    expect(clear()).toHaveBeenCalledOnce()
+    expect(store.viewOpen).toBe(true)
+  })
+
+  // Only the match the open asked for is dropped, and only once: another
+  // match arriving first is another view's (a shared link, the peak browser),
+  // and after it nothing of the cut-short open is waited for.
+  it('drops no other match, and none after the first to arrive', async () => {
+    store.open(ENTRY)
+    store.close()
+
+    await arrive(matchOf(OTHER))
+    expect(store.viewOpen).toBe(true)
+    await arrive(matchOf(ENTRY))
+    expect(app.data.match.visualized.ion).toEqual(matchOf(ENTRY))
+    expect(clear()).toHaveBeenCalledOnce()
+  })
+
+  it('drops no match of the same ion in another sample', async () => {
+    store.open(ENTRY)
+    store.close()
+
+    await arrive(matchOf({ ...ENTRY, sampleId: 's-2' }))
+    expect(store.viewOpen).toBe(true)
+  })
+
+  // A close after the match arrived cut nothing short: the same match opened
+  // again later, by another view, stays.
+  it('is none after a close of a match that had arrived', async () => {
+    store.open(ENTRY)
+    await arrive(matchOf(ENTRY))
+    store.close()
+
+    await arrive(matchOf(ENTRY))
+    expect(store.viewOpen).toBe(true)
+  })
+
+  it('is none after a sample left unfocused once the match had arrived', async () => {
+    store.open(ENTRY)
+    await arrive(matchOf(ENTRY))
+    app.data.sample.focusedId = null
+    await nextTick()
+    await arrive(null)
+    app.data.sample.focusedId = 's-1'
+
+    await arrive(matchOf(ENTRY))
+    expect(store.viewOpen).toBe(true)
+  })
+})
