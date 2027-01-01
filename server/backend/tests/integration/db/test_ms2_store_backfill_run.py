@@ -22,6 +22,7 @@ import pytest_asyncio
 import zarr
 from ms2_fixture import converted
 from sqlalchemy import delete, select
+from test_utils import captured_logs
 
 import mascope_file.io as m_io
 from mascope_backend.db import Ms2Group, SampleFile
@@ -249,3 +250,50 @@ async def test_a_file_whose_raw_file_was_not_kept_is_counted_and_left_alone(
         assert written == Counter()
     assert _held(fragmented) == held
     assert script.ATTEMPT_FIELD not in m_io.read_props(fragmented)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [None, "done"])
+async def test_a_file_is_claimed_while_it_is_written_and_keeps_its_status(
+    history, async_session_factory, status
+):
+    async def row() -> tuple:
+        async with async_session_factory() as session:
+            found = await session.get(SampleFile, history["sample_file_id"])
+            return found.processing_status, found.processing_detail
+
+    async with async_session_factory() as session:
+        found = await session.get(SampleFile, history["sample_file_id"])
+        found.processing_status = status
+        await session.commit()
+    seen = []
+    list_groups = script.list_groups
+
+    async def listing(candidate):
+        seen.append(await row())
+        return await list_groups(candidate)
+
+    with patch.object(script, "list_groups", listing):
+        _, written = await script.backfill("run", pause=0, sleep=_no_sleep)
+
+    assert written == Counter({"written": 1, "listed": 1})
+    assert seen == [("queued", script.CLAIM_DETAIL)]
+    assert await row() == (status, None)
+
+
+@pytest.mark.asyncio
+async def test_the_run_says_how_many_files_it_left(history, async_session_factory):
+    async with async_session_factory() as session:
+        found = await session.get(SampleFile, history["sample_file_id"])
+        found.processing_status = "queued"
+        found.processing_updated_utc = datetime.now(timezone.utc)
+        await session.commit()
+
+    with captured_logs("INFO") as records:
+        _, written = await script.backfill("run", pause=0, sleep=_no_sleep)
+
+    assert written == Counter({"claimed": 1})
+    assert ms2_store.Ms2Store.open(history["fragmented"]) is None
+    messages = [record["message"] for record in records]
+    assert any("left as they were claimed: 1" in message for message in messages)
+    assert any("1 files were left" in message for message in messages)

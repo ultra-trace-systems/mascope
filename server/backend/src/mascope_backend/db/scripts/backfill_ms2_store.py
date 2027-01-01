@@ -30,6 +30,14 @@ scans is not known without opening it, and ``backfill_scan_stream_census``
 is the script that opens it. It is counted, so an operator sees how many
 there are; run that backfill first and this one again.
 
+**It holds a file's processing claim while it writes it.** A conversion of
+the file again (``file_converter.reconvert``) or a rebuild of its peak store
+writes its MS2 store too, and puts the old one back when it fails. So a run
+takes the claim they take, as Re-process and the pipeline do, for each file
+it writes or lists, and gives the file back the status it had. A file that is
+claimed already is left, named, and read by the next run. Ctrl+C, or a
+SIGINT, stops a run after the file under way.
+
 Two modes:
 
 - ``count`` (the default) reads only the props and reports, per instrument,
@@ -66,7 +74,7 @@ import os
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from sqlalchemy import text
 
@@ -74,6 +82,7 @@ import mascope_file.io as m_io
 import mascope_file.name as m_name
 from mascope_backend.api.new.ms2.inventory import write_ms2_inventory
 from mascope_backend.db import async_session, configure_database_engine
+from mascope_backend.db.scripts import rebuild_stale_peak_stores as rebuild
 from mascope_backend.method_keys import usable_streams
 from mascope_backend.runtime import runtime
 from mascope_signal import ms2_store
@@ -83,6 +92,9 @@ from mascope_signal import ms2_store
 #: bounded run makes progress instead of reading the same files again.
 #: Written by this script alone; nothing reads it but this script.
 ATTEMPT_FIELD = "ms2_store_backfill"
+
+#: What a file's status says while its store is written.
+CLAIM_DETAIL = "Its MS2 store is being written."
 
 #: The instrument class whose files can have an MS2 store: only a raw
 #: Orbitrap file is written one (``ms2_store.write_ms2_store``).
@@ -343,6 +355,31 @@ async def list_groups(candidate: dict) -> int:
     return await write_ms2_inventory(candidate["sample_file_id"], candidate["filename"])
 
 
+async def _claim(candidate: dict) -> Any:
+    """Take a file's processing claim, keeping the status it had: the claim,
+    or None for a file that is claimed already, or is gone."""
+    from mascope_backend.api.controllers.sample.files.process.status import (
+        claim_keeping_status,
+    )
+
+    return await claim_keeping_status(candidate["sample_file_id"], CLAIM_DETAIL)
+
+
+async def _release(claim: Any) -> None:
+    """Give a file back the status it had before :func:`_claim`, unless
+    another writer has set one since."""
+    from mascope_backend.api.controllers.sample.files.process.status import (
+        release_claim,
+    )
+
+    if not await release_claim(claim):
+        runtime.logger.info(
+            f"  The processing status of file {claim.sample_file_id} was not "
+            "put back after its MS2 store was written: another writer set one "
+            "meanwhile, or it could not be written"
+        )
+
+
 async def fill(
     pending: list[dict],
     write: Callable[[str, bool], dict],
@@ -350,6 +387,8 @@ async def fill(
     pause: float,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     listing: Callable[[dict], Awaitable[int]] | None = None,
+    claim: Callable[[dict], Awaitable[Any]] | None = None,
+    release: Callable[[Any], Awaitable[Any]] | None = None,
 ) -> Counter:
     """Write each pending file's store, one at a time, pausing after each.
 
@@ -360,20 +399,28 @@ async def fill(
     ``listing``; one that cannot be is counted and left for the next run,
     which finds it unlisted.
 
+    Each file is claimed first, and given back once it is written and listed.
+    One that cannot be claimed is being converted, processed or rebuilt: it
+    is named, counted and left for the next run.
+
     :param pending: From :func:`survey`.
     :param write: :func:`write_store`, or a stand-in.
     :param record: :func:`write_attempt`, or a stand-in.
     :param pause: Seconds to sleep after each file.
     :param sleep: ``asyncio.sleep``, or a stand-in.
     :param listing: :func:`list_groups`, or a stand-in; None lists nothing.
+    :param claim: :func:`_claim`, or a stand-in; None claims nothing.
+    :param release: :func:`_release`, or a stand-in.
     :return: How many were ``written`` and how many ``failed``, how many
-        were ``listed`` and how many ``unlisted``.
+        were ``listed`` and how many ``unlisted``, and how many were left as
+        they were ``claimed``.
     """
     counts: Counter = Counter()
     traced = 0
-    for done, candidate in enumerate(pending, start=1):
+
+    async def fill_one(candidate: dict, step: str) -> None:
+        nonlocal traced
         filename = candidate["filename"]
-        step = f"  [{done}/{len(pending)}] {filename}"
         # A file only to be listed has its store already
         stored = candidate.get("listed_only", False)
         if not stored:
@@ -409,6 +456,26 @@ async def fill(
             else:
                 counts["listed"] += 1
                 runtime.logger.info(f"{step}: {listed} groups listed")
+
+    for done, candidate in enumerate(pending, start=1):
+        step = f"  [{done}/{len(pending)}] {candidate['filename']}"
+        held = None
+        if claim is not None:
+            held = await claim(candidate)
+            if held is None:
+                counts["claimed"] += 1
+                runtime.logger.info(
+                    f"{step}: left, as it is being converted, processed or "
+                    "rebuilt; the next run reads it"
+                )
+                continue
+        # The write is in a thread nothing stops, so a cancelled run waits
+        # for it before it gives the file back
+        await rebuild._to_its_end(
+            candidate.get("sample_file_id", candidate["filename"]),
+            rebuild._claimed(held, fill_one(candidate, step), release),
+            "MS2 store backfill",
+        )
         if pause > 0 and done < len(pending):
             await sleep(pause)
     return counts
@@ -516,8 +583,8 @@ async def backfill(
     :param retry: Read the files a previous run could not write a store for.
     :param sleep: ``asyncio.sleep``, or a stand-in.
     :return: The survey's counts per instrument, and what the run wrote
-        (``written``, ``failed``, ``listed``, ``unlisted``; empty for a
-        count).
+        (``written``, ``failed``, ``listed``, ``unlisted``, ``claimed``;
+        empty for a count).
     """
     candidates = await _candidates()
     runtime.logger.info(f"Orbitrap files: {len(candidates)}")
@@ -556,14 +623,22 @@ async def backfill(
         f"one file at a time, resting {pause:g} s after each"
     )
     written = await fill(
-        pending, write_store, write_attempt, pause, sleep, listing=list_groups
+        pending,
+        write_store,
+        write_attempt,
+        pause,
+        sleep,
+        listing=list_groups,
+        claim=_claim,
+        release=_release,
     )
 
     runtime.logger.info("=" * 80)
     runtime.logger.info("BACKFILL MS2 STORE COMPLETE")
     runtime.logger.info(
         f"Written: {written['written']}, could not be written: {written['failed']}; "
-        f"listed: {written['listed']}, could not be listed: {written['unlisted']}"
+        f"listed: {written['listed']}, could not be listed: {written['unlisted']}; "
+        f"left as they were claimed: {written['claimed']}"
     )
     found_pending = sum(found[c] for found in counts.values() for c in TO_READ)
     if surveyed < len(candidates) or found_pending > len(pending):
@@ -581,6 +656,12 @@ async def backfill(
         runtime.logger.warning(
             f"MS2 store backfill: {written['unlisted']} files had their groups "
             "not listed; run this again to list them."
+        )
+    if written["claimed"]:
+        runtime.logger.warning(
+            f"MS2 store backfill: {written['claimed']} files were left, as they "
+            "were being converted, processed or rebuilt; run this again to "
+            "write them."
         )
     return counts, written
 

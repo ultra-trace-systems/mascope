@@ -2873,8 +2873,15 @@ MS2_STORE_MODE=run mascope prod db script run backfill_ms2_store  # write; again
 - A run reads one raw file at a time and rests `MS2_STORE_PAUSE` seconds
   (default 1) after each, so the server keeps serving. It logs each file's
   groups as it writes them.
+- **A file that is being converted is left.** A run takes each file's
+  processing claim while it writes its store, as **Re-process** and the
+  pipeline do, and the file shows as queued meanwhile. A file that is being
+  converted, processed or rebuilt is claimed already: the run leaves it,
+  names it in the log, counts it at the end, and the next run writes it.
 - It can be stopped at any time: a file whose store is written is not read
-  again. `MS2_STORE_LIMIT` caps how many files one run reads.
+  again. Stopped with one SIGINT, it finishes the file under way first. A run
+  that is killed leaves that file queued: the next start of the backend marks
+  it failed. `MS2_STORE_LIMIT` caps how many files one run reads.
 - A file whose store could not be written is remembered and passed over;
   `MS2_STORE_RETRY=1` tries those again once the cause is dealt with. Its MS2
   routes read the raw file meanwhile, as before.
