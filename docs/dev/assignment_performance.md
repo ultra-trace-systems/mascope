@@ -1,11 +1,12 @@
 # Assignment performance: folding a sample in and assigning a batch
 
 - **Status:** building
-- **As of:** 2026-12-14
+- **As of:** 2027-01-01
 - **Tracked in:** [Assignment speed and fold-in](https://linear.app/ultra-trace/project/assignment-speed-and-fold-in-7a4f821da666)
   (Linear, P-MAS-28 since 2026-12-14, before that the Assignment quality plan;
   MAS-1179 the first measurement, MAS-1199 the second, on
-  develop after MAS-1172, and the third, after MAS-1346 (#3697); the
+  develop after MAS-1172, and the third, after MAS-1346 (#3697); MAS-1363
+  the grid's rivals in the batch steps, section 5.2; the
   fold-in design was the Decision
   MAS-1187, decided 2026-11-24, and is section 8, MAS-1224, with its steps
   MAS-1231 to MAS-1233 and the Decision MAS-1230 on its defaults; the
@@ -670,6 +671,88 @@ entries between judgings would hand back the result alone, 2 MB. The
 peaks a judging reads from the database are 95 kB pickled; a worker would
 read them itself. No pool was built.
 
+### 5.2 The grid's rivals in the batch steps (MAS-1363)
+
+A batch decision measured on a sample's members runs the stage list's
+PROPAGATION path: the batch search's propagation, *Detect series*, an
+import, and the batch's own judging of a sample again. Each asks the
+formula grid for the rivals of the readings it judges
+(`given_rivals`) and measures them in a seeded pass. `steps.py`
+(`tooling/assignment_perf/README.md`, "The batch steps and their rivals")
+times them one after another on the uronium batch at N = 81, folded as
+ingest folds it, in a pass's order and with one store of what the pass
+measured. It records each step's grid read, split by function, the two
+seeded passes, the readings asked and the rivals measured.
+
+Develop (`eb9a8d99a`, with MAS-1396's wider rival sets) against the first
+cut below, side by side on copies of one database, load 23 at the start
+of both:
+
+| Step, N = 81 | develop | the cut | grid read | readings asked | readings' seeded pass | rivals' seeded pass |
+| -- | -- | -- | -- | -- | -- | -- |
+| Batch search | 1,220 s | 1,267 s | 185 -> 185 s | 20,678 -> 20,678 | 283 -> 313 s | 140 -> 152 s |
+| Judging after the search | 1,788 s | 1,110 s | 428 -> 264 s | 47,316 -> 26,907 | 404 -> 159 s | 330 -> 205 s |
+| Detect series | 273 s | 122 s | 48 -> 11 s | 3,385 -> 438 | 78 -> 34 s | 35 -> 2 s |
+| Judging after the series | 375 s | 390 s | 11 -> 1 s | 422 -> 11 | 53 -> 38 s | 18 -> 20 s |
+| Import (in no pass) | 563 s | 576 s | 179 -> 182 s | 26,493 -> 26,493 | 89 -> 93 s | 136 -> 135 s |
+| A pass's first judging, a new store | 1,543 s | 1,365 s | 339 -> 287 s | 36,258 -> 36,258 | 387 -> 356 s | 279 -> 244 s |
+| A pass's later judging | 266 s | 466 s | 0 | 0 | 28 -> 44 s | 16 -> 22 s |
+
+The last three rows run the same code on both sides, with the same work, so
+their spread is the box's load: 2 % on the import, 12 % on the first judging
+and 75 % on the short later judging (266 s against 466 s). That last step ran
+on develop's side after the cut's run had ended, at a load of 11 at its end
+against 35.
+
+- **Where the rivals' time goes now.** In develop's judging after the
+  search, the grid read is 428 s: isotope scoring
+  (`match_isotopic_pattern`) 176 s, the heuristic filter 127 s, the band
+  grids (`grids_for_targets`) 78 s and the enumeration
+  (`find_compositions`) 25 s. The two seeded passes, 404 s and 330 s, are
+  as large as the grid read since MAS-1396 widened the rival sets: that
+  judging measures 64,029 rivals. Against #3697's measurement (before
+  MAS-1396 and on a batch folded another way) the numbers do not compare.
+- **The cut: a stage's propagation measures through the pass's store.**
+  A pass keeps what it measured of each sample's given readings
+  (`KeptMeasurement`, MAS-1073), but the propagation of the search and the
+  series ran with no store, so the judging after the stage measured the
+  same readings and asked the grid the same again. The pass now sets its
+  store around each stage (`kept_measurement.PASS_KEPT`). The judging after
+  the search keeps 80,142 of its 108,376 readings and 29,183 of its 64,029
+  rivals from the propagation: 1,788 s to 1,110 s. *Detect series*
+  re-proposes readings on members the judging after the search measured:
+  273 s to 122 s. An import runs in no pass, and keeps measuring with none.
+- **No reading moved.** Every judged row of the seven steps (729,383
+  rows: tier, level, density, rival set, identification level) is the same
+  byte for byte, and so is what the batch stores after them: 144,160
+  members, every column, the levels kept on members included, and 3,101
+  anchors.
+- **In a whole pass** (`perf.py whole`, the same two builds side by side):
+  4,622 s to 3,834 s. The search stage 2,500 s to 1,920 s, its judging
+  1,142 s to 541 s; the series 658 s to 453 s. The ledger after it is the
+  same: 144,161 members and 3,101 anchors, no column differing.
+
+What is left of #3707, by what it would take off:
+
+- **Enumerating once per batch peak** (its point 2). Of a first judging's
+  grid read, the band grids, the enumeration and the heuristic filter are
+  180 s on develop, the isotope scoring 140 s. Only the first three are
+  the same for every sample of the batch, and only as far as the band and
+  the result cap keep each sample's own mass error exact. It needs a store
+  of its own.
+- **Carrying the batch search's names** (its point 4): only the search
+  step has them, on the sample it searched. Not measured.
+- **The lists' rows** (its point 1). Of the batch's 144,160 members,
+  22,867 read a list's reading, and none has a run's row behind it: the
+  batch was folded as ingest folds it, which writes no run. So the batch's
+  judging keeps the level of every list row it states
+  (`batch_rejudge.write_level`), and may skip none of their asks. In a
+  pass, the judging after a stage reads a propagation's asks again, so
+  skipping them in the propagation moves the ask rather than saving it.
+  Only an import, and members with a run's row, would gain. MAS-1308,
+  which would keep the level on the members a series stage re-points, has
+  not merged.
+
 ## 6. Findings, ranked
 
 Each finding with its measurement, the code, and a first guess at the fix
@@ -704,6 +787,11 @@ nature (section 7.2). Only rank 1 brings a fold-in under the bar.
 | 1 | [#3507](https://github.com/ultra-trace-systems/mascope/issues/3507) one sample at a time | 96 % of the pass is per-sample work (5.1): with k workers, up to (k-1)/k of nearly all of it |
 | 2 | [#3707](https://github.com/ultra-trace-systems/mascope/issues/3707) what is left of the grid's rivals | 15 % of the busy time, about 90 s |
 | 3 | [#3500](https://github.com/ultra-trace-systems/mascope/issues/3500) the first judging | part of the judging, 52 % of the pass |
+
+The first cut of #3707 (MAS-1363, 5.2) took a stage's judging's repeat of
+what its propagation measured: a whole pass at N = 81 went from 4,622 s
+to 3,834 s. The rank-3 and rank-2 estimates above are from before it;
+5.2 lists what is left of #3707.
 
 **`resolve_lines` is 18 to 19 %** of the busy time at N = 20, as much as
 any of the costs of section 5. Its callers are the caps' envelopes, the
