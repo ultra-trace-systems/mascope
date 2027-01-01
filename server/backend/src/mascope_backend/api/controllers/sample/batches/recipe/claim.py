@@ -17,10 +17,12 @@ process dies, its connection dies with it and Postgres releases the lock.
 """
 
 import asyncio
+from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from sqlalchemy import func, select
+from sqlalchemy import ARRAY, String, bindparam, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from mascope_backend.db import async_session
 
@@ -60,6 +62,45 @@ async def recipe_claim(sample_batch_id: str) -> AsyncIterator[bool]:
     finally:
         # Shielded as a whole, for the reason rematch_claim gives.
         await asyncio.shield(_release(session, sample_batch_id, acquired))
+
+
+#: The ids whose claim some session of this database holds: a two-int advisory
+#: lock shows in ``pg_locks`` as its two ints, with ``objsubid`` 2.
+_CLAIMED = text(
+    """
+    SELECT batch.id FROM unnest(:ids) AS batch (id)
+    WHERE EXISTS (
+        SELECT 1 FROM pg_locks
+        JOIN pg_database ON pg_database.oid = pg_locks.database
+        WHERE pg_database.datname = current_database()
+          AND pg_locks.locktype = 'advisory'
+          AND pg_locks.objsubid = 2
+          AND pg_locks.granted
+          AND pg_locks.classid = hashtext(:namespace)::oid
+          AND pg_locks.objid = hashtext(batch.id)::oid
+    )
+    """
+).bindparams(bindparam("ids", type_=ARRAY(String)))
+
+
+async def appending_batches(
+    session: AsyncSession, sample_batch_ids: Iterable[str]
+) -> set[str]:
+    """
+    The batches samples are being appended to from their recipe right now.
+
+    It looks and takes nothing, so it never makes an append find its batch
+    claimed, as trying the claim would.
+
+    :param session: The session to ask in.
+    :param sample_batch_ids: The batches asked about.
+    """
+    return set(
+        await session.scalars(
+            _CLAIMED,
+            {"ids": list(sample_batch_ids), "namespace": _RECIPE_CLAIM_NAMESPACE},
+        )
+    )
 
 
 async def _release(session, sample_batch_id: str, acquired: bool) -> None:

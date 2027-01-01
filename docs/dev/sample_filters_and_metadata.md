@@ -600,6 +600,7 @@ Tentative names; the shapes matter more.
 | `POST /api/samples/facets` | filter -> counts per clause value | 1 |
 | `POST /api/sample/batches/from-filter` | filter, dataset, name, target collections -> new batch (background) | 1 |
 | `GET /api/sample/batches/{id}/refresh` | preview: new and excluded samples | 1 |
+| `GET /api/sample/batches/refresh/counts` | the preview's count of new samples for each recipe batch of a dataset (`dataset_id`), for the sidebar's badge (MAS-1724) | 1 |
 | `POST /api/sample/batches/{id}/refresh` | append the previewed samples (background) | 1 |
 | `/api/metadata/fields` | the registry | 2 |
 | `/api/metadata/acquisition` | read and write values for files or parts, single and bulk | 2 |
