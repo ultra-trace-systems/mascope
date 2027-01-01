@@ -112,7 +112,14 @@ RUN MASCOPE_PATH=/src uv run --no-sync python -m mascope_backend openapi \
         --version "${MASCOPE_VERSION}" --output /openapi.json
 
 # RUNTIME
-FROM nginx:1.27-alpine
+FROM nginx:1.30.9-alpine
+
+# Take the security fixes Alpine has published since the base was built. The
+# base pins nginx and its modules to the exact versions it installed, so this
+# moves the libraries under them (OpenSSL, musl, zlib) and never nginx itself.
+# A rebuild on the same host reuses this layer from Docker's cache and installs
+# nothing newer; build with docker's own --no-cache to run it again.
+RUN apk upgrade --no-cache
 
 # set timezone
 ENV MASCOPE_TIMEZONE=Etc/UTC
