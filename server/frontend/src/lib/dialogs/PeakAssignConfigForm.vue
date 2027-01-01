@@ -348,15 +348,16 @@ const environmentsText = computed(() => {
 const listsText = computed(() => {
   const env = previewEnvironments.value
   if (!env?.environments?.length) return null
+  // Not every list there is: one of the other polarity, or outside the
+  // deployment's licences, is no list a run of these samples can read.
+  const every = `Reads every reference list ${forBatch.value ? 'these samples' : 'this sample'} can use`
   if (env.regimes == null) {
-    return env.untagged
-      ? 'Every reference list is read: a sample has no environment.'
-      : 'Every reference list is read.'
+    return env.untagged ? `${every}: a sample has no environment.` : `${every}.`
   }
   const lists = env.lists ?? []
   const read = lists.filter((entry) => entry.read)
   const left = lists.filter((entry) => !entry.read)
-  if (!left.length) return 'Every reference list is read.'
+  if (!left.length) return `${every}.`
   const names = (entries) => entries.map((entry) => entry.name).join(', ')
   return `Reads ${read.length} of ${lists.length} reference lists. Leaves out ${names(left)}.`
 })

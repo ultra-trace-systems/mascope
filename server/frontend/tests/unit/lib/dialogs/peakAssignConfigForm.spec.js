@@ -567,7 +567,19 @@ describe('PeakAssignConfigForm chemistry', () => {
         'Environments: Boreal forest (62 samples), Seaside (3 samples), no environment (1 sample)'
       )
       expect(wrapper.find('[data-testid="chemistry-lists"]').text()).toBe(
-        'Every reference list is read: a sample has no environment.'
+        'Reads every reference list these samples can use: a sample has no environment.'
+      )
+    })
+
+    it('says a sample reads every list it can where none is left out', async () => {
+      previewAnswer = [resolution()]
+      previewEnvironments = environments({
+        lists: LISTS.map((entry) => ({ ...entry, read: true }))
+      })
+      const wrapper = await mountForm({ sampleItemId: 'si-1' })
+
+      expect(wrapper.find('[data-testid="chemistry-lists"]').text()).toBe(
+        'Reads every reference list this sample can use.'
       )
     })
 
