@@ -211,7 +211,14 @@ test.describe('the "..." beside the context menus', () => {
       await more.click()
       await expectMenu(page)
       expect(await menuEntries(page)).toEqual(clicked)
+      // Closed, it leaves the arrow keys to the node it is the menu of.
+      await page.keyboard.press('Escape')
+      await expect(openMenu(page)).toHaveCount(0)
+      await expect(outlineNode(nav, found.batch.sample_batch_name)).toBeFocused()
 
+      await name.hover()
+      await more.click()
+      await expectMenu(page)
       // A Process entry says what it does, in its name and under it.
       await openMenu(page).getByText('Process', { exact: true }).hover()
       await expect(page.getByRole('menuitem', { name: /^Refresh matches/ })).toBeVisible()
@@ -273,6 +280,12 @@ test.describe('the "..." beside the context menus', () => {
     expect(pressed).toContain('Process')
     await page.keyboard.press('Escape')
     await expect(openMenu(page)).toHaveCount(0)
+    await expect(row).toBeFocused()
+
+    // The "..." is no column to resize: the last data column has no handle.
+    const handles = page.locator('th:has(+ th.actions-column) .p-datatable-column-resizer')
+    await expect(handles).toHaveCount(1)
+    await expect(handles).toBeHidden()
 
     await row.focus()
     await page.keyboard.press('Shift+F10')

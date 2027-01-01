@@ -388,7 +388,8 @@ describe("the table's own actions", () => {
     expect(download.disabled).toBe(false)
   })
 
-  it('say why they download nothing while the batch is processed', () => {
+  // PrimeVue opens the submenu of an entry that is off, and the keys run it.
+  it('say why they download nothing while the batch is processed, and hold no download', () => {
     const wrapper = mountTable(SAMPLES, ['sample_item_name'], {
       edit: (app) => {
         app.data.batch.focused.status = 'processing'
@@ -397,5 +398,6 @@ describe("the table's own actions", () => {
     const download = action(wrapper, 'Download batch')
     expect(download.disabled).toBe(true)
     expect(download.disabledReason).toMatch(/being processed/)
+    expect(download.items).toBeUndefined()
   })
 })
