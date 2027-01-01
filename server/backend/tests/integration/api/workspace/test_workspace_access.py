@@ -1,4 +1,12 @@
+from datetime import datetime, timezone
+
 import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+
+from mascope_backend.api.new.auth.config import auth_settings
+from mascope_backend.db import User, Workspace, WorkspaceMember
+from mascope_backend.db.id import gen_id
 
 
 """
@@ -198,6 +206,123 @@ async def test_delete_workspace_as_owner(owner_client):
     # Verify it's gone
     get_resp = await owner_client.get(_url(ws_id))
     assert get_resp.status_code == 404
+
+
+# ============= Delete a system workspace (global owner only) =============
+
+
+@pytest_asyncio.fixture
+async def system_ws(async_session_factory, roles, test_users):
+    """A throwaway system workspace with two workspace owners.
+
+    One owner holds the global editor role (the first uploader of an
+    instrument), the other is the global admin of ``test_users``. Neither is
+    a global owner.
+    """
+    now = datetime.now(timezone.utc)
+    workspace_id = gen_id()
+    async with async_session_factory() as session:
+        uploader = User(
+            email=f"uploader-{workspace_id}@test.com",
+            username=f"uploader_{workspace_id}",
+            hashed_password="123456",
+            is_active=True,
+            is_verified=False,
+            role_id=roles["editor"].role_id,
+        )
+        session.add(uploader)
+        session.add(
+            Workspace(
+                workspace_id=workspace_id,
+                workspace_name=f"Acquisitions delete-{workspace_id}",
+                workspace_status="active",
+                is_system=True,
+                workspace_utc_created=now,
+                workspace_utc_modified=now,
+            )
+        )
+        await session.flush()
+        for user_id in (uploader.id, test_users["admin"].id):
+            session.add(
+                WorkspaceMember(
+                    workspace_member_id=gen_id(),
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    workspace_role="owner",
+                    granted_at=now,
+                    granted_by=user_id,
+                )
+            )
+        await session.commit()
+        await session.refresh(uploader)
+    yield {"workspace_id": workspace_id, "uploader": uploader}
+    async with async_session_factory() as session:
+        workspace = await session.get(Workspace, workspace_id)
+        if workspace is not None:
+            await session.delete(workspace)
+        await session.delete(await session.get(User, uploader.id))
+        await session.commit()
+
+
+def _client_for(user, create_jwt_auth_token) -> AsyncClient:
+    from mascope_backend.app.fast import fast
+
+    return AsyncClient(
+        transport=ASGITransport(app=fast),
+        base_url="http://test",
+        cookies={auth_settings.COOKIE_NAME: create_jwt_auth_token(user)},
+    )
+
+
+@pytest.mark.asyncio
+async def test_delete_system_workspace_as_workspace_owner_forbidden(
+    system_ws, create_jwt_auth_token, owner_client
+):
+    """A workspace owner who is not a global owner cannot delete a system one."""
+    ws_id = system_ws["workspace_id"]
+    async with _client_for(system_ws["uploader"], create_jwt_auth_token) as client:
+        resp = await client.delete(_url(ws_id))
+    assert resp.status_code == 403
+
+    assert (await owner_client.get(_url(ws_id))).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_delete_system_workspace_as_global_admin_forbidden(
+    system_ws, admin_client, owner_client
+):
+    """A global admin is refused too, even as the workspace's owner."""
+    ws_id = system_ws["workspace_id"]
+    resp = await admin_client.delete(_url(ws_id))
+    assert resp.status_code == 403
+
+    assert (await owner_client.get(_url(ws_id))).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_delete_ordinary_workspace_as_workspace_owner(editor_client):
+    """The system-workspace guard leaves an ordinary workspace to its owner.
+
+    A global editor creates a workspace, becomes its owner, and deletes it.
+    """
+    create_resp = await editor_client.post(
+        _url(), json={"workspace_name": "Editor Workspace To Delete"}
+    )
+    assert create_resp.status_code == 201
+    ws_id = create_resp.json()["data"]["workspace_id"]
+
+    del_resp = await editor_client.delete(_url(ws_id))
+    assert del_resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_delete_system_workspace_as_global_owner(system_ws, owner_client):
+    """A global owner can delete a system workspace."""
+    ws_id = system_ws["workspace_id"]
+    resp = await owner_client.delete(_url(ws_id))
+    assert resp.status_code == 200
+
+    assert (await owner_client.get(_url(ws_id))).status_code == 404
 
 
 # ============= my_role annotation on the listing =============

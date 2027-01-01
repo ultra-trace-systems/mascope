@@ -96,12 +96,16 @@ Each workspace has its own member list. A user's **workspace role** (guest, edit
 
 > Any member can remove **themselves** from a workspace regardless of role. Removing another member requires admin or higher.
 
+> An instrument's system workspace is the exception to the last row: only a **global owner** may delete it (see [Instrument workspaces](#instrument-workspaces)).
+
 ### Role ceiling
 
 When adding or updating workspace members, the assigning user can only grant roles up to their own level:
 
 - An **admin** can assign guest, editor, or admin — but not owner.
 - An **owner** can assign any role, including owner.
+
+The ceiling also applies to the member being changed or removed: an admin cannot change the role of, or remove, a member who ranks above them. So an admin cannot demote an owner, and cannot remove one either.
 
 The same rule applies to global user management: a global admin can register users as guests or editors, but only a global owner can create admin or owner accounts.
 
@@ -117,6 +121,10 @@ When a file is uploaded for an instrument that does not yet have a workspace, Ma
 2. Adds the uploading user as **owner**.
 3. Adds all global **admins** and **owners** as members with matching roles.
 4. Global guests and editors are **not** automatically added — they must be invited.
+
+### Deleting an instrument workspace
+
+Only a **global owner** can delete an instrument workspace. Its workspace owners and admins cannot, and neither can a global admin: they get 403. Deleting it removes the acquisition datasets every member reads, and its workspace owner may be no more than the first user who uploaded a file for the instrument. Its name and description cannot be edited by anyone.
 
 ### Target collections in an instrument workspace
 
