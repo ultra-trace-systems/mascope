@@ -4284,6 +4284,18 @@ finished it are deleted once they have gone 24 hours without progress, checked
 whenever a new upload is admitted. Only untouched entries are swept, so a slow
 multi-hour transfer is never reaped.
 
+### Upload request limits
+
+Uploads carry the same limits in nginx as the rest of `/api/`: 50 requests per
+second per client address with a burst of 200, and 64 requests at a time. The
+API and uploads draw on one shared budget. Past it nginx answers `429` with an
+HTML page of its own, before the request reaches the backend.
+
+A resumable upload sends one request per chunk, 20 MB from the web app and
+50 MB from the SDK and the File Agent, one after the other, so a normal upload
+stays far below the limit. Behind another proxy, all clients can share one
+budget: see [hosting.md](hosting.md) for what to do then.
+
 ### Upload metadata
 
 A resumable upload names its file in the tus `Upload-Metadata` header, and

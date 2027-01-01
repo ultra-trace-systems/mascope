@@ -136,11 +136,11 @@ and the checkout.
    **If you put another proxy in front of Mascope** - the Caddy/Traefik option
    above, or any load balancer - it changes how the built-in abuse limits
    behave. Mascope's nginx applies per-client request and connection limits to
-   `/api/`, and a stricter budget to `/api/auth/`. It identifies a client by the
-   address the connection comes from, which behind your proxy is *the proxy*, so
-   those limits become one shared budget for everyone instead of a per-client
-   one. Nothing breaks at normal load, but a busy deployment can throttle
-   itself.
+   `/api/`, uploads included, and a stricter budget to `/api/auth/`. It
+   identifies a client by the address the connection comes from, which behind
+   your proxy is *the proxy*, so those limits become one shared budget for
+   everyone instead of a per-client one. Nothing breaks at normal load, but a
+   busy deployment can throttle itself.
 
    Mascope cannot resolve this for you by trusting `X-Forwarded-For`: it does
    not know which proxy to believe, and trusting that header from anyone would
