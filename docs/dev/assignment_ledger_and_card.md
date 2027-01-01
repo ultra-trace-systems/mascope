@@ -210,6 +210,8 @@ list read. The content is a component of its own, for the batch row's card to re
     down to the column's own 5 rem minimum width. The `×N` pill beside it stays whole;
   - from 550 px the cells' side padding narrows, the formula is set at the ion's size and
     cut past about 13 characters, and a list's name is cut at 8 rem, each whole on hover.
+    With listed names written in full the name has those 8 rem to itself: its list is
+    left to the hover.
 - Under a lens (3.5) the ledger's first column is the lens's **Channel** or **Step**,
   and every step above comes 96 px sooner, in the same order: the Level column at
   1156 px, Samples at 1056, Across the batch at 976, the tier's word at 816, the bar at

@@ -2218,7 +2218,8 @@ its hover names the tier; a reagent or artifact chip keeps its word. The **Tier*
 *provisional* mark shortens to an asterisk there, its explanation still on hover. Where the
 bar goes, the **Intensity** column narrows to its number and its header reads **Int.**, the
 full name on hover. Narrower still, a long ion is cut with an ellipsis, then a long formula
-and a list's name; each shows in full on hover. The **×N** pill beside an ion stays whole
+and a listed name; each shows in full on hover. There **Write listed names in full** writes
+the name without its list, which the hover names. The **×N** pill beside an ion stays whole
 and still opens the channels.
 
 Under a lens, whose **Channel** or **Step** column takes room of its own, each of these
