@@ -182,11 +182,15 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
    * entry, so Back returns to this sample. The sample entry that fallback
    * leaves behind carries no mark: what is behind it may be another page, or
    * nothing, and the browser's Back would leave the app.
+   *
+   * @returns {'history' | 'pushed' | null} how it went back: by the browser's
+   *   Back, whose popstate is still to come; by an entry of its own, the
+   *   sample closed at once; or not at all, with no sample open
    */
   function back() {
     const batchId = app.data.batch.focusedId
     const sampleId = app.data.sample.focusedId
-    if (!batchId || !sampleId) return
+    if (!batchId || !sampleId) return null
     const entry = entryOf(window.history.state)
     if (
       entry?.level === 'sample' &&
@@ -195,12 +199,13 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
       entry.sampleId === sampleId
     ) {
       window.history.back()
-      return
+      return 'history'
     }
     const batchPeakId = originRow()
     replaceEntry({ level: 'sample', batchId, sampleId, batchPeakId })
     pushEntry({ level: 'batch', batchId, batchPeakId })
     showBatch(batchPeakId)
+    return 'pushed'
   }
 
   // The browser's Back or Forward onto one of this store's entries. Only in

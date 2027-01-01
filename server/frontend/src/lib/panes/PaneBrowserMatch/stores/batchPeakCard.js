@@ -61,6 +61,30 @@ export const useBatchPeakCard = defineStore('browser.match.batchPeakCard', () =>
   }
 
   /**
+   * The location's restore (`@/lib/location`): show the card an address
+   * names, or close it for one that names none. As `open` does, the
+   * assignment ledgers come forward with a card, but the keyboard focus stays
+   * where it is and the tab is the address's own.
+   *
+   * @param {string | null} batchPeakId
+   */
+  function restore(batchPeakId) {
+    const batchId = app.data.batch?.focusedId
+    if (!batchId || !batchPeakId) {
+      opened.value = null
+      focusHeading.value = false
+      return
+    }
+    opened.value = { sample_batch_id: batchId, batch_peak_id: batchPeakId }
+    app.ui.matchMode.mode = 'assignments'
+  }
+
+  // The card `openFromSample` opened, while the browser's Back it takes is on
+  // its way: that entry's address names the card open when the reader left
+  // the ledger, or none, and this one wins over it.
+  let carried = null
+
+  /**
    * A sample card's way up: the batch peak's card, with the batch's ledger
    * back beside it, by the ledger's own way back (a step of the browser's
    * history).
@@ -69,7 +93,23 @@ export const useBatchPeakCard = defineStore('browser.match.batchPeakCard', () =>
    */
   function openFromSample(batchPeakId) {
     open(batchPeakId)
-    if (ledgerReturn.available) ledgerReturn.back()
+    if (!ledgerReturn.available) return
+    // Set before the Back: a browser may fire its popstate within the call.
+    carried = openId.value
+    if (ledgerReturn.back() !== 'history') carried = null
+  }
+
+  /**
+   * The location's popstate handler takes the card `openFromSample` asked
+   * for, once: it opens that one in place of the entry's, and writes it into
+   * the entry.
+   *
+   * @returns {string | null}
+   */
+  function takeCarried() {
+    const id = carried
+    carried = null
+    return id
   }
 
   /**
@@ -95,5 +135,15 @@ export const useBatchPeakCard = defineStore('browser.match.batchPeakCard', () =>
     return returned
   }
 
-  return { openId, focusHeading, registerLedger, open, openFromSample, returnToRow, close }
+  return {
+    openId,
+    focusHeading,
+    registerLedger,
+    open,
+    restore,
+    openFromSample,
+    takeCarried,
+    returnToRow,
+    close
+  }
 })

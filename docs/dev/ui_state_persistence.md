@@ -344,7 +344,10 @@ mirroring shipped with MAS-717 (2026-12-09), with a `push` per change of
 workspace, dataset, batch or match collection, per sample opened or
 closed, and per peak changed for another in the same samples, so the
 browser's back button steps between the places a person went. The shared link's query now stays in the
-address bar rather than being stripped (4.2's "optionally strip").
+address bar rather than being stripped (4.2's "optionally strip"). The open
+batch peak card joined the location with MAS-1677 as `bp`, restored once the
+batch's ledger lists it, with a `push` per card changed for another in the
+same batch and samples.
 
 ### Testing
 
