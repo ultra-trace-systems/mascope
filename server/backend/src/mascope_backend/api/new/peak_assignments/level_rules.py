@@ -36,10 +36,11 @@ batch peak's reading pooled over its members (every minimum 3).
    split left open (§6, §8).
 7. ``2c``: a 4a whose neutral formula permits one structure (§7.2).
 8. ``3c``: a pinned split whose neutral formula has exactly one compound in
-   the name universe, named by a lifting source (§7); on a TOF only with a
-   positive fact (``tof_3c_base`` 4a). While a source the universe's roles
-   require is missing from the build, the formula is not evaluated and no row
-   reads 3c.
+   the name universe, named by a lifting source (§7); not where the pair is
+   one of four or more members of a CH2 series (``series_name_hold``), and on
+   a TOF only with a positive fact (``tof_3c_base`` 4a). While a source the
+   universe's roles require is missing from the build, the formula is not
+   evaluated and no row reads 3c.
 9. ``4a``: the split pinned and a positive fact (§8): an own in-band isotope
    line of an element the neutral carries, rule C's batch 13C reading, the
    15N label, or two routes co-varying above the run's bar. Under
@@ -82,6 +83,7 @@ from mascope_tools.composition.implausibility import (
     OXYGEN_LATTICE,
     implausible_signatures,
 )
+from mascope_tools.composition.series_chain import NAME_HOLD_MIN_MEMBERS
 from mascope_tools.composition.utils import parse_composition
 
 
@@ -304,6 +306,7 @@ class PairFacts:
         None where it was not enumerated.
     :ivar universe: The name universe's verdict, or None where none was
         recorded.
+    :ivar ch2_series: The members of its CH2 series, itself included.
     :ivar n_files: The files the pair pools.
     """
 
@@ -347,6 +350,7 @@ class PairFacts:
     route: str = ""
     structures: Optional[int] = None
     universe: Optional[Universe] = None
+    ch2_series: int = 1
     n_files: int = 1
 
     @property
@@ -971,14 +975,17 @@ def naming(
             or ("single compound with no showable name from a lifting source"),
             [],
         )
-    why = f"single named compound: {universe.name}"
-    if facts.tof and options.tof_3c_base == scale.LEVEL_4A and not has_fact:
+    if options.series_name_hold and facts.ch2_series >= NAME_HOLD_MIN_MEMBERS:
         return (
             False,
-            "3c on TOF needs a positive fact (tof_3c_base=4a)",
-            ["3c on TOF needs a positive fact (tof_3c_base=4a)"],
+            f"CH2 series member ({facts.ch2_series} members, the ion included): no "
+            f"lift from one named compound, {universe.name} stays a candidate",
+            [f"name candidate, not 3c (CH2 series member): {universe.name}"],
         )
-    return True, why, []
+    if facts.tof and options.tof_3c_base == scale.LEVEL_4A and not has_fact:
+        needs = "3c on TOF needs a positive fact (tof_3c_base=4a)"
+        return False, needs, [needs]
+    return True, f"single named compound: {universe.name}", []
 
 
 # --- the decision -----------------------------------------------------------------
