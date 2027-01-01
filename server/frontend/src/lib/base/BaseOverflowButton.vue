@@ -10,6 +10,10 @@ import { menuEventUnder } from '@/lib/menuEvent'
  * node of the outline, beside the breadcrumb's batch, at the end of a table's
  * row and in a pane's header. It emits `menu` with an event placed under the
  * button, for the menu the right click opens: one menu, two ways in.
+ *
+ * In a table row or a tree node the press also moves the focus to that row or
+ * node, where the arrow keys are: the menu gives it back there as it closes,
+ * as it does when the keys opened it. Elsewhere the button keeps it.
  */
 const props = defineProps({
   /** What the menu acts on: "batch Spring" is named "Actions for batch Spring". */
@@ -26,6 +30,11 @@ const emit = defineEmits(['menu'])
 
 const label = computed(() => `Actions for ${props.subject}`)
 const reasonId = useId()
+
+function press({ currentTarget: button }) {
+  button.closest('tr, [role="treeitem"]')?.focus({ preventScroll: true })
+  emit('menu', menuEventUnder(button))
+}
 </script>
 
 <template>
@@ -42,7 +51,7 @@ const reasonId = useId()
       :aria-describedby="blocked ? reasonId : undefined"
       :disabled="Boolean(blocked)"
       :tabindex="tabbable ? undefined : -1"
-      @click="(event) => emit('menu', menuEventUnder(event.currentTarget))"
+      @click="press"
     />
     <span v-if="blocked" :id="reasonId" hidden>{{ blocked }}</span>
   </span>

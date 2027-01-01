@@ -687,7 +687,7 @@ test.describe('the chemistry-first main area', () => {
     await expect(keys).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(open).toHaveCount(0)
-    await row.focus()
+    await expect(row).toBeFocused()
     await page.keyboard.press('Shift+F10')
     await expect(open).toBeVisible()
     await expect(keys).toBeFocused()
