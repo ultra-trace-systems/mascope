@@ -155,8 +155,8 @@ Once samples and matches exist, the remaining tabs come alive:
   matched peaks, and the match parameters.
 
 The Sample and Match tabs answer different questions and both stay available:
-Match reads one *target* ion across the batch, Sample reads every *peak* of one
-sample. [Peak assignment](../how-it-works/peak-assignment.md) is what fills the
+Match reads one *target* ion, in the selected sample or across the batch on the
+Batch tab; Sample reads every *peak* of one sample. [Peak assignment](../how-it-works/peak-assignment.md) is what fills the
 Sample tab's ledger; switching it off leaves the targeted workflow, and the
 Match tab, exactly as they are.
 

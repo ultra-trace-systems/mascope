@@ -247,15 +247,18 @@ locked: refresh again once that run's toast has come.
   a row only selects it, for the Batch tab's chart.
 - **Match tab** — one ion in detail: the matched isotopes with their *m/z* and
   relative abundances, the spectrum around each isotope, and the timeseries of
-  matched peaks across the batch. It opens on the ion's monoisotopic isotope —
-  the table marks that row, and the first spectrum is drawn around it, with a
-  second one for whichever isotope you select. For a bromine- or chlorine-rich
+  the ion's matched peaks over the scans of the selected sample (time in
+  seconds; it is drawn only while exactly one sample is selected). The ion
+  across the batch is the Batch tab's chart. It opens on the ion's
+  monoisotopic isotope — the table marks that row, and the first spectrum is
+  drawn around it, with a second one for whichever isotope you select. For a bromine- or chlorine-rich
   ion that is the lightest line of the cluster rather than the tallest, and for
   an ion made with a labelled reagent such as 15N-nitrate it is the labelled
   line rather than the reagent's unlabelled remainder one mass unit below it.
-- **Batch tab** — the batch-wide overview chart. It needs a collection
-  selected (it says so until you click one); then it plots the matched
-  intensities per sample. Click any data point to jump to that sample's match.
+- **Batch tab** — the batch-wide overview chart. It always plots the TIC of
+  each sample in the batch. Until you select a collection, its subtitle asks
+  for one; then it adds the matched intensities per sample of the collection's
+  selected ions. Click an ion's data point to jump to that sample's match.
 
 !!! note "Matching and peak assignment coexist"
 
@@ -265,8 +268,8 @@ locked: refresh again once that run's toast has come.
     Match tab, the *Open match* action, the batch chart's
     click-through, the match-parameter drawer and *Rate Match* all work the
     same whether assignment is on or off. The two answer different questions:
-    Match reads one *target* ion across the batch, the Sample tab reads every
-    *peak* of one sample.
+    Match reads one *target* ion, in one sample or across the batch on the
+    Batch tab; the Sample tab reads every *peak* of one sample.
 
 ### Tune the match parameters
 

@@ -32,12 +32,14 @@ and makes you its owner.
 File Agent versions upload each file in a single request capped at
 100 MB - download the newest installer to lift the limit.
 
-**A filename Mascope can read.** Mascope reads three things out of the filename.
-An upload without the first two is rejected; one without the third waits for you
-to choose its chemistry. This applies to both upload paths. Name files as:
+**A filename Mascope can read.** Mascope reads two things out of the filename:
+the instrument and the ionization token. A file without the token waits for you
+to choose its chemistry. A date in the name is optional, because Mascope reads
+the acquisition time from the file itself. This applies to both upload paths.
+Name files as:
 
 ```
-<instrument>_<timestamp>_<ionization-token>...<.raw|.h5>
+<instrument>_<ionization-token>...<.raw|.h5>
 ```
 
 - **Instrument** — the first segment, before the first underscore. Use only
@@ -52,9 +54,12 @@ to choose its chemistry. This applies to both upload paths. Name files as:
   offering the ones it knows and taking the name of a new one, and reports
   that with the upload the way an agent does. A name it has never seen is
   a new instrument, so it asks you to confirm before creating it.
-- **Timestamp** — an acquisition date/time somewhere in the name, in one of the
-  recognised forms (for example `20240115_1430`, `20240115143000`, or
-  `2024.01.15-14h30m00s`). Mascope uses it to place and order the file.
+- **Acquisition time** — not needed in the name. Mascope reads when the file
+  was acquired from the file and stores the file under a name with that time
+  after the instrument segment, which places and orders it. A TOF file whose
+  name already carries a date/time in one of the recognised forms (for example
+  `20240115_1430`, `20240115143000`, or `2024.01.15-14h30m00s`) keeps its name,
+  and that time is used.
 - **Ionization token** — the short token of a configured **ionization mode** in
   the name is how Mascope knows how the sample was ionized, and lets it
   process the file on its own. The name must match exactly one mode for each
@@ -177,8 +182,8 @@ in this mode automatically on import — without it, samples in this mode stay
 uncalibrated.
 
 !!! note "Who can change modes"
-    Any **editor** can create a mode. **Editing or deleting** a mode requires
-    **admin**, because it affects every sample already processed under it —
+    Any **editor** can create, edit or delete a mode. Editing or deleting one
+    affects every sample already processed under it, in every workspace —
     changing the calibrant collection flags the affected batches for
     re-calibration, and changing the mechanisms or diagnostic collection flags
     them for re-matching. The re-match swaps the collections the mode gave
@@ -521,10 +526,20 @@ batch has samples, you can go straight to analysis:
 
 ## Troubleshooting
 
-- **A file was rejected as invalid on upload.** The name is missing something
-  Mascope needs. Check the instrument prefix matches the extension and that a
-  timestamp is present, then fix the name and re-upload. A missing ionization
-  token no longer rejects a file: it waits in Raw files as *Needs a chemistry*.
+- **A file was rejected as invalid on upload.** Check three things, then fix
+  the name or the instrument and re-upload:
+    - The instrument segment uses only letters, digits and hyphens.
+    - The file is the instrument's kind: a `.raw` under an Orbitrap instrument,
+      a `.h5` under a TOF one. An instrument that already has files of one kind
+      refuses a file of the other.
+    - An upload that carries only a file name, with no instrument reported by a
+      File Agent, names an instrument the server already has files for, or a
+      name that says its kind (one containing `orbi`, `tof` or `api`).
+
+    A date in the name is not needed: Mascope reads the acquisition time from
+    the file. A missing ionization token no longer rejects a file: it waits in
+    Raw files as *Needs a chemistry*.
+
 - **The filename token isn't recognised.** Confirm an ionization mode with that
   exact token exists in **Edit ionizations → Ionization Modes**, and that the
   token field is filled in (a mode with no token cannot match a filename).
