@@ -730,7 +730,68 @@ def clock_change(direction: str = "back") -> Figure:
     )
 
 
+def crowded() -> Figure:
+    """Labels that would print over one another (MAS-1127): a mirror
+    spectrum whose four tallest sticks stand half an m/z apart, three
+    below the axis at the same m/z, and one far off; and a scatter of
+    three points side by side at one height, and one far off. Each stick
+    and point has a hover text naming it."""
+    up = [1000.0, 999.0, 998.0, 997.0]
+    down = [-990.0, -989.0, -988.0]
+    near = [300.0, 300.5, 301.0, 301.5]
+    sticks = pd.DataFrame(
+        {
+            "x": [*near, *near[:3], 340.0],
+            "y": [*up, *down, 500.0],
+            "name": [
+                "peak-1",
+                "peak-2",
+                "peak-3",
+                "peak-4",
+                "neg-1",
+                "neg-2",
+                "neg-3",
+                "far",
+            ],
+            "part": "mirror",
+        }
+    )
+    points = pd.DataFrame(
+        {
+            "x": [1.0, 1.02, 1.04, 3.0],
+            "y": [1.0, 0.999, 0.998, 0.5],
+            "name": ["alpha", "beta", "gamma", "delta"],
+            "part": "points",
+        }
+    )
+    data = pd.concat([sticks, points], ignore_index=True)
+    data["hover"] = "the stick or point " + data["name"]
+    encodings = {"x": "x", "y": "y", "label": "name", "hover": "hover"}
+    return Figure(
+        "crowded",
+        "Crowded labels",
+        panels=[
+            Panel(
+                "sticks",
+                encodings=encodings,
+                options={"top_n": 8},
+                where={"part": "mirror"},
+                title="Mirror",
+            ),
+            Panel(
+                "scatter",
+                encodings={k: v for k, v in encodings.items() if k != "hover"},
+                options={"top_n": 4},
+                where={"part": "points"},
+                title="Points",
+            ),
+        ],
+        data=data,
+    )
+
+
 EXTRA = {
+    "crowded": crowded,
     "reagent_sum": reagent_sum,
     "clock_back": lambda: clock_change("back"),
     "clock_forward": lambda: clock_change("forward"),

@@ -18,6 +18,13 @@ import numpy as np
 import pandas as pd
 import pytest
 from fixtures.campaign import Campaign, generate
+from fixtures.drawn import (
+    panel_axes,
+    placed_lines,
+    plotly_point_label_lines,
+    point_label_clashes,
+    point_label_lines,
+)
 from fixtures.server import FakeClient
 from test_views import (  # noqa: F401 - short_campaign is a fixture, used by name
     SHORT_CLUSTERS,
@@ -36,6 +43,8 @@ from mascope_viz.charts.van_krevelen import van_krevelen
 from mascope_viz.data import store as store_module
 from mascope_viz.data import views
 from mascope_viz.data.store import CampaignStore
+from mascope_viz.render import common as render_common
+from mascope_viz.render import theme as themes
 
 
 DAY = pd.Timedelta(days=1)
@@ -1229,3 +1238,60 @@ def test_a_colour_scale_of_one_value_fits_its_data():
     assert _limits(np.array([5.0, 5.0, np.nan])) is None
     assert _limits(np.array([0.0, -1.0])) is None
     assert _limits(np.arange(1.0, 102.0)) == pytest.approx((2.0, 100.0))
+
+
+# --- crowded labels (MAS-1127) ----------------------------------------------------------
+
+
+def _crowded_charts(month) -> dict[str, Figure]:
+    campaign, store = month
+    return {
+        "difference": _episode_spectrum(store, campaign),
+        "van_krevelen": van_krevelen(
+            store, start=campaign.truth.start, end=campaign.truth.run_change.at
+        ),
+    }
+
+
+def test_crowded_chart_labels_neither_overlap_nor_are_cut_off(month):
+    """The episode's difference spectrum, whose tallest peaks crowd around
+    m/z 300 to 360, and the Van Krevelen: on matplotlib no two drawn labels
+    overlap and none leaves its panel, in either theme."""
+    for name, fig in _crowded_charts(month).items():
+        for theme_name in ("light", "dark"):
+            drawn = render.matplotlib(fig, theme=theme_name)
+            assert point_label_clashes(drawn, fig) == (0, 0), (name, theme_name)
+
+
+def test_crowded_chart_labels_stand_on_the_same_lines_on_both_backends(month):
+    """The same labels on the same lines on both renderers, none more than
+    two lines from its first place; in the mirror some move, below the
+    axis too, and some are dropped, each weaker than every label before
+    it, whose name stays in its stick's hover."""
+    for name, fig in _crowded_charts(month).items():
+        drawn = panel_axes(render.matplotlib(fig))
+        plotted = render.plotly(fig)
+        for index, panel in enumerate(fig.panels):
+            lines = placed_lines(fig, index)
+            assert all(0 <= line <= render_common.LABEL_MOVES for _, line in lines)
+            assert sorted(point_label_lines(drawn[index])) == sorted(lines), name
+            assert sorted(plotly_point_label_lines(plotted, index)) == sorted(lines)
+    fig = _crowded_charts(month)["difference"]
+    labels = render_common.label_places(fig, fig.panels[0], themes.LIGHT).labels
+    assert (labels["line"] > 0).any()
+    assert (labels["down"] & (labels["line"] > 0)).any()
+    dropped = labels.index[labels["line"] == render_common.DROPPED]
+    assert len(dropped)
+    size = labels["y"].abs()
+    for at in dropped:
+        assert (size.iloc[:at] >= size.iloc[at]).all()
+    hovers = " ".join(
+        text
+        for trace in render.plotly(fig).data
+        if trace.mode == "lines" and trace.text is not None and trace.yaxis == "y"
+        for text in trace.text
+        if text
+    )
+    for text in labels.loc[dropped, "text"]:
+        assert f"{text} as " in hovers
+        assert text in set(fig.data["label"].dropna())

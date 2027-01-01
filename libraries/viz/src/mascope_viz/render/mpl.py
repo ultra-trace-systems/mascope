@@ -735,18 +735,29 @@ class _Drawing:
         self._labels(ax, panel)
 
     def _labels(self, ax: Any, panel: Panel) -> None:
-        for _, point in common.labelled(self.fig, panel).iterrows():
+        """The labels :func:`~.common.label_places` draws, each on its
+        line; a panel where one moved takes the y range that holds it."""
+        places = common.label_places(self.fig, panel, self.theme)
+        for point in places.labels.itertuples():
+            if point.line == common.DROPPED:
+                continue
+            shift, edge = common.label_shift(point.line, point.down, self.theme)
             ax.annotate(
-                escape(point["text"]),
-                (point["x"], point["y"]),
-                xytext=(0, 4),
+                escape(point.text),
+                (point.x, point.y),
+                xytext=(0, px(shift)),
                 textcoords="offset points",
                 ha="center",
-                va="bottom",
+                va=edge,
                 fontsize=px(self.theme.type.small),
                 color=self.theme.text,
                 zorder=4,
             )
+        if places.y_range is not None:
+            low, high = places.y_range
+            if panel.axes.y.scale == "log":
+                low, high = 10.0**low, 10.0**high
+            ax.set_ylim(low, high)
 
     def _sticks(self, drawn: Any, ax: Any, panel: Panel) -> None:
         from matplotlib.lines import Line2D
