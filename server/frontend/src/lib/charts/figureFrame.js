@@ -4,6 +4,8 @@
 //
 // Pure: no Vue, no plotly. `figureSpec.js` draws from what this reads.
 
+import { instantText, instantsOf, offsetAt, zoneName } from './timeTicks.js'
+
 /** The version of the document this app reads; a later one is refused. */
 export const FIGURE_SPEC_VERSION = 1
 
@@ -15,9 +17,11 @@ const ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|
 
 /**
  * A time of the document: its text, its wall-clock time (the text without
- * its offset, which is what plotly.js draws: it knows no zones), and its
- * instant in milliseconds. A time without an offset is read as UTC, which
- * orders and spaces the times of a column without a zone as their walls do.
+ * its offset, as a table cell writes it), its instant in milliseconds, and
+ * that instant as plotly.js places it (`instant`: its UTC time without an
+ * offset, since plotly.js knows no zones). A time without an offset is read
+ * as UTC, which orders and spaces the times of a column without a zone as
+ * their walls do.
  */
 export function parseTime(text) {
   const match = ISO.exec(text)
@@ -30,45 +34,34 @@ export function parseTime(text) {
     const sign = offset[0] === '-' ? -1 : 1
     ms -= sign * (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4, 6))) * 60_000
   }
-  return { iso: text, wall, ms }
+  return { iso: text, wall, ms, instant: instantText(ms) }
 }
 
-const formatters = new Map()
-
-/** The fields of an instant's wall-clock time in `zone` (UTC for none). */
-function wallParts(ms, zone) {
-  const key = zone || 'UTC'
-  let format = formatters.get(key)
-  if (!format) {
-    format = new Intl.DateTimeFormat('en-US', {
-      timeZone: key,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    })
-    formatters.set(key, format)
-  }
-  const parts = Object.fromEntries(
-    format.formatToParts(new Date(Math.floor(ms / 1000) * 1000)).map((p) => [p.type, p.value])
-  )
-  return parts
+const offsetText = (offset) => {
+  const minutes = Math.round(offset / 60_000)
+  const sign = minutes < 0 ? '-' : '+'
+  const abs = Math.abs(minutes)
+  return `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`
 }
 
 /**
- * An instant's wall-clock time in `zone`, as the package's plotly renderer
- * writes a time it computed (`_wall_at`: the time in its zone, without the
- * offset, to the second, or to the microsecond when it has a fraction).
+ * Times as a hover gives them (common.time_texts): the wall-clock time in
+ * the column's zone (`2026-10-25 03:00`, its seconds when it has any), and
+ * inside an hour the clocks repeat its UTC offset too
+ * (`2026-10-25 03:00 (UTC+02:00)`), so the two readings of the hour can be
+ * told apart. A gap null.
  */
-export function wallAt(ms, zone) {
-  const p = wallParts(ms, zone)
-  let text = `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`
-  const micro = Math.round((ms - Math.floor(ms / 1000) * 1000) * 1000)
-  if (micro > 0 && micro < 1_000_000) text += `.${String(micro).padStart(6, '0')}`
-  return text
+export function hoverTimes(times, tz) {
+  const zone = zoneName(tz)
+  return times.map((time) => {
+    if (time == null) return null
+    const ms = typeof time === 'number' ? time : time.ms
+    const offset = offsetAt(zone, ms)
+    const wall = ms + offset
+    const iso = new Date(Math.floor(wall / 1000) * 1000).toISOString()
+    const text = iso.slice(0, 10) + ' ' + iso.slice(11, iso.slice(17, 19) === '00' ? 16 : 19)
+    return instantsOf(zone, wall).length > 1 ? `${text} (${offsetText(offset)})` : text
+  })
 }
 
 /** A time as a table cell or a note shows it: `2026-07-01 06:00`, seconds when asked. */

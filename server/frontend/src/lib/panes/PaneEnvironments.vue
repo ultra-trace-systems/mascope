@@ -373,7 +373,7 @@ defineExpose({ resetForm: close })
 .pane-environments {
   display: flex;
   flex-flow: column;
-  gap: 0.75rem;
+  gap: var(--space-2);
   min-height: 0;
   flex: 1;
 }
@@ -388,7 +388,7 @@ defineExpose({ resetForm: close })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: var(--space-3);
   padding: 0;
   margin: 0;
 }
@@ -400,7 +400,7 @@ defineExpose({ resetForm: close })
 .toggle {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .table {
@@ -415,7 +415,7 @@ defineExpose({ resetForm: close })
 .key,
 .regime {
   font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 
 .key {
@@ -425,7 +425,7 @@ defineExpose({ resetForm: close })
 .regimes {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem 0.75rem;
+  gap: var(--space-1) var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -434,24 +434,24 @@ defineExpose({ resetForm: close })
 .tags,
 .row-actions {
   display: flex;
-  gap: 0.25rem;
+  gap: var(--space-1);
   justify-content: flex-end;
   white-space: nowrap;
 }
 
 .environment-form {
   border-top: 1px solid var(--p-content-border-color);
-  padding-top: 0.75rem;
+  padding-top: var(--space-2);
 
   h3 {
-    margin: 0 0 0.75rem;
+    margin: 0 0 var(--space-2);
   }
 }
 
 .grid {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 0.6rem 1rem;
+  gap: var(--space-2) var(--space-3);
   align-items: baseline;
 
   .p-inputtext,
@@ -463,12 +463,12 @@ defineExpose({ resetForm: close })
 .regime-choice {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.35rem;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
 
   label {
     display: flex;
-    gap: 0.75rem;
+    gap: var(--space-2);
     align-items: baseline;
   }
 }
@@ -480,10 +480,10 @@ defineExpose({ resetForm: close })
 .hint {
   display: block;
   opacity: 0.6;
-  margin-top: 0.2rem;
+  margin-top: var(--space-1);
 }
 
 .error {
-  margin: 0.5rem 0;
+  margin: var(--space-2) 0;
 }
 </style>

@@ -10,7 +10,8 @@ const { handlers } = vi.hoisted(() => ({ handlers: {} }))
 
 vi.mock('plotly.js-dist-min', () => ({
   default: {
-    newPlot: vi.fn((gd) => {
+    newPlot: vi.fn((gd, data, layout) => {
+      gd.layout = layout
       gd.on = (event, handler) => {
         handlers[event] = handler
       }
@@ -462,5 +463,42 @@ describe('BaseChartPlotly resetZoom', () => {
       'xaxis.autorange': false,
       'yaxis.autorange': true
     })
+  })
+})
+
+describe('BaseChartPlotly time axes', () => {
+  // A figure's layout names its time axes and their zones (FigureRenderer)
+  const layout = {
+    xaxis: { autorange: true, type: 'date' },
+    yaxis: { autorange: true },
+    meta: { mascope_time_axes: { xaxis: 'Europe/Helsinki' } }
+  }
+  const ticked = () => Plotly.relayout.mock.calls.filter(([, patch]) => patch['xaxis.ticktext'])
+
+  it("ticks a figure's time axes at the range and size drawn, again after a redraw", async () => {
+    const wrapper = await mountChart([peak()], { layout })
+    const plot = wrapper.find('.plot').element
+    plot._fullLayout = {
+      xaxis: { range: ['2026-10-24T23:30:00', '2026-10-25T01:30:00'], _length: 880 }
+    }
+    await wrapper.setProps({ data: [peak(), peak()] })
+    await flushPromises()
+    expect(ticked().at(-1)[1]['xaxis.ticktext']).toEqual([
+      '02:30',
+      '03:00',
+      '03:30',
+      '03:00',
+      '03:30'
+    ])
+  })
+
+  it('leaves a chart whose layout names no time axis alone', async () => {
+    const wrapper = await mountChart([peak()])
+    wrapper.find('.plot').element._fullLayout = {
+      xaxis: { range: ['2026-10-24T23:30:00', '2026-10-25T01:30:00'], _length: 880 }
+    }
+    await wrapper.setProps({ data: [peak(), peak()] })
+    await flushPromises()
+    expect(ticked()).toEqual([])
   })
 })

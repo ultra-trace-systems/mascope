@@ -192,7 +192,7 @@ watch(
 
 .regime {
   font-family: 'IBM Plex Mono', monospace;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 

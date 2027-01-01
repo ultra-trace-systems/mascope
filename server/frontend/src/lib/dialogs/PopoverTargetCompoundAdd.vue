@@ -383,8 +383,8 @@ const addButtonDisabled = computed(
   <Popover ref="popover" aria-label="Add compound to a collection">
     <div class="col" style="gap: 0rem">
       <template v-if="picking">
-        <h4 style="margin: 1rem 0">Add to collection</h4>
-        <FloatLabel style="margin: 1rem 0">
+        <h4 style="margin: var(--space-3) 0">Add to collection</h4>
+        <FloatLabel style="margin: var(--space-3) 0">
           <Select
             inputId="add-compound-collection"
             :modelValue="destinationId"
@@ -400,10 +400,10 @@ const addButtonDisabled = computed(
           <label for="add-compound-collection"> Collection </label>
         </FloatLabel>
       </template>
-      <h4 v-else style="margin: 1rem 0">
+      <h4 v-else style="margin: var(--space-3) 0">
         Add compound to '{{ targetCollection?.target_collection_name ?? 'selected collection' }}'
       </h4>
-      <FloatLabel style="margin: 1rem 0">
+      <FloatLabel style="margin: var(--space-3) 0">
         <InputText
           id="add-compound-formula"
           v-model="input.target_compound_formula"
@@ -414,7 +414,7 @@ const addButtonDisabled = computed(
         />
         <label for="add-compound-formula"> Formula </label>
       </FloatLabel>
-      <FloatLabel style="margin: 1rem 0">
+      <FloatLabel style="margin: var(--space-3) 0">
         <InputText
           id="add-compound-name"
           v-model="input.target_compound_name"
@@ -423,7 +423,7 @@ const addButtonDisabled = computed(
         <label for="add-compound-name"> Name </label>
       </FloatLabel>
       <!-- The structure a list gave, kept with the compound it creates. -->
-      <FloatLabel v-if="input.inchikey" style="margin: 1rem 0">
+      <FloatLabel v-if="input.inchikey" style="margin: var(--space-3) 0">
         <InputText id="add-compound-inchikey" v-model="input.inchikey" disabled />
         <label for="add-compound-inchikey"> InChIKey </label>
       </FloatLabel>

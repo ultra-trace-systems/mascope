@@ -116,7 +116,7 @@
     "lib/dialogs/DialogUserManagement.vue": 11,
     "lib/dialogs/DialogWorkspaceMembership.vue": 5,
     "lib/dialogs/PeakAssignConfigForm.vue": 7,
-    "lib/dialogs/PopoverTargetCompoundAdd.vue": 4,
+    "lib/dialogs/PopoverTargetCompoundAdd.vue": 1,
     "lib/help/HelpPopover.vue": 5,
     "lib/ledger/AssignmentLedger.vue": 23,
     "lib/ledger/LedgerLevelSources.vue": 8,

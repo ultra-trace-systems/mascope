@@ -32,7 +32,7 @@ watch(
     header="Environments"
     modal
     style="width: min(72rem, 95vw); height: 85vh"
-    contentStyle="flex-grow: 1; display: flex; flex-flow: column; gap: 0.5rem; min-height: 0"
+    contentStyle="flex-grow: 1; display: flex; flex-flow: column; gap: var(--space-2); min-height: 0"
   >
     <PaneEnvironments ref="pane" />
     <menu class="close">
