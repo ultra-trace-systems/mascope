@@ -75,6 +75,8 @@ async def get_mz_calibration_route(
 ):
     """Retrieve the m/z calibration based on instrument or sample item ID.
 
+    A sample's calibration is for a guest of the workspace holding the sample.
+
     :param query_params: Query parameters for instrument and sample item ID.
     :type query_params: GetMzCalibrationQueryParams, optional
     :param user: The current authenticated user, defaults to Depends(guest_user).
@@ -82,6 +84,8 @@ async def get_mz_calibration_route(
     :return: The m/z calibration data.
     :rtype: dict
     """
+    if query_params.sample_item_id:
+        await check_sample_access(query_params.sample_item_id, user, "guest")
     return await get_mz_calibration(**query_params.model_dump())
 
 
@@ -167,6 +171,8 @@ async def get_default_calibration_params_route(
 ):
     """Instrument-appropriate default m/z calibration parameters for a sample.
 
+    For a guest of the workspace holding the sample.
+
     :param sample_item_id: The sample item ID.
     :type sample_item_id: str
     :param user: The current authenticated user, defaults to Depends(guest_user).
@@ -174,6 +180,7 @@ async def get_default_calibration_params_route(
     :return: The default calibration parameter values.
     :rtype: dict
     """
+    await check_sample_access(sample_item_id, user, "guest")
     return await get_default_calibration_params(sample_item_id=sample_item_id)
 
 
