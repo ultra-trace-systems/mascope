@@ -1621,7 +1621,10 @@ def instant_ms(value: Any) -> int:
 
 def _offset(zone: datetime.tzinfo, ms: int) -> int:
     """*zone*'s UTC offset at the instant *ms*, in milliseconds."""
-    moment = datetime.datetime.fromtimestamp(ms // _SECOND, zone)
+    # Not fromtimestamp, which on Windows refuses a time more than 12 hours
+    # before 1970: matplotlib leaves an axis with nothing on it at 1970's first
+    # day, and its ticks ask for the offset a day before that.
+    moment = _fields(ms).replace(tzinfo=datetime.timezone.utc).astimezone(zone)
     return round(moment.utcoffset().total_seconds()) * _SECOND
 
 
