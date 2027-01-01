@@ -2,16 +2,21 @@
 
 # Raw files: links from a file to its samples
 
-- **Status:** design
-- **As of:** 2026-10-22
-- **Tracked in:** [Dashboard UX improvements](https://linear.app/ultra-trace/project/dashboard-ux-improvements-435aa9db35a9) (Linear, MAS-245 and MAS-246)
+- **Status:** built
+- **As of:** 2027-01-01
+- **Tracked in:** [Dashboard UX improvements](https://linear.app/ultra-trace/project/dashboard-ux-improvements-435aa9db35a9) (Linear, MAS-245 and MAS-246, both built)
 - **What:** Links from a raw file to the samples made from it.
 
-Status: **design, nothing built** (2026-10-21). Code anchors were read at
-v1.13.0 on 2026-10-20 (`develop` differed from it only in calibration code)
-and are named where a claim rests on them. Section 7 lists what is open, each
-item with a recommendation. Section 8 is the plan, two briefs filed as MAS-245
-and MAS-246 in the Linear project
+Status: **built** (2027-01-01). The backend (MAS-245) adds the count to
+each Raw files row and `GET /api/sample/files/{id}/items`; the frontend
+(MAS-246) adds the *Samples* column, the picker and `useLocation().open()`.
+What a user meets is described in the import guide,
+[Open a file's samples](../user/guides/import-files.md#open-a-files-samples).
+This note stays the record of why it is shaped this way. Code anchors below
+were read at v1.13.0 on 2026-10-20 (`develop` differed from it only in
+calibration code) and are named where a claim rests on them. Section 7 lists
+what was open, each item with a recommendation. Section 8 is the plan, two
+briefs filed as MAS-245 and MAS-246 in the Linear project
 [Dashboard UX improvements](https://linear.app/ultra-trace/project/dashboard-ux-improvements-435aa9db35a9)
 (team Mascope).
 
