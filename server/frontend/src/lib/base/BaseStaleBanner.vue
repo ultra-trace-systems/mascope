@@ -1,6 +1,7 @@
 <script setup>
 import Button from 'primevue/button'
 
+import { api } from '@/api'
 import { useStale } from '@/lib/stale'
 import { useUpdate } from '@/lib/update'
 
@@ -8,12 +9,15 @@ import { useUpdate } from '@/lib/update'
 // open or an upload was running. It cannot be dismissed: what the page shows
 // stays out of date until the reload. It takes the place of BaseUpdateBanner,
 // so it reloads the way that one does, onto a new build when there is one.
+// It steps aside while the connection is down again: a reload then would lose
+// the user's work and bring back nothing.
+const { connected } = api
 const stale = useStale()
 const update = useUpdate()
 </script>
 
 <template>
-  <div v-if="stale.flagged" class="stale-banner" role="status">
+  <div v-if="stale.flagged && connected" class="stale-banner" role="status">
     <span class="ph ph-warning" />
     <span class="text">Reconnected. What you see may be out of date.</span>
     <Button size="small" label="Reload" @click="update.reload()" />
