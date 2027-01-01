@@ -90,9 +90,16 @@ there. Click a batch to open it. The batch you have open is marked with an
 orange bar and bold type, and its dataset is bold.
 
 While a batch is open, clicking another dataset only opens it in the outline:
-the batch stays on screen until you click a batch of the other dataset. Each
-batch shows its status icon at the end of its row: click it to refresh the
-matches, or to recalibrate a batch that needs it.
+the batch stays on screen until you click a batch of the other dataset.
+
+To refresh a batch's matches, or to recalibrate a batch that needs it,
+right-click the batch and choose **Process → Refresh matches** or
+**Process → Recalibrate**. A batch also shows its status icon at the end of
+its row when its name leaves room for it; a long name, as most acquisition
+batches have, pushes the icon out of sight. A click on the icon does the
+same: it recalibrates a batch that needs it, else refreshes the matches. The
+batch you have open always shows the same icon beside the **Samples** title
+above its samples.
 
 In an instrument's `Acquisitions` workspace the batches are grouped by month,
 newest first, and each month starts closed but for the month of the batch you
@@ -123,8 +130,10 @@ Then:
 | `+` | On a dataset, create a batch in it, as its **+** does. |
 | The menu key or `Shift`+`F10` | Open the node's menu, as a right-click does. |
 
-A batch's status icon is not a stop of its own: to refresh its matches or
-recalibrate it from the keyboard, open the batch's menu and pick **Process**.
+A batch's status icon in the outline is not a stop of its own: to refresh its
+matches or recalibrate it from the keyboard, open the batch's menu and pick
+**Process**. The icon beside the **Samples** title of the open batch is a stop
+of `Tab`, and `Enter` on it does what a click does.
 The outline over the rail, below, takes the same keys.
 
 On a window narrower than about 1400 pixels the sidebar folds to a narrow rail
