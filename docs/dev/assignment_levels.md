@@ -191,20 +191,21 @@ Mascope's facts:
   though no grid holds bromine. A run that recorded no level space is marked
   `needs_rerun`.
 - **A listed formula** is in the space whatever it is, as the contract asks a
-  curated one nothing. Any other neutral neither space holds is levelled in the
-  shadow where another of the profile's channels reads a plausible neutral off
-  its ion (`LevelSpace.reaches`), else in the widened space, else it is
-  untestable.
+  curated one nothing, but for a radical (below). Any other neutral neither
+  space holds is levelled in the shadow where another of the profile's channels
+  reads a plausible neutral off its ion (`LevelSpace.reaches`), else in the
+  widened space, else it is untestable.
 - **A committed radical**, one a list names (HO2) or one the search chose, is
   levelled on its facts (MAS-1710, 3A): its odd electron puts it out of no
   space (`LevelSpace.verdict`, `committed`), and every other count test is
   asked of it. Its own split is never plausible, so it reads 4c at most:
   neither the 15N label nor the amine gate pins one. As another ion's neutral
-  or a split's a radical is none the space holds, so it is no competitor and
-  opens no split (MAS-1465). The contract differs on both counts: its space
-  asks the DBE of a neutral no list names (`degeneracy._space_reason`), which
-  would leave such a radical untestable, though its search commits none; and
-  the label pins a listed one.
+  or a split's a radical is none the space holds, even one a list names, so it
+  is no competitor and opens no split (MAS-1465). The contract
+  differs on three counts: its space asks the DBE of a neutral no list names
+  (`degeneracy._space_reason`), which would leave such a radical untestable,
+  though its search commits none; the label pins a listed one; and its window
+  holds the two its registry names (HO2, IO2), which a split does not (§6.2).
 - **Who protects Y at the amine gate.** The contract protects what its list
   pass alone committed, on a peak its grid left unread. Here every list is
   matched before the search, so the gate counts a person's row, and a listed

@@ -76,6 +76,7 @@ import numpy as np
 from mascope_tools.composition.composition_search import find_compositions
 from mascope_tools.composition.decompositions import (
     TEST_ELEMENT_SPACE,
+    TEST_ODD_ELECTRON,
     TEST_OXYGEN_CAP,
     VALENCE_TESTS,
     failed_test,
@@ -232,8 +233,9 @@ def channel_adds(notation: str | None) -> dict[str, int]:
         return {}
 
 
-#: The count tests a curated formula is not asked (:meth:`LevelSpace.verdict`).
-_CURATED_PASSES = frozenset({*VALENCE_TESTS, TEST_OXYGEN_CAP})
+#: The count tests a curated formula is not asked (:meth:`LevelSpace.verdict`):
+#: all but the odd electron's, as a list makes no radical a rival (MAS-1465).
+_CURATED_PASSES = frozenset({*VALENCE_TESTS, TEST_OXYGEN_CAP}) - {TEST_ODD_ELECTRON}
 
 
 def _count_test(counts: Mapping[str, int], *, radicals: bool = False) -> str | None:
@@ -299,7 +301,8 @@ class LevelSpace:
     :param windows: The context's ratio windows, a filter.
     :param nox_skeleton: Whether the windows read an organonitrate's skeleton.
     :param curated: The curated formulas' identities, which pass every
-        profile, the windows, the valence tests and the oxygen cap.
+        profile, the windows, the oxygen cap and the valence tests but the odd
+        electron's.
     :param accepts: The window kinds a widened space admits (:meth:`widened`).
     :param families: The open families' elements, for the record.
     """
@@ -324,7 +327,8 @@ class LevelSpace:
         :param formula: Its formula, asked whether it is curated.
         :param committed: Whether it is the reading being levelled. One is not
             refused for being a radical (decision MAS-1710, 3A), which any
-            other ion's neutral is: a radical is no competitor (MAS-1465).
+            other ion's neutral is, a curated one too: no radical is a
+            competitor (decision MAS-1465).
         :return: ``(IN, None)``; ``(WINDOWS, [ratio, ...])`` where it passes
             an element space and only the windows keep it out; or
             ``(OUT, test)`` with the first test it fails.

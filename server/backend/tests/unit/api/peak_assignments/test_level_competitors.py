@@ -457,11 +457,13 @@ class TestTheWindowsAndTheShadow:
         space = LC.space_of_row(counts_of("C2H9O"), "C2H9O", level, shadow)
         assert space == ("level", level, {"admitted": False})
 
-    def test_a_radical_is_no_competitor(self):
-        # Another ion's radical in the window of a committed radical: neither
-        # the space as it is nor the one widened to the row admits it.
-        level, shadow = spaces()
-        for formula in ("C10H17O5", "C6H4ClO"):
+    @pytest.mark.parametrize("curated", [[], ["C10H15O4"]])
+    def test_a_radical_is_no_competitor(self, curated):
+        # A radical's ion in the window of a molecule and of two radicals:
+        # neither the space as it is nor the one widened to the row admits it,
+        # whether a list names it or not (MAS-1465).
+        level, shadow = spaces(curated=curated)
+        for formula in ("C10H16O5", "C10H17O5", "C6H4ClO"):
             space = LC.space_of_row(counts_of(formula), formula, level, shadow)
             fact = LC.row_competitors(
                 row(formula),
@@ -474,6 +476,7 @@ class TestTheWindowsAndTheShadow:
                 channel="[M-H]-",
             )
             assert entry_formulas(fact, "competitors") == {"C10H16O4"}
+            assert fact["not_counted"] == []
 
     def test_an_ion_another_channel_reaches_is_counted_in_the_space_as_it_is(self):
         # Malonic acid's nitrate cluster committed as an organonitrate the
@@ -811,14 +814,16 @@ class TestTheOwnLineOpening:
         assert self.opened(reading, profile="NO3") is None
         assert self.opened(row("C6H10O5", "m-h+")) is None
 
-    def test_a_listed_formula_is_in_the_space_and_asks_nothing(self):
-        reading = self.chloro(lines=[self.line("37Cl")])
+    @pytest.mark.parametrize("formula", ["C6H5ClO", "C6H4ClO"])
+    def test_a_listed_formula_is_in_the_space_and_asks_nothing(self, formula):
+        # A listed radical too, as the row levelled.
+        reading = self.chloro(formula, lines=[self.line("37Cl")])
         listed = build_spaces(
             P.resolve_element_ranges(P.UR, URONIUM),
             URONIUM.ratio_windows(),
             families=[],
             opened=[],
-            curated=["C6H5ClO"],
+            curated=[formula],
             positive=True,
         )[0]
         found = LC.own_line_open(

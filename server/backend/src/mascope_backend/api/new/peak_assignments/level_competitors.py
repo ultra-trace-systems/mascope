@@ -669,7 +669,7 @@ def _own_line_need(row: dict, space: LevelSpace) -> dict[str, int]:
     where the space admits it as it is, as it does a listed formula."""
     formula = row.get("assigned_formula")
     counts = counts_of(formula) or {}
-    if space.admits(counts, formula):
+    if space.admits(counts, formula, committed=True):
         return {}
     caps: dict[str, int] = {}
     for ranges in space.profiles:
