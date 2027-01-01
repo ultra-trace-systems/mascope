@@ -117,7 +117,7 @@ the batch stays on screen until you click a batch of the other dataset.
 
 To refresh a batch's matches, or to recalibrate a batch that needs it,
 right-click the batch and choose **Process → Refresh matches** or
-**Process → Recalibrate**. A batch also shows its status icon at the end of
+**Process → Recalibrate m/z**. A batch also shows its status icon at the end of
 its row when its name leaves room for it; a long name, as most acquisition
 batches have, pushes the icon out of sight. A click on the icon does the
 same: it recalibrates a batch that needs it, else refreshes the matches. The

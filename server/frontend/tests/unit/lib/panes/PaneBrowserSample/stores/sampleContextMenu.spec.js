@@ -27,6 +27,7 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores/clipboard.js', () => ({
   useClipboard: () => ({ samples: null, op: null })
 }))
 
+import { PROCESS_ACTIONS } from '@/lib/processActions'
 import { useSampleContextMenu } from '@/lib/panes/PaneBrowserSample/stores/sampleContextMenu.js'
 
 const REASON =
@@ -49,6 +50,16 @@ function open(sample) {
 beforeEach(() => {
   setActivePinia(createPinia())
   menu = useSampleContextMenu()
+})
+
+describe('Process', () => {
+  it('reads its names and descriptions off the one table', () => {
+    open({ sample_item_id: 's-1' })
+    const { recalibrate, refresh, rematch, detectPeaks } = PROCESS_ACTIONS
+    expect(menu.entries.find(({ label }) => label === 'Process').items).toEqual(
+      [recalibrate, refresh, rematch, detectPeaks].map((action) => expect.objectContaining(action))
+    )
+  })
 })
 
 describe('Edit sample', () => {

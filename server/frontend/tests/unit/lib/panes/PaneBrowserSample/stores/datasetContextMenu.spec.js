@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
+import { PROCESS_ACTIONS } from '@/lib/processActions'
+
 // "Refresh matches" on a dataset is the one entry here that starts work rather
 // than opening a dialog, and it acts on the RIGHT-CLICKED dataset - which is
 // not necessarily the focused one, since right-clicking a row does not select
@@ -39,6 +41,12 @@ const refreshEntry = (menu) =>
     ?.items?.find(({ label }) => label === 'Refresh matches')
 
 describe('dataset context menu: refresh matches', () => {
+  it('reads its name and description off the one table', async () => {
+    const menu = useDatasetContextMenu()
+    await menu.onClick({ data: DATASET })
+    expect(refreshEntry(menu)).toEqual(expect.objectContaining(PROCESS_ACTIONS.refresh))
+  })
+
   it('refreshes the right-clicked dataset, not the focused one', async () => {
     const menu = useDatasetContextMenu()
     await menu.onClick({ data: DATASET })

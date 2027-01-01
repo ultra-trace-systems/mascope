@@ -228,7 +228,7 @@ toast has come.
 - Right-click the batch in the sidebar's outline and choose **Process →
   Refresh matches**, or click the status icon. From the keyboard, open the
   batch's menu in the outline with the menu key or `Shift`+`F10`. (**Process →
-  Rematch** rebuilds all matches from scratch — use it if results look stale
+  Rematch from scratch** rebuilds all matches from scratch — use it if results look stale
   after parameter changes.)
 - To refresh a whole dataset at once, right-click it in the sidebar's outline and
   choose **Process → Refresh matches**. Unlike the per-batch entry this one asks

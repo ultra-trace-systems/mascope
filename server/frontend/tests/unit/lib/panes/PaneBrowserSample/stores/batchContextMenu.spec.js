@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
 
+import { PROCESS_ACTIONS } from '@/lib/processActions'
+
 // Cut batch and Paste batch move a batch into another dataset. The menu offers
 // the cut only where the move route would take it - not an ACQUISITION batch,
 // not without the editor role, a locked batch or dataset only for a global
@@ -237,7 +239,7 @@ describe('batch context menu: download raw files', () => {
 
   it('asks the server for the whole batch, not the samples in view', async () => {
     await menu.onClick({ data: BATCH })
-    expect(rawFiles().visible).toBe(true)
+    expect(entry('Download').visible).toBe(true)
 
     rawFiles().command()
 
@@ -251,7 +253,28 @@ describe('batch context menu: download raw files', () => {
   it('is offered to a guest of the workspace', async () => {
     app.data.workspace.focused.my_role = 'guest'
     await menu.onClick({ data: BATCH })
-    expect(rawFiles().visible).toBe(true)
+    expect(entry('Download').visible).toBe(true)
+    expect(rawFiles()).toBeDefined()
+  })
+})
+
+// The sample table's "..." offers the same downloads, for the open batch.
+describe('batch context menu: the downloads of a batch', () => {
+  it('are those of the batch they are asked for', () => {
+    const entries = menu.downloadEntries({ ...BATCH, sample_batch_id: 'b-9' })
+    expect(entries.map(({ label }) => label)).toEqual(['Batch data', 'Raw files', 'Peak data'])
+    entries[1].command()
+    expect(post.mock.calls[0][1]).toEqual({ sample_batch_id: 'b-9' })
+  })
+})
+
+describe('batch context menu: process', () => {
+  it('reads its names and descriptions off the one table', async () => {
+    await menu.onClick({ data: BATCH })
+    const { recalibrate, refresh, rematch } = PROCESS_ACTIONS
+    expect(entry('Process').items).toEqual(
+      [recalibrate, refresh, rematch].map((action) => expect.objectContaining(action))
+    )
   })
 })
 
