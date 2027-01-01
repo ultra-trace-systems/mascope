@@ -252,18 +252,17 @@ def _figure(
         entries.append({**s.to_dict(), **_entry(rows, zone)})
 
     label = common.value_label(store, attrs)
-    rules = common.run_rules(attrs)
     encodings = {"x": "t", "y": "value", "group": "key", "name": "name"}
     if attrs["band"] is not None:
         encodings.update(lo="lo", hi="hi")
 
     def panel(keys: list[str], title: str) -> Panel:
-        moved = any(common.depends_on_run(k, attrs) for k in keys)
+        # Only the run changes that move its keys: those of their polarities
         return Panel(
             "series",
             axes=Axes(x=Axis(common.time_label(zone)), y=Axis(label, y)),
             encodings=encodings,
-            options={"spans": spans, "rules": rules if moved else []},
+            options={"spans": spans, "rules": common.run_rules(attrs, keys)},
             title=title,
             where={"key": keys},
         )
