@@ -87,7 +87,7 @@ TIME_AXES = "mascope_time_axes"
 #: Where it gives the instants (milliseconds since 1970 UTC) the marks on
 #: each time axis reach, ``{"xaxis": [low, high], ...}``: plotly pads an
 #: axis' autorange beyond them, and a page names only the days the marks
-#: in view reach (:func:`.common.time_context`).
+#: and the ticks in view reach (:func:`.common.time_context`).
 TIME_REACH = "mascope_time_reach"
 
 

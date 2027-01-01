@@ -231,14 +231,18 @@ var MascopeTimeTicks = (function () {
         patch[name + ".tickvals"] = found.map(function (t) { return iso(t.at); });
         var texts = found.map(function (t) { return t.label; });
         // The days the range shows, under the first tick: those its marks
-        // reach, since plotly pads an autorange beyond them, or the whole
-        // range when the reader panned off the marks.
+        // and its ticks reach, since plotly pads an autorange beyond the
+        // marks, or the whole range when the reader panned off the marks.
         var shown = [Math.min(low, high), Math.max(low, high)];
         var reach = reaches && reaches[name];
         if (reach && Math.max(shown[0], reach[0]) <= Math.min(shown[1], reach[1])) {
           shown = [Math.max(shown[0], reach[0]), Math.min(shown[1], reach[1])];
         }
-        if (texts.length) { texts[0] += "<br>" + context(shown[0], shown[1], axes[name]); }
+        if (texts.length) {
+          // A reader who zooms out or pans past the marks has ticks there.
+          shown = [Math.min(shown[0], found[0].at), Math.max(shown[1], found[found.length - 1].at)];
+          texts[0] += "<br>" + context(shown[0], shown[1], axes[name]);
+        }
         patch[name + ".ticktext"] = texts;
         changed = true;
       });

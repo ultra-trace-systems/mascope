@@ -903,13 +903,16 @@ _NEEDS_NODE = pytest.mark.skipif(shutil.which("node") is None, reason="needs Nod
 
 @_NEEDS_NODE
 def test_a_page_names_the_days_again_as_the_reader_zooms_and_pans():
-    first, panned, late = _follow(
+    first, panned, late, weeks = _follow(
         [
             ["2026-10-10 07:00", "2026-10-10 10:00"],
             # Across midnight in Helsinki (21:00 UTC).
             ["2026-10-10 19:00", "2026-10-11 01:00"],
             # Still Oct 10 in UTC, but Oct 11 in Helsinki: the axis' zone.
             ["2026-10-10 21:30", "2026-10-10 23:00"],
+            # Weeks, whose ticks start after the first day and end before
+            # the last.
+            ["2026-10-03 07:00", "2026-10-30 07:00"],
         ]
     )
     assert first[0] == "10:00<br>Oct 10, 2026"
@@ -917,14 +920,16 @@ def test_a_page_names_the_days_again_as_the_reader_zooms_and_pans():
     assert panned[0].endswith("<br>Oct 10 - 11, 2026")
     assert "<br>" not in "".join(panned[1:])
     assert late[0].endswith("<br>Oct 11, 2026")
+    assert weeks[0].endswith("<br>Oct 3 - 30, 2026")
 
 
 @_NEEDS_NODE
 def test_a_page_names_only_the_days_its_marks_reach():
     """plotly pads an autorange beyond the marks: a series from midnight
     in Helsinki starts its range on the evening before. The page names
-    the days of the marks in view, as render.plotly does, and the whole
-    range once the reader pans off them."""
+    the days of the marks in view, as render.plotly does, those of the
+    ticks beyond them when the reader zooms out or pans past an end, and
+    the whole range once the reader pans off them."""
     t = pd.date_range("2026-10-10", periods=12, freq="1h", tz="Europe/Helsinki")
     fig = Figure(
         "m",
@@ -940,11 +945,15 @@ def test_a_page_names_only_the_days_its_marks_reach():
     assert plotted.layout.meta["mascope_time_reach"] == {
         "xaxis": [pd.Timestamp(r, tz="UTC").value // 10**6 for r in reach]
     }
-    loaded, zoomed, off = _follow(
+    loaded, zoomed, before, after, off = _follow(
         [
             # The padded autorange: 23:20 on Oct 9 in Helsinki.
             ["2026-10-09 20:20", "2026-10-10 08:39"],
             ["2026-10-10 02:00", "2026-10-10 05:00"],
+            # Past the first mark: 18:00 on Oct 9 to 05:00 in Helsinki.
+            ["2026-10-09 15:00", "2026-10-10 02:00"],
+            # Past the last mark: 06:00 to 03:00 on Oct 11 in Helsinki.
+            ["2026-10-10 03:00", "2026-10-11 00:00"],
             # Panned a day on, off the marks.
             ["2026-10-11 07:00", "2026-10-11 10:00"],
         ],
@@ -952,6 +961,8 @@ def test_a_page_names_only_the_days_its_marks_reach():
     )
     assert loaded[0].endswith("<br>Oct 10, 2026")
     assert zoomed[0].endswith("<br>Oct 10, 2026")
+    assert before[0] == "18:00<br>Oct 9 - 10, 2026"
+    assert after[0].endswith("<br>Oct 10 - 11, 2026")
     assert off[0].endswith("<br>Oct 11, 2026")
 
 
