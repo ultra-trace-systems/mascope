@@ -35,6 +35,7 @@ from mascope_backend.api.models.target.collections.config import (
 )
 from mascope_backend.api.new.axis_fingerprint import service as m_fingerprint
 from mascope_backend.api.new.instrument_configs.lib import file_line_width
+from mascope_backend.api.new.metadata.acquisition_service import effective_by_file
 from mascope_backend.api.new.ms2.inventory import ms2_group_count, sample_ms2_groups
 from mascope_backend.db import (
     MatchCollection,
@@ -172,7 +173,11 @@ async def get_samples(
         ``mz_calibration_collection_stale`` says whether that fit was made on
         another version of the calibration collection than its mode offers a
         fit now: None for a record that names no version
-        (``calibration/lib/collection_version.py``)
+        (``calibration/lib/collection_version.py``). Its
+        ``acquisition_metadata`` is the effective acquisition metadata of
+        its file, read through live: registry field key -> value, ``{}``
+        for a file with none
+        (:func:`~mascope_backend.api.new.metadata.acquisition_service.effective_values`)
     :rtype: dict
     """
     async with async_session() as session:
@@ -281,6 +286,14 @@ async def get_samples(
             data.append(sample_data)
 
         await mark_collection_stale(session, data)
+        # The acquisition metadata each sample reads through from its file,
+        # live, in whichever batch it is (decision 9 of
+        # docs/dev/sample_filters_and_metadata.md).
+        effective = await effective_by_file(
+            session, [sample["sample_file_id"] for sample in data]
+        )
+        for sample in data:
+            sample["acquisition_metadata"] = effective.get(sample["sample_file_id"], {})
 
         return {
             "status": "success",
