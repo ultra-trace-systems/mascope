@@ -2886,13 +2886,14 @@ flowchart LR
     signal([mascope_signal])
     file([mascope_file])
     tofwerk([mascope_tofwerk])
+    ionicon([mascope_ionicon])
     thermo([mascope_thermo])
     runtime([mascope_runtime])
     file_agent([mascope_file_agent])
     cli([mascope_cli])
 
     classDef library fill:#ba642e,stroke-width: 0;
-    class tools,signal,file,tofwerk,thermo library;
+    class tools,signal,file,tofwerk,ionicon,thermo library;
 
     classDef service fill:#02607a,stroke-width: 0;
     class backend service;
@@ -2916,6 +2917,7 @@ flowchart LR
     %% libraries
     thermo --> file
     tofwerk --> file
+    ionicon --> tofwerk
     signal --> file
     signal --> tofwerk
     signal --> thermo
