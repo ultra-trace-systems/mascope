@@ -374,13 +374,18 @@ async def measure_held_rivals(ctx, scorer: kept_measurement.Scorer) -> None:
     (``ctx.rivals``), on the peaks where the rivals can move a tier
     (:func:`peaks_rivals_can_move`), and measure them beside the readings.
 
-    A run's search names its rivals on every row it commits, and nothing of a
-    given reading's propagation keeps more of its judged row than the tier
-    (``batch_propagation._write_measured_members``,
-    ``batch_rejudge.rejudge_sample``). A row whose rivals cannot move its tier,
-    nor its isotope line's, is not asked (MAS-1346): its tier is the one the
-    rivals would leave it at. Each round asks only the peaks no earlier round
-    asked, and the frame it measures joins the judging's
+    A run's search names its rivals on every row it commits. Of a given
+    reading's judged row a propagation keeps the tier
+    (``batch_propagation._write_measured_members``), and the batch's judging
+    the tier and, on a member no run's row stands behind, the level
+    (``batch_rejudge.write_level``, MAS-1343). A search row's level reads its
+    rival set only where step 4.15 measured its shortlist
+    (``rival_tests.shortlist``), which no given reading's pass does, so it
+    reads its rivals as not measured whatever the grid holds. A row whose
+    rivals cannot move its tier, nor its isotope line's, is not asked
+    (MAS-1346): its tier is the one the rivals would leave it at, and its
+    level the one an ask would leave. Each round asks only the peaks no
+    earlier round asked, and the frame it measures joins the judging's
     (``rival_set.RivalFrames.add``): the readings a peak's rivals are read
     from are the ones a single ask of every row gives, since each rival is
     measured alone and placed only on the peaks it was named for.
