@@ -7,11 +7,14 @@ logs, correlated to the response through an opaque ``error_id``.
 """
 
 import json
+import uuid
 
+import pandas as pd
 import pytest
 from asyncpg.exceptions import CannotConnectNowError, TooManyConnectionsError
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from test_utils import captured_logs
 
@@ -20,9 +23,11 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     api_e_response_json,
     compose_user_message,
     handle_exception,
+    is_expected_client_error,
     process_exception,
 )
 from mascope_backend.runtime import runtime
+from mascope_runtime.logging import SENTRY_FINGERPRINT
 
 
 def _raise_and_process(exc: Exception, context: str = "Test context") -> ApiException:
@@ -255,6 +260,158 @@ class TestProcessExceptionLogLevels:
         record = self._process_and_capture(exc)
         assert record["level"].name == "ERROR"
         assert record["exception"] is not None
+
+
+def _raised_in(*modules: str, exc: Exception | None = None):
+    """
+    A callable that raises through one frame per module, the last one raising.
+
+    The frames carry the modules' names and a path in an install, which is
+    what the handler reads, so a test can place a raise in any package without
+    a real fault in it. Mascope's modules get such a path too, as a deployment
+    has them.
+    """
+    exc = exc or ValueError("bad value")
+    call = None
+    for index, module in enumerate(reversed(modules)):
+        source = "def call():\n    " + ("raise exc" if index == 0 else "inner()")
+        namespace = {
+            "__name__": module,
+            "__file__": f"/opt/lib/site-packages/{module.replace('.', '/')}.py",
+            "exc": exc,
+            "inner": call,
+        }
+        exec(source, namespace)
+        call = namespace["call"]
+    return call
+
+
+class _Model(BaseModel):
+    count: int
+
+
+class TestThirdPartyValueError:
+    """
+    A ValueError a third-party library raised is answered 400 like any other,
+    and logged at WARNING so that error monitoring receives it.
+    """
+
+    def _process(self, call) -> tuple[ApiException, Exception, dict]:
+        with captured_logs() as records:
+            try:
+                call()
+            except Exception as e:
+                error = e
+                api_exc = process_exception(e, "Test context")
+        assert len(records) == 1
+        return api_exc, error, records[0]
+
+    def test_a_real_library_fault_warns_and_is_answered_as_before(self):
+        api_exc, error, record = self._process(
+            lambda: pd.DataFrame({"a": [1, 2]}, index=[1])
+        )
+
+        assert api_exc.status_code == 400
+        assert api_exc.user_message == f"Test context. {error}."
+        assert set(api_exc.tech_message) == {"error_id"}
+        assert record["level"].name == "WARNING"
+        assert "ValueError raised inside pandas, answered 400" in record["message"]
+        assert str(error) in record["message"]
+        assert record["exception"].value is error
+        assert record["extra"]["status_code"] == 400
+        assert record["extra"]["error_id"] == api_exc.tech_message["error_id"]
+        assert not is_expected_client_error(error, 400)
+
+    def test_a_subclass_is_named_by_its_own_type(self):
+        _, _, record = self._process(lambda: pd.Timestamp("garbage"))
+
+        assert record["level"].name == "WARNING"
+        assert "DateParseError raised inside pandas" in record["message"]
+
+    def test_monitoring_groups_by_where_it_was_raised(self):
+        """Not by the message, which can carry a size or a value."""
+        fingerprints = [
+            self._process(_raised_in(module, exc=ValueError(text)))[2]["extra"][
+                SENTRY_FINGERPRINT
+            ]
+            for module, text in [
+                ("scipy.optimize", "size 10"),
+                ("scipy.optimize", "size 11"),
+                ("scipy.signal", "size 10"),
+            ]
+        ]
+
+        assert fingerprints[0] == [
+            "third-party-value-error:ValueError:scipy.optimize.call"
+        ]
+        assert fingerprints[0] == fingerprints[1] != fingerprints[2]
+
+    @pytest.mark.parametrize(
+        "modules, level",
+        [
+            (("mascope_backend.api", "scipy.optimize"), "WARNING"),
+            # The innermost frame decides, not any frame on the way.
+            (("starlette.routing", "mascope_backend.api"), "INFO"),
+            (("mascope_backend.api", "mascope_tools.composition"), "INFO"),
+            (("mascope_backend.api",), "INFO"),
+            (("mascope.cli",), "INFO"),
+            # A standard library frame counts as its caller's.
+            (("mascope_backend.api", "uuid"), "INFO"),
+            (("mascope_backend.api", "zarr.core", "json.decoder"), "WARNING"),
+            # A name that only starts like ours is not ours.
+            (("mascopelike",), "WARNING"),
+        ],
+    )
+    def test_the_innermost_package_sets_the_level(self, modules, level):
+        api_exc, _, record = self._process(_raised_in(*modules))
+
+        assert record["level"].name == level
+        assert api_exc.status_code == 400
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(lambda: _Model(count="many"), id="pydantic"),
+            pytest.param(lambda: json.loads("{"), id="json"),
+            pytest.param(lambda: b"\xff".decode("utf-8"), id="unicode"),
+        ],
+    )
+    def test_what_a_client_causes_through_a_library_stays_at_info(self, error):
+        with pytest.raises(ValueError) as caught:
+            error()
+
+        # Raised afresh from a library's frame, the case that would warn. Its
+        # first traceback goes, or that one's frames would be the innermost.
+        raised = caught.value.with_traceback(None)
+        api_exc, _, record = self._process(_raised_in("orjson", exc=raised))
+
+        assert record["level"].name == "INFO"
+        assert api_exc.status_code == 400
+
+    def test_a_typo_the_standard_library_refuses_stays_at_info(self):
+        namespace = {"__name__": "mascope_backend.api", "uuid": uuid}
+        exec("def call():\n    uuid.UUID('x')", namespace)
+
+        _, _, record = self._process(namespace["call"])
+
+        assert record["level"].name == "INFO"
+
+    def test_code_that_is_not_an_installed_package_stays_at_info(self):
+        """Such as this module, or a script: it is no library's fault."""
+
+        def call():
+            raise ValueError("bad value")
+
+        assert self._process(call)[2]["level"].name == "INFO"
+
+    def test_an_error_that_was_never_raised_is_routine(self):
+        """It has no traceback to read a package from."""
+        assert is_expected_client_error(ValueError("bad value"), 400)
+
+    def test_another_exception_from_a_library_is_still_an_error(self):
+        _, _, record = self._process(_raised_in("scipy.optimize", exc=KeyError("x")))
+
+        assert record["level"].name == "ERROR"
 
 
 class TestComposeUserMessage:

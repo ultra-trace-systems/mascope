@@ -1,4 +1,8 @@
+import json
+import sys
 import uuid
+from pathlib import PurePath
+from types import FrameType
 from typing import Any
 
 import httpx
@@ -7,12 +11,13 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi_users.exceptions import InvalidPasswordException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from mascope_backend.api.new.roles.exceptions import InvalidRoleException
 from mascope_backend.db.retry import is_database_connection_error
 from mascope_backend.runtime import runtime
+from mascope_runtime.logging import SENTRY_FINGERPRINT
 
 
 class ApiException(Exception):
@@ -119,6 +124,62 @@ class DuplicateException(HTTPException):
         super().__init__(status_code=status.HTTP_409_CONFLICT, detail=detail)
 
 
+#: The ValueErrors a client causes through a library: the library reports what
+#: the caller sent, so they are routine wherever they are raised.
+_CLIENT_INPUT_VALUE_ERRORS = (
+    ValidationError,
+    json.JSONDecodeError,
+    UnicodeDecodeError,
+)
+
+
+def _top_level_package(frame: FrameType) -> str:
+    return frame.f_globals.get("__name__", "").partition(".")[0]
+
+
+def _is_third_party(frame: FrameType) -> bool:
+    """
+    Whether a frame's module is an installed package that is not Mascope's.
+
+    Mascope is told by name, not by path: a deployment installs it beside the
+    libraries it uses.
+    """
+    package = _top_level_package(frame)
+    if package == "mascope" or package.startswith("mascope_"):
+        return False
+    return "site-packages" in PurePath(frame.f_globals.get("__file__") or "").parts
+
+
+def _third_party_raise(e: Exception) -> FrameType | None:
+    """
+    The frame a third-party library raised a ``ValueError`` in, if one did.
+
+    Mascope's own code, its libraries included, raises ``ValueError`` to say
+    the input is bad. A library such as pandas does not know a client exists,
+    so a ``ValueError`` of its own points at a fault here.
+
+    The innermost frame decides, by its module. A frame of the
+    standard library counts as its caller's: ``uuid.UUID(text)`` refuses a
+    client's typo, and is no third party. A function written in C leaves no
+    frame, so what numpy's compiled core raises counts as its caller's too.
+
+    :param e: The exception being reported.
+    :type e: Exception
+    :return: The raising frame, or None when the error is not a third party's
+        or is one a client causes through a library.
+    :rtype: FrameType | None
+    """
+    if not isinstance(e, ValueError) or isinstance(e, _CLIENT_INPUT_VALUE_ERRORS):
+        return None
+    raising = None
+    traceback = e.__traceback__
+    while traceback is not None:
+        if _top_level_package(traceback.tb_frame) not in sys.stdlib_module_names:
+            raising = traceback.tb_frame
+        traceback = traceback.tb_next
+    return raising if raising is not None and _is_third_party(raising) else None
+
+
 def is_expected_client_error(e: Exception, status_code: int) -> bool:
     """
     Whether a failure is a routine client-class outcome rather than a fault.
@@ -132,6 +193,9 @@ def is_expected_client_error(e: Exception, status_code: int) -> bool:
     INFO. Anything mapped to a 5xx, and the 4xx-mapped exception types that
     still signal a server-side fault (``SQLAlchemyError``, ``AttributeError``
     and the unlisted default), are faults and log at ERROR with a traceback.
+    A ``ValueError`` raised inside a third-party library is not routine
+    either: it is still answered 400, and :func:`process_exception` logs it at
+    WARNING.
 
     Split out of :func:`process_exception` so that a caller which handles a
     failure itself - and therefore logs it itself - can classify it on
@@ -144,15 +208,19 @@ def is_expected_client_error(e: Exception, status_code: int) -> bool:
     :return: True when the failure is routine and belongs at INFO.
     :rtype: bool
     """
-    return status_code < 500 and isinstance(
-        e,
-        (
-            ApiException,
-            HTTPException,
-            InvalidPasswordException,
-            RequestValidationError,
-            ValueError,
-        ),
+    return (
+        status_code < 500
+        and isinstance(
+            e,
+            (
+                ApiException,
+                HTTPException,
+                InvalidPasswordException,
+                RequestValidationError,
+                ValueError,
+            ),
+        )
+        and _third_party_raise(e) is None
     )
 
 
@@ -332,11 +400,24 @@ def process_exception(e: Exception, context_message: str) -> ApiException:
     # server-side faults (SQLAlchemyError, AttributeError) - logs at ERROR
     # with its traceback. RequestValidationError is always INFO and its
     # message redacted: its str()/traceback render the offending request
-    # "input" values, which can be credentials.
+    # "input" values, which can be credentials. A third-party library's
+    # ValueError logs at WARNING: answered as a bad request, and likely a
+    # fault here.
     expected_client_error = is_expected_client_error(e, status_code)
     with runtime.logger.contextualize(status_code=status_code, error_id=error_id):
         if expected_client_error:
             runtime.logger.info(error_message)
+        elif (raising := _third_party_raise(e)) is not None:
+            kind = type(e).__name__
+            # Grouped in monitoring by where it was raised: the message can
+            # carry a value or an array size, and would open an issue for each.
+            place = f"{raising.f_globals['__name__']}.{raising.f_code.co_name}"
+            runtime.logger.bind(
+                **{SENTRY_FINGERPRINT: [f"third-party-value-error:{kind}:{place}"]}
+            ).opt(exception=e).warning(
+                f"{kind} raised inside {_top_level_package(raising)}, answered "
+                f"{status_code}: {error_message}"
+            )
         else:
             runtime.logger.exception(error_message)
 
