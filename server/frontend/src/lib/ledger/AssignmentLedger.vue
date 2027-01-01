@@ -901,7 +901,7 @@ const engineChipTooltip = (row) =>
         <!-- The row's actions: shown on hover, on focus within the row and on
              the selected row (the style below), so a keyboard user reaches
              them without selecting the row first. -->
-        <Column v-if="$slots.actions" style="width: 2.5rem">
+        <Column v-if="$slots.actions" style="width: 2.5rem; white-space: nowrap">
           <template #header>
             <span class="sr-only">Actions</span>
           </template>

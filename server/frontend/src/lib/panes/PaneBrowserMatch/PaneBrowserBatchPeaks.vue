@@ -60,6 +60,7 @@ import {
   lensTitle,
   readingGroup,
   ledgerTierChips,
+  useCollectionAdd,
   useFamilyFold,
   useLedgerFilters,
   useLedgerLensStore,
@@ -69,6 +70,7 @@ import {
   useRowPopover,
   verdictRank
 } from '@/lib/ledger'
+import { PopoverTargetCompoundAdd } from '@/lib/dialogs'
 import { useApp } from '@/stores'
 import { scrollVirtualRowIntoView } from '@/lib/virtualScroll'
 
@@ -226,6 +228,18 @@ const instrumentShown = computed({
 const formulaOf = (row) =>
   row.consensus_formula || (row.consensus_role ? row.consensus_ion_formula : null) || null
 const ION_TOOLTIP = 'Ion formula: the peak names an ion, and no compound of the sample'
+
+// Add to collection: the consensus formula, with the identity a list gives
+// it, to one of the batch's collections. An anchor a source role accounts for
+// names an ion, not a compound, so it offers none; an isotope line shows no
+// actions at all.
+const {
+  popover: collectionAddPopover,
+  offer: collectionOffer,
+  open: openCollectionAdd
+} = useCollectionAdd()
+const addableFormula = (row) =>
+  row.consensus_formula && !row.consensus_role ? row.consensus_formula : null
 
 // --- The importing engine's own tier and level ----------------------------------
 
@@ -1768,6 +1782,20 @@ watch(
          click, and the brightest sample is where the species is best
          measured. -->
     <template #actions="{ data }">
+      <Button
+        v-if="addableFormula(data)"
+        class="collection-add-action"
+        icon="pi ph ph-folder-simple-plus"
+        text
+        rounded
+        size="small"
+        severity="secondary"
+        :aria-label="`Add ${data.consensus_formula} to a collection`"
+        v-tooltip.top="
+          'Add to collection: this formula, with the name and structure a list gives it'
+        "
+        @click.stop="openCollectionAdd($event, addableFormula(data), data.reference_listing)"
+      />
       <button
         type="button"
         class="jump-cell"
@@ -1833,6 +1861,15 @@ watch(
           @done="verdictMenu?.hide()"
         />
       </Popover>
+      <PopoverTargetCompoundAdd
+        ref="collectionAddPopover"
+        :trigger="false"
+        :batch-id="app.data.batch.focusedId"
+        :formula="collectionOffer.formula"
+        :name="collectionOffer.name"
+        :inchikey="collectionOffer.inchikey"
+        :formula-editable="false"
+      />
     </template>
   </AssignmentLedger>
 </template>

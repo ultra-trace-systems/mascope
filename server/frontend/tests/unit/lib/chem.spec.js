@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 
 import {
+  findCompoundByKey,
   compoundIdentity,
   identityChanges,
   isValidInchi,
@@ -797,5 +798,67 @@ describe('isValidInchi', () => {
 
   it.each(['1S/CH4/h1H4', 'inchi=1S/CH4/h1H4'])('rejects %s', (value) => {
     expect(isValidInchi(value)).toBe(false)
+  })
+})
+
+// A compound a list gave an InChIKey, matched as the backend matches one sent
+// to create (MAS-419's rule): the key, else a keyless compound of the
+// same name and formula.
+describe('findCompoundByKey', () => {
+  const KEY = 'UHOVQNZJYSORNB-UHFFFAOYSA-N'
+  const search = { target_compound_formula: 'C6H6', target_compound_name: 'Benzene', inchikey: KEY }
+
+  it('finds the compound of the key, whatever its name', () => {
+    const list = [
+      {
+        target_compound_id: 'keyless',
+        target_compound_formula: 'C6H6',
+        target_compound_name: 'Benzene'
+      },
+      {
+        target_compound_id: 'keyed',
+        target_compound_formula: 'C6H6',
+        target_compound_name: 'benzol',
+        inchikey: KEY.toLowerCase()
+      }
+    ]
+    expect(findCompoundByKey(list, search)?.target_compound_id).toBe('keyed')
+  })
+
+  it('finds a keyless compound of the same name and formula, case aside', () => {
+    const list = [
+      {
+        target_compound_id: 'keyless',
+        target_compound_formula: 'c6h6',
+        target_compound_name: ' benzene '
+      }
+    ]
+    expect(findCompoundByKey(list, search)?.target_compound_id).toBe('keyless')
+  })
+
+  it('takes no keyless compound of the formula under another name, nor one of another key', () => {
+    const list = [
+      {
+        target_compound_id: 'other-name',
+        target_compound_formula: 'C6H6',
+        target_compound_name: 'Fulvene'
+      },
+      { target_compound_id: 'no-name', target_compound_formula: 'C6H6' },
+      {
+        target_compound_id: 'isomer',
+        target_compound_formula: 'C6H6',
+        target_compound_name: 'Benzene',
+        inchikey: 'XLYOFNOQVPJJNP-UHFFFAOYSA-N'
+      }
+    ]
+    expect(findCompoundByKey(list, search)).toBeNull()
+  })
+
+  it('finds nothing without a key or a formula', () => {
+    const list = [
+      { target_compound_id: 'c', target_compound_formula: 'C6H6', target_compound_name: 'Benzene' }
+    ]
+    expect(findCompoundByKey(list, { ...search, inchikey: null })).toBeNull()
+    expect(findCompoundByKey(list, { ...search, target_compound_formula: ' ' })).toBeNull()
   })
 })

@@ -2002,6 +2002,9 @@ same mark and the same words.
   them. Clicking the pill shows the channels together (*Seeing a group*, below). What a list calls the formula is the cell's second line, folded to the
   name cut short: **Write listed names in full**, in the **...** menu, writes the name and
   its list out.
+  A row's **Add to collection** button, among the actions at its end, adds the neutral
+  formula to one of the batch's target collections, with the first name a list gives it
+  and that name's InChIKey.
 - **Intensity** is a compact number, three digits with *k* for thousands and *M* for
   millions (*8.31k*, *1.20M*), the exact value on hover, and a bar on a log scale beside
   it. The bars are drawn over every row the ledger holds, the faintest a sliver and the

@@ -76,6 +76,26 @@ export function ledgerListing(flat) {
   }
 }
 
+/**
+ * The identity a ledger row offers to a target collection: the first name the
+ * run matched from a list, with its InChIKey and its list. What Add to
+ * collection prefills, so a compound a run found and a list named becomes a
+ * target with its structure. Null on a row no list names, a row only its
+ * target names included: that row is a target already.
+ *
+ * @param {object|null} flat - a row's `reference_listing`
+ * @returns {{name: ?string, inchikey: ?string, source: ?string}|null}
+ */
+export function rowIdentity(flat) {
+  const identity = ledgerListing(flat)?.identities?.[0]
+  if (!identity) return null
+  const pick = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+  const name = pick(identity.name)
+  const inchikey = pick(identity.inchikey)
+  if (!name && !inchikey) return null
+  return { name, inchikey, source: pick(identity.source) }
+}
+
 const nameOf = (identity) =>
   typeof identity?.name === 'string' && identity.name ? identity.name : 'Unnamed compound'
 
