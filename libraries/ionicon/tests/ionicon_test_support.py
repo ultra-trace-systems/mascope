@@ -7,7 +7,8 @@ writer follows the format as ``docs/dev/ptr_tof_support.md`` records it
 (section 2), in its two layouts (section 2.6):
 
 * ``ACQUISITION``: what the older-generation PTR-TOF of file A writes.
-* ``REDUCED``: what the Zenodo files hold (file B).
+* ``REDUCED``: what the Zenodo files hold (file B): the acquisition's own
+  calibration in ``AddTraces/Misc``, and a later tool's under ``PROCESSED``.
 
 Both carry what the reader takes: the spectra, a calibration per cycle, the
 cycle times and the root attributes. Where the note is silent on a detail of
@@ -145,6 +146,11 @@ def write_ionitof_file(
     cycle_ms=1000.0,
     utc_offset_s=7200.0,
     pulsing_period_ns=None,
+    start_delay_ns=None,
+    cal_spectrum=True,
+    misc_calibration=True,
+    processed=True,
+    processed_calibration=None,
 ):
     """Write a synthetic IoniTOF file.
 
@@ -154,7 +160,8 @@ def write_ionitof_file(
     :param bins: Time bins per spectrum.
     :param timebin_width_ps: The TDC bin width.
     :param calibration: ``(a, b)`` of ``bin = a * sqrt(m) + b``: one pair for
-        every cycle, or one per cycle, which makes calibration steps.
+        every cycle, or one per cycle, which makes calibration steps. The peaks
+        sit where it puts them.
     :param peaks: The :class:`Peak` s each cycle holds; the rest of a spectrum
         is zero.
     :param reagent: The reagent index, an index into :data:`PRIMARY_IONS`: one
@@ -168,7 +175,19 @@ def write_ionitof_file(
     :param cycle_ms: One cycle's length.
     :param utc_offset_s: The root ``UTC_Offset``: local time = UTC + offset.
     :param pulsing_period_ns: The extraction period; by default the axis's
-        length, ``bins * timebin_width_ps``.
+        length, ``bins * timebin_width_ps``, after the start delay, as file B's
+        is.
+    :param start_delay_ns: The root ``Start Delay (ns)``, the part of the
+        extraction period before the first bin; no such attribute when None.
+    :param cal_spectrum: Acquisition layout: whether ``CALdata/Spectrum`` holds
+        the calibration, or is there without a row.
+    :param misc_calibration: Reduced layout: whether ``AddTraces/Misc`` holds
+        the calibration, as IoniTOF writes it.
+    :param processed: Reduced layout: whether a tool has been over the file, and
+        left a ``PROCESSED`` group.
+    :param processed_calibration: Reduced layout: the calibration under
+        ``PROCESSED``, one pair or one per cycle, when it is another than
+        ``calibration``.
     :return: The path.
     """
     if layout not in LAYOUTS:
@@ -193,8 +212,16 @@ def write_ionitof_file(
     for index in np.unique(per_cycle_reagent):
         if not 0 <= index < len(PRIMARY_IONS):
             raise ValueError(f"reagent index {index} names no primary ion")
+    per_cycle_processed = per_cycle_calibration
+    if processed_calibration is not None:
+        per_cycle_processed = _per_cycle(
+            np.asarray(processed_calibration, dtype=np.float32),
+            cycles,
+            "processed_calibration",
+            1,
+        )
     if pulsing_period_ns is None:
-        pulsing_period_ns = bins * timebin_width_ps / 1000.0
+        pulsing_period_ns = (start_delay_ns or 0.0) + bins * timebin_width_ps / 1000.0
 
     cycle_s = cycle_ms / 1000.0
     start_labview = to_labview(start)
@@ -206,6 +233,8 @@ def write_ionitof_file(
         _set_scalar(h5.attrs, "Pulsing Period (ns)", pulsing_period_ns)
         _set_scalar(h5.attrs, "Single Spec Duration (ms)", cycle_ms)
         _set_scalar(h5.attrs, "UTC_Offset", utc_offset_s)
+        if start_delay_ns is not None:
+            _set_scalar(h5.attrs, "Start Delay (ns)", start_delay_ns)
 
         spec = h5.create_group("SPECdata")
         intensities = spec.create_dataset(
@@ -247,7 +276,10 @@ def write_ionitof_file(
                 ),
             )
             cal = h5.create_group("CALdata")
-            cal.create_dataset("Spectrum", data=per_cycle_calibration)
+            cal.create_dataset(
+                "Spectrum",
+                data=per_cycle_calibration if cal_spectrum else np.empty((0, 2)),
+            )
             cal.create_dataset("Mapping", data=points)
             _write_acquisition_traces(h5, cycles, per_cycle_reagent)
             _write_primary_ions(h5)
@@ -266,12 +298,17 @@ def write_ionitof_file(
                     ]
                 ),
             )
-            mass_cal = h5.create_group("PROCESSED/MassCalibration")
-            mass_cal.create_dataset("ParametersData", data=per_cycle_calibration)
-            mass_cal.create_dataset("ParametersInfo", data=_strings(["a", "b"]))
-            mass_cal.create_dataset("SettingsData", data=points.astype(np.float32))
-            mass_cal.create_dataset("SettingsInfo", data=_strings(["Mass", "Timebin"]))
+            if processed:
+                mass_cal = h5.create_group("PROCESSED/MassCalibration")
+                mass_cal.create_dataset("ParametersData", data=per_cycle_processed)
+                mass_cal.create_dataset("ParametersInfo", data=_strings(["a", "b"]))
+                mass_cal.create_dataset("SettingsData", data=points.astype(np.float32))
+                mass_cal.create_dataset(
+                    "SettingsInfo", data=_strings(["Mass", "Timebin"])
+                )
             _write_reduced_traces(h5, cycles)
+            if misc_calibration:
+                _write_misc_traces(h5, cycles, per_cycle_calibration, cycle_ms)
     return Path(path)
 
 
@@ -389,6 +426,22 @@ def _write_reduced_traces(h5, cycles):
         ("T-Drift_Set", "", T_DRIFT_C),
     ]
     _write_traces(h5.create_group("AddTraces/PTR-Instrument"), instrument, cycles)
+
+
+def _write_misc_traces(h5, cycles, per_cycle_calibration, cycle_ms):
+    """``AddTraces/Misc`` as file B has it, a few of its 56 traces: what the
+    acquisition was calibrated with in each cycle, among other values. The
+    names are file B's, the trailing space of an actual value with a unit
+    included; the two calibration traces have neither."""
+    prefix = "Misc.DataCollection.ACQ_SRV"
+    misc = [
+        (f"{prefix}_SpecTime_ms_Set", "", cycle_ms),
+        (f"{prefix}_MassCal_a_Act", "", per_cycle_calibration[:, 0]),
+        (f"{prefix}_MassCal_b_Act", "", per_cycle_calibration[:, 1]),
+        (f"{prefix}_AutoCalPeriod_sec_Set", "", 5.0),
+        ("Misc.TOFSupply.TPS_Lens1_Act ", "V", 7.6),
+    ]
+    _write_traces(h5.create_group("AddTraces/Misc"), misc, cycles)
 
 
 def _write_primary_ions(h5):

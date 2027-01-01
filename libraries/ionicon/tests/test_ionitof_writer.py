@@ -97,11 +97,11 @@ def test_the_acquisition_layout_has_the_groups_of_file_a(tmp_path):
 
 def test_the_reduced_layout_has_the_groups_of_file_b(tmp_path):
     """No ``CALdata``, no ``PTR-Reaction``, no primary-ion or transmission
-    tables: the calibration is only under ``PROCESSED``."""
+    tables: the calibration is in ``AddTraces/Misc`` and under ``PROCESSED``."""
     with h5py.File(_write(tmp_path, REDUCED), "r") as h5:
         assert set(h5) == {"SPECdata", "AddTraces", "PROCESSED"}
         assert set(h5["SPECdata"]) == {"Intensities", "Times"}
-        assert set(h5["AddTraces"]) == {"PTR-Instrument"}
+        assert set(h5["AddTraces"]) == {"PTR-Instrument", "Misc"}
         assert set(h5["PROCESSED"]) == {"MassCalibration"}
         assert set(h5["PROCESSED/MassCalibration"]) == {
             "ParametersData",
@@ -199,6 +199,25 @@ def test_a_pulsing_period_can_be_set(tmp_path):
         assert h5.attrs["Pulsing Period (ns)"][0] == 20_000.0
 
 
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_a_start_delay_comes_before_the_axis(tmp_path, layout):
+    """File B's extraction period is its start delay and its axis."""
+    path = _write(tmp_path, layout, bins=100_000, start_delay_ns=22_000.0)
+    with h5py.File(path, "r") as h5:
+        assert h5.attrs["Start Delay (ns)"].tolist() == [22_000.0]
+        assert h5.attrs["Pulsing Period (ns)"].tolist() == [32_000.0]
+        assert h5["SPECdata/Intensities"].shape == (4, 100_000)
+    with h5py.File(_write(tmp_path, layout), "r") as h5:
+        assert "Start Delay (ns)" not in h5.attrs
+
+
+def test_caldata_spectrum_can_be_empty(tmp_path):
+    path = _write(tmp_path, ACQUISITION, cal_spectrum=False)
+    with h5py.File(path, "r") as h5:
+        assert h5["CALdata/Spectrum"].shape == (0, 2)
+        assert h5["CALdata/Mapping"].shape == (3, 2)
+
+
 def test_the_acquisition_layout_calibrates_each_cycle_in_caldata(tmp_path):
     path = _write(
         tmp_path,
@@ -250,6 +269,35 @@ def test_the_reduced_layout_calibrates_each_cycle_under_processed(tmp_path):
             a * np.sqrt(settings[:, 0].astype(np.float64)) + b,
             rtol=1e-6,
         )
+
+
+def test_the_reduced_layout_calibrates_each_cycle_in_misc_too(tmp_path):
+    """Under file B's names, in float32, and apart from the recalibration a
+    tool left under ``PROCESSED``."""
+    recalibrated = (10_001.0, -20_005.5)
+    path = _write(
+        tmp_path,
+        REDUCED,
+        calibration=CALIBRATION_STEP,
+        processed_calibration=recalibrated,
+    )
+    with h5py.File(path, "r") as h5:
+        misc = _traces(h5, "Misc")
+        processed = h5["PROCESSED/MassCalibration/ParametersData"][:]
+    own = np.column_stack(
+        [misc[f"Misc.DataCollection.ACQ_SRV_MassCal_{x}_Act"][1] for x in "ab"]
+    )
+    np.testing.assert_array_equal(own, np.asarray(CALIBRATION_STEP, dtype=np.float32))
+    np.testing.assert_array_equal(processed, [recalibrated] * 4)
+
+
+def test_the_reduced_layouts_calibrations_can_be_left_out(tmp_path):
+    with h5py.File(_write(tmp_path, REDUCED, processed=False), "r") as h5:
+        assert "PROCESSED" not in h5
+        assert "Misc" in h5["AddTraces"]
+    with h5py.File(_write(tmp_path, REDUCED, misc_calibration=False), "r") as h5:
+        assert "PROCESSED" in h5
+        assert "Misc" not in h5["AddTraces"]
 
 
 def test_the_acquisition_traces_are_set_and_act_pairs(tmp_path):
