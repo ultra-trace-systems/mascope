@@ -217,6 +217,32 @@ class TestTheSpaces:
         assert listed.verdict({}, formula) == (OUT, "empty")
         assert listed.verdict({"^N": 1, "H": 3}, formula) == (OUT, "labelled_atom")
 
+    def test_a_committed_radical_is_refused_for_no_odd_electron(self):
+        # One no list names, which the formula search chose (MAS-1710, 3A).
+        level, _ = build_spaces(BASE, WINDOWS_OF_AIR, families=[], opened=[])
+        for radical in ("C10H17O5", "HO2", "NO3"):
+            asked = counts_of(radical)
+            assert level.verdict(asked, radical, committed=True) == (IN, None)
+            assert level.admits(asked, radical, committed=True)
+            # As another ion's or a split's neutral it is no molecule.
+            assert level.verdict(asked, radical) == (OUT, "odd_electron")
+
+    @pytest.mark.parametrize(
+        ("formula", "test"),
+        [
+            ("C2H9O", "dbe_negative"),
+            ("C2HO2P2", "senior_cap"),
+            ("CH3O7", "oxygen_cap"),
+            ("C6H4ClO", "element_space"),
+        ],
+    )
+    def test_a_committed_radical_is_asked_every_other_test(self, formula, test):
+        level, _ = build_spaces(BASE, WINDOWS_OF_AIR, families=[], opened=[])
+        verdict = level.verdict(counts_of(formula), formula, committed=True)
+        assert verdict == (OUT, test)
+        windows = level.verdict(counts_of("C4H7O7"), "C4H7O7", committed=True)
+        assert windows == (WINDOWS, ["O/C"])
+
     def test_an_ion_another_channel_reads_a_plausible_neutral_off_is_reached(self):
         base = P.resolve_element_ranges(P.BR, AIR)
         level, _ = build_spaces(
@@ -256,7 +282,16 @@ class TestTheSpaces:
         widened, record = level.widened(counts_of("C6H5ClO"))
         assert record["raised"] == {"Cl": [0, 1]}
         assert widened.admits(counts_of("C7H7ClO"))
-        assert level.widened(counts_of("C10H17O5")) is None
+        # No widening gives a neutral back the hydrogens it cannot bond.
+        assert level.widened(counts_of("C2H10O")) is None
+
+    def test_the_space_widens_to_a_committed_radical_and_admits_no_other(self):
+        level, _ = build_spaces(BASE, WINDOWS_OF_AIR, families=[], opened=[])
+        widened, record = level.widened(counts_of("C6H4ClO"))
+        assert record["raised"] == {"Cl": [0, 1]}
+        assert widened.admits(counts_of("C6H5ClO"))
+        assert not widened.admits(counts_of("C6H4ClO"))
+        assert level.widened(counts_of("C2H9O")) is None
 
     def test_the_boxes_are_each_profile_no_other_holds(self):
         level, shadow = build_spaces(BASE, WINDOWS_OF_AIR, families=["F"], opened=["F"])

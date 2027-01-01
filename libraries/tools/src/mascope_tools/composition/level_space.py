@@ -236,10 +236,11 @@ def channel_adds(notation: str | None) -> dict[str, int]:
 _CURATED_PASSES = frozenset({*VALENCE_TESTS, TEST_OXYGEN_CAP})
 
 
-def _count_test(counts: Mapping[str, int]) -> str | None:
+def _count_test(counts: Mapping[str, int], *, radicals: bool = False) -> str | None:
     """The first count test of a plausible neutral it fails (§6.2), the
-    element space aside: a negative count, empty, a labelled atom, DBE."""
-    test = failed_test(counts, "")
+    element space aside: a negative count, empty, a labelled atom, DBE. A
+    half-integer DBE passes where ``radicals`` do."""
+    test = failed_test(counts, "", radicals=radicals)
     return None if test == TEST_ELEMENT_SPACE else test
 
 
@@ -311,18 +312,25 @@ class LevelSpace:
     families: tuple[str, ...] = ()
 
     def verdict(
-        self, counts: Mapping[str, int], formula: str | None = None
+        self,
+        counts: Mapping[str, int],
+        formula: str | None = None,
+        *,
+        committed: bool = False,
     ) -> tuple[str, Any]:
         """Whether the space admits a neutral.
 
         :param counts: The neutral's element counts.
         :param formula: Its formula, asked whether it is curated.
+        :param committed: Whether it is the reading being levelled. One is not
+            refused for being a radical (decision MAS-1710, 3A), which any
+            other ion's neutral is: a radical is no competitor (MAS-1465).
         :return: ``(IN, None)``; ``(WINDOWS, [ratio, ...])`` where it passes
             an element space and only the windows keep it out; or
             ``(OUT, test)`` with the first test it fails.
         """
         held = {element: count for element, count in counts.items() if count}
-        test = _count_test(held)
+        test = _count_test(held, radicals=committed)
         if test in (None, *_CURATED_PASSES) and self._is_curated(formula):
             return IN, None
         if test is not None:
@@ -337,9 +345,15 @@ class LevelSpace:
     def _is_curated(self, formula: str | None) -> bool:
         return bool(formula) and formula_identity(formula) in self.curated
 
-    def admits(self, counts: Mapping[str, int], formula: str | None = None) -> bool:
+    def admits(
+        self,
+        counts: Mapping[str, int],
+        formula: str | None = None,
+        *,
+        committed: bool = False,
+    ) -> bool:
         """Whether the space admits a neutral (:meth:`verdict` is ``IN``)."""
-        return self.verdict(counts, formula)[0] == IN
+        return self.verdict(counts, formula, committed=committed)[0] == IN
 
     def reaches(self, ion: str | None, channels: Iterable[str]) -> bool:
         """Whether a channel reads a plausible neutral of the space off an ion:
@@ -376,7 +390,7 @@ class LevelSpace:
         :return: The widened space and what was widened (``raised``: each
             element's cap before and after; ``accepts``: the window kinds
             admitted); None where no widening admits it, as where it fails a
-            count test.
+            count test other than a radical's odd electron.
         """
         held = {element: count for element, count in counts.items() if count}
         raised: dict[str, list[int]] = {}
@@ -391,7 +405,7 @@ class LevelSpace:
             profiles.append(wide)
         accepts = frozenset(windows_outside(held, self.windows, self.nox_skeleton))
         space = replace(self, profiles=tuple(profiles), accepts=self.accepts | accepts)
-        if not space.admits(held, formula):
+        if not space.admits(held, formula, committed=True):
             return None
         return space, {
             "raised": {element: raised[element] for element in sorted(raised)},

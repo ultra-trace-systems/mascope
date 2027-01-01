@@ -13,6 +13,7 @@ facts modules write them and read the level back.
 from __future__ import annotations
 
 import copy
+from types import SimpleNamespace
 
 import pytest
 
@@ -32,12 +33,19 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     level_lines,
     members_level,
 )
+from mascope_backend.api.new.peak_assignments.level_competitors import (
+    record_level_space,
+)
 from mascope_backend.api.new.peak_assignments.level_inputs import (
     amine_calls,
     missing_facts,
     run_facts,
     sample_pair,
 )
+from mascope_backend.api.new.peak_assignments.split_facts import record_splits
+from mascope_tools.composition import profiles
+from mascope_tools.composition.level_space import _ion_of, counts_of
+from mascope_tools.composition.utils import parse_ionization
 
 
 NOTATIONS = {
@@ -661,6 +669,114 @@ def test_a_listed_radicals_split_is_open():
     assert record["split"]["how"] == (
         "committed neutral not plausible (odd_electron); 0 plausible"
     )
+
+
+def recorded(formula, mechanism, reagent, context, *, listed=(), **changes):
+    """A row with its competitors and its split as its run's own stages
+    record them off it, and the run's level space."""
+    chosen = profiles.get_chemistry_context(context)
+    resolved = SimpleNamespace(
+        profile=reagent,
+        context=chosen,
+        element_ranges=profiles.resolve_element_ranges(reagent, chosen),
+        nox_skeleton=False,
+    )
+    ion, mz = _ion_of(counts_of(formula), parse_ionization(NOTATIONS[mechanism]))
+    top = {k: changes.pop(k) for k in ("source", "alternatives") if k in changes}
+    one = row(formula=formula, mechanism=mechanism, ion=ion, **changes) | {
+        "sample_peak_id": "p1",
+        "sample_peak_mz": mz,
+        "sample_peak_intensity": 1000.0,
+        **top,
+    }
+    space = record_level_space(
+        [one],
+        notation_by_id=NOTATIONS,
+        resolved=resolved,
+        window=ORBITRAP["calibrated_window"],
+        listed_formulas=listed,
+    )
+    record_splits([one], notation_by_id=NOTATIONS, resolved=resolved)
+    return one, space
+
+
+@pytest.mark.parametrize(
+    "formula, listed",
+    [
+        # HO2, which a bromide source's list names, and which the target
+        # library alone names (no curated formula of the run's).
+        ("HO2", ("HO2",)),
+        ("HO2", ()),
+        # A peroxy radical the formula search chose.
+        ("C10H17O5", ()),
+    ],
+)
+def test_a_radicals_row_reads_4c_and_5a_under_the_bar(formula, listed):
+    named = {"reference_identities": LISTED} if formula == "HO2" else {}
+
+    def read(evidence: float) -> dict:
+        one, space = recorded(
+            formula,
+            "im-br",
+            profiles.BR,
+            "ambient-air",
+            listed=listed,
+            evidence=evidence,
+            **named,
+        )
+        fact = one["provenance"]["peak_facts"]["competitors"]
+        assert fact["space"] == "level" and "widened" not in fact
+        return level_of(one, profile="BR", space=space)
+
+    record = read(0.97)
+    assert record["level"] == scale.LEVEL_4C and "untested" not in record
+    assert record["split"]["how"].startswith(
+        "committed neutral not plausible (odd_electron)"
+    )
+    weak = read(0.65)
+    assert weak["level"] == scale.LEVEL_5A
+    assert weak["ceilings"] == ["low_confidence"]
+
+
+def test_a_radical_no_list_names_is_still_asked_the_other_rules():
+    # HO2 from the formula search: carbon-free, off every list.
+    one, space = recorded("HO2", "im-br", profiles.BR, "ambient-air", evidence=0.97)
+    record = level_of(one, profile="BR", space=space)
+    assert record["level"] == scale.LEVEL_5B
+    assert record["rejected_by"] == ["chemistry_rule"]
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_stored_radical_alternative_is_no_competitor_left(held):
+    # mascope#3751: a glucose row of a list, beside C6H13O5 through [M+NH4]+ or
+    # as it is, which the rival set leaves out, or holds at a tied fit.
+    radical = {
+        "ion_formula": "C6H14O5+",
+        "fit_score": 0.89 if held else 0.6,
+        "mz_error_ppm": 0.2,
+    }
+    one, space = recorded(
+        "C6H12O6",
+        "im-mh",
+        profiles.UR,
+        "uronium",
+        source="database",
+        alternatives=[
+            {"assigned_formula": "C6H13O5", "isotope_label": "M0", **radical}
+        ],
+        grid_rivals={},
+        rival_set={
+            "fit_score": 0.9,
+            "rivals": [{"formula": "C6H13O5", **radical}] if held else [],
+        },
+    )
+    fact = one["provenance"]["peak_facts"]["competitors"]
+    assert fact["alternatives_measured"] is True
+    assert fact["competitors"] == []
+    assert [entry["why"] for entry in fact["not_counted"]] == (
+        ["outside_space"] if held else []
+    )
+    assert level_of(one, profile="UR", space=space)["level"] == scale.LEVEL_4B
 
 
 def test_a_listed_formula_is_not_asked_the_oxygen_cap():

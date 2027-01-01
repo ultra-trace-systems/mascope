@@ -13,6 +13,9 @@ from __future__ import annotations
 import copy
 from types import SimpleNamespace
 
+import pytest
+
+from mascope_backend.api.new.peak_assignments import level_competitors
 from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_backend.api.new.peak_assignments.batch_level import (
     BatchContext,
@@ -21,6 +24,7 @@ from mascope_backend.api.new.peak_assignments.batch_level import (
     batch_level_fields,
     batch_level_record_of,
     batch_pair,
+    fact_records,
     level_columns,
     levels_outcome,
     partner_facts,
@@ -36,6 +40,10 @@ from mascope_backend.api.new.peak_assignments.level_rules import (
     Reading,
     decide,
 )
+from mascope_backend.api.new.peak_assignments.split_facts import record_splits
+from mascope_tools.composition import profiles
+from mascope_tools.composition.level_space import _ion_of, counts_of
+from mascope_tools.composition.utils import parse_ionization
 
 
 ORBITRAP = BatchContext(instrument={"class": "orbitrap", "assessed": True})
@@ -393,6 +401,73 @@ def test_a_batch_neutral_outside_its_windows_leaves_its_split_open():
     result = level(anchor(formula="C8H6O4", ion="C8H6NO7-"), rec, ctx_of())
     assert result.level == scale.LEVEL_4C
     assert "outside the context's H/C, DBE/C" in result.ion_only_why
+
+
+@pytest.mark.parametrize("evidence, read", [(0.97, "4c"), (0.65, "5a")])
+@pytest.mark.parametrize("formula, named", [("HO2", True), ("C10H17O5", False)])
+def test_a_radical_batch_peak_reads_4c_and_5a_under_the_bar(
+    formula, named, evidence, read
+):
+    # A listed radical's bromide cluster and one the formula search chose: the
+    # pass's own competitors and its split over the batch's grid.
+    bromide = profiles.BR
+    air = profiles.get_chemistry_context("ambient-air")
+    resolved = SimpleNamespace(
+        profile=bromide,
+        context=air,
+        element_ranges=profiles.resolve_element_ranges(bromide, air),
+        nox_skeleton=False,
+    )
+    ion, mz = _ion_of(counts_of(formula), parse_ionization("[M+Br]-"))
+    one = {
+        "role": "M0",
+        "assigned_formula": formula,
+        "ion_formula": ion,
+        "ionization_mechanism_id": "m-br",
+        "sample_peak_id": "p1",
+        "sample_peak_mz": mz,
+        "provenance": {"peak_facts": {}},
+    }
+    window = {"mu_ppm": 0.0, "sigma_ppm": 0.3}
+    by_id = {"m-br": "[M+Br]-"}
+    sample = level_competitors.record_level_space(
+        [one], notation_by_id=by_id, resolved=resolved, window=window
+    )
+    record_splits([one], notation_by_id=by_id, resolved=resolved)
+    space = level_competitors.batch_level_space({"s-0": sample, "s-1": sample})
+    peak = anchor(formula=formula, ion=ion, mechanism="m-br")
+    asked = {
+        "batch_peak_id": "bp-1",
+        "formula": formula,
+        "ion_formula": ion,
+        "channel": "[M+Br]-",
+        "pooled_mz": mz,
+        "member_mz": {},
+    }
+    fact = level_competitors.batch_peak_competitors(
+        [asked], {"run_window": window, "windows": {}}, space
+    )["bp-1"]
+    peak.provenance["calibrated_window"]["competitors"] = fact
+    assert fact["space"] == "level" and "widened" not in fact
+    held = members(
+        ion_formula=ion,
+        split=one["provenance"]["peak_facts"]["split"],
+        evidence=evidence,
+        named=named,
+    )
+    rec = fact_records([peak], {"bp-1": held})["bp-1"]
+    ctx = batch_context(
+        {"class": "orbitrap", "assessed": True},
+        (),
+        {"bp-1": rec},
+        [{**space, "ionization_mode_id": "mode-neg"}],
+    )
+    result = level(peak, rec, ctx, held)
+    assert result.level == read
+    if read == scale.LEVEL_4C:
+        assert "committed neutral not plausible (odd_electron)" in result.ion_only_why
+    else:
+        assert result.ceilings == ("low_confidence",)
 
 
 NITRATE = {"formula": "C10H17NO7", "ion": "C10H17N2O10-"}

@@ -436,49 +436,74 @@ class TestTheWindowsAndTheShadow:
         assert space[0] == "widened"
         assert space[2]["raised"] == {"Cl": [0, 1]}
 
-    def test_a_listed_radical_is_levelled_in_the_space_as_it_is(self):
-        # HO2, an analyte of a bromide source its list names as the radical it
-        # is: no neutral a widening admits, and no untestable row.
-        level, shadow = spaces(curated=["HO2"])
+    @pytest.mark.parametrize("curated", [["HO2"], []])
+    def test_a_radical_is_levelled_in_the_space_as_it_is(self, curated):
+        # HO2, an analyte of a bromide source: no untestable row, whether a
+        # list names it or the formula search chose it (MAS-1710, 3A).
+        level, shadow = spaces(curated=curated)
         space = LC.space_of_row(counts_of("HO2"), "HO2", level, shadow)
         assert space == ("level", level, None)
-        unlisted, shadow = spaces()
-        space = LC.space_of_row(counts_of("HO2"), "HO2", unlisted, shadow)
-        assert space == ("level", unlisted, {"admitted": False})
 
-    def test_an_ion_another_channel_reaches_is_counted_in_the_space_as_it_is(self):
-        # A superoxide cluster of a radical: no closed-shell neutral, but its
-        # ion is C10H16O7's through [M-H]-, which the space holds.
+    def test_a_radical_only_the_shadow_or_a_wider_space_holds(self):
+        level, shadow = spaces(families=["F"], opened=["F"])
+        asked = counts_of("C8F16HO3S"), "C8F16HO3S"
+        assert LC.space_of_row(*asked, level, shadow) == ("shadow", shadow, None)
         level, shadow = spaces()
-        assert shadow is None
-        asked = (counts_of("C10H15O5"), "C10H15O5", level, None)
-        space = LC.space_of_row(*asked, ion="C10H15O7-", channels=["[M-H]-"])
-        assert space == ("level", level, None)
-        space = LC.space_of_row(*asked, ion="C10H15O7-", channels=["[M+NO3]-"])
+        name, _space, record = LC.space_of_row(
+            counts_of("C6H4ClO"), "C6H4ClO", level, shadow
+        )
+        assert name == "widened" and record["raised"] == {"Cl": [0, 1]}
+        # A neutral with more hydrogens than it can bond stays untestable.
+        space = LC.space_of_row(counts_of("C2H9O"), "C2H9O", level, shadow)
         assert space == ("level", level, {"admitted": False})
 
+    def test_a_radical_is_no_competitor(self):
+        # Another ion's radical in the window of a committed radical: neither
+        # the space as it is nor the one widened to the row admits it.
+        level, shadow = spaces()
+        for formula in ("C10H17O5", "C6H4ClO"):
+            space = LC.space_of_row(counts_of(formula), formula, level, shadow)
+            fact = LC.row_competitors(
+                row(formula),
+                [probe_of("C10H15O4", "[M-H]-"), probe_of("C10H16O4", "[M-H]-")],
+                window=(0.0, 1.3),
+                level=level,
+                shadow=shadow,
+                space=space,
+                isotopes=set(),
+                channel="[M-H]-",
+            )
+            assert entry_formulas(fact, "competitors") == {"C10H16O4"}
+
+    def test_an_ion_another_channel_reaches_is_counted_in_the_space_as_it_is(self):
+        # Malonic acid's nitrate cluster committed as an organonitrate the
+        # windows refuse: its ion is C3H4O4's, which the space holds.
+        level, shadow = spaces()
+        assert shadow is None
+        asked = (counts_of("C3H5NO7"), "C3H5NO7", level, None)
+        space = LC.space_of_row(*asked, ion="C3H4NO7-", channels=["[M+NO3]-"])
+        assert space == ("level", level, None)
+        name, _space, record = LC.space_of_row(
+            *asked, ion="C3H4NO7-", channels=["[M-H]-"]
+        )
+        assert name == "widened" and record["accepts"] == ["O/C"]
+
     def test_a_rows_ion_is_asked_of_the_profiles_channels(self):
-        # Bromoacetic acid's bromide cluster, committed as the radical the
-        # dibromide channel leaves: the shadow, the widest space, holds it.
-        ion_formula, mz = ion("C2H3O2", "[M+Br2]-")
-        reached = row("C2H2O4", "m-br") | {
-            "assigned_formula": "C2H3O2",
-            "ion_formula": ion_formula,
-            "ionization_mechanism_id": "m-br2",
-            "sample_peak_mz": mz * (1 + 1e-6),
-        }
-        # A radical through the reagent's own channel: each reading is one.
-        radical = row("C10H17O5", "m-br", peak="p2", row_id="r2")
+        # An organonitrate the windows refuse, whose ion is malonic acid's
+        # nitrate cluster: the profile's own channel reads it.
+        reached = row("C3H5NO7", "m-h")
+        # One whose ion no channel of the profile reads inside the windows.
+        alone = row("C4H6O7", "m-no3", peak="p2", row_id="r2")
         LC.record_level_space(
-            [reached, radical],
-            notation_by_id={**NOTATIONS, "m-br2": "[M+Br2]-"},
-            resolved=resolved(P.BR),
+            [reached, alone],
+            notation_by_id=NOTATIONS,
+            resolved=resolved(P.NO3),
             window=WINDOW,
         )
         fact = reached["provenance"][PEAK_FACTS][COMPETITORS]
-        assert fact["space"] == "shadow" and "widened" not in fact
-        fact = radical["provenance"][PEAK_FACTS][COMPETITORS]
-        assert fact["widened"] == {"admitted": False}
+        assert fact["space"] == "level" and "widened" not in fact
+        fact = alone["provenance"][PEAK_FACTS][COMPETITORS]
+        assert fact["widened"]["accepts"] == ["O/C"]
 
     def test_a_curated_formula_whose_elements_only_the_shadow_carries(self):
         level, shadow = spaces(opened=["F"], curated=["C8HF15O2", "C2H7O4P"])
@@ -1027,9 +1052,9 @@ class TestTheBatch:
 
     def test_a_batch_peak_another_channel_reaches_is_not_widened(self):
         sample = LC.record_level_space(
-            [row("C3H4O4", "m-br")],
+            [row("C3H4O4", "m-no3")],
             notation_by_id=NOTATIONS,
-            resolved=resolved(P.BR),
+            resolved=resolved(P.NO3),
             window=WINDOW,
         )
         record = LC.batch_level_space({"a": sample, "b": sample})
@@ -1047,9 +1072,9 @@ class TestTheBatch:
             }
             return LC.batch_peak_competitors([peak], batch, record)["bp"]
 
-        reached = fact("C2H3O2", "[M+Br2]-")
-        assert reached["space"] == "shadow" and "widened" not in reached
-        assert fact("C10H17O5", "[M+Br]-")["widened"] == {"admitted": False}
+        reached = fact("C3H5NO7", "[M-H]-")
+        assert reached["space"] == "level" and "widened" not in reached
+        assert fact("C4H6O7", "[M+NO3]-")["widened"]["accepts"] == ["O/C"]
 
     def two_modes(self) -> dict[str, dict | None]:
         """A nitrate sample and a uronium one, as their runs record them, each

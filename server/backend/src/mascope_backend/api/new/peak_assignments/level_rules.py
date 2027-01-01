@@ -72,7 +72,7 @@ from typing import Any, Optional
 
 from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_backend.api.new.peak_assignments.fluorine_facts import LOWCONF_EVIDENCE
-from mascope_tools.composition import formula_shape
+from mascope_tools.composition import decompositions, formula_shape
 from mascope_tools.composition.decompositions import VALENCE_TESTS, same_channel
 from mascope_tools.composition.heuristic_filter import (
     formula_plausibility,
@@ -720,6 +720,9 @@ def pin(facts: PairFacts) -> Split:
     if readings is None:
         return Split(False, "the decompositions of the ion were not recorded")
     own = next((reading for reading in readings if reading.committed), None)
+    # A radical is no plausible neutral, and neither the label nor the amine
+    # gate pins one: 4c at most (decision MAS-1710, 3A).
+    radical = own is not None and own.fails == decompositions.TEST_ODD_ELECTRON
     plausible = [r for r in readings if r.plausible and r.neutral]
     # The space's own readings. One outside the context's windows is none of
     # them, the committed one no more than another (§6.2).
@@ -729,7 +732,8 @@ def pin(facts: PairFacts) -> Split:
     # labelled channel, no label veto, the twin not alien, and a committed
     # neutral that carries no label itself.
     if facts.labelled and facts.label_ion:
-        if facts.label_channel and not facts.label_refused and not facts.label_neutral:
+        unpinned = facts.label_refused or facts.label_neutral or radical
+        if facts.label_channel and not unpinned:
             return Split(
                 True, "label (the ion carries the reagent's 15N)", label_pin=True
             )
@@ -745,7 +749,7 @@ def pin(facts: PairFacts) -> Split:
     note = ""
     if facts.amine is not None:
         decided = _amine(facts, live)
-        if decided is not None:
+        if decided is not None and not (radical and decided.pinned):
             return decided
         live, note, amine_tag = _amine_filter(facts, live)
         outside = _amine_filter(facts, outside)[0]
