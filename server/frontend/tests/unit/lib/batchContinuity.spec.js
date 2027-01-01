@@ -95,6 +95,12 @@ describe('batchContinuity tooltip and warning', () => {
     expect(continuityWarning(row('red'))).toBe('')
   })
 
+  it('says of a drift only that the two channels co-vary', () => {
+    expect(continuityTooltip(row('drift'))).toMatch(
+      /stable, inconclusive, insufficient: the ratio drifts while the two channels co-vary across the batch\. For information only/
+    )
+  })
+
   it('says what the inconclusive grade measured, not how to feel about it', () => {
     expect(continuityTooltip(row('inconclusive'))).toContain(
       'Inconclusive, the first grade among its 2 graded pairs in the order unstable, drift, ' +

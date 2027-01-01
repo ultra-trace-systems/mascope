@@ -1112,7 +1112,7 @@ the colours the tiers use:
 |---|---|
 | green | supports the reading, as the *assigned* chip is green |
 | amber | holds it back: one of the reasons the peak is not more confident |
-| teal | drifted: the ratio moves while the channels co-vary, and the assignment stands |
+| teal | drifted: the ratio moves while the two channels co-vary across the batch |
 | grey | moves nothing: it says something of the peak, not of its formula |
 | an outline | a person changed this |
 
@@ -4428,7 +4428,7 @@ Each pair is graded in this order:
 | Grade | When |
 | --- | --- |
 | insufficient | fewer than 6 samples, or fewer than 5 distinct acquisition times: the segments of one file share its time |
-| drift | it drifts, and *Read co-variation* read the two channels as co-varying: the source's chemistry moved and the assignment stands |
+| drift | it drifts, and *Read co-variation* read the two channels as co-varying across the batch |
 | unstable | it drifts with nothing saying the two traces co-vary, which an isotope ratio never has, or its spread is 0.5 or more: a ratio that jumps |
 | stable | a spread of at most 0.15 for an isotope ratio or 0.25 for a channel ratio, over 8 samples or more, the deviation above zero |
 | inconclusive | anything else: neither flat enough to be stable nor drifting or jumping enough to be drift or unstable |
@@ -4536,7 +4536,7 @@ ledger does not serve them, and no tier or level reads them yet.
 - **The urea pair.** A uronium source reads a compound protonated and clustered with
   urea, 60.032 Da apart. Where both peaks of one compound stand in the batch,
   *Read co-variation* has read their traces against each other [Pearson 1895][pea95];
-  the pair is **established** where they co-vary, **apart** where they do not, and
+  the two **co-vary** across the batch, are **apart** where they do not, and are
   *untestable* where the reading could not say. Two ions of one molecule follow its
   abundance together; two compounds a formula coincidence put under one neutral need
   not.
@@ -4551,7 +4551,8 @@ same tags on a sample's peak where the sample reads the peak as the batch does:
 The ledger route and `batch_peaks.list` carry them as `batch_checks`, with a
 `halogen_lock`, a `label_twin` and a `neutral_pair` where each applies, and every member
 row of the ledger's CSV export and of `batch_peaks.members` closes with the batch peak's
-`halogen_lock`, `halogen_element`, `label_twin`, `neutral_pair` and `neutral_pair_r`. The
+`halogen_lock`, `halogen_element`, `label_twin`, `neutral_pair` and `neutral_pair_r`. In
+these, the `neutral_pair` value `established` means only that the two peaks co-vary. The
 batch's [identification level](#identification-level) reads the lock and the twin. A
 batch peak keeps its facts for as long as its consensus names the ion, formula and
 ionization they were read for. A lock stands only beside the stamping it read and a pair

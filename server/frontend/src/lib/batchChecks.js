@@ -14,7 +14,8 @@
  *   14N line runs above that share (`excess`);
  * - `neutral_pair`: a uronium compound's protonated and urea-clustered peaks,
  *   as "Read co-variation" reads them - `established`, `not_established` or
- *   `untestable`.
+ *   `untestable`. `established` is the stored value and says only that the two
+ *   co-vary, so the words shown say that.
  *
  * They are display-only: no tier reads them, and these words say so.
  */
@@ -61,7 +62,7 @@ function twinTag(twin) {
 
 /** A neutral pair's tag. */
 function pairTag(pair) {
-  if (pair.verdict === PAIR_ESTABLISHED) return { label: 'urea pair', tone: TONE_HOLDS }
+  if (pair.verdict === PAIR_ESTABLISHED) return { label: 'pair co-varies', tone: TONE_HOLDS }
   if (pair.verdict === PAIR_NOT_ESTABLISHED) return { label: 'pair apart', tone: TONE_REFUTES }
   return { label: 'pair?', tone: TONE_UNREAD }
 }

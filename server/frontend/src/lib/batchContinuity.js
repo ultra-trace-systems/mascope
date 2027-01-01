@@ -41,9 +41,7 @@ export const GRADE_META = {
   },
   [GRADE_DRIFT]: {
     label: 'Drift',
-    meaning:
-      "the ratio drifts while the two channels co-vary: the source's chemistry changed over " +
-      'the batch, and the assignment remains valid'
+    meaning: 'the ratio drifts while the two channels co-vary across the batch'
   },
   [GRADE_STABLE]: {
     label: 'Stable',
