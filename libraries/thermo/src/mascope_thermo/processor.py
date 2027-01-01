@@ -20,6 +20,7 @@ from mascope_backend.file_converter.errors import (
     UNFINISHED_ACQUISITION_MESSAGE,
     EmptyAcquisitionError,
 )
+from mascope_file.name import THERMO_RAW
 from mascope_signal.instrument_func.fit import ORBI_FIT_DMZ
 from mascope_signal.ms2_store import holds_fragmentation, write_ms2_store
 from mascope_thermo.axis_fingerprint import compute_axis_fingerprint
@@ -490,6 +491,15 @@ class RawProcessor(RawFileReading, BaseFileProcessor):
         :rtype: str
         """
         return ".raw"
+
+    @property
+    def source_format(self) -> str:
+        """The format the file is read in again once it is stored: Thermo's
+
+        :return: Source format
+        :rtype: str
+        """
+        return THERMO_RAW
 
     @property
     def filename(self) -> str:

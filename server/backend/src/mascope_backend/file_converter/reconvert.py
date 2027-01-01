@@ -683,7 +683,11 @@ class _Change:
         # Read under the detection lock, so no calibration comes between
         calibrated = _is_calibrated(self._before.props)
         kept = CALIBRATED_FIELDS if calibrated else ()
-        props = {**self.reading.fields, "instrument_type": ORBITRAP}
+        props = {
+            **self.reading.fields,
+            "instrument_type": ORBITRAP,
+            "source_format": m_name.THERMO_RAW,
+        }
         self._props = {name: value for name, value in props.items() if name not in kept}
         await asyncio.to_thread(m_io.update_props, filename, self._props)
         await self._write_row(

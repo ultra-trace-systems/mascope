@@ -21,7 +21,7 @@ from mascope_backend.file_converter.errors import (
     UNUSABLE_SCAN_TIMES_MESSAGE,
     EmptyAcquisitionError,
 )
-from mascope_file.name import timestamp_from_filename
+from mascope_file.name import TOFWERK_H5, timestamp_from_filename
 from mascope_signal.noise import max_peak_snr
 from mascope_tofwerk.tofwerk import (
     NoScansRecordedError,
@@ -77,6 +77,15 @@ class H5Processor(BaseFileProcessor):
         :rtype: str
         """
         return ".h5"
+
+    @property
+    def source_format(self) -> str:
+        """The format the file is read in again once it is stored: TofDaq's
+
+        :return: Source format
+        :rtype: str
+        """
+        return TOFWERK_H5
 
     @property
     def filename(self) -> str:
