@@ -132,6 +132,35 @@ async def test_a_refit_of_more_than_five_lines_is_the_node_fit(filestore):
 
 
 @pytest.mark.asyncio
+async def test_a_refit_of_a_bromide_file_is_the_node_fit(filestore):
+    """MAS-1810's bromide file, whose faint Br2- and Br3- peaks the search
+    weighs against their ions' other lines: the refit keeps Br- and BrH2O-,
+    as the node does. Asked to search as node version 3, without weighing,
+    it keeps the faint peaks that version took."""
+    filename = support.write_file(
+        filestore,
+        support.bromide_peaks(support.FADED_BROMIDE),
+        stored=support.TRUE_FIT,
+    )
+    isotopes = support.isotopes(support.BROMIDE)
+    params = support.params()
+    stored = audit.read_stored_peaks(filename)
+
+    node = await _node_fit(filename, isotopes, params)
+    refit = await audit.refit(stored, params, isotopes, support.resolution, None)
+    version_3 = await audit.refit(
+        stored, params, isotopes, support.resolution, None, mark_contradicted=False
+    )
+
+    def labels(retained):
+        return sorted(label.split()[0] for label in retained)
+
+    assert refit.fit == node.fit_result
+    assert labels(refit.retained) == ["Br-", "Br-", "BrH2O-", "BrH2O-"]
+    assert labels(version_3.retained) == ["Br-", "Br-", "Br2-", "Br3-"]
+
+
+@pytest.mark.asyncio
 async def test_a_calibrant_keeps_its_own_peak_beside_a_stronger_one(filestore):
     """A peak twenty times stronger 50 ppm from NO3-.HNO3: outside the 15
     ppm tolerance of the axis the lines agree on, so the line keeps its own

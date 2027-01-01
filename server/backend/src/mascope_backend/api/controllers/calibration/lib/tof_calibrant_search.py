@@ -23,11 +23,29 @@ whatever the file's axis says:
    residual tolerance of it, after it is refitted by least squares to the
    lines it holds: the axis through two candidates is exact at them and
    only as good as they are. The fit's own selection then decides which of
-   the lines the axis holds the fit keeps, as it always has. Axes that find as many ions are told apart by how many ions
-   they find within a tighter tolerance, then by the intensity of the lines
-   they found.
+   the lines the axis holds the fit keeps, as it always has. The ions
+   counted first are those held by a candidate its ion's other lines do
+   not contradict (below), then all the ions held. Axes that find as many
+   are told apart by how many ions they find within a tighter tolerance,
+   then by the intensity of the lines they found.
 4. Each line takes its most intense candidate within the tolerance of the
-   winning axis.
+   winning axis, contradicted or not.
+
+A candidate is contradicted when another line of its ion should show and does
+not (:func:`contradicted`). An ion's lines keep their abundance ratio, and the
+file's axis is off by the same ppm at two lines a few Th apart. So a candidate
+of S/N 169 on Br2-'s 159.835 line says that its 157.837 line, half as
+abundant, shows at S/N 87 at the same offset; where no peak does, the
+candidate is a chance peak, not Br2-. On a bromide TOF whose Br2- and Br3-
+had all but gone, faint peaks in their windows agreed with Br- on an axis of
+their own, and counted as three ions they beat the right axis, which held Br-
+and BrH2O- alone (MAS-1810). An ion offered with one line is never
+contradicted, so a set of single-line ions is searched as it was.
+
+A contradicted candidate is not dropped: it still counts after the
+uncontradicted ones, and the axis that wins still takes it. Dropped outright,
+it took real calibrants away: on a normal day of that TOF it moved 23 of 48
+fits by more than 5 ppm at 400 Th.
 
 A hypothesis need not include the reagent ion. The collection marks none,
 and agreement is the evidence: four or five ions within 15 ppm of one axis do
@@ -67,6 +85,9 @@ class Candidates:
     intensity: np.ndarray
     #: Each candidate's peak, as an index into the peaks searched, (L, K).
     peak: np.ndarray
+    #: Whether another line of the candidate's ion contradicts it
+    #: (:func:`contradicted`), False for padding, (L, K).
+    contradicted: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -82,6 +103,9 @@ class Consensus:
     #: How many lines, and how many ions, found a peak.
     n_lines: int
     n_ions: int
+    #: How many ions the axis holds a candidate of that no other line of
+    #: the ion contradicts.
+    n_uncontradicted_ions: int
 
 
 def search(
@@ -134,7 +158,7 @@ def search(
         )
         if best is None or chunk[0] > best[0]:
             best = chunk
-    _, (axis_p1, axis_p2), chosen = best
+    score, (axis_p1, axis_p2), chosen = best
     found = chosen >= 0
     peak = np.where(
         found,
@@ -147,6 +171,8 @@ def search(
         peak=peak,
         n_lines=int(found.sum()),
         n_ions=int(np.unique(candidates.ion[found]).size),
+        # The score leads with them (``_score``)
+        n_uncontradicted_ions=score[0],
     )
 
 
@@ -168,6 +194,10 @@ def _score(
     tight, _ = _within(candidates, p1, p2, tight_ppm)
     found = chosen >= 0
 
+    n_uncontradicted = _ions(
+        candidates,
+        (np.isfinite(error) & ~candidates.contradicted[None, :, :]).any(axis=2),
+    )
     n_ions = _ions(candidates, found)
     n_tight = _ions(candidates, np.isfinite(tight).any(axis=2))
     rows = np.arange(p1.size)[:, None]
@@ -180,17 +210,77 @@ def _score(
         axis=1
     ) / np.maximum(found.sum(axis=1), 1)
 
-    # More ions, then more ions held tight, then more intensity, then the
-    # smaller mean residual; among the rest, the first one met
-    order = np.lexsort((residual, -intensity, -n_tight, -n_ions))
+    # More ions held by an uncontradicted candidate, then more ions, then
+    # more ions held tight, then more intensity, then the smaller mean
+    # residual; among the rest, the first one met
+    order = np.lexsort((residual, -intensity, -n_tight, -n_ions, -n_uncontradicted))
     winner = int(order[0])
     score = (
+        int(n_uncontradicted[winner]),
         int(n_ions[winner]),
         int(n_tight[winner]),
         float(intensity[winner]),
         -float(residual[winner]),
     )
     return score, (p1[winner], p2[winner]), chosen[winner]
+
+
+def contradicted(
+    exact_mz: np.ndarray,
+    ion: np.ndarray,
+    abundance: np.ndarray,
+    candidate_mz: np.ndarray,
+    candidate_snr: np.ndarray,
+    peak_mz: np.ndarray,
+    tolerance_ppm: float,
+    snr_threshold: float,
+) -> np.ndarray:
+    """Which candidates another line of their ion contradicts.
+
+    A candidate is contradicted when another line of its ion should be
+    visible and is not:
+
+    - should be visible: the candidate's S/N times the other line's
+      abundance over its own line's is at least the S/N gate;
+    - is not: no peak the search was given lies within the residual
+      tolerance of the place at the candidate's own ppm offset from that
+      other line, on the file's axis.
+
+    An ion offered with one line is never contradicted.
+
+    :param exact_mz: Each line's exact m/z, (L,).
+    :param ion: Each line's ion, as an index, (L,).
+    :param abundance: Each line's relative abundance, (L,).
+    :param candidate_mz: Each candidate's m/z on the file's axis, NaN for
+        padding, (L, K).
+    :param candidate_snr: Each candidate's S/N, NaN for padding, (L, K).
+    :param peak_mz: The m/z of every peak the search was given, on the
+        file's axis.
+    :param tolerance_ppm: The fit's residual tolerance, in ppm.
+    :param snr_threshold: The S/N gate the peaks the search was given passed.
+    :return: (L, K), False for padding.
+    """
+    exact_mz = np.asarray(exact_mz, dtype=np.float64)
+    candidate_mz = np.asarray(candidate_mz, dtype=np.float64)
+    candidate_snr = np.asarray(candidate_snr, dtype=np.float64)
+    peak_mz = np.asarray(peak_mz, dtype=np.float64)
+    # Each candidate's place on the file's axis relative to its line's
+    shift = candidate_mz / exact_mz[:, None]
+    result = np.zeros(candidate_mz.shape, dtype=bool)
+    for line in range(exact_mz.size):
+        others = np.flatnonzero(ion == ion[line])
+        for other in others[others != line]:
+            expected = exact_mz[other] * shift[line]
+            # Padding is NaN, and compares as neither visible nor seen
+            with np.errstate(invalid="ignore"):
+                visible = (
+                    candidate_snr[line] * abundance[other] / abundance[line]
+                    >= snr_threshold
+                )
+                error = 1e6 * (peak_mz[None, :] / expected[:, None] - 1.0)
+                seen = (np.abs(error) <= tolerance_ppm).any(axis=1)
+            result[line] |= visible & ~seen
+    return result
 
 
 def _within(

@@ -23,6 +23,8 @@ from mascope_backend.api.controllers.calibration.lib import (
 )
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     TofCalibrationHandler,
+    calibration_quality_issues,
+    fit_quality,
 )
 from mascope_backend.api.models.calibration.config import calibration_config
 
@@ -37,8 +39,12 @@ def _tof(mz, ppm=0.0):
     return P1 * np.sqrt(np.asarray(mz, dtype=np.float64) * (1 + ppm * 1e-6)) + P2
 
 
-def _candidates(lines, ions, offsets, intensities=None):
-    """Candidates by hand: per line, one per offset (ppm off the line)."""
+def _candidates(lines, ions, offsets, intensities=None, contradicted=()):
+    """Candidates by hand: per line, one per offset (ppm off the line).
+
+    :param contradicted: The (line, column) of each candidate marked as
+        contradicted by another line of its ion.
+    """
     width = max(len(row) for row in offsets)
     tof = np.full((len(lines), width), np.nan)
     intensity = np.full((len(lines), width), np.nan)
@@ -52,12 +58,16 @@ def _candidates(lines, ions, offsets, intensities=None):
             )
             peak[row, column] = number
             number += 1
+    marked = np.zeros(tof.shape, dtype=bool)
+    for row, column in contradicted:
+        marked[row, column] = True
     return search.Candidates(
         exact_mz=np.asarray(lines, dtype=np.float64),
         ion=np.asarray(ions),
         tof=tof,
         intensity=intensity,
         peak=peak,
+        contradicted=marked,
     )
 
 
@@ -257,6 +267,197 @@ def test_the_hypotheses_are_scored_in_chunks_alike():
 
     np.testing.assert_array_equal(chunked.peak, whole.peak)
     assert (chunked.p1, chunked.p2) == (whole.p1, whole.p2)
+
+
+# --- A candidate its ion's other lines contradict ---
+
+#: Br2-'s three lines and their relative abundances; one more line, NO3-'s,
+#: of an ion of its own.
+BR2 = [157.837225, 159.835177, 161.833129]
+BR2_ABUNDANCE = [0.256946, 0.499905, 0.243149]
+
+
+def _contradicted(candidate_mz, candidate_snr, peak_mz, **update):
+    """Which candidates of Br2-'s three lines and NO3-'s one are
+    contradicted, at the node's tolerance and S/N gate.
+
+    :param candidate_mz: Per line, each candidate's m/z (NaN for none).
+    :param candidate_snr: Per line, each candidate's S/N.
+    :param peak_mz: Every peak the search was given.
+    """
+    kwargs = {"tolerance_ppm": 15.0, "snr_threshold": 10.0}
+    return search.contradicted(
+        exact_mz=np.array(BR2 + [61.9884]),
+        ion=np.array([0, 0, 0, 1]),
+        abundance=np.array(BR2_ABUNDANCE + [1.0]),
+        candidate_mz=np.asarray(candidate_mz, dtype=np.float64),
+        candidate_snr=np.asarray(candidate_snr, dtype=np.float64),
+        peak_mz=np.asarray(peak_mz, dtype=np.float64),
+        **{**kwargs, **update},
+    )
+
+
+def _at(line: float, ppm: float) -> float:
+    return line * (1 + ppm * 1e-6)
+
+
+def test_a_candidate_whose_other_line_is_missing_is_contradicted():
+    """Br2-'s 159.835 line at S/N 169, 495 ppm off, as in MAS-1810's file:
+    its 157.837 line, half as abundant, should show at S/N 87 at the same
+    offset, and no peak is there; the 161.833 line has no peak at all. The
+    candidate is contradicted, and so is the 157.837 line's candidate at 206
+    ppm, S/N 16, whose 159.835 line should show at S/N 31."""
+    candidate_mz = [
+        [_at(BR2[0], 206.4)],
+        [_at(BR2[1], 495.2)],
+        [np.nan],
+        [_at(61.9884, 0.0)],
+    ]
+    snr = [[16.0], [169.0], [np.nan], [500.0]]
+    peaks = [row[0] for row in candidate_mz if np.isfinite(row[0])]
+
+    marked = _contradicted(candidate_mz, snr, peaks)
+
+    np.testing.assert_array_equal(marked[:, 0], [True, True, False, False])
+
+
+def test_an_other_line_within_the_tolerance_of_the_same_offset_clears_it():
+    """Br2-'s middle line 300 ppm off, the outer two 14 ppm further, within
+    the 15 ppm tolerance of its offset: none is contradicted. Moved to 16 ppm
+    further, each outer line is contradicted by the middle one, and the
+    middle one by both."""
+    for apart, expected in ((14.0, False), (16.0, True)):
+        candidate_mz = [
+            [_at(BR2[0], 300.0 + apart)],
+            [_at(BR2[1], 300.0)],
+            [_at(BR2[2], 300.0 + apart)],
+            [np.nan],
+        ]
+        peaks = [row[0] for row in candidate_mz[:3]]
+
+        marked = _contradicted(candidate_mz, [[200.0]] * 3 + [[np.nan]], peaks)
+
+        np.testing.assert_array_equal(marked[:3, 0], [expected] * 3)
+
+
+def test_the_other_line_is_read_among_every_peak_the_search_was_given():
+    """The 157.837 and 161.833 lines' peaks are no candidates of theirs, but
+    the search was given them: the 159.835 line's candidate is clear."""
+    candidate_mz = [[np.nan], [_at(BR2[1], 100.0)], [np.nan], [np.nan]]
+    peaks = [_at(BR2[1], 100.0), _at(BR2[0], 100.0), _at(BR2[2], 100.0)]
+
+    marked = _contradicted(candidate_mz, [[np.nan], [300.0], [np.nan], [np.nan]], peaks)
+    assert not marked[1, 0]
+
+    marked = _contradicted(
+        candidate_mz, [[np.nan], [300.0], [np.nan], [np.nan]], peaks[:1]
+    )
+    assert marked[1, 0]
+
+
+def test_an_other_line_below_the_s_n_gate_contradicts_nothing():
+    """A 159.835 candidate alone: at S/N 19 its 157.837 line would show at
+    S/N 9.8, below the gate of 10, and its 161.833 line at 9.2, so neither is
+    looked for. At S/N 20 the 157.837 line would show at 10.3, and its
+    absence contradicts the candidate."""
+    candidate_mz = [[np.nan], [_at(BR2[1], 50.0)], [np.nan], [np.nan]]
+    for snr, expected in ((19.0, False), (20.0, True)):
+        marked = _contradicted(
+            candidate_mz,
+            [[np.nan], [snr], [np.nan], [np.nan]],
+            [_at(BR2[1], 50.0)],
+        )
+        assert marked[1, 0] is np.bool_(expected), snr
+
+
+def test_the_tolerance_and_the_gate_are_the_ones_given():
+    """The outer lines 16 ppm from the middle one's offset are within a 20
+    ppm tolerance; a candidate at S/N 20 contradicts nothing at a gate of
+    11."""
+    candidate_mz = [
+        [_at(BR2[0], 316.0)],
+        [_at(BR2[1], 300.0)],
+        [_at(BR2[2], 316.0)],
+        [np.nan],
+    ]
+    peaks = [row[0] for row in candidate_mz[:3]]
+    snr = [[200.0]] * 3 + [[np.nan]]
+
+    assert not _contradicted(candidate_mz, snr, peaks, tolerance_ppm=20.0).any()
+
+    alone = [[np.nan], [_at(BR2[1], 50.0)], [np.nan], [np.nan]]
+    alone_snr = [[np.nan], [20.0], [np.nan], [np.nan]]
+    peak = [_at(BR2[1], 50.0)]
+    assert _contradicted(alone, alone_snr, peak)[1, 0]
+    assert not _contradicted(alone, alone_snr, peak, snr_threshold=11.0)[1, 0]
+    # At least the gate: a line that would show right at it is looked for
+    at_the_gate = 20.0 * BR2_ABUNDANCE[0] / BR2_ABUNDANCE[1]
+    assert _contradicted(alone, alone_snr, peak, snr_threshold=at_the_gate)[1, 0]
+
+
+def test_an_ion_of_one_line_is_never_contradicted():
+    """NO3-, one line offered, at S/N 10,000 with nothing else anywhere."""
+    candidate_mz = [[np.nan], [np.nan], [np.nan], [_at(61.9884, 200.0)]]
+    snr = [[np.nan], [np.nan], [np.nan], [1e4]]
+
+    marked = _contradicted(candidate_mz, snr, [candidate_mz[3][0]])
+
+    assert not marked.any()
+
+
+def test_ions_held_uncontradicted_count_before_the_ions_held():
+    """The true axis holds three ions, faint; another 400 ppm off holds
+    four, a hundred times brighter, but the candidates of three of them are
+    contradicted. The true axis holds three uncontradicted ions, the other
+    one, and the true axis wins. With nothing marked, as node version 3
+    counted, the four would."""
+    ions = [0, 1, 1, 2, 3]
+    offsets = [[0.0, 400.0]] * 4 + [[400.0]]
+    intensities = [[1.0, 100.0]] * 4 + [[100.0]]
+    marked = [(0, 1), (1, 1), (2, 1), (3, 1)]
+    candidates = _candidates(LINES, ions, offsets, intensities, marked)
+    unmarked = _candidates(LINES, ions, offsets, intensities)
+
+    found = _search(candidates)
+    as_before = _search(unmarked)
+
+    assert (found.n_ions, found.n_uncontradicted_ions) == (3, 3)
+    np.testing.assert_array_equal(found.peak, [*candidates.peak[:4, 0], -1])
+    assert (as_before.n_ions, as_before.n_uncontradicted_ions) == (4, 4)
+    np.testing.assert_array_equal(
+        as_before.peak, [*unmarked.peak[:4, 1], unmarked.peak[4, 0]]
+    )
+
+
+def test_as_many_uncontradicted_ions_are_told_apart_by_all_the_ions_held():
+    """Both axes hold two ions uncontradicted; the one 400 ppm off, a
+    hundred times fainter, also holds a contradicted third. It wins, and
+    takes that line too: a contradicted candidate is taken on the winning
+    axis."""
+    ions = [0, 1, 1, 2, 3]
+    offsets = [[0.0, 400.0]] * 3 + [[400.0], []]
+    intensities = [[100.0, 1.0]] * 3 + [[1.0], []]
+    candidates = _candidates(LINES, ions, offsets, intensities, [(3, 0)])
+
+    found = _search(candidates)
+
+    assert (found.n_ions, found.n_uncontradicted_ions) == (3, 2)
+    np.testing.assert_array_equal(
+        found.peak, [*candidates.peak[:3, 1], candidates.peak[3, 0], -1]
+    )
+
+
+def test_an_ion_is_held_uncontradicted_by_any_candidate_within_the_tolerance():
+    """The trimer has two candidates on the axis, the brighter contradicted:
+    the ion counts as held uncontradicted, and the line takes the brighter."""
+    offsets = [[0.0]] * 4 + [[0.0, 8.0]]
+    intensities = [[100.0]] * 4 + [[10.0, 50.0]]
+    candidates = _candidates(LINES, IONS, offsets, intensities, [(4, 1)])
+
+    found = _search(candidates)
+
+    assert (found.n_ions, found.n_uncontradicted_ions) == (4, 4)
+    assert found.peak[-1] == candidates.peak[-1, 1]
 
 
 # --- The node on a file ---
@@ -666,3 +867,319 @@ async def test_a_minor_line_brings_no_peak_to_read(filestore):
         counts[windowed] = len(stored.estimated)
 
     assert counts == {False: 0, True: 1}
+
+
+# --- The node on a bromide file whose Br2- and Br3- have gone ---
+
+
+async def _bromide_fit(filestore, rows, **params) -> TofCalibrationHandler:
+    """The node's fit of a bromide file, its axis read as ``rows`` say."""
+    filename = support.write_file(
+        filestore, support.bromide_peaks(rows), stored=support.TRUE_FIT
+    )
+    handler = TofCalibrationHandler(filename, support.params(**params))
+    isotopes = support.isotopes(support.BROMIDE)
+    with (
+        patch.object(
+            TofCalibrationHandler,
+            "_resolve_calibration_isotopes",
+            AsyncMock(return_value=isotopes.drop(columns="ion_label")),
+        ),
+        patch(
+            f"{NODE}.read_instrument_functions",
+            AsyncMock(return_value=({}, support.resolution)),
+        ),
+    ):
+        await handler.fit()
+    return handler
+
+
+async def _version_3_search(filename) -> audit.AuditCalibrationHandler:
+    """The file fitted as node version 3 searched, nothing marked."""
+    handler = audit.AuditCalibrationHandler(
+        audit.read_stored_peaks(filename),
+        support.params(),
+        support.isotopes(support.BROMIDE),
+        support.resolution,
+        model=None,
+        mark_contradicted=False,
+    )
+    await handler.fit()
+    return handler
+
+
+def _issue_codes(handler) -> list[str]:
+    """The quality bar's issues with the fit, as its record would hold it."""
+    quality = fit_quality(handler.stats, handler.params)
+    quality.update(handler.fitted_on)
+    return [
+        issue["code"] for issue in calibration_quality_issues(quality, handler.filename)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_faint_peaks_taken_for_br2_and_br3_do_not_outnumber_br_and_brh2o(
+    filestore,
+):
+    """MAS-1810's file. Br- and BrH2O- agree on an axis within 250 ppm, two
+    ions. In the 500 ppm window Br- and faint peaks of Br2- and Br3- agree on
+    another: three ions, which node version 3 took. Their other lines are
+    missing at their offsets, so the right axis holds two uncontradicted
+    ions, the other one, and the node keeps the four lines of Br- and
+    BrH2O-. A fit on two ions is `poor`, with an `ions` issue: rightly so."""
+    handler = await _bromide_fit(filestore, support.FADED_BROMIDE)
+
+    assert _kept(handler) == [79, 81, 97, 99]
+    assert handler.fitted_on["search"] == {
+        "window_ppm": 250.0,
+        "n_lines": 4,
+        "n_ions": 2,
+    }
+    assert "ions" in _issue_codes(handler)
+
+    before = await _version_3_search(handler.filename)
+    assert _kept(before) == [79, 81, 160, 241]
+    assert before.search == {"window_ppm": 500.0, "n_lines": 4, "n_ions": 3}
+
+
+@pytest.mark.asyncio
+async def test_a_good_bromide_file_keeps_its_contradicted_br2_line(filestore):
+    """Br2-'s 157.837 line at S/N 401 with no 159.835 line beside it is
+    contradicted, but sits on the axis Br- and BrH2O- agree on: it counts
+    toward the three ions that settle the 250 ppm window, and is taken. All
+    five lines are kept, as node version 3 kept them."""
+    handler = await _bromide_fit(filestore, support.GOOD_BROMIDE)
+
+    assert _kept(handler) == [79, 81, 97, 99, 158]
+    assert handler.fitted_on["search"] == {
+        "window_ppm": 250.0,
+        "n_lines": 5,
+        "n_ions": 3,
+    }
+    before = await _version_3_search(handler.filename)
+    assert _kept(before) == _kept(handler)
+
+
+#: Three ions, both lines each, agreeing on an axis 406 ppm off the file's.
+FAR_AXIS = [
+    (line, 406.0, 100.0, 50.0)
+    for line in (78.919, 80.917, 96.929, 98.927, 238.754, 240.751)
+]
+
+
+@pytest.mark.asyncio
+async def test_a_contradicted_ion_counts_toward_settling_the_250_ppm_window(
+    filestore,
+):
+    """The good file, and three ions agreeing on an axis 406 ppm off, none
+    contradicted. Within 250 ppm, Br-, BrH2O- and the contradicted Br2- make
+    three ions, which settle the window: the far axis is never looked for.
+    Counted without the contradicted Br2-, two ions would not, and in the
+    500 ppm window the far axis, three uncontradicted ions, would win."""
+    handler = await _bromide_fit(filestore, support.GOOD_BROMIDE + FAR_AXIS)
+
+    assert _kept(handler) == [79, 81, 97, 99, 158]
+    assert handler.fitted_on["search"]["window_ppm"] == 250.0
+
+
+@pytest.mark.asyncio
+async def test_a_wider_axis_with_no_more_uncontradicted_ions_is_not_taken(
+    filestore,
+):
+    """MAS-1810's file with Br3-'s 238.754 line on the axis Br- and the faint
+    peaks agree on, so that Br3- is uncontradicted there: that axis holds Br-
+    and Br3- uncontradicted and Br2- contradicted, and wins the 500 ppm
+    window over Br- and BrH2O-, which hold as many uncontradicted ions and
+    fewer in all. It does not replace them: it holds no more ions
+    uncontradicted. Node version 3 took it, for its three ions."""
+    rows = support.FADED_BROMIDE + [(238.754, 351.6, 1.5, 70.0)]
+
+    handler = await _bromide_fit(filestore, rows)
+
+    assert _kept(handler) == [79, 81, 97, 99]
+    assert handler.fitted_on["search"]["window_ppm"] == 250.0
+    before = await _version_3_search(handler.filename)
+    assert _kept(before) == [79, 81, 160, 239, 241]
+
+
+@pytest.mark.asyncio
+async def test_a_candidate_is_weighed_against_every_peak_the_search_was_given(
+    filestore,
+):
+    """Eight brighter peaks crowd Br-'s 80.917 line, so its own peak is no
+    candidate of it, but the search was given it: the 78.919 line's own
+    candidate is not contradicted. The eight are: the 78.919 line has no
+    peak at their offsets."""
+    steps = [60.0, -60.0, 120.0, -120.0, 180.0, -180.0, 240.0, -240.0]
+    peaks = support.calibrant_peaks() + [
+        {"mz": 80.9168 * (1 + step * 1e-6), "area": 1000.0} for step in steps
+    ]
+    filename = support.write_file(filestore, peaks)
+    seen = []
+    real = search.search
+
+    def spy(candidates, **kwargs):
+        seen.append(candidates)
+        return real(candidates, **kwargs)
+
+    with patch.object(search, "search", spy):
+        await _node_fit(filename, support.isotopes())
+
+    near = seen[0]
+    bromide = np.flatnonzero(np.round(near.exact_mz) == 79)[0]
+    own = np.nanargmin(np.abs(near.tof[bromide] - support.tof_of(78.9189)))
+    assert not near.contradicted[bromide, own]
+    crowding = np.flatnonzero(np.round(near.exact_mz) == 81)[0]
+    assert near.contradicted[crowding].sum() == len(steps)
+
+
+@pytest.mark.asyncio
+async def test_a_candidate_is_weighed_by_its_lines_abundances(filestore):
+    """Two peaks by Br2-'s 159.835 line, and none by its other two lines. At
+    S/N 19 the 157.837 line, half as abundant, would show at 9.8, below the
+    gate, and the 161.833 line at 9.2: the peak is not contradicted. At S/N
+    20 the 157.837 line would show at 10.3, and the peak is."""
+    rows = support.GOOD_BROMIDE[:4] + [
+        (159.835, 20.0, 1.0, 19.0),
+        (159.835, 120.0, 1.0, 20.0),
+    ]
+    seen = []
+    real = search.search
+
+    def spy(candidates, **kwargs):
+        seen.append(candidates)
+        return real(candidates, **kwargs)
+
+    with patch.object(search, "search", spy):
+        await _bromide_fit(filestore, rows)
+
+    near = seen[0]
+    line = np.flatnonzero(np.round(near.exact_mz) == 160)[0]
+    by_offset = np.argsort(near.tof[line])
+    np.testing.assert_array_equal(near.contradicted[line, by_offset[:2]], [False, True])
+
+
+@pytest.mark.asyncio
+async def test_a_wider_axis_with_more_uncontradicted_ions_replaces_the_near_one(
+    filestore,
+):
+    """The file's axis reads 400 ppm off, where BrH2O- and Br3- agree, bright,
+    both lines each: two ions, neither contradicted. Near the file's axis,
+    faint peaks by both Br- lines and by Br2-'s 157.837 line agree: two ions,
+    but Br2-'s 159.835 line is missing, so one of them is contradicted. Two
+    ions do not settle the near window, and the far axis holds more ions
+    uncontradicted, two against one: it is taken."""
+    near = [(line, 50.0, 5.0, 30.0) for line in (78.919, 80.917, 157.837)]
+    far = [(line, 400.0, 1000.0, 500.0) for line in (96.929, 98.927, 238.754, 240.751)]
+
+    handler = await _bromide_fit(filestore, near + far)
+
+    assert _kept(handler) == [97, 99, 239, 241]
+    assert handler.fitted_on["search"] == {
+        "window_ppm": 500.0,
+        "n_lines": 4,
+        "n_ions": 2,
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_contradiction_reads_the_fit_s_tolerance_and_s_n_gate(filestore):
+    """The candidates are weighed with the residual tolerance and the S/N
+    gate the fit was given."""
+    seen = {}
+    real = search.contradicted
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    with patch.object(search, "contradicted", spy):
+        await _bromide_fit(
+            filestore, support.GOOD_BROMIDE, mz_error_tolerance=12.0, snr_threshold=8.0
+        )
+
+    assert (seen["tolerance_ppm"], seen["snr_threshold"]) == (12.0, 8.0)
+
+
+#: Five ions of one line each: NO3-, its two clusters, HSO4- and HSO4-.H2SO4.
+SINGLE_LINE = ["NO3", "HN2O6", "H2N3O9", "HSO4", "H3S2O8"]
+
+
+def _single_line_decoys(off: float, scatter: list[float]) -> list[dict]:
+    """The single-line set's lines, faint, and beside each a peak a hundred
+    times brighter ``off`` ppm off, scattered about it by ``scatter``."""
+    peaks = [
+        {**peak, "area": 1.0, "snr": 20.0}
+        for peak in support.calibrant_peaks(SINGLE_LINE)
+    ]
+    return peaks + [
+        {"mz": peak["mz"] * (1 + (off + ppm) * 1e-6), "area": 100.0}
+        for peak, ppm in zip(peaks, scatter)
+    ]
+
+
+@pytest.mark.parametrize(
+    "off, scatter",
+    [
+        pytest.param(150.0, [7.0, -7.0, -7.0, 7.0, -7.0], id="tied, 150 ppm"),
+        pytest.param(400.0, [0.0, 0.0, 0.0, 0.0, 0.0], id="brighter, 400 ppm"),
+        pytest.param(-300.0, [40.0, 0.0, -40.0, 0.0, 30.0], id="scattered"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_set_of_single_line_ions_is_searched_as_version_3_searched(
+    filestore, off, scatter
+):
+    """No candidate of a one-line ion is contradicted, so the search, the
+    matches and the fit are version 3's."""
+    support.write_file(filestore, _single_line_decoys(off, scatter))
+    stored = audit.read_stored_peaks(support.FILENAME)
+    isotopes = support.isotopes(SINGLE_LINE)
+    marks = []
+    real = search.contradicted
+
+    def spy(*args, **kwargs):
+        marks.append(real(*args, **kwargs))
+        return marks[-1]
+
+    with patch.object(search, "contradicted", spy):
+        now = await audit.refit(
+            stored, support.params(), isotopes, support.resolution, model=None
+        )
+    before = await audit.refit(
+        stored,
+        support.params(),
+        isotopes,
+        support.resolution,
+        model=None,
+        mark_contradicted=False,
+    )
+
+    assert marks and not any(mark.any() for mark in marks)
+    assert now.fit is not None
+    assert now.fit == before.fit
+    pd.testing.assert_frame_equal(now.readings, before.readings)
+
+
+@pytest.mark.parametrize(
+    "off, window", [(245.0, 250.0), (380.0, 500.0), (475.0, 500.0)]
+)
+@pytest.mark.asyncio
+async def test_a_drifted_bromide_axis_is_still_found(filestore, off, window):
+    """Every bromide line at the abundance floor has its peak, the file's
+    axis read 245 ppm off, the largest drift seen, or 380 and 475 ppm: no
+    line contradicts another, and all nine are found and kept."""
+    peaks = [
+        {"mz": peak["mz"], "snr": 50.0}
+        for peak in support.calibrant_peaks(support.BROMIDE)
+    ]
+    filename = support.write_file(filestore, peaks, stored=support.axis_off(off))
+
+    handler = await _node_fit(filename, support.isotopes(support.BROMIDE))
+
+    assert _kept(handler) == [79, 81, 97, 99, 158, 160, 162, 239, 241]
+    assert handler.fitted_on["search"] == {
+        "window_ppm": window,
+        "n_lines": 9,
+        "n_ions": 4,
+    }
