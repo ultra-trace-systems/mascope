@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query
 
 from mascope_backend.api.controllers.samples.samples_controller import (
     CentroidScans,
+    compute_sample_peak_timeseries,
     get_sample,
     get_sample_peak_timeseries,
     get_sample_peaks,
@@ -15,6 +16,7 @@ from mascope_backend.api.controllers.samples.spectrum_service import (
 from mascope_backend.api.lib.api_features import api_route
 from mascope_backend.api.lib.centroid_flags import centroid_exclusion
 from mascope_backend.api.models.samples.sample_pydantic_model import (
+    ComputeSamplePeakTimeseriesBody,
     GetSamplePeaksQueryParams,
     GetSamplePeakTimeseriesBody,
     GetSampleSpectrumQueryParams,
@@ -245,6 +247,39 @@ async def get_sample_peak_timeseries_route(
     """
     return await get_sample_peak_timeseries(
         sample_item_id=sample_item_id, **body.model_dump()
+    )
+
+
+@samples_router.post("/{sample_item_id}/peaks/timeseries/compute")
+@api_route(token_access=True)
+async def compute_sample_peak_timeseries_route(
+    sample_item_id: str,
+    body: ComputeSamplePeakTimeseriesBody,
+    user: User = Depends(current_active_user),
+    membership=Depends(require_sample_role("guest")),
+):
+    """
+    Compute the time series of many peaks of a sample, in one pass over its file.
+
+    A peak's time series is computed the first time it is asked for, and a
+    time-ranged read of the sample's peaks leaves out the peaks without one.
+    This computes those of the peaks named that have none, together, and
+    stores them; it returns counts, not the series. A POST only: it writes
+    to the sample's peak store.
+
+    :param sample_item_id: The unique identifier of the sample
+    :param body: The ids of the peaks, at most
+        ``MAX_PEAK_TIMESERIES_COMPUTE``; a longer list is refused (422)
+    :param user: The current authenticated user. Requires workspace guest role.
+    :type user: User
+    :param membership: Workspace membership with guest role on the sample.
+    :type membership: WorkspaceMember
+    :return: The number of peaks asked for, computed and already computed,
+        and the ids the sample has no peak under
+    :rtype: dict
+    """
+    return await compute_sample_peak_timeseries(
+        sample_item_id=sample_item_id, peak_ids=body.peak_ids
     )
 
 

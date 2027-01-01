@@ -31,10 +31,12 @@ from mascope_backend.api.controllers.samples import samples_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
 from mascope_backend.api.lib.stale_peak_store import is_stale_peak_store
 from mascope_backend.api.models.samples.sample_pydantic_model import (
+    ComputeSamplePeakTimeseriesBody,
     GetSamplePeaksQueryParams,
     GetSamplePeakTimeseriesBody,
 )
 from mascope_backend.api.routes.samples.samples_routes import (
+    compute_sample_peak_timeseries_route,
     get_sample_peak_timeseries_route,
     get_sample_peaks_route,
 )
@@ -163,6 +165,24 @@ def test_the_timeseries_of_a_peak_by_its_id_answers_the_same(without_ids):
             get_sample_peak_timeseries_route(
                 sample_item_id="si_1",
                 body=GetSamplePeakTimeseriesBody(peak_id="peak_1"),
+                user=USER,
+                membership=None,
+            )
+        )
+
+    assert response.status_code == 400
+    assert NO_IDS in json.loads(response.body)["error"]
+
+
+def test_the_timeseries_of_many_peaks_by_their_ids_answers_the_same(without_ids):
+    sample = _sample()
+    with patch.object(
+        samples_controller, "fetch_sample", AsyncMock(return_value=sample)
+    ):
+        response = asyncio.run(
+            compute_sample_peak_timeseries_route(
+                sample_item_id="si_1",
+                body=ComputeSamplePeakTimeseriesBody(peak_ids=["peak_1"]),
                 user=USER,
                 membership=None,
             )

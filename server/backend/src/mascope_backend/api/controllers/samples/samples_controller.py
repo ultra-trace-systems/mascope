@@ -808,6 +808,102 @@ async def get_sample_peak_timeseries(
     }
 
 
+@api_controller()
+async def compute_sample_peak_timeseries(
+    sample_item_id: str,
+    peak_ids: list[str],
+) -> dict:
+    """
+    Compute and store the time series of many peaks of a sample, in one pass.
+
+    The peaks are named by id and resolved to their m/z as
+    :func:`get_sample_peak_timeseries` resolves one. Those without a time
+    series are computed together, by one read of the sample's file
+    (``mascope_signal.compute.load_peak_timeseries``), where asking for them
+    one at a time reads it once each. Those that have one already are counted
+    and left as they are. No series is returned: a time-ranged read of the
+    sample's peaks lists them from now on.
+
+    An id the sample has no peak under is reported by id and computes
+    nothing; the others are computed all the same. A failure of the pass
+    fails the whole request: it is one call, and what it computed before
+    failing is not stored.
+
+    :param sample_item_id: Sample item ID
+    :type sample_item_id: str
+    :param peak_ids: The ids of the peaks to compute; an id given twice is
+        computed once
+    :type peak_ids: list[str]
+    :raises NotFoundException: If the sample, or its processed file, is not
+        found
+    :raises StalePeakStoreError: If the sample's peak store keeps no peak ids
+    :return: Dictionary with keys "message", "results" (the number computed)
+        and "data": "requested" (distinct ids asked for), "computed",
+        "already_computed" and "not_found" (the ids the sample has no peak
+        under, in the order asked)
+    :rtype: dict
+    """
+    sample = await fetch_sample(sample_item_id)
+    filename = sample.filename
+    requested = list(dict.fromkeys(peak_ids))
+
+    def _load_peak_rows():
+        mz_values = load_coord(filename, "peak_timeseries", "mz")
+        try:
+            stored_ids = load_coord(filename, "peak_timeseries", "peak_id")
+        except KeyError as e:
+            # A store written before peak ids were kept: stale, as the
+            # peaks read of the same sample says
+            raise m_compute.peak_ids_missing() from e
+        is_computed = load_coord(filename, "peak_timeseries", "is_timeseries_computed")
+        return stored_ids, mz_values, is_computed
+
+    try:
+        stored_ids, mz_values, is_computed = await asyncio.to_thread(_load_peak_rows)
+    except FileNotFoundError as e:
+        raise NotFoundException(
+            f"Sample file with name '{filename}' was not found or has not been processed"
+        ) from e
+
+    # The first row of an id, as the one-peak route reads it
+    row_of: dict[str, int] = {}
+    for row, stored_id in enumerate(stored_ids.tolist()):
+        row_of.setdefault(str(stored_id), row)
+
+    not_found = [peak_id for peak_id in requested if peak_id not in row_of]
+    known_rows = [row_of[peak_id] for peak_id in requested if peak_id in row_of]
+    to_compute = [row for row in known_rows if not is_computed[row]]
+    already_computed = len(known_rows) - len(to_compute)
+
+    if to_compute:
+        try:
+            await m_compute.load_peak_timeseries(
+                filename, [float(mz_values[row]) for row in to_compute]
+            )
+        except FileNotFoundError as e:
+            raise NotFoundException(f"Sample file '{filename}' not found") from e
+
+    message = (
+        f"Computed the timeseries of {len(to_compute)} peak(s) of sample "
+        f"'{sample.sample_item_name}'; {already_computed} had one already."
+    )
+    if not_found:
+        message += (
+            f" {len(not_found)} id(s) name no peak of the sample: "
+            f"{', '.join(not_found[:10])}{' ...' if len(not_found) > 10 else ''}"
+        )
+    return {
+        "message": message,
+        "results": len(to_compute),
+        "data": {
+            "requested": len(requested),
+            "computed": len(to_compute),
+            "already_computed": already_computed,
+            "not_found": not_found,
+        },
+    }
+
+
 @dataclass(frozen=True)
 class _ListedSegments:
     """A sample's segments, read and described for an answer."""

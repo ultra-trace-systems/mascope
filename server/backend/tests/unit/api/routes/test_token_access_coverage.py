@@ -83,6 +83,9 @@ TOOLKIT_READS = {
     ("POST", "/api/samples/{sample_item_id}/peaks/timeseries"): (
         "load_timeseries, and compute_timeseries filling the series cache"
     ),
+    ("POST", "/api/samples/{sample_item_id}/peaks/timeseries/compute"): (
+        "compute_timeseries filling the series cache, many peaks per request"
+    ),
     ("GET", "/api/samples/{sample_item_id}/spectrum"): "load_spectrum",
     ("GET", "/api/provenance"): "the provenance record of every Frame",
     # the oracle

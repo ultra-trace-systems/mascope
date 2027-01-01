@@ -203,6 +203,34 @@ class GetSamplePeakTimeseriesBody(CommonValidators, RequestBodyModel):
         return self
 
 
+#: The most peaks one request to compute time series may name. Read off the
+#: time one pass over a sample file takes for that many peaks, against the
+#: SDK's read timeout (300 s), the shorter of it and the reverse proxy's
+#: (600 s): the measurement and the arithmetic are in MAS-1444 and its PR.
+#: The SDK sends its chunks at this size (``mascope_sdk``'s
+#: ``_COMPUTE_CHUNK``), so the two move together.
+MAX_PEAK_TIMESERIES_COMPUTE = 500
+
+
+class ComputeSamplePeakTimeseriesBody(RequestBodyModel):
+    """
+    Request body for computing the time series of many peaks of a sample.
+
+    The peaks are named by id. An id given twice is computed once.
+    """
+
+    peak_ids: list[str] = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_PEAK_TIMESERIES_COMPUTE,
+        description=(
+            "The ids of the peaks whose time series to compute, at most "
+            f"{MAX_PEAK_TIMESERIES_COMPUTE}. Peaks that have one already are "
+            "counted, not computed again."
+        ),
+    )
+
+
 class GetSampleSpectrumQueryParams(CommonValidators, QueryParamsModel):
     """
     Query parameters for sample spectrum data with optional time filtering.
