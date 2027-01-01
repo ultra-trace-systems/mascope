@@ -53,6 +53,7 @@ const picksOne = computed(() => field.value?.type === 'enum')
 const picksTags = computed(
   () => field.value?.type === 'tags' && (field.value.allowed_values?.length ?? 0) > 0
 )
+const picks = computed(() => picksOne.value || picksTags.value)
 const placeholder = computed(() => {
   if (field.value?.type === 'datetime') return 'YYYY-MM-DD HH:MM (UTC)'
   if (field.value?.type === 'tags') return 'Tags, comma separated'
@@ -65,13 +66,20 @@ async function open() {
   opened = Array.isArray(draft.value) ? [...draft.value] : draft.value
   problem.value = null
   editing.value = true
+  if (picks.value) document.addEventListener('keydown', onPickerKeydown, true)
   await nextTick()
-  const el = input.value?.$el ?? input.value
-  el?.focus?.()
-  el?.querySelector?.('input')?.focus()
+  if (!picks.value) {
+    input.value.$el.focus()
+    return
+  }
+  // A picker's editor is its list: it opens with it and closes with it. A
+  // scroll closes the list, so taking the focus must not scroll the table.
+  input.value.$el.querySelector('[role="combobox"]').focus({ preventScroll: true })
+  input.value.show()
 }
 
 function cancel() {
+  stopPickerKeydown()
   editing.value = false
   problem.value = null
 }
@@ -90,34 +98,34 @@ async function save() {
   saving.value = true
   try {
     problem.value = await metadata.write(props.sample, field.value, draft.value)
-    if (!problem.value) editing.value = false
+    if (!problem.value) cancel()
   } catch {
-    // The request's own failure is shown by the client; the editor stays open.
+    // The request's own failure is shown by the client. A typed value stays
+    // in its editor; a picker's list has closed, and its editor with it.
+    if (picks.value) cancel()
   } finally {
     saving.value = false
   }
 }
 
-// The tags picker saves when its list closes, and Escape closes it too: the
-// picker stops Escape's keydown before it reaches this cell, so a listener
-// on the document, in the capture phase, sees it first and the close cancels.
-let escaped = false
-function onEscapeCapture(event) {
-  if (event.key === 'Escape') escaped = true
+// Escape leaves a picker. PrimeVue's pickers stop the key before it reaches
+// this cell, and close their list on it as on any other close, so the document
+// hears it first, in the capture phase.
+function onPickerKeydown(event) {
+  if (event.key !== 'Escape') return
+  event.stopPropagation()
+  cancel()
 }
-function onTagsShow() {
-  escaped = false
-  document.addEventListener('keydown', onEscapeCapture, true)
+function stopPickerKeydown() {
+  document.removeEventListener('keydown', onPickerKeydown, true)
 }
-function stopWatchingEscape() {
-  document.removeEventListener('keydown', onEscapeCapture, true)
+onBeforeUnmount(stopPickerKeydown)
+
+// A choice writes at once and then closes the list: that write closes the
+// editor. A list closed with nothing chosen cancels.
+function onChoiceHide() {
+  if (!saving.value) cancel()
 }
-function onTagsHide() {
-  stopWatchingEscape()
-  if (escaped) cancel()
-  else save()
-}
-onBeforeUnmount(stopWatchingEscape)
 
 defineExpose({ open, save, cancel, editing, draft, problem })
 </script>
@@ -138,10 +146,8 @@ defineExpose({ open, save, cancel, editing, draft, problem })
         :options="field.allowed_values"
         showClear
         size="small"
-        :invalid="!!problem"
-        v-tooltip="problem"
         @change="save"
-        @keydown.escape="cancel"
+        @before-hide="onChoiceHide"
       />
       <MultiSelect
         v-else-if="picksTags"
@@ -150,11 +156,7 @@ defineExpose({ open, save, cancel, editing, draft, problem })
         :options="field.allowed_values"
         size="small"
         display="comma"
-        :invalid="!!problem"
-        v-tooltip="problem"
-        @show="onTagsShow"
-        @hide="onTagsHide"
-        @keydown.escape="cancel"
+        @before-hide="save"
       />
       <InputText
         v-else
