@@ -274,9 +274,9 @@ counts simple, and `v` leaves room for it.
 |---|---|---|
 | `datetime_utc` | the sample's start: `sample_file.datetime_utc` plus the sample's `t0` (decision 17); the file's start until files are split into windows | half-open `[from, to)`; `to: null` is "and onwards", which is what makes a refresh useful. Relative ranges ("last 30 days") are left out: with an append-only refresh they would only ever accumulate |
 | `instrument` | `sample_file.instrument`, folded as `instrument_key` does | |
-| `chemistry` | the mode's chemistry key | not `ionization_mode_id` (section 2.4). Resolved to the set of mode ids sharing the key before the query, so no schema change. Once chemistry profiles are the unit a person sees (ingest design, phase 8), the clause names profiles |
-| `polarity` | `sample_item.polarity` | |
-| `mz_range` | the sample's m/z bounds: its file's today, its stream's once files are split | `covers: [a, b]` (the sample's range contains it) or `overlaps: [a, b]`. Needs numeric columns (section 6) |
+| `chemistry` | the mode's chemistry key | not `ionization_mode_id` (section 2.4). Resolved to the set of mode ids sharing the key before the query, so no schema change. A `null` in the list selects the samples with no chemistry (no mode, or an id naming none), the facet's null bucket; `""` keeps its meaning, the modes with no mechanisms. Once chemistry profiles are the unit a person sees (ingest design, phase 8), the clause names profiles |
+| `polarity` | `sample_item.polarity` | a `null` in the list selects the samples with none |
+| `mz_range` | the sample's m/z bounds: its file's today, its stream's once files are split | exactly one of four forms: `covers: [a, b]` (the sample's range contains it), `overlaps: [a, b]`, `rounded: [a, b]` (its ends, each rounded half up to the nearest 10 as the facet rounds them, are a and b; both must be multiples of 10, or the filter is refused) and `none: true` (it has no range). A sample with no range matches none of the first three. Needs numeric columns (section 6) |
 | `instrument_type` | `sample_file.instrument_type` | `orbi` / `tof` |
 | `method` | `method_keys.method_key(sample_file.method_file)` | groups "similar hardware settings" where the method name varies |
 | `ms2` | the sample's MS2 groups in `ms2_group`: its file's, in its polarity, whose span meets its window, as the samples listing counts them (`ms2_group_count`) | exactly one of two forms, as `mz_range` takes one. `{"has": true}` ("has MS2") or `{"has": false}` ("has none"), so each bucket of the `ms2` facet has a clause that selects it; `{"precursor": {"mz": 137.096, "tolerance": 0.005}}` ("fragmented this precursor", on `parent_peak_mz`, both ends of the tolerance included), optionally with `activation_kind` (compared as stored) or an `nce` range `[low, high]`, which a group with no one NCE never matches. `tolerance` [Th] is required and has no default: a default would be a number nobody measured. Typed columns, so no metadata schema is needed; Orbitrap only, a TOF sample has none (`ms2_analysis.md`, section 2.3) |
@@ -288,6 +288,16 @@ m/z range, per value of an enum or tag field). The facet counts are what make
 a filter discoverable - a person sees what exists before typing anything -
 and the rounded m/z-range facet is how "the 50-750 method" is picked without
 knowing its bounds.
+
+Every bucket of every facet is selected back by a clause, which finds
+exactly its count under the other clauses: a month by its `[from, to)`
+range, a `chemistry` or `polarity` bucket by its value (the null one by a
+`null` in the list), an `mz_range` bucket by `rounded` (the null one by
+`none: true`), an `instrument`, `instrument_type` or `method` bucket by its
+key (the method's `""` included) and an `ms2` bucket by `has`. So a facet
+chip always has a clause to become. The m/z step, 10, is part of version 1:
+a stored `rounded` clause means what the step says, and changing the step is
+a change of grammar (mascope#4025).
 
 The `ms2` facet counts the samples with an MS2 group and those without, two
 buckets that add up to the samples counted, as every other facet's do. A

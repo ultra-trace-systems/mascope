@@ -34,6 +34,23 @@ has one whose parent peak m/z is within ``tolerance`` of ``mz``, optionally of
 one activation kind and in an NCE range ``[low, high]``. ``tolerance`` [Th]
 has no default.
 
+**Every facet bucket has a clause that selects it.** The facets
+(``POST /api/samples/facets``) count the samples per value of each clause,
+and each bucket's value, sent back as a clause, finds exactly its samples:
+
+- a ``datetime_utc`` month by its range ``{"from": <first of the month>,
+  "to": <first of the next>}``;
+- an ``instrument``, ``instrument_type`` or ``method`` bucket by its key, the
+  method's ``""`` included (no method name);
+- a ``chemistry`` or ``polarity`` bucket by its value, the null one by a null
+  in the list (no chemistry, no polarity);
+- an ``mz_range`` bucket by ``{"rounded": [low, high]}``, its two ends as the
+  facet rounds them, and its null bucket by ``{"none": true}`` (no range);
+- an ``ms2`` bucket by ``{"has": <its value>}``.
+
+The step the m/z facet rounds to, :data:`MZ_FACET_STEP`, is part of version 1:
+a stored ``rounded`` clause means what that step says.
+
 Each value is normalised as it is read, so two spellings of one filter dump
 to the same JSON (:meth:`SampleFilter.canonical`), the JSON a recipe is
 stored and compared as:
@@ -45,7 +62,7 @@ stored and compared as:
   :func:`~mascope_backend.method_keys.chemistry_key`'s order;
 - a time given in UTC, whatever offset it was written with; one written
   without an offset is read as UTC;
-- every list sorted, each value once;
+- every list sorted, each value once, a null last;
 - a clause that selects everything left out: one that is null, and a time
   range open at both ends.
 
@@ -77,6 +94,12 @@ NOT_YET = {
     ),
 }
 
+#: The m/z an end of a sample's range is rounded to, half up, in the
+#: ``mz_range`` facet, and the step a ``rounded`` clause's ends lie on. Part of
+#: filter version 1: a stored ``rounded`` clause means what this step says, so
+#: changing it is a change of grammar, a new version, not a new default.
+MZ_FACET_STEP = 10.0
+
 #: The instrument classes ``sample_file.instrument_type`` holds.
 InstrumentType = Literal["orbi", "tof"]
 
@@ -90,6 +113,17 @@ _Nce = Annotated[float, Field(allow_inf_nan=False)]
 def _sorted_once(values: list[str]) -> list[str]:
     """The values sorted, each once: a list's order and repeats select nothing."""
     return sorted(set(values))
+
+
+def _sorted_once_null_last(values: list[str | None]) -> list[str | None]:
+    """The values sorted, each once, a null kept and put last."""
+    named = _sorted_once([value for value in values if value is not None])
+    return named + [None] if None in values else named
+
+
+def _on_the_step(value: float) -> bool:
+    """Whether an m/z is a multiple of :data:`MZ_FACET_STEP`."""
+    return (value / MZ_FACET_STEP).is_integer()
 
 
 class _Clause(BaseModel):
@@ -149,12 +183,20 @@ class DatetimeRange(_Clause):
         return self
 
 
+#: The forms of an ``mz_range`` clause.
+_MZ_FORMS = ("covers", "overlaps", "rounded", "none")
+
+
 class MzRange(_Clause):
-    """An m/z range the sample's own range is compared with, in one of two ways.
+    """The m/z range the sample reads, in one of four forms.
 
     A sample's range is the m/z it reads: its scan stream's scan ranges where
     it reads one, else its file's (``sample_view.mz_min``, ``mz_max``).
-    Both ranges are closed. A sample with no range matches neither form.
+    ``covers`` and ``overlaps`` compare it with a range, both closed;
+    ``rounded`` compares its ends as the ``mz_range`` facet rounds them, so a
+    facet bucket selects its own samples; ``none`` finds the samples with no
+    range, the facet's null bucket. A sample with no range matches none of
+    the first three.
     """
 
     covers: tuple[_MzBound, _MzBound] | None = Field(
@@ -172,25 +214,56 @@ class MzRange(_Clause):
         ),
     )
 
+    rounded: tuple[_MzBound, _MzBound] | None = Field(
+        None,
+        description=(
+            "[low, high]: the sample's ends, each rounded half up to the "
+            f"nearest {MZ_FACET_STEP:g} as the mz_range facet rounds them, are "
+            f"low and high. Both must be multiples of {MZ_FACET_STEP:g}."
+        ),
+    )
+    none: Literal[True] | None = Field(
+        None,
+        description="true: the sample has no m/z range. Only true is accepted.",
+    )
+
+    @field_validator("none", mode="before")
+    @classmethod
+    def _true_itself(cls, value: Any) -> Any:
+        # The literal alone would read 1 as true.
+        if value is not None and value is not True:
+            raise ValueError("mz_range.none takes true alone")
+        return value
+
     @model_validator(mode="after")
     def _one_form(self) -> "MzRange":
-        given = [form for form in ("covers", "overlaps") if getattr(self, form)]
+        given = [form for form in _MZ_FORMS if getattr(self, form) is not None]
         if len(given) != 1:
             raise ValueError(
-                "mz_range takes exactly one of 'covers' and 'overlaps', each "
-                "[low, high]"
+                "mz_range takes exactly one of 'covers', 'overlaps' and "
+                "'rounded', each [low, high], and 'none', true"
             )
+        if given[0] == "none":
+            return self
         low, high = getattr(self, given[0])
         if high < low:
             raise ValueError(f"mz_range.{given[0]} is [low, high]: high is below low")
+        if given[0] == "rounded" and not (_on_the_step(low) and _on_the_step(high)):
+            raise ValueError(
+                f"mz_range.rounded takes ends on the facet's step of "
+                f"{MZ_FACET_STEP:g}: each end must be a multiple of "
+                f"{MZ_FACET_STEP:g}"
+            )
         return self
 
     @property
-    def form(self) -> tuple[str, tuple[float, float]]:
-        """Which comparison, and its ``[low, high]``."""
-        if self.covers is not None:
-            return "covers", self.covers
-        return "overlaps", self.overlaps
+    def form(self) -> tuple[str, tuple[float, float] | None]:
+        """Which form, and its ``[low, high]``; none for ``none``."""
+        for form in _MZ_FORMS:
+            value = getattr(self, form)
+            if value is not None:
+                return form, None if form == "none" else value
+        raise AssertionError("an mz_range has one form")  # pragma: no cover
 
 
 class Ms2Precursor(_Clause):
@@ -288,17 +361,21 @@ class SampleFilter(BaseModel):
             "lower case, so one instrument recorded in two spellings is one."
         ),
     )
-    chemistry: list[str] | None = Field(
+    chemistry: list[str | None] | None = Field(
         None,
         min_length=1,
         description=(
             "Chemistry keys: a mode's ionization mechanism ids, sorted and "
             "joined with commas; spaces around an id are ignored. Every "
-            "ionization mode of that chemistry selects, whatever it is named."
+            "ionization mode of that chemistry selects, whatever it is named. "
+            "A null selects the samples with no chemistry: no ionization "
+            "mode, or one that names no mode."
         ),
     )
-    polarity: list[Literal["+", "-"]] | None = Field(
-        None, min_length=1, description="The sample's polarity."
+    polarity: list[Literal["+", "-"] | None] | None = Field(
+        None,
+        min_length=1,
+        description=("The sample's polarity; a null selects the samples with none."),
     )
     mz_range: MzRange | None = Field(
         None, description="The m/z range the sample reads, compared with a range."
@@ -350,12 +427,18 @@ class SampleFilter(BaseModel):
 
     @field_validator("chemistry", mode="after")
     @classmethod
-    def _chemistry_keys(cls, values: list[str] | None) -> list[str] | None:
+    def _chemistry_keys(
+        cls, values: list[str | None] | None
+    ) -> list[str | None] | None:
         if values is None:
             return None
-        return _sorted_once(
+        return _sorted_once_null_last(
             [
-                chemistry_key([mechanism.strip() for mechanism in value.split(",")])
+                None
+                if value is None
+                else chemistry_key(
+                    [mechanism.strip() for mechanism in value.split(",")]
+                )
                 for value in values
             ]
         )
@@ -367,7 +450,12 @@ class SampleFilter(BaseModel):
             return None
         return _sorted_once([method_key(value) for value in values])
 
-    @field_validator("polarity", "instrument_type", mode="after")
+    @field_validator("polarity", mode="after")
+    @classmethod
+    def _polarities(cls, values: list[str | None] | None) -> list[str | None] | None:
+        return None if values is None else _sorted_once_null_last(values)
+
+    @field_validator("instrument_type", mode="after")
     @classmethod
     def _once_each(cls, values: list[str] | None) -> list[str] | None:
         return None if values is None else _sorted_once(values)

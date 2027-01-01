@@ -46,10 +46,14 @@ async def search_samples_route(body: SampleSearchBody, user=Depends(guest_user))
       an offset is read as UTC.
     - ``instrument``: instrument names, compared trimmed and lower case.
     - ``chemistry``: chemistry keys, a mode's ionization mechanism ids
-      sorted and joined with commas, as the facets name them.
-    - ``polarity``: ``"+"``, ``"-"``.
-    - ``mz_range``: ``{"covers": [low, high]}`` (the sample's m/z range
-      contains it) or ``{"overlaps": [low, high]}`` (shares an m/z with it).
+      sorted and joined with commas, as the facets name them. A ``null``
+      among them selects the samples with no chemistry.
+    - ``polarity``: ``"+"``, ``"-"``, and ``null`` for the samples with none.
+    - ``mz_range``, in one of four forms: ``{"covers": [low, high]}`` (the
+      sample's m/z range contains it), ``{"overlaps": [low, high]}`` (shares
+      an m/z with it), ``{"rounded": [low, high]}`` (its ends, each rounded
+      half up to the nearest 10 as the facet rounds them, are low and high;
+      both must be multiples of 10) or ``{"none": true}`` (it has no range).
     - ``instrument_type``: ``"orbi"``, ``"tof"``.
     - ``method``: method keys, the method file's name without its directory,
       case folded.
@@ -94,6 +98,15 @@ async def sample_facets_route(body: SampleFacetsBody, user=Depends(guest_user)):
     spelling most of its samples are recorded under, and a chemistry's the
     names of its ionization modes. A null value counts the samples with
     none. ``total`` is how many samples the whole filter finds.
+
+    Every bucket is selected back by a clause, which finds exactly its
+    count under the other clauses: a month by ``datetime_utc``
+    ``{"from": <its first day>, "to": <the next month's>}``; an instrument,
+    instrument type or method by its value, the method's ``""`` included;
+    a ``chemistry`` or ``polarity`` bucket by its value in the list,
+    ``null`` included; an ``mz_range`` bucket by ``{"rounded": <its value>}``,
+    and its null bucket by ``{"none": true}``; an ``ms2`` bucket by
+    ``{"has": <its value>}``. The step of 10 is part of filter version 1.
 
     The scope and the filter are those of ``POST /api/samples/search``.
     """

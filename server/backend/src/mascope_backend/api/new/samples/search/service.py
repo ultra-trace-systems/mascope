@@ -29,7 +29,10 @@ histogram still shows the months outside the range brushed on it. The month
 is the UTC month of the sample's start, and an m/z range is each end rounded
 to the nearest :data:`MZ_FACET_STEP`, which is how a method's range is picked
 without knowing its exact bounds. The ``ms2`` facet counts the samples
-with an MS2 group and those without.
+with an MS2 group and those without. Every bucket, the null ones included,
+is selected back by a clause (``filter_schema``'s module docstring): an m/z
+range by ``rounded``, compared through the same :func:`_rounded`, and a null
+bucket by the null of its clause.
 """
 
 from collections import Counter, defaultdict
@@ -43,7 +46,10 @@ from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.sorting import order_by_column
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.ms2.inventory import meets_window
-from mascope_backend.api.new.samples.search.filter_schema import SampleFilter
+from mascope_backend.api.new.samples.search.filter_schema import (
+    MZ_FACET_STEP,
+    SampleFilter,
+)
 from mascope_backend.api.new.samples.search.schema import SampleSearchSortColumn
 from mascope_backend.db import (
     Dataset,
@@ -62,9 +68,6 @@ from mascope_backend.method_keys import chemistry_key, instrument_key, method_ke
 
 #: The batch and sample type of the acquisition record.
 ACQUISITION = "ACQUISITION"
-
-#: The m/z an end of a sample's range is rounded to in the ``mz_range`` facet.
-MZ_FACET_STEP = 10.0
 
 #: The facets, one per clause, in the order the response lists them.
 FACETS = (
@@ -107,6 +110,20 @@ def _holds_a_group(*where: ColumnElement) -> ColumnElement:
         .correlate(Sample)
         .exists()
     )
+
+
+def _mz_condition(form: str, ends: tuple[float, float] | None) -> ColumnElement:
+    """The ``mz_range`` clause's condition, in any of its forms."""
+    if form == "none":
+        # The facet's null bucket: either end missing.
+        return or_(Sample.mz_min.is_(None), Sample.mz_max.is_(None))
+    low, high = ends
+    if form == "covers":
+        return and_(Sample.mz_min <= low, Sample.mz_max >= high)
+    if form == "overlaps":
+        return and_(Sample.mz_min <= high, Sample.mz_max >= low)
+    # rounded: the ends as the facet groups them, through the same rounding.
+    return and_(_rounded(Sample.mz_min) == low, _rounded(Sample.mz_max) == high)
 
 
 def _ms2_condition(ms2) -> ColumnElement:
@@ -233,19 +250,32 @@ async def _conditions(
 
     if sample_filter.chemistry is not None:
         keys = set(sample_filter.chemistry)
-        conditions["chemistry"] = Sample.ionization_mode_id.in_(
+        named = Sample.ionization_mode_id.in_(
             sorted(mode_id for mode_id, mode in modes.items() if mode.chemistry in keys)
+        )
+        # The null is the facet's null bucket: no mode, or an id naming none.
+        conditions["chemistry"] = (
+            or_(
+                named,
+                Sample.ionization_mode_id.is_(None),
+                Sample.ionization_mode_id.not_in(sorted(modes)),
+            )
+            if None in keys
+            else named
         )
 
     if sample_filter.polarity is not None:
-        conditions["polarity"] = Sample.polarity.in_(sample_filter.polarity)
+        named = Sample.polarity.in_(
+            [value for value in sample_filter.polarity if value is not None]
+        )
+        conditions["polarity"] = (
+            or_(named, Sample.polarity.is_(None))
+            if None in sample_filter.polarity
+            else named
+        )
 
     if sample_filter.mz_range is not None:
-        form, (low, high) = sample_filter.mz_range.form
-        if form == "covers":
-            conditions["mz_range"] = and_(Sample.mz_min <= low, Sample.mz_max >= high)
-        else:
-            conditions["mz_range"] = and_(Sample.mz_min <= high, Sample.mz_max >= low)
+        conditions["mz_range"] = _mz_condition(*sample_filter.mz_range.form)
 
     if sample_filter.instrument_type is not None:
         conditions["instrument_type"] = Sample.instrument_type.in_(
