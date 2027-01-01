@@ -12,12 +12,14 @@ the Sentry ASGI integration captured it. An upload token expiring mid-transfer,
 a routine 401, was landing in error monitoring as an unhandled fault.
 """
 
+import pandas as pd
 import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from test_utils import captured_logs
 
+from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiException,
     api_e_response_json,
@@ -95,3 +97,37 @@ class TestHandlerIsSerializationOnly:
         assert isinstance(response, JSONResponse)
         assert response.status_code == 401
         assert records == []
+
+
+class TestThirdPartyValueErrorThroughARoute:
+    def test_it_is_answered_400_and_files_one_warning(self):
+        """One failing request is one warning, and the client sees no change."""
+
+        def _fault():
+            return pd.DataFrame({"a": [1, 2]}, index=[1])
+
+        with pytest.raises(ValueError) as caught:
+            _fault()
+
+        @api_controller()
+        async def _build_table():
+            return _fault()
+
+        app = FastAPI()
+        app.add_exception_handler(ApiException, api_exception_handler)
+
+        @app.get("/table")
+        async def _table():
+            return await _build_table()
+
+        with captured_logs() as records:
+            response = TestClient(app).get("/table")
+
+        assert response.status_code == 400
+        body = response.json()
+        assert set(body) == {"error", "detail"}
+        assert body["error"] == f"Failed to build table. {caught.value}."
+        assert set(body["detail"]) == {"error_id"}
+        reported = [r for r in records if r["level"].no >= 30]
+        assert [r["level"].name for r in reported] == ["WARNING"]
+        assert reported[0]["extra"]["error_id"] == body["detail"]["error_id"]
