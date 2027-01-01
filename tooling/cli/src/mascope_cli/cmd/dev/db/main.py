@@ -23,6 +23,7 @@ from mascope_cli.cmd.dev.db.scripts import dev_db_scripts_app
 from mascope_cli.pg import (
     DatabaseExistsError,
     check_prerequisites,
+    check_restore,
     clone_database,
     dirs,
     drop_database,
@@ -462,7 +463,8 @@ def restore(
     Restore an environment's database from a backup dump file.
 
     Drops and recreates the target database, then restores from the specified
-    dump. All current data in the target is replaced.
+    dump. All current data in the target is replaced. A dump that cannot be
+    read is refused before anything is dropped.
 
     By default restores into the active environment. Use --env to
     restore into a different environment without changing the active one.
@@ -506,6 +508,12 @@ def restore(
             raise typer.Exit(1)
         resolved = available[0]
         runtime.logger.info(f"Latest dump: {resolved.name}")
+
+    try:
+        check_restore(_MODE, target_env, resolved, transfer=transfer)
+    except (RuntimeError, FileNotFoundError) as e:
+        runtime.logger.error(str(e))
+        raise typer.Exit(1)
 
     if not yes:
         typer.confirm(

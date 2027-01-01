@@ -43,7 +43,7 @@ mascope prod ps                  # container status
 mascope prod logs --follow       # stream logs
 mascope prod update              # deploy the release this CLI was cut with
 mascope prod db backup           # dump the database
-mascope prod db restore --yes    # restore the latest dump
+mascope prod db restore --yes    # restore the latest dump (stop the app first)
 mascope logs query --grep error  # search the application's file logs
 mascope env list                 # manage runtime environments
 mascope export package <id>      # a dataset's archive, to deposit in a repository

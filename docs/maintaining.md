@@ -1065,9 +1065,11 @@ echo $MASCOPE_PATH   # e.g. /home/<deploy-user>/mascope (from /etc/environment)
 ### Restoring
 
 ```bash
-# Same-host restore from a local dump (list, then restore):
+# Same-host restore from a local dump (stop the app, list, restore, start):
+mascope prod docker stop backend file_converter
 mascope prod db backup list
-mascope prod db restore
+mascope prod db restore <dump>      # without a name: the newest dump
+mascope prod up --detach
 
 # Disaster recovery from off-site (new host):
 set -a; source "$MASCOPE_PATH/.runtime/secrets/backup.env"; set +a
@@ -1077,6 +1079,30 @@ restic restore latest --target /tmp/mascope-restore
 # recovered filestore back to the MASCOPE_FILESTORE path.
 ```
 
+A restore drops the database and loads the dump into an empty one. Three
+steps come before the drop, and when one fails the command exits 1 with the
+database as it was:
+
+1. **The dump must be readable.** An empty file, a file that is no dump, or one
+   cut short in its table of contents is refused. A dump cut short later, in
+   its table data, is not noticed until the restore fails on it.
+2. **The app must not be running on that database.** What the backend and the
+   file converter write while the dump loads would be lost or mixed into it.
+   Stop the two with `mascope prod docker stop backend file_converter`.
+   `mascope prod down` does not do: it stops Postgres too. File Agents
+   retry the uploads that fail meanwhile. `--live` restores with the app
+   running all the same. An app that serves another environment is no
+   obstacle.
+3. **A safety dump of the database is taken** into
+   `.runtime/database/backups/prod/`, and its path is printed. It needs as much
+   free disk as any dump of that database, and the time of one. On a disk with
+   no room for it, `--skip-backup` restores without one: the data the restore
+   replaces is then gone. An environment with no database yet gets none.
+
+A safety dump's name ends in `_pre-restore.dump`. To go back to it, restore it
+by name: a restore without a name leaves safety dumps out. The backup cron
+prunes them with the other dumps; without the cron, delete them by hand.
+
 A restore has no time limit and runs for as long as it takes; a database of
 tens of GB takes well over ten minutes. Run it in `tmux` or `screen`, so a
 dropped SSH session does not cut it short. `--jobs N` (`-j N`) runs
@@ -1085,9 +1111,10 @@ indexes in parallel; keep `N` at or below the server's CPU core count.
 
 Interrupting a restore with Ctrl-C stops `pg_restore` inside the Postgres
 container too, and the command says so. After an interrupted or a failed
-restore the target database is incomplete: restore it again before starting
-the stack. The read-only
-role's grants are issued only after a restore that finished.
+restore the target database is incomplete: restore it again, or restore the
+safety dump, before starting the stack. Pass `--skip-backup` then, as the
+incomplete database is not worth a dump. The read-only role's grants are
+issued only after a restore that finished.
 
 Do a **restore drill** (restore latest snapshot to a scratch directory and
 `pg_restore --list` the dump) after first setup and then periodically — an
@@ -1164,6 +1191,14 @@ The `sync` command follows symbolic links on Linux filesystem both ways - syncin
 If the target environment does not exist, you will be prompted to create it. Pass `--yes` to skip the prompt.
 
 On transfer failure the staged dump is preserved in `.runtime/database/transfer/` for manual recovery. On success it is deleted and 7-day retention pruning runs automatically.
+
+The sync replaces the target's database, so a **prod** target gets the same three steps as [a restore](#restoring), on the machine that holds it:
+
+- A dump that cannot be read is refused before the target's database is dropped. A dev target gets this step only.
+- A target environment the app is serving is refused until the app is stopped there: `mascope prod docker stop backend file_converter`, on the remote host when the target is remote. Stop it before the sync, as the refusal comes after the dump and its transfer.
+- A safety dump of the target's database is taken first, which needs free disk on the target machine.
+
+`env sync` has no flag past the last two. The refusal keeps the staged dump and prints the `mascope prod db restore ... --transfer` command that restores it with `--live` or `--skip-backup`; run it on the target machine. The filestore is still synced after a refused database, unless you passed `--skip-filestore`.
 
 ### Syncing only part of the filestore
 
@@ -4529,9 +4564,13 @@ place (no automatic rollback). That covers a failed migration too, which stops
 a backend that runs but cannot reach Postgres or Redis says which in a
 `Backend not ready - ...` line, and `mascope prod doctor` shows whether
 `postgres` and `redis` themselves are up. To
-roll back manually: if a migration ran, first restore the pre-migration dump
-(`mascope prod db backup list`, then `mascope prod db restore <dump> --yes`),
-then redeploy the previous release with
+roll back manually: if a migration ran, first stop the app
+(`mascope prod docker stop backend file_converter`) and restore the
+pre-migration dump (`mascope prod db backup list`, then
+`mascope prod db restore <dump> --yes`). The restore is refused while the app
+runs, and first takes a safety dump of the migrated database, which needs free
+disk; `--skip-backup` leaves it out ([Restoring](#restoring)). Then redeploy
+the previous release with
 `mascope prod update --version v<previous>`. A release older than v1.17.0 is
 the exception: check its tag out and reinstall the CLI from it first, as
 [Manual update](#manual-update) shows, then run `mascope prod update`.

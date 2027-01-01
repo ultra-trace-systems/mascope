@@ -143,6 +143,36 @@ def _wait_for_dump_in_container(
     return False
 
 
+def _dump_path_in_container(container: str, dump_file: Path, mount: str) -> str:
+    """
+    Path of a dump inside the container, once the container sees it.
+
+    :param container: PostgreSQL container name.
+    :type container: str
+    :param dump_file: Host path to the `.dump` file, in the directory mounted
+                      as `mount`.
+    :type dump_file: Path
+    :param mount: Mount point of that directory inside the container.
+    :type mount: str
+    :return: Absolute path of the dump inside the container.
+    :rtype: str
+    :raises FileNotFoundError: If `dump_file` does not exist on the host.
+    :raises RuntimeError: If the container does not see it within 60s.
+    """
+    if not dump_file.exists():
+        raise FileNotFoundError(f"Dump file not found: {dump_file}")
+
+    container_path = f"{mount}/{dump_file.name}"
+
+    if not _wait_for_dump_in_container(container, container_path):
+        raise RuntimeError(
+            f"Dump file '{dump_file.name}' is not visible inside container "
+            f"'{container}' at '{container_path}' after 60s. "
+            f"Verify that the transfer directory is correctly bind-mounted as '{mount}'."
+        )
+    return container_path
+
+
 # --- Exceptions ---
 
 
@@ -282,6 +312,8 @@ def pg_dump(
         ) from e
 
     if result.returncode != 0:
+        # What it wrote is no dump, and on a full disk it is what filled it.
+        _docker_exec(container, ["rm", "-f", container_path])
         raise RuntimeError(
             f"pg_dump failed for database '{database}'.\n"
             f"stderr: {result.stderr.strip()}"
@@ -306,6 +338,78 @@ def pg_dump(
         )
 
     return host_path
+
+
+def check_archive(container: str, dump_file: Path, mount: str) -> None:
+    """
+    Check that `pg_restore` can read a dump, before anything is dropped for it.
+
+    Lists the archive's contents (`pg_restore --list`) inside the container,
+    so the version that will restore the dump is the one that reads it. That
+    refuses an empty file, a file that is no custom-format archive, one whose
+    table of contents is cut short, and one in a format newer than this
+    `pg_restore`. It reads the table of contents only: table data damaged or
+    missing after it is not noticed here.
+
+    :param container: PostgreSQL container name.
+    :type container: str
+    :param dump_file: Host path to the `.dump` file. Must reside in the
+                      directory mounted as `mount` in the container.
+    :type dump_file: Path
+    :param mount: Mount point inside the container of the dump's directory.
+    :type mount: str
+    :raises FileNotFoundError: If `dump_file` does not exist on the host.
+    :raises RuntimeError: If the dump cannot be read.
+    :rtype: None
+    """
+    container_path = _dump_path_in_container(container, dump_file, mount)
+    try:
+        result = _docker_exec(container, ["pg_restore", "--list", container_path])
+        failure = result.stderr.strip() if result.returncode != 0 else None
+    except subprocess.TimeoutExpired as e:
+        failure = f"timed out after {e.timeout}s"
+    if failure is not None:
+        raise RuntimeError(
+            f"'{dump_file.name}' is not a dump pg_restore can read. "
+            f"Nothing was dropped.\nstderr: {failure}"
+        )
+
+
+def database_exists(container: str, user: str, database: str) -> bool:
+    """
+    Whether the server has a database of exactly this name.
+
+    :param container: PostgreSQL container name.
+    :type container: str
+    :param user: PostgreSQL user to connect as.
+    :type user: str
+    :param database: Name of the database to look for.
+    :type database: str
+    :return: `True` if it exists.
+    :rtype: bool
+    :raises RuntimeError: If the server could not be asked.
+    """
+    result = _docker_exec(
+        container,
+        [
+            "psql",
+            "--username",
+            user,
+            "--dbname",
+            "postgres",
+            "--no-password",
+            "--tuples-only",
+            "--no-align",
+            "--command",
+            f"SELECT 1 FROM pg_database WHERE datname = '{database}';",
+        ],
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Could not look for database '{database}'.\n"
+            f"stderr: {result.stderr.strip()}"
+        )
+    return result.stdout.strip() == "1"
 
 
 def pg_restore(
@@ -370,17 +474,7 @@ def pg_restore(
                                incomplete has been logged.
     :rtype: None
     """
-    if not dump_file.exists():
-        raise FileNotFoundError(f"Dump file not found: {dump_file}")
-
-    container_path = f"{mount}/{dump_file.name}"
-
-    if not _wait_for_dump_in_container(container, container_path):
-        raise RuntimeError(
-            f"Dump file '{dump_file.name}' is not visible inside container "
-            f"'{container}' at '{container_path}' after 60s. "
-            f"Verify that the transfer directory is correctly bind-mounted as '{mount}'."
-        )
+    container_path = _dump_path_in_container(container, dump_file, mount)
 
     restore_args = [
         "pg_restore",

@@ -23,14 +23,18 @@ from mascope_cli.cmd.prod.db.scripts import prod_db_scripts_app
 from mascope_cli.pg import (
     READONLY_ROLE,
     check_prerequisites,
+    check_restore,
     dirs,
     drop_database,
     grant_readonly_role,
     is_container_running,
     is_database_ready,
+    is_safety_dump,
     is_server_ready,
     list_dumps,
     pg_restore,
+    skip_backup_log_level,
+    take_safety_dump,
     validate_env,
 )
 from mascope_cli.pg import (
@@ -380,7 +384,8 @@ def restore(
         typer.Argument(
             help=(
                 "Dump filename (basename only). "
-                "Omit to use the latest available dump for the target environment."
+                "Omit to use the latest available dump for the target environment, "
+                "safety dumps of earlier restores left out."
             ),
         ),
     ] = None,
@@ -412,18 +417,48 @@ def restore(
             ),
         ),
     ] = 1,
+    live: Annotated[
+        bool,
+        typer.Option(
+            "--live",
+            help=(
+                "Restore although the backend or the file converter is running "
+                "on the target database. What they write meanwhile can be lost."
+            ),
+        ),
+    ] = False,
+    skip_backup: Annotated[
+        bool,
+        typer.Option(
+            "--skip-backup",
+            "-S",
+            help=(
+                "Skip the safety dump of the database about to be dropped. Use "
+                "when the disk has no room for it. NO BACKUP IS TAKEN."
+            ),
+        ),
+    ] = False,
     yes: Annotated[
         bool,
-        typer.Option("--yes", "-y", help="Confirm destructive operation. Required."),
+        typer.Option("--yes", "-y", help="Skip the confirmation prompt."),
     ] = False,
 ) -> None:
     """
     Restore an environment's database from a backup dump file.
 
     Drops and recreates the target database, then restores from the dump.
-    All current data in the target is replaced.
+    All current data in the target is replaced. Asks for confirmation unless
+    `--yes` is passed.
 
-    `--yes` is required. No interactive fallback in production.
+    Nothing is dropped before three steps have passed:
+
+    \b
+    1. The dump can be read.
+    2. The backend and the file converter are not running on the target
+       database. Stop them with
+       'mascope prod docker stop backend file_converter', or pass --live.
+    3. A safety dump of the target is taken into the backup directory.
+       --skip-backup skips it.
 
     \b
     Examples:
@@ -431,6 +466,7 @@ def restore(
         mascope prod db restore mascope_tof1_20250101_040000.dump --yes
         mascope prod db restore --transfer --env tof1 --yes
         mascope prod db restore --env tof1 --jobs 4 --yes
+        mascope prod db restore --env tof1 --skip-backup --yes
     """
     if not check_prerequisites(_MODE):
         raise typer.Exit(1)
@@ -458,13 +494,30 @@ def restore(
             runtime.logger.error(f"Dump file not found: {resolved}")
             raise typer.Exit(1)
     else:
-        available = list_dumps(source_dir, db_name_filter=database)
+        available = [
+            dump
+            for dump in list_dumps(source_dir, db_name_filter=database)
+            if not is_safety_dump(dump)
+        ]
         if not available:
             runtime.logger.error(f"No backups found for '{database}' in {source_dir}")
             raise typer.Exit(1)
         resolved = available[0]
         runtime.logger.info(f"Latest dump: {resolved.name}")
 
+    try:
+        check_restore(_MODE, target_env, resolved, transfer=transfer, live=live)
+    except (RuntimeError, FileNotFoundError) as e:
+        runtime.logger.error(str(e))
+        raise typer.Exit(1)
+
+    if skip_backup:
+        # WARNING interactively, INFO under --yes: see skip_backup_log_level.
+        runtime.logger.log(
+            skip_backup_log_level(yes),
+            f"Skipping the safety dump of '{database}' (--skip-backup). "
+            "Its current data cannot be brought back if the restore fails.",
+        )
     if not yes:
         typer.confirm(
             f"Drop and restore '{database}' from '{resolved.name}'?\n"
@@ -473,6 +526,9 @@ def restore(
         )
 
     try:
+        if not skip_backup:
+            take_safety_dump(_MODE, target_env, resolved, transfer=transfer)
+
         runtime.logger.info(f"Terminating connections and dropping '{database}'...")
         drop_database(container, db_cfg.user, database)
 

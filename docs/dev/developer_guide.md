@@ -1856,7 +1856,9 @@ mascope prod db script list
 mascope prod db script run <script_name>
 ```
 
-`clone` is not available in prod. All other semantics match `mascope dev db`.
+`clone` is not available in prod, and `restore` does more before it drops: it refuses a database the
+app is running on (`--live` overrides) and takes a safety dump first (`--skip-backup` leaves it out).
+All other semantics match `mascope dev db`.
 
 #### Maintenance scripts
 
