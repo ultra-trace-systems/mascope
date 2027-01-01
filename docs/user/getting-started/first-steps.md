@@ -189,7 +189,8 @@ same sample, or another batch peak opened from the **Batch peaks** ledger in
 place of the one open, is a step; clicking from one sample to the next is not,
 and neither is picking the first peak in a sample, opening the first batch
 peak or closing it. The open batch peak is part of the address too, so a
-reload or a link opens it again. After browsing many peaks, the
+reload or a link opens it again. While **Targets** hides it, the address
+leaves it out. After browsing many peaks, the
 breadcrumb still goes up a level in one click. To show a colleague exactly what
 you see, use **Copy link to this view** in the top bar and send them the link,
 or copy the address. A link taken while **Raw files** is open opens on **Raw
