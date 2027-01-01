@@ -29,9 +29,10 @@ the same neutral formula (``confirmed_by = "reference"``). None of the
 bench's sets names an authors' list today; ``--truth SET=FILE`` reads one (a
 JSON list of neutral formulas) where a set has one.
 
-Run it against a bench's env with the dev stack up, read-only::
+Run it against a bench's env with the dev stack up, read-only, from the
+runtime home that holds the bench::
 
-    MASCOPE_ENV=<env> uv run python tooling/score_eval/fit_rows.py \\
+    MASCOPE_PATH=<runtime home> MASCOPE_ENV=<env> uv run python tooling/score_eval/fit_rows.py \\
         --state <bench home>/state.json --out rows.parquet \\
         [--card <bench home>/cards/<ref>/<stamp>]
 
@@ -454,6 +455,28 @@ async def collect(
     return pd.DataFrame(lines)
 
 
+def wrong_runtime(runtime, state: dict) -> str | None:
+    """Why this runtime cannot read the bench the state describes, or None.
+
+    A shell whose ``MASCOPE_PATH`` names another home, a production one say,
+    would look for the bench's database on that home's server.
+
+    :param runtime: The backend's runtime.
+    :param state: The bench's state.
+    :return: The reason, for the terminal.
+    """
+    if runtime.env.name != state["env"]:
+        return (
+            f"the state is of env {state['env']!r}, MASCOPE_ENV is {runtime.env.name!r}"
+        )
+    if runtime.mode != "dev":
+        return (
+            f"the runtime home is in {runtime.mode!r} mode, a bench runs in 'dev': "
+            "set MASCOPE_PATH to the home that holds the bench"
+        )
+    return None
+
+
 def write_sample(rows: pd.DataFrame, path: str, *, per_group: int = 4) -> None:
     """Rows drawn per instrument class and arm, seeded, among those whose
     re-read lines give the fit the run stored, with the lines: the fixture the
@@ -522,6 +545,12 @@ def main(argv=None) -> int:
     )
     args = parser.parse_args(argv)
     state = json.loads(Path(args.state).read_text(encoding="utf-8"))
+
+    from mascope_backend.runtime import runtime
+
+    if reason := wrong_runtime(runtime, state):
+        print(f"fit_rows: {reason}")
+        return 2
     truth = {}
     for entry in args.truth:
         name, _, path = entry.partition("=")

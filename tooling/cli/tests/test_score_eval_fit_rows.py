@@ -277,3 +277,31 @@ def test_the_report_lists_crossing_formulas_of_every_set(tmp_path):
     assert short[:2] == [("A", "C99"), ("Z", "C12")]
     assert len(short) == 11
     assert set(listed("--all-crossings")) == {("A", "C99"), *(("Z", f) for f in big)}
+
+
+@pytest.mark.parametrize(
+    "env, mode, said",
+    [("bench", "prod", "MASCOPE_PATH"), ("other", "dev", "MASCOPE_ENV")],
+)
+def test_a_runtime_that_is_not_the_benchs_is_refused_before_any_read(
+    tmp_path, monkeypatch, capsys, env, mode, said
+):
+    import mascope_backend.runtime as backend_runtime
+
+    monkeypatch.setattr(
+        backend_runtime,
+        "runtime",
+        SimpleNamespace(env=SimpleNamespace(name=env), mode=mode),
+    )
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"env": "bench", "sets": {}}), encoding="utf-8")
+    out = tmp_path / "rows.parquet"
+    assert fit_rows.main(["--state", str(state), "--out", str(out)]) == 2
+    # On stdout: a run whose stderr goes to a file still shows it.
+    assert said in capsys.readouterr().out
+    assert not out.exists()
+
+
+def test_the_benchs_own_runtime_is_taken():
+    runtime = SimpleNamespace(env=SimpleNamespace(name="bench"), mode="dev")
+    assert fit_rows.wrong_runtime(runtime, {"env": "bench"}) is None
