@@ -13,6 +13,7 @@ import CardBatchLevel from './card/CardBatchLevel.vue'
 import CardBatchMembers from './card/CardBatchMembers.vue'
 import CardBatchVerdictBar from './card/CardBatchVerdictBar.vue'
 import CardFrame from './card/CardFrame.vue'
+import CardOpenMatch from './card/CardOpenMatch.vue'
 import CardRunNotice from './card/CardRunNotice.vue'
 import CardSamplesStrip from './card/CardSamplesStrip.vue'
 import CardSkeleton from './card/CardSkeleton.vue'
@@ -87,6 +88,7 @@ function onEscape(event) {
   >
     <CardFrame v-if="row">
       <CardAnswer />
+      <CardOpenMatch scope="batch" />
       <CardRunNotice />
       <CardBatchLevel />
       <CardSkeleton v-if="loading" batch />

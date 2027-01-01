@@ -48,6 +48,7 @@ import {
   LEDGER_ROW_HEIGHT,
   LedgerLevelSources,
   LedgerMenuChoice,
+  LedgerRowMenu,
   LedgerVerdictPopover,
   LedgerViewToggle,
   batchGroupSets,
@@ -1200,6 +1201,8 @@ const openBrightest = (row) => {
 // rows when they are still loading, and is done after one try.
 const ledgerReturn = useBatchLedgerReturn()
 const ledgerRef = ref()
+// The rows' context menu: Open match on a target row (LedgerRowMenu.vue).
+const rowMenu = ref(null)
 // Where the table shows a batch peak: its own row, else its family's.
 function shownIndexOf(batchPeakId) {
   const at = (id) => rows.value.findIndex((row) => row.batch_peak_id === id)
@@ -1262,6 +1265,9 @@ watch(
 <template>
   <AssignmentLedger
     ref="ledgerRef"
+    contextMenu
+    :contextMenuSelection="rowMenu?.row"
+    @row-contextmenu="rowMenu?.open($event)"
     scope="batch"
     label="Batch peaks"
     icon="pi ph ph-atom"
@@ -1371,6 +1377,7 @@ watch(
     @plot-lens="plotLens"
   >
     <template #above-strip>
+      <LedgerRowMenu ref="rowMenu" scope="batch" :hasTarget="hasTarget" />
       <!-- A launch that was refused or failed reports itself here rather than in
            a toast that has scrolled away by the time the user looks up. -->
       <Message

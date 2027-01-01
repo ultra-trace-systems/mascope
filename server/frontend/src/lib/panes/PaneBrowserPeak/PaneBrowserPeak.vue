@@ -12,6 +12,7 @@ import { BaseLoadError, BaseTierTag } from '@/lib/base'
 import { sourceLine } from '@/lib/assignmentSources'
 import { isClaimedLine } from '@/lib/evidence/marks'
 import { peakAssignmentEnabled } from '@/lib/features'
+import { matchCollectionOf } from '@/lib/matchCollections'
 import { segmentDetail, segmentName } from '@/lib/segments'
 import { useApp } from '@/stores'
 import { usePeakScroller } from './stores'
@@ -221,10 +222,10 @@ onBeforeUnmount(() => {
                     await app.data.match.visualized.set({
                       sampleId: app.data.sample.focusedId,
                       ionId: match.target_ion_id,
-                      collectionId:
-                        match.target_collection_ids.find(
-                          (id) => id === app.data.match.collection.focusedId // In case the currently focused collection is among the matches, prioritize it
-                        ) || match.target_collection_ids[0], // Otherwise just take the first one,
+                      collectionId: matchCollectionOf(
+                        match.target_collection_ids,
+                        app.data.match.collection.focusedId
+                      ),
                       isotopeId: data.match[index].target_isotope_id
                     })
                     app.ui.tab.active = 'match'

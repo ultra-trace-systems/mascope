@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive, ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { num } from '@/lib/formatters'
 import { isIsotopeLine } from '@/lib/isotopeLines'
@@ -375,6 +376,8 @@ const noteSentence = (wrapper) => wrapper.find('.manual-note').attributes('data-
 const intensity = (value) => `intensity ${num.peakIntensity.format(value)}`
 
 beforeEach(() => {
+  // The card's Open match entry reads its own store (CardOpenMatch.vue).
+  setActivePinia(createPinia())
   focusedPeak = ref(PEAK)
   focusedAssignment = null
   ledger = new Map()
@@ -832,6 +835,28 @@ describe('PanePeakAssign isotopologue stamping', () => {
 
     expect(stampLine(wrapper).exists()).toBe(false)
     expect(recordLine(wrapper).exists()).toBe(false)
+  })
+})
+
+// Open match (MAS-713, decided in MAS-1772) sits under the answer of a target
+// row's card: the sample card offers the focused row's entry.
+describe('PanePeakAssign Open match', () => {
+  const targeted = () => ({
+    ...assignment({ formula: 'HNO3', tier: 'assigned' }),
+    target_compound_id: 'tco-1',
+    target_ion_id: 'ti-1'
+  })
+
+  it("offers the entry on a target row's card", async () => {
+    focusedAssignment = targeted()
+    const wrapper = await mountPane()
+    expect(wrapper.find('[data-testid="card-open-match-wrap"]').exists()).toBe(true)
+  })
+
+  it('offers none on a row no target names', async () => {
+    focusedAssignment = assignment({ formula: 'HNO3', tier: 'assigned' })
+    const wrapper = await mountPane()
+    expect(wrapper.find('[data-testid="card-open-match-wrap"]').exists()).toBe(false)
   })
 })
 

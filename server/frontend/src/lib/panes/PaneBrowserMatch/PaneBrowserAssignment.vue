@@ -57,6 +57,7 @@ import {
   GROUP_CHANNELS,
   LEDGER_ROW_HEIGHT,
   LedgerMenuChoice,
+  LedgerRowMenu,
   LedgerVerdictPopover,
   LedgerViewToggle,
   groupSections,
@@ -1077,6 +1078,8 @@ const chart = useBatchChartSelection()
 // rows arrive as well: after a sample switch the focus lands before the
 // sample's ledger has loaded, and the row exists only once it has.
 const ledgerRef = ref()
+// The rows' context menu: Open match on a target row (LedgerRowMenu.vue).
+const rowMenu = ref(null)
 function scrollToFocusedRow() {
   const row = selectedRow.value
   if (!row) return
@@ -1266,6 +1269,9 @@ const HEADERS = {
 <template>
   <AssignmentLedger
     ref="ledgerRef"
+    contextMenu
+    :contextMenuSelection="rowMenu?.row"
+    @row-contextmenu="rowMenu?.open($event)"
     scope="sample"
     label="Assignments"
     icon="pi ph ph-list-magnifying-glass"
@@ -1355,6 +1361,7 @@ const HEADERS = {
     @close-lens="closeLens"
   >
     <template #notices>
+      <LedgerRowMenu ref="rowMenu" scope="sample" :hasTarget="hasTarget" />
       <Message
         v-if="launchError"
         :severity="launchRefused ? 'warn' : 'error'"
