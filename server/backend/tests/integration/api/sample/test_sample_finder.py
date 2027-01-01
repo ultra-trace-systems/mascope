@@ -778,6 +778,78 @@ async def test_a_sample_with_no_mode_has_no_chemistry(finder_guest, seeded):
     assert row["method"] == ""
 
 
+@pytest.mark.asyncio
+async def test_a_found_sample_counts_its_files_samples_the_caller_can_open(
+    finder_guest, finder_root, admin_client, seeded
+):
+    """The Samples column of Raw files: every sample of the row's file, its
+    analysis copies included, in the workspaces the caller is a member of.
+    a1's file has four more beside a1, two of them in the guest's own
+    workspace; the admin finds a1 without being a member of any of them."""
+    counts = {}
+    for who, client in (
+        ("guest", finder_guest),
+        ("root", finder_root),
+        ("admin", admin_client),
+    ):
+        _, answer = await _search(
+            client, seeded, {"v": 1, "instrument": [INSTRUMENT_A]}
+        )
+        names = {sample_id: name for name, sample_id in seeded["samples"].items()}
+        counts[who] = {
+            names[row["sample_item_id"]]: row["sample_item_count"]
+            for row in answer["data"]
+        }
+
+    others = dict.fromkeys(A_SAMPLES - {"a1"}, 1)
+    assert counts["guest"] == {"a1": 5, **others}
+    assert counts["root"] == {"a1": 5, **others}
+    assert counts["admin"] == dict.fromkeys(A_SAMPLES, 0)
+
+
+@pytest.mark.asyncio
+async def test_an_editor_is_not_counted_samples_of_other_workspaces(
+    finder_editor, async_session_factory, seeded
+):
+    """b1 is in the editor's instrument workspace and copied into one they
+    are no member of: one sample, not two."""
+    copy = gen_id()
+    async with async_session_factory() as session:
+        batch = await session.scalar(
+            select(SampleBatch.sample_batch_id).where(
+                SampleBatch.dataset_id == seeded["datasets"]["own"],
+                SampleBatch.sample_batch_type == "ANALYSIS",
+            )
+        )
+        session.add(
+            SampleItem(
+                sample_item_id=copy,
+                sample_batch_id=batch,
+                sample_file_id=seeded["files"]["b1"],
+                sample_item_name="Finder b1 copy",
+                sample_item_type="UNKNOWN",
+                sample_item_attributes={},
+                polarity="+",
+                tic=1000.0,
+                t0=0.0,
+                t1=60.0,
+            )
+        )
+        await session.commit()
+    try:
+        _, answer = await _search(finder_editor, seeded)
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(SampleItem).where(SampleItem.sample_item_id == copy)
+            )
+            await session.commit()
+
+    (row,) = answer["data"]
+    assert row["sample_item_id"] == seeded["samples"]["b1"]
+    assert row["sample_item_count"] == 1
+
+
 # --- Refused filters ---------------------------------------------------------
 
 

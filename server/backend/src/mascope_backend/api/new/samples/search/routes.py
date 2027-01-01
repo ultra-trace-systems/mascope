@@ -70,6 +70,12 @@ async def search_samples_route(body: SampleSearchBody, user=Depends(guest_user))
     A clause this server does not know, another version, or the
     ``metadata`` clause (not available yet) is a 422. ``filter`` in the
     answer is the filter as the server read it, its names folded.
+
+    Each sample carries ``sample_item_count``, as its file does in
+    ``GET /api/sample/files``: how many samples of its file, analysis copies
+    included, are in workspaces the caller is a member of (a superuser's are
+    every workspace's). It is 0 for a global admin who finds the sample
+    without being a member of its instrument's workspace.
     """
     return await search_samples(
         user,

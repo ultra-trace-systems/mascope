@@ -365,7 +365,7 @@ def _items_the_caller_can_open(
     )
 
 
-async def _count_items_by_file(
+async def count_items_by_file(
     session,
     sample_file_ids: list[str],
     caller_id: int,
@@ -581,7 +581,7 @@ async def get_sample_files(
         # record: a socket event carries `to_dict()` to a whole instrument's
         # room, and this count is the caller's own.
         if caller_id is not None:
-            counts = await _count_items_by_file(
+            counts = await count_items_by_file(
                 session,
                 [sample_file.sample_file_id for sample_file in sample_files],
                 caller_id,
