@@ -32,7 +32,8 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
   const dialog = reactive({
     op: null,
     delete: useBatchDeleteDialog(),
-    calibration: false
+    calibration: false,
+    refresh: false
   })
 
   // actions
@@ -205,6 +206,17 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
         dialog.op = 'update_targets'
       },
       visible: row.value !== null
+    },
+    {
+      // A batch made from a filter keeps it (`source_filter`), and takes in
+      // the samples the filter has come to find since.
+      label: 'Refresh from its filter',
+      icon: 'pi ph ph-arrows-clockwise',
+      command: () => {
+        dialog.refresh = true
+      },
+      disabled: !canEdit.value || Boolean(row.value?.locked),
+      visible: Boolean(row.value?.source_filter)
     },
     {
       label: 'Cut batch',
