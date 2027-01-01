@@ -585,6 +585,88 @@ describe("the batch peak's card on the real stores", () => {
     expect(card().openId).toBe(null)
   })
 
+  it('drops a restored card at once when its ledger fails to load', async () => {
+    failing.add('batchPeak')
+    await openLink('w=w1&d=d1&b=A&bp=bp1-A&tab=batch&v=1')
+    // The hold ends with the chain, not at its deadline.
+    await wait(500)
+    expect(chain.batch.focusedId).toBe('A')
+    expect(chain.batchPeak.error).toBeTruthy()
+    expect(location.hydrating).toBe(false)
+    expect(card().openId).toBe(null)
+    await settle()
+    expect(query().get('b')).toBe('A')
+    expect(query().has('bp')).toBe(false)
+  })
+
+  it('leaves a card hidden in Targets out of the address, and Back keeps Targets', async () => {
+    openBatch('A')
+    await settle()
+    card().open('bp1-A')
+    await settle()
+    expect(query().get('bp')).toBe('bp1-A')
+    const entries = window.history.length
+
+    // Targets hides the card without closing it: the entry is rewritten
+    // without it.
+    app.current.ui.matchMode.mode = 'targets'
+    await settle()
+    expect(card().openId).toBe('bp1-A')
+    expect(query().has('bp')).toBe(false)
+    expect(window.history.length).toBe(entries)
+
+    openSample('a1')
+    await settle()
+    expect(query().has('bp')).toBe(false)
+    window.history.back()
+    await settle()
+    expect(chain.sample.selectedIds).toEqual([])
+    expect(app.current.ui.matchMode.mode).toBe('targets')
+    expect(query().has('bp')).toBe(false)
+    // Still open behind the switch: Assignments shows it, and the entry names
+    // it again.
+    expect(card().openId).toBe('bp1-A')
+    app.current.ui.matchMode.mode = 'assignments'
+    await settle()
+    expect(query().get('bp')).toBe('bp1-A')
+    expect(window.history.length).toBe(entries)
+  })
+
+  it('closes a card hidden in Targets for an address that names another', async () => {
+    openBatch('A')
+    await settle()
+    card().open('bp1-A')
+    await settle()
+    app.current.ui.matchMode.mode = 'targets'
+    await settle()
+    // A link to another card of the batch while its ledger reloads: the
+    // hidden card is not the one named, and does not wait behind the switch.
+    latency.batchPeak = 3000
+    chain.batchPeak.load('reload')
+    await openLink('w=w1&d=d1&b=A&bp=bp2-A&tab=batch&v=1')
+    await wait(500)
+    expect(chain.batchPeak.pending).toBe(true)
+    expect(card().openId).toBe(null)
+    await settle()
+    expect(card().openId).toBe('bp2-A')
+    expect(app.current.ui.matchMode.mode).toBe('assignments')
+    expect(query().get('bp')).toBe('bp2-A')
+  })
+
+  it('keeps Targets on a reload of an address written there', async () => {
+    openBatch('A')
+    await settle()
+    card().open('bp1-A')
+    await settle()
+    app.current.ui.matchMode.mode = 'targets'
+    await settle()
+    await openLink(query().toString())
+    await settle()
+    expect(chain.batch.focusedId).toBe('A')
+    expect(app.current.ui.matchMode.mode).toBe('targets')
+    expect(query().has('bp')).toBe(false)
+  })
+
   it('restores the card on Back across a reload of the batches', async () => {
     openBatch('A')
     await settle()

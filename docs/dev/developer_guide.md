@@ -2604,7 +2604,10 @@ is" into one value and drives the stores back to it. Four files:
   (`PaneBrowserMatch/stores/batchPeakCard.js`, `restore`) once the batch's
   Batch peaks ledger has loaded that batch's rows, only when they list it,
   with the assignment ledgers shown and no focus moved, and never without the
-  peak-assignment feature; and re-asserts a restored tab until the chain settles, so a
+  peak-assignment feature (a failed ledger load drops the card at once;
+  `read()` carries the card only in Assignments, since Targets hides it
+  without closing it, and an address naming no card leaves such a hidden
+  card open); and re-asserts a restored tab until the chain settles, so a
   late data-driven tab switch cannot win. `shareUrl()` and `copyShareLink()`
   back the *Copy link to this view* button (`LocationShareButton.vue`), which
   copies the address bar when it carries the current location and a link built
