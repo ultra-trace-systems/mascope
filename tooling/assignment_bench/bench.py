@@ -2914,8 +2914,9 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument(
         "--budget-min",
         type=float,
-        default=bench_run.BUDGET_MIN,
-        help=f"minutes a set may take (default {bench_run.BUDGET_MIN:g})",
+        default=None,
+        help=f"minutes a set may take (default {bench_run.BUDGET_MIN:g}, "
+        f"{bench_run.TRUTH_BUDGET_MIN:g} for a truth set)",
     )
     p_run.add_argument(
         "--run-limit-min",
@@ -2928,10 +2929,11 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument(
         "--pass-limit-min",
         type=float,
-        default=bench_run.PASS_LIMIT_MIN,
+        default=None,
         help="minutes a pass of the batch stages may take from its launch before "
         f"the set's batch arm is left off as stalled (default "
-        f"{bench_run.PASS_LIMIT_MIN:g}; with --batch)",
+        f"{bench_run.PASS_LIMIT_MIN:g} with --batch, "
+        f"{bench_run.TRUTH_PASS_LIMIT_MIN:g} for a truth set's pass)",
     )
     p_run.add_argument(
         "--workers",
@@ -3063,14 +3065,21 @@ def _main(args) -> int:
                 load_state=lambda: load_state(home, instance.env),
                 save_state=lambda state: save_state(home, state),
                 jobs=getattr(args, "jobs", bench_run.JOBS),
-                budget_s=getattr(args, "budget_min", bench_run.BUDGET_MIN) * 60,
+                budget_s=(
+                    None
+                    if getattr(args, "budget_min", None) is None
+                    else args.budget_min * 60
+                ),
                 run_limit_s=(
                     None
                     if getattr(args, "run_limit_min", None) is None
                     else args.run_limit_min * 60
                 ),
-                pass_limit_s=getattr(args, "pass_limit_min", bench_run.PASS_LIMIT_MIN)
-                * 60,
+                pass_limit_s=(
+                    None
+                    if getattr(args, "pass_limit_min", None) is None
+                    else args.pass_limit_min * 60
+                ),
                 workers=getattr(args, "workers", bench_run.WORKERS),
             )
             if args.command == "baseline":

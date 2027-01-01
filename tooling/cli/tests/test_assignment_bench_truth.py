@@ -354,7 +354,11 @@ def test_a_truth_run_passes_the_set_s_batch_and_scores_three_columns(rig):
     summary = json.loads((out / "run.json").read_text())
     assert summary["card"]["verdict"] == "written"
     assert summary["sets"]["Ua"]["truth"]["on_card"] is True
-    assert summary["sets"]["Ua"]["truth"]["passes"][0]["status"] == "completed"
+    one = summary["sets"]["Ua"]["truth"]["passes"][0]
+    assert one["status"] == "completed"
+    # What the pass cost, stage by stage, as the batch arm keeps it.
+    assert one["stages"] == brun.stage_minutes({"stages": rig.server.pass_stages})
+    assert any(s["minutes"] is not None for s in one["stages"].values())
 
 
 def test_a_scorer_whose_file_moved_is_not_read(rig):
@@ -478,6 +482,49 @@ def test_a_pass_behind_for_another_reason_says_the_state(rig):
         "inapp"
     ]
     assert inapp["note"].endswith("the batch's state after the pass is behind")
+
+
+def test_a_truth_set_has_a_budget_and_a_pass_limit_of_its_own(rig):
+    runner = rig.runner(budget_s=None)
+    assert runner.budget() == brun.BUDGET_MIN * 60
+    assert runner.budget(truth=True) == brun.TRUTH_BUDGET_MIN * 60
+    assert runner.pass_limit() == brun.PASS_LIMIT_MIN * 60
+    assert runner.pass_limit(truth=True) == brun.TRUTH_PASS_LIMIT_MIN * 60
+    # One named on the command line is every set's.
+    named = rig.runner(budget_s=60.0, pass_limit_s=30.0)
+    assert named.budget(truth=True) == named.budget() == 60.0
+    assert named.pass_limit(truth=True) == named.pass_limit() == 30.0
+
+
+def test_a_truth_pass_past_the_default_limits_is_waited_for(rig):
+    # Ends after the default set budget and pass limit, inside the truth ones.
+    ends_s = (brun.BUDGET_MIN + 5) * 60
+    launch = rig.server.assign_batch
+
+    def slow(batch, fold):
+        # The pass alone: a sample's run keeps its own limit.
+        rig.server.polls = int(ends_s / 60) + 2
+        return launch(batch, fold)
+
+    rig.server.assign_batch = slow
+    runner = rig.runner(budget_s=None, poll_s=60.0)
+    assert runner.run("topic", sets=["Ua"]) == 0
+    assert rig.clock() > ends_s > brun.PASS_LIMIT_MIN * 60
+    readings = json.loads((rig.card_dir() / "truth.json").read_text())["sets"]["Ua"]
+    assert "answer" in readings["inapp"]
+
+
+def test_a_truth_pass_the_server_never_ends_is_stalled_at_the_truth_limit(rig):
+    rig.server.pass_end = None
+    runner = rig.runner(budget_s=None, poll_s=60.0)
+    assert runner.run("topic", sets=["Ua"]) == 1
+    summary = json.loads((rig.card_dir() / "run.json").read_text())
+    truth = summary["sets"]["Ua"]["truth"]
+    assert truth["on_card"] is False and truth["off"] == "stalled"
+    assert truth["passes"][0]["minutes"] >= brun.TRUTH_PASS_LIMIT_MIN
+    log = (rig.card_dir() / "run.log").read_text()
+    assert f"past the {brun.TRUTH_PASS_LIMIT_MIN:g} min limit" in log
+    assert f"within {brun.TRUTH_BUDGET_MIN:.0f} min" in log
 
 
 def test_a_truth_set_beside_a_default_set_adds_its_section_to_the_card(rig):

@@ -368,8 +368,8 @@ box in the caller's own session, one run at a time. In order:
    a shift inside the sample's window for one, is counted as refused, not as
    a failure. It waits for every run. With `--batch` the set's batch arm
    follows ("The batch arm", below).
-6. **The time budget.** Each set has `--budget-min` minutes (default 120)
-   for its runs. A set that runs out is left off the card whole, so a diff
+6. **The time budget.** Each set has `--budget-min` minutes (default 120, and
+   720 for a truth set) for its runs. A set that runs out is left off the card whole, so a diff
    never compares half a set. The runs it left behind are released when the
    backend next starts. A Ctrl-C, or a job that breaks on any sample, the
    first or one behind a run still going, stops the runs in flight from
@@ -414,7 +414,9 @@ box in the caller's own session, one run at a time. In order:
      that launch do not count. The default is 60 minutes: twice the slowest
      completed pass in the bench's cards on 2026-12-08, rounded up to 10
      minutes. Over 89 completed passes of the 15 `--batch` runs the bench
-     had made, the slowest took 27.1 minutes. The set's budget still ends
+     had made, the slowest took 27.1 minutes. A truth set's one pass has a
+     default of its own, 600 minutes ("Truth sets", "What it costs"). The
+     set's budget still ends
      the wait when it comes first, as `over_budget`. A stalled pass stays in
      flight on the server, so the run launches nothing more on the set's
      batches; the cleanup stops the backend and puts the database back from
@@ -790,10 +792,15 @@ it apart from every other set.
 a control, never the baseline. It reads the nightly's environment file. The
 install steps are in `docs/dev/assignment_bench.md`, "Operations".
 
-**What it costs.** Not measured yet: the first run on the hand-over's sets
-is MAS-1632's, and its time goes here. The set budget (120 minutes) and the
-pass limit (60) were measured on smaller sets; the largest truth set holds
-198 files.
+**What it costs.** Not measured in full yet: the first run on the hand-over's
+sets is MAS-1632's, and its time goes here. A pass judges the set's files one
+after another on one core (mascope#3507), so it grows with the files: about
+14 seconds a file on a light set, 45 on a heavy one. The set budget (120
+minutes) and the pass limit (60) were measured on smaller sets, and a truth
+set of 80 files was still in its pass at 60 minutes; the largest holds 230.
+So a truth set has defaults of its own, 720 and 600 minutes, until the first
+run says what they should be. `--budget-min` and `--pass-limit-min` set them
+for every set of a run. `run.json` keeps each pass's minutes stage by stage.
 
 ## A run config (`--config`)
 

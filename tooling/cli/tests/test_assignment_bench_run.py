@@ -1999,9 +1999,8 @@ def test_the_command_line_runs_a_run(tmp_path, monkeypatch):
     assert calls[2] == ("topic", ["Db", "Et"], True, True, False)
 
     assert bench.main(["--home", home, "run", "topic"]) == 0
-    assert (
-        calls[3]["jobs"] == brun.JOBS and calls[3]["budget_s"] == brun.BUDGET_MIN * 60
-    )
+    # No budget named: the run takes that of each set's kind.
+    assert calls[3]["jobs"] == brun.JOBS and calls[3]["budget_s"] is None
     assert calls[3]["workers"] == brun.WORKERS
     assert calls[4:6] == [
         ("reuse", "topic", None, False, False, False),

@@ -278,6 +278,13 @@ RUN_LIMIT_DECOYS_MIN = 60.0
 #: "The pass limit").
 PASS_LIMIT_MIN = 60.0
 
+#: The same two for a truth set (MAS-1632), whose files are up to 230: its
+#: pass judges the set's files one after another, so it grows with them, and
+#: one of 80 files was still running at the limit above. PROVISIONAL, until
+#: the first run is measured (README "Truth sets", "What it costs").
+TRUTH_BUDGET_MIN = 720.0
+TRUTH_PASS_LIMIT_MIN = 600.0
+
 #: ``run.json``'s format.
 SUMMARY_FORMAT = 1
 
@@ -1514,12 +1521,15 @@ class BenchRun:
     :ivar compare: Makes the card (:class:`CompareRuns`, a fake in the tests).
     :ivar api_of: The run's API, from the bench's URL and SDK token.
     :ivar workers: The ref's backend's uvicorn workers.
+    :ivar budget_s: Seconds a set may take; None for :data:`BUDGET_MIN`, or
+        :data:`TRUTH_BUDGET_MIN` on a truth set.
     :ivar run_limit_s: Seconds one run may take from its 202 before the bench
         stops waiting on it; None for :data:`RUN_LIMIT_MIN`, or
         :data:`RUN_LIMIT_DECOYS_MIN` on a run with the decoy arms.
     :ivar pass_limit_s: Seconds a pass of the batch stages may take from the
-        launch that returned its run id before the bench stops waiting on it
-        (:data:`PASS_LIMIT_MIN`).
+        launch that returned its run id before the bench stops waiting on it;
+        None for :data:`PASS_LIMIT_MIN`, or :data:`TRUTH_PASS_LIMIT_MIN` on a
+        truth set.
     :ivar stall_s: Seconds the comparison may write nothing before it is stopped.
     :ivar tool: The bench and comparison folders the card is made with, for
         the engine digest (:func:`tool_digest`).
@@ -1533,9 +1543,9 @@ class BenchRun:
     compare: Callable[..., int] = field(default_factory=CompareRuns)
     api_of: Callable[[str, str], RunApi] = TokenApi
     jobs: int = JOBS
-    budget_s: float = BUDGET_MIN * 60
+    budget_s: float | None = None
     run_limit_s: float | None = None
-    pass_limit_s: float = PASS_LIMIT_MIN * 60
+    pass_limit_s: float | None = None
     workers: int = WORKERS
     stall_s: float = COMPARE_STALL_MIN * 60
     tool: tuple[Path, ...] = TOOL
@@ -1551,6 +1561,18 @@ class BenchRun:
         if self.run_limit_s is not None:
             return self.run_limit_s
         return (RUN_LIMIT_DECOYS_MIN if decoys else RUN_LIMIT_MIN) * 60
+
+    def budget(self, truth: bool = False) -> float:
+        """Seconds a set may take (:attr:`budget_s`)."""
+        if self.budget_s is not None:
+            return self.budget_s
+        return (TRUTH_BUDGET_MIN if truth else BUDGET_MIN) * 60
+
+    def pass_limit(self, truth: bool = False) -> float:
+        """Seconds a pass may take from its launch (:attr:`pass_limit_s`)."""
+        if self.pass_limit_s is not None:
+            return self.pass_limit_s
+        return (TRUTH_PASS_LIMIT_MIN if truth else PASS_LIMIT_MIN) * 60
 
     def run(
         self,
@@ -2037,7 +2059,8 @@ class BenchRun:
         batch = batch and not p.truth
         before = p.snapshot()
         start = self.clock()
-        deadline = start + self.budget_s
+        budget = self.budget(p.truth)
+        deadline = start + budget
         limit = self.run_limit(decoys)
         lock = threading.Lock()
         done = [0]
@@ -2098,7 +2121,7 @@ class BenchRun:
             f"set {p.name}: running the engine on {len(p.samples)} sample(s)"
             + (f" and {len(arms)} decoy arm(s) each" if arms else "")
             + (" and once more for the batch pass" if batch and arm_off is None else "")
-            + f", {self.jobs} at once, within {self.budget_s / 60:.0f} min"
+            + f", {self.jobs} at once, within {budget / 60:.0f} min"
             + f", each run within {limit / 60:g} min"
         )
         rows = self._pooled(list(p.samples), work)
@@ -2134,7 +2157,7 @@ class BenchRun:
             for sample in list(p.samples):
                 p.leave_out("over_budget", sample, "the set's budget ran out")
             runlog.say(
-                f"set {p.name}: over its budget of {self.budget_s / 60:.0f} min; "
+                f"set {p.name}: over its budget of {budget / 60:.0f} min; "
                 f"not on the card"
             )
         self._note_left_out(runlog, p, before)
@@ -2213,7 +2236,7 @@ class BenchRun:
             return {**arm, "off": "no_batch"}
         batch_id = groups[0]
         runlog.say(f"set {p.name}: a pass of the batch stages on its own batch")
-        one = self._pass(api, batch_id, deadline, runlog)
+        one = self._pass(api, batch_id, deadline, runlog, self.pass_limit(truth=True))
         arm["passes"].append(one)
         runlog.say(f"set {p.name}: {pass_line(one)}")
         if one["status"] != "completed":
@@ -2292,7 +2315,7 @@ class BenchRun:
         that is refused, fails, is cancelled or ends with a stage stale, and a
         sample whose run after the pass does not complete leave the arm off
         the set's card (:data:`ARM_OFF`); the control stands. So does a pass
-        still running :attr:`pass_limit_s` after its launch (``stalled``):
+        still running at :meth:`pass_limit` after its launch (``stalled``):
         it stays in flight on the server, so nothing more is launched on its
         batch, nor on the set's other batches, in this run.
 
@@ -2359,10 +2382,17 @@ class BenchRun:
             return self._arm_off(p, "runs_failed", runlog, arm)
         return {**arm, "off": None}
 
-    def _pass(self, api: RunApi, batch: str, deadline: float, runlog: RunLog) -> dict:
+    def _pass(
+        self,
+        api: RunApi,
+        batch: str,
+        deadline: float,
+        runlog: RunLog,
+        limit_s: float | None = None,
+    ) -> dict:
         """Launch one pass of the batch stages on ``batch`` and wait for it,
-        while the set's budget lasts, and for at most :attr:`pass_limit_s`
-        from the launch that returned its run id. The waits on a busy batch
+        while the set's budget lasts, and for at most ``limit_s`` seconds
+        (None for :meth:`pass_limit`) from the launch that returned its run id. The waits on a busy batch
         before that launch do not count toward the limit; whichever of the
         budget and the limit comes first ends the wait.
 
@@ -2415,7 +2445,9 @@ class BenchRun:
             return end("refused", f"{launch.code}: {launch.reason}")
         out["run_id"] = launch.run_id
         launched = self.clock()
-        stall_at = launched + self.pass_limit_s
+        if limit_s is None:
+            limit_s = self.pass_limit()
+        stall_at = launched + limit_s
         status = None
         transient = 0
         while True:
@@ -2449,7 +2481,7 @@ class BenchRun:
                     "stalled",
                     f"status {status or 'not read'}, no end "
                     f"{(now - launched) / 60:.1f} min after its launch, past the "
-                    f"{self.pass_limit_s / 60:g} min limit",
+                    f"{limit_s / 60:g} min limit",
                 )
             self.sleep(self.poll_s)
         summary = run.get("summary") if isinstance(run.get("summary"), dict) else {}
@@ -3196,7 +3228,12 @@ class BenchRun:
                     "on_card": truth.get("off") is None,
                     "minutes": truth.get("minutes"),
                     "passes": [
-                        {k: one.get(k) for k in ("status", "minutes", "current")}
+                        # Its time per stage too: the pass is most of what a
+                        # large truth set costs (README, "What it costs").
+                        {
+                            k: one.get(k)
+                            for k in ("status", "minutes", "current", "stages")
+                        }
                         for one in truth.get("passes") or []
                     ],
                     **({"behind": truth["behind"]} if truth.get("behind") else {}),

@@ -651,7 +651,8 @@ to run the commands against any instance and how to ask for a card.
   provenance with a request of its own (#3134), about 67 minutes more. The
   decoy arms add three engine runs per Orbitrap sample. The default budget
   is 120 minutes a set, for its runs; the card has none, and is stopped
-  only when it writes nothing for 30 minutes.
+  only when it writes nothing for 30 minutes. The truth sets are larger and
+  have a budget of their own (the README, "Truth sets", "What it costs").
 
 ## 11. Open
 
