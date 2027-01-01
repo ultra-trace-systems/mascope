@@ -1905,10 +1905,19 @@ def update(
     _run_compose(["up", "--detach"])
     _, unhealthy = _wait_for_stack()
     if unhealthy is not None:
+        # The checkout moves only on success, so `up` would still deploy the
+        # release it names. --version refuses an image tag of no release.
+        retry = (
+            f"mascope prod update --version {target}"
+            if target == "latest" or is_release_tag(target)
+            else f"MASCOPE_VERSION={target} mascope prod update"
+        )
         runtime.logger.error(
             f"The stack was updated to '{target}' but the {unhealthy} did not "
             f"report healthy. See 'mascope prod logs {unhealthy}'. Nothing was "
-            "rolled back, and the previous release's images are kept."
+            "rolled back, and the previous release's images are kept. Once the "
+            f"cause is fixed, run '{retry}' again, not 'mascope prod up', which "
+            "can start the previous release."
         )
         raise typer.Exit(1)
     _prune_images()  # reclaim the superseded release's images

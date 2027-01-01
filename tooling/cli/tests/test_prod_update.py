@@ -365,6 +365,35 @@ def test_manual_update_keeps_the_images_of_an_unhealthy_stack(
     assert any(f"the {service} did not report healthy" in e for e in errors), errors
 
 
+@pytest.mark.parametrize(
+    ("target", "retry"),
+    [
+        ("v1.12.0", "mascope prod update --version v1.12.0"),
+        ("latest", "mascope prod update --version latest"),
+        # --version refuses it: only the env var deploys such an image tag.
+        ("develop-build", "MASCOPE_VERSION=develop-build mascope prod update"),
+    ],
+)
+def test_failed_manual_update_names_the_command_that_finishes_it(
+    manual_update, cli_runner, target, retry
+):
+    """
+    The checkout still names the previous release, so `prod up` would start it.
+    """
+    errors = []
+    manual_update.setenv("MASCOPE_VERSION", target)
+    manual_update.setenv("_MASCOPE_VERSION_PINNED", "1")
+    manual_update.setattr(prod_main, "_run_compose", lambda *a, **k: None)
+    manual_update.setattr(prod_main.auto_update, "wait_healthy", lambda c: False)
+    manual_update.setattr(prod_main.runtime.logger, "error", errors.append)
+
+    result = cli_runner.invoke(prod_main.prod_app, ["update"])
+
+    assert result.exit_code == 1
+    assert len(errors) == 1
+    assert f"run '{retry}' again, not 'mascope prod up'" in errors[0]
+
+
 def test_manual_update_prunes_once_backend_and_frontend_are_healthy(
     manual_update, cli_runner
 ):
