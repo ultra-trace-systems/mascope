@@ -55,11 +55,11 @@ describe('tab store: match-tab auto-switch', () => {
     expect(tab.active).toBe('batch')
   })
 
-  it('auto-switches to the match tab with peak-centric assignment on too', async () => {
-    // The Dashboard renders the Match tab either way - the two paradigms
-    // coexist - so visualizing an ion always has somewhere to go. Standing this
-    // watcher down under the flag once left the visualization set with no tab
-    // showing it.
+  it('keeps the ledger scope when an ion is visualized with peak-centric assignment on', async () => {
+    // With the flag on there is no Match tab (MAS-713): the detail column
+    // shows a visualized ion in place of the card (the openMatch store's
+    // viewOpen), so the visualization still has somewhere to go, and `active`
+    // stays the ledger's scope. A move to 'match' would read as Whole batch.
     flags.peakAssignment = true
     const tab = useTab()
     tab.active = 'batch'
@@ -67,7 +67,7 @@ describe('tab store: match-tab auto-switch', () => {
     state.data.match.visualized.ion = { target_ion_id: 'i1' }
     await nextTick()
 
-    expect(tab.active).toBe('match')
+    expect(tab.active).toBe('batch')
   })
 
   it('leaves a user working in the sample tab where they are', async () => {

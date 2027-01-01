@@ -76,7 +76,7 @@ function makeApp(assignmentsByPeak) {
   })
 }
 
-function mountPane() {
+function mountPane({ Button = true } = {}) {
   const record = (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '')
   return mount(PaneBrowserPeak, {
     global: {
@@ -85,7 +85,7 @@ function mountPane() {
         TabMenu: true,
         DataTable: DataTableStub,
         Column: ColumnStub,
-        Button: true,
+        Button,
         ProgressSpinner: true
       },
       directives: { tooltip: { mounted: record, updated: record } }
@@ -165,5 +165,46 @@ describe('PaneBrowserPeak height', () => {
 
     expect(PaneBrowserPeak.props ?? {}).not.toHaveProperty('height')
     expect(wrapper.findComponent({ name: 'DataTableStub' }).vm.$attrs.scrollHeight).toBe('flex')
+  })
+})
+
+// A matched isotope's button opens its match in a collection that matched it:
+// the focused one where it is among them, else the first (lib/matchCollections.js,
+// the rule Open match on a ledger row shares, MAS-1772).
+describe('PaneBrowserPeak formula buttons', () => {
+  const MATCH = {
+    target_ion_id: 'ti-1',
+    target_isotope_id: 'iso-1',
+    target_isotope_formula: 'NO3-',
+    target_ion_formula: 'NO3-',
+    target_compound_formula: 'HNO3',
+    ionization_mechanism_id: 'm-1',
+    target_collection_ids: ['tc-1', 'tc-2']
+  }
+  const ButtonStub = {
+    emits: ['click'],
+    template: '<button class="formula-button" @click="$emit(\'click\')"><slot /></button>'
+  }
+  const open = async (focusedId) => {
+    app.data.peak.list = [{ peak_id: 1, mz: 62.99, height: 10, match: [MATCH] }]
+    app.data.match = { collection: { focusedId }, visualized: { set: vi.fn() } }
+    app.data.ionization = { mechanism: { list: [] } }
+    app.ui.tab = { active: 'sample' }
+    wrapper = mountPane({ Button: ButtonStub })
+    await wrapper.get('.formula-buttons .formula-button').trigger('click')
+    return app.data.match.visualized.set.mock.calls[0][0]
+  }
+
+  it('opens the match in the focused collection where it matched', async () => {
+    expect(await open('tc-2')).toEqual({
+      sampleId: 's-1',
+      ionId: 'ti-1',
+      collectionId: 'tc-2',
+      isotopeId: 'iso-1'
+    })
+  })
+
+  it('opens it in the first collection that matched where the focused one did not', async () => {
+    expect((await open('tc-9')).collectionId).toBe('tc-1')
   })
 })

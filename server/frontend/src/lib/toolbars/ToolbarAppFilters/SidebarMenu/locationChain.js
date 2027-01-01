@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { peakAssignmentEnabled } from '@/lib/features'
 import { locationCrumbs } from '@/lib/location/crumbs'
 import { outlineOrder } from '@/lib/sidebar/outline'
+import { useOpenMatch } from '@/lib/panes/PaneBrowserMatch/stores/openMatch.js'
 import { useSampleScroller } from '@/lib/panes/PaneBrowserSample/stores/sampleScroller.js'
 import { useApp } from '@/stores'
 import { isAcquisitionWorkspace } from '@/stores/data/modules/workspace'
@@ -23,6 +24,10 @@ import { isAcquisitionWorkspace } from '@/stores/data/modules/workspace'
 export function useLocationChain() {
   const app = useApp()
   const sampleScroller = useSampleScroller()
+  // With peak assignment on, the chain below the sample follows the detail
+  // column: the ledger's row, or the collection and the ion while *Open
+  // match* shows a match there (MAS-713). Without it, the Targets view.
+  const openMatch = peakAssignmentEnabled ? useOpenMatch() : null
 
   // The samples in the order the sample table shows them, sorted and
   // filtered: none when its search matches nothing. The store's own list only
@@ -43,9 +48,7 @@ export function useLocationChain() {
       ),
       samples: app.data.sample?.selected ?? [],
       sampleOrder: sampleOrder.value,
-      // With peak assignment on, the chain below the sample follows the
-      // ledger: its focused row (MAS-713). Without it, the Targets view.
-      mode: peakAssignmentEnabled ? 'assignments' : 'targets',
+      mode: openMatch && !openMatch.viewOpen ? 'assignments' : 'targets',
       collection: app.data.match?.collection.focused ?? null,
       ion: app.data.match?.visualized.ion ?? null,
       peak,

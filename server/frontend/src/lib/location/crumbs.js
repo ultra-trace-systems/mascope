@@ -9,8 +9,9 @@
  * Below the sample the chain follows the view the main area shows: the target
  * collection and the ion whose match is open in the Targets view, the focused
  * row of the sample's ledger (its peak) in the Assignments view. Without the
- * peak-assignment feature the view is always Targets, and with it Assignments
- * (MAS-713; the caller, SidebarMenu/locationChain.js, says which).
+ * peak-assignment feature the view is always Targets; with it, Assignments but
+ * while *Open match* shows a match in the detail column (MAS-713; the caller,
+ * SidebarMenu/locationChain.js, says which).
  */
 
 /**

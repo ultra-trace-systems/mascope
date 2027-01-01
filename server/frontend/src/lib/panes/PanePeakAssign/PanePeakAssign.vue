@@ -9,6 +9,7 @@ import CardLevel from './card/CardLevel.vue'
 import CardMeasurements from './card/CardMeasurements.vue'
 import CardNoOwnRun from './card/CardNoOwnRun.vue'
 import CardNotes from './card/CardNotes.vue'
+import CardOpenMatch from './card/CardOpenMatch.vue'
 import CardRunNotice from './card/CardRunNotice.vue'
 import CardSource from './card/CardSource.vue'
 import CardSkeleton from './card/CardSkeleton.vue'
@@ -76,6 +77,7 @@ const {
   >
     <CardFrame v-if="focusedAssignment">
       <CardAnswer />
+      <CardOpenMatch scope="sample" />
       <CardRunNotice />
       <CardNoOwnRun />
       <CardSkeleton v-if="loading" />

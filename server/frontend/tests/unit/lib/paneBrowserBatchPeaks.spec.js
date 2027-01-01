@@ -773,6 +773,45 @@ describe('PaneBrowserBatchPeaks the Targets chip', () => {
     wrapper = await mountPane({ peaks: [peak('bp-n1', 'assigned', 0.8)] })
     expect(targetsChip().exists()).toBe(false)
   })
+
+  // The same rows carry Open match in their context menu (MAS-1772): the
+  // table's right-click goes to the row menu, in the batch scope, with the
+  // chip's test of a target row.
+  it("hands a row's right-click to the row menu, with the chip's test", async () => {
+    const open = vi.fn()
+    const RowMenuStub = {
+      name: 'LedgerRowMenu',
+      props: ['scope', 'hasTarget'],
+      data: () => ({ row: { batch_peak_id: 'bp-t2' } }),
+      methods: { open },
+      template: '<div class="row-menu" />'
+    }
+    app = makeApp({ peaks })
+    localStorage.clear()
+    setActivePinia(createPinia())
+    wrapper = mount(PaneBrowserBatchPeaks, {
+      global: {
+        stubs: { ...GLOBAL_STUBS, LedgerRowMenu: RowMenuStub },
+        directives: { tooltip: {}, help: {} }
+      }
+    })
+    await wrapper.vm.$nextTick()
+    const menu = wrapper.findComponent({ name: 'LedgerRowMenu' })
+    const table = wrapper.findComponent({ name: 'DataTable' })
+    const row = wrapper.vm.rows.find((r) => r.batch_peak_id === 'bp-t1')
+    const event = { originalEvent: new MouseEvent('contextmenu'), data: row }
+
+    table.vm.$emit('row-contextmenu', event)
+    expect(open).toHaveBeenCalledWith(event)
+    expect(menu.props('scope')).toBe('batch')
+    expect(menu.props('hasTarget')(row)).toBe(true)
+    expect(menu.props('hasTarget')(wrapper.vm.rows.find((r) => r.batch_peak_id === 'bp-n1'))).toBe(
+      false
+    )
+    // The table marks the row the menu is open on.
+    expect(table.vm.$attrs.contextMenu).not.toBe(undefined)
+    expect(table.vm.$attrs.contextMenuSelection).toEqual({ batch_peak_id: 'bp-t2' })
+  })
 })
 
 // The cells of an anchor a source role accounts for: the ion in the formula

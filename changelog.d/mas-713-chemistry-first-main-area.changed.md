@@ -10,6 +10,9 @@
   plotted, the batch chart takes the time series' place, a dotted line marks
   the focused sample, and a click on a point focuses that sample. The ledger's
   tier strip gains a **Targets** chip, which keeps the rows a target compound
-  names, and while it is on the tier chips count those rows alone. The scope
-  is kept in the page's address, and each switch is a step of the browser's
-  **Back**. With peak assignment off, the dashboard is as it was.
+  names, and while it is on the tier chips count those rows alone. A target
+  row's **Open match**, in its right-click menu or under its card's answer,
+  shows the target's match in the detail column, with the match parameters
+  and **Rate Match**, until **Back to the assignment**. The scope is kept in
+  the page's address, and each switch is a step of the browser's **Back**.
+  With peak assignment off, the dashboard is as it was.

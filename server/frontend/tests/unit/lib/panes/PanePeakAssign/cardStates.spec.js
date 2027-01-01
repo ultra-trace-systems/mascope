@@ -1,6 +1,7 @@
 import { describe, it, onTestFinished, expect, vi, beforeEach, afterEach } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { num } from '@/lib/formatters'
 import {
@@ -267,6 +268,8 @@ const buttonsLabelled = (wrapper, label) =>
   wrapper.findAll('button').filter((button) => button.text() === label)
 
 beforeEach(() => {
+  // The card's Open match entry reads its own store (CardOpenMatch.vue).
+  setActivePinia(createPinia())
   reset()
   tab.active = 'batch'
   launcher.configVisible = false

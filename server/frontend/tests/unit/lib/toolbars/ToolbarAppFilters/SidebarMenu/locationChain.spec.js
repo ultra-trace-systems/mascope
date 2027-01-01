@@ -11,9 +11,10 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const mocks = vi.hoisted(() => ({
   app: null,
-  // With peak assignment on, the view below the sample is the ledger's
-  // (MAS-713).
+  // With peak assignment on, the view below the sample is the detail
+  // column's: the ledger's row, or the match *Open match* shows (MAS-713).
   flags: { peakAssignment: false },
+  openMatch: null,
   menus: {
     batch: null,
     dataset: null,
@@ -28,6 +29,9 @@ vi.mock('@/lib/features', () => ({
   get peakAssignmentEnabled() {
     return mocks.flags.peakAssignment
   }
+}))
+vi.mock('@/lib/panes/PaneBrowserMatch/stores/openMatch.js', () => ({
+  useOpenMatch: () => mocks.openMatch
 }))
 vi.mock('@/stores/auth', () => ({ useAuth: () => ({ user: { user_id: 1 } }) }))
 vi.mock('@/stores/data/modules/workspace', async (importOriginal) => ({
@@ -90,7 +94,8 @@ const workspaceMenu = vi.fn()
 let closed
 
 // `mode` is the view below the sample: 'targets' is the layout without peak
-// assignment, 'assignments' the layout with it.
+// assignment, 'assignments' the layout with it, the detail column on the
+// ledger's row, and 'match' that layout with *Open match*'s view open.
 const mountMenu = async ({
   samples = [SAMPLES[0]],
   mode = 'targets',
@@ -104,6 +109,7 @@ const mountMenu = async ({
   closed = []
   const close = (level) => vi.fn(() => closed.push(level))
   mocks.flags.peakAssignment = mode !== 'targets'
+  mocks.openMatch = reactive({ viewOpen: mode === 'match' })
   mocks.app = reactive({
     data: {
       workspace: { focused: WORKSPACE, unfocus: close('workspace') },
@@ -232,6 +238,20 @@ describe('the chain below the batch', () => {
       'HNO3NO3- · m/z 124.9837'
     ])
     expect(crumb('peak').attributes('aria-current')).toBe('location')
+  })
+
+  it('goes to the collection and the ion while Open match shows a match', async () => {
+    await mountMenu({ mode: 'match', peak: PEAK })
+
+    expect(said()).toEqual([
+      'Workspace 1',
+      'Dataset 1',
+      'Batch 1',
+      'Alpha',
+      'Calibrants',
+      'HNO3NO3-'
+    ])
+    expect(crumb('ions').attributes('aria-current')).toBe('location')
   })
 
   it('counts several selected samples, with no sample arrows', async () => {

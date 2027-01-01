@@ -4598,6 +4598,43 @@ describe('PaneBrowserAssignment the Targets chip', () => {
     const wrapper = await mountPane()
     expect(targetsChip(wrapper).exists()).toBe(false)
   })
+
+  // The same rows carry Open match in their context menu (MAS-1772): the
+  // table's right-click goes to the row menu, in the sample scope, with the
+  // chip's test of a target row.
+  it("hands a row's right-click to the row menu, with the chip's test", async () => {
+    const open = vi.fn()
+    const RowMenuStub = {
+      name: 'LedgerRowMenu',
+      props: ['scope', 'hasTarget'],
+      data: () => ({ row: { sample_peak_id: 'p-t2' } }),
+      methods: { open },
+      template: '<div class="row-menu" />'
+    }
+    const wrapper = mount(PaneBrowserAssignment, {
+      global: {
+        stubs: { ...GLOBAL_STUBS, LedgerRowMenu: RowMenuStub },
+        directives: { tooltip: {}, help: {} }
+      }
+    })
+    await wrapper.vm.$nextTick()
+    const menu = wrapper.findComponent({ name: 'LedgerRowMenu' })
+    const table = wrapper.findComponent({ name: 'DataTable' })
+    const row = wrapper.vm.rows.find((r) => r.peak_assignment_id === 't1')
+    const event = { originalEvent: new MouseEvent('contextmenu'), data: row }
+
+    table.vm.$emit('row-contextmenu', event)
+    expect(open).toHaveBeenCalledWith(event)
+    expect(menu.props('scope')).toBe('sample')
+    expect(menu.props('hasTarget')(row)).toBe(true)
+    expect(
+      menu.props('hasTarget')(wrapper.vm.rows.find((r) => r.peak_assignment_id === 'n1'))
+    ).toBe(false)
+    // The table marks the row the menu is open on.
+    expect(table.vm.$attrs.contextMenu).not.toBe(undefined)
+    expect(table.vm.$attrs.contextMenuSelection).toEqual({ sample_peak_id: 'p-t2' })
+    wrapper.unmount()
+  })
 })
 
 // The source's and the instrument's peaks, each with a chip of its own after the

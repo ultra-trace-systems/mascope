@@ -5,12 +5,20 @@ import { useMagicKeys } from '@vueuse/core'
 
 import Button from 'primevue/button'
 
+import { peakAssignmentEnabled } from '@/lib/features'
+
 import FilterSample from './FilterSample.vue'
 import FilterTarget from './FilterTarget.vue'
 import FilterMechanism from './FilterMechanism.vue'
 import FilterBatchPeak from './FilterBatchPeak.vue'
 
 const { alt, c } = useMagicKeys()
+
+// The target collection's chip names the ions selected for the Batch tab's
+// chart, the Targets view's. With peak assignment on there is neither: a
+// collection is focused only by *Open match*, and the breadcrumb names it
+// with the ion (MAS-713).
+const targetChip = !peakAssignmentEnabled
 
 // provide a registration API
 const filters = ref([])
@@ -47,7 +55,7 @@ watchEffect(() => {
       style="opacity: 0.5"
     />
     <FilterSample />
-    <FilterTarget />
+    <FilterTarget v-if="targetChip" />
     <FilterMechanism />
     <FilterBatchPeak />
     <span v-if="filtering" class="pi pi-filter" style="opacity: 0.5" />

@@ -8,11 +8,12 @@ Each peak gets exactly one assignment per run, together with a **fit score** and
 
 !!! note "Peak assignment is off by default"
 
-    Targeted matching keeps working exactly as before either way — peak assignment is
-    an addition, not a replacement. Target collections, ion tables, the batch overview
-    and the Match tab are all unaffected. With it on, a sample is assigned against the
-    known target library as it is processed, the assignment views appear, and the
-    composition search reports assignment confidence.
+    Targeted matching keeps working either way — peak assignment is an addition, not a
+    replacement. Target collections are matched and scored as before. With it on, a
+    sample is assigned against the known target library as it is processed, the
+    assignment views take the main area (*The main area*, below), a target's match opens
+    from its row of the ledger with **Open match**, and the composition search reports
+    assignment confidence.
 
     A deployment switches it on by setting `peak_assignment = true` under `[meta]` in
     the environment's config toml and restarting the stack — that is the whole
@@ -2119,6 +2120,19 @@ flowchart LR
       marks the focused sample. Click a point to focus its sample and the peak it was
       measured from: the spectrum shows them, the line moves, and the ledger stays on
       **Whole batch**.
+
+- **Open match** shows a target's match in the detail column, in place of its three
+  rows: the matched isotopes, the **Match parameters** drawer and **Rate Match**, as
+  [the Match tab](../guides/target-collections.md#read-the-results) has them without
+  peak assignment. It is on the right-click menu of a row a target compound names, the
+  rows the **Targets** chip keeps, and under the answer on that row's card.
+  **Back to the assignment** returns to the card.
+    - The match is read in one sample: on **This sample** the ledger's sample, on
+      **Whole batch** the sample focused in the strip. With none focused, the entry is
+      off and hovering it says so.
+    - It opens in the target collection you last opened a match in, where that
+      collection holds the ion, else in the first of the batch's collections that does.
+      A target whose ion no collection of the batch holds has no **Open match**.
 
 The scope is part of the page's address, so a reload or a shared link opens on the same
 scope. A switch of scope is a step of the browser's history: **Back** returns to the scope
