@@ -33,6 +33,7 @@ from mascope_sdk.exceptions import (
     AuthenticationError,
     MascopeConnectionError,
     ServerError,
+    ValidationError,
 )
 
 
@@ -819,6 +820,27 @@ def test_without_a_deadline_stop_lets_the_retries_run(
     assert stopped == [True]
     assert len(uploads.calls) == 10
     assert (tmp_path / "failed_uploads" / "x.raw").exists()
+
+
+def test_refused_files_of_one_name_in_two_subfolders_are_both_kept(
+    make_agent, uploads, tmp_path
+):
+    """Found by the watcher, refused, and set aside without either
+    overwriting the other."""
+    uploads.error = ValidationError("refused", status_code=422)
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
+    agent = make_agent(recursive=True)
+    agent.start()
+    for name in ("a", "b"):
+        (tmp_path / name / "run.raw").write_bytes(name.encode())
+
+    copies = [tmp_path / "failed_uploads" / name / "run.raw" for name in ("a", "b")]
+    assert wait_for(
+        lambda: [copy.exists() and copy.read_bytes() for copy in copies] == [b"a", b"b"]
+    )
+    assert agent.stop()
+    assert len(uploads.calls) == 2
 
 
 def test_without_a_deadline_stop_ends_the_wait_for_an_outage(

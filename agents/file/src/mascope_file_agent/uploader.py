@@ -30,7 +30,8 @@ from mascope_sdk.exceptions import (
 
 
 #: The folder inside the watched one where files that could not be uploaded
-#: are set aside. Never watched.
+#: are set aside, each in the subfolder it has in the watched one. Never
+#: watched.
 FAILED_UPLOADS_DIR = "failed_uploads"
 
 #: Seconds between two looks at the files waiting to be uploaded.
@@ -684,7 +685,7 @@ class FileUploader:
         # Out of attempts, or refused outright: set the file aside where the
         # operator can find it, and say how to make it try again.
         try:
-            failed_dir = mkdir(self.settings.source, FAILED_UPLOADS_DIR)
+            failed_dir = mkdir(self._failed_dir(filepath))
             shutil.copyfile(filepath, os.path.join(failed_dir, name))
             self._keep_sidecar(filepath, failed_dir)
         except OSError as e:
@@ -703,6 +704,30 @@ class FileUploader:
             "once the cause is fixed, put it back in the watched folder to "
             "upload it."
         )
+
+    def _failed_dir(self, filepath: str) -> str:
+        """The folder a file is set aside in.
+
+        The file's own subfolder of the watched folder, under
+        ``FAILED_UPLOADS_DIR``, so that two files of one name in different
+        subfolders do not overwrite each other. A file that is not in the
+        watched folder, which only a program calling :meth:`enqueue` itself
+        can hand over, has no such subfolder and goes straight in.
+
+        :param filepath: Full path of the file being set aside
+        :type filepath: str
+        :return: The folder's path; it may not exist yet
+        :rtype: str
+        """
+        failed_dir = os.path.join(self.settings.source, FAILED_UPLOADS_DIR)
+        try:
+            subfolder = os.path.relpath(os.path.dirname(filepath), self.settings.source)
+        except ValueError:
+            # On another drive.
+            return failed_dir
+        if subfolder == os.curdir or subfolder.split(os.sep)[0] == os.pardir:
+            return failed_dir
+        return os.path.join(failed_dir, subfolder)
 
     def _keep_sidecar(self, filepath: str, failed_dir: str) -> None:
         """Set a file's acquisition record aside with it, if it has one.

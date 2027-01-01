@@ -357,9 +357,11 @@ instrument wrote.
 - If an upload keeps failing for another reason, the file is copied to a
   `failed_uploads` subfolder inside the watched folder. That is a server
   error on the file (HTTP 500), tried 10 times 30 seconds apart, or a refusal
-  (below), not tried again. After fixing the cause, copy the file back into
-  the watched folder to retry. The `failed_uploads` folder itself is never
-  watched, even with `recursive` enabled.
+  (below), not tried again. A file from a subfolder of the watched folder is
+  copied to the same subfolder of `failed_uploads`: `May\run.raw` goes to
+  `failed_uploads\May\run.raw`. After fixing the cause, copy the file back
+  into the watched folder to retry. The `failed_uploads` folder itself is
+  never watched, even with `recursive` enabled.
 - *"The watched folder could not be opened"*: the agent stopped at its
   start, because Windows did not open the watched folder within the two
   seconds the folder watcher waits. Check that the account the agent runs
