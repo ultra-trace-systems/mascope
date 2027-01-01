@@ -314,8 +314,11 @@ describe('useLocation.apply', () => {
     expect(app.current.ui.tab.hydrate).toHaveBeenCalledWith('batch')
 
     app.current = makeApp()
+    app.current.ui.tab.forgetPick = vi.fn()
     useLocation().apply({ tab: 'match' })
     expect(app.current.ui.tab.hydrate).not.toHaveBeenCalled()
+    // A tab picked just before must not keep the visualization from it.
+    expect(app.current.ui.tab.forgetPick).toHaveBeenCalledTimes(1)
   })
 })
 

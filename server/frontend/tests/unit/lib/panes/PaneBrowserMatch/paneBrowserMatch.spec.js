@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { reactive } from 'vue'
+import { nextTick, reactive } from 'vue'
 
 // The ledger column of the chemistry-first main area (MAS-713). With peak
 // assignment on, a bar with the scope switch - This sample, Whole batch - and
@@ -38,7 +38,7 @@ function makeApp({ tab = 'batch', sample = null, collection = null } = {}) {
         visualized: { clear: vi.fn() }
       }
     },
-    ui: { help: helpStub, tab: { active: tab } }
+    ui: { help: helpStub, tab: { active: tab, moved: null, pick: vi.fn() } }
   })
 }
 vi.mock('@/stores', () => ({ useApp: () => app }))
@@ -192,6 +192,26 @@ describe('PaneBrowserMatch with peak assignment', () => {
 
     expect(ledgerReturn.showSample).toHaveBeenCalledTimes(1)
     expect(ledgerReturn.back).not.toHaveBeenCalled()
+    // Recorded as the user's pick after the step, which does nothing once the
+    // scope is This sample.
+    expect(app.ui.tab.pick.mock.calls).toEqual([['sample']])
+    expect(app.ui.tab.pick.mock.invocationCallOrder[0]).toBeGreaterThan(
+      ledgerReturn.showSample.mock.invocationCallOrder[0]
+    )
+  })
+
+  it('flashes the scope switch when the tab store moved the scope by itself', async () => {
+    const wrapper = mountColumn({ tab: 'batch' })
+    expect(wrapper.find('.scope-moved').exists()).toBe(false)
+
+    app.ui.tab.moved = 'batch'
+    await nextTick()
+    expect(wrapper.find('.scope-switch-wrap').classes()).toContain('scope-moved')
+
+    // Back on This sample by hand before the flash ends: not the scope moved to.
+    app.ui.tab.active = 'sample'
+    await nextTick()
+    expect(wrapper.find('.scope-moved').exists()).toBe(false)
   })
 
   it("goes back to Whole batch by the ledger's way back, where it has one", () => {

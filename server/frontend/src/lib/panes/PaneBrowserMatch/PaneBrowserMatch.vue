@@ -60,6 +60,9 @@ function setScope(next) {
   if (!next || next === scope.value) return
   if (next === SCOPE_SAMPLE) {
     ledgerReturn.showSample()
+    // The user's own pick, which the tab store's watchers leave alone for a
+    // moment. Whole batch needs none: no watcher leaves it in this layout.
+    app.ui.tab.pick(SCOPE_SAMPLE)
   } else if (ledgerReturn.available) {
     ledgerReturn.back()
   } else {
@@ -169,6 +172,7 @@ watch(
           v-tooltip.bottom="noSample ? NO_SAMPLE_REASON : null"
           :aria-describedby="noSample ? reasonId : undefined"
           class="scope-switch-wrap"
+          :class="{ 'scope-moved': app.ui.tab.moved === scope }"
         >
           <SelectButton
             :modelValue="scope"

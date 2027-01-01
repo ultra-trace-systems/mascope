@@ -25,6 +25,17 @@ const DEFAULT_TAB = 'batch'
 // where that never happens (e.g. the chain never fully converges).
 const HYDRATE_MAX_MS = 20000
 
+// How long a tab the user picked by hand is theirs: for this long after the
+// pick, a watcher below does not move them to another tab. Long enough for a
+// match that was still loading when they picked, short enough that the next
+// thing they do moves the tab as always. A tab that can no longer show
+// anything is left at once all the same.
+export const PICK_GRACE_MS = 5000
+
+// How long a tab a watcher moved to is marked, for its header to flash once.
+// The flash itself is `.tab-moved` in src/style.css and lasts as long.
+export const MOVED_FLASH_MS = 1500
+
 export const useTab = defineStore('app.ui.tab', () => {
   const active = ref(DEFAULT_TAB)
 
@@ -32,6 +43,15 @@ export const useTab = defineStore('app.ui.tab', () => {
   // down so the tab we are restoring is the final word.
   const hydrating = ref(false)
   let hydrateTimer = null
+
+  // The tab the user last picked by hand and when, `{ tab, at }`, or null once
+  // that no longer counts. A tab opened by an action elsewhere (Open match, a
+  // click on a chart's point) sets `active` and is not a pick.
+  let picked = null
+
+  // The tab an automatic switch just moved to, for MOVED_FLASH_MS, else null.
+  const moved = ref(null)
+  let movedTimer = null
 
   const data = useData()
 
@@ -46,11 +66,26 @@ export const useTab = defineStore('app.ui.tab', () => {
     return tab
   }
 
-  // Leave the active tab when its condition does not hold: one step, to the
-  // default, whose own condition never fails.
-  const leaveStale = () => {
-    active.value = fallback(active.value)
+  // An automatic switch: move, and mark the tab so that its header says so.
+  const moveTo = (tab) => {
+    if (tab === active.value) return
+    active.value = tab
+    moved.value = tab
+    clearTimeout(movedTimer)
+    movedTimer = setTimeout(() => (moved.value = null), MOVED_FLASH_MS)
   }
+
+  // Leave the active tab when its condition does not hold: one step, to the
+  // default, whose own condition never fails. No pick holds it back: the tab
+  // is disabled.
+  const leaveStale = () => moveTo(fallback(active.value))
+
+  // Whether the user picked the active tab just now and it still has something
+  // to show. A switch skipped for it is not made up for later.
+  const pickHolds = () =>
+    picked?.tab === active.value &&
+    Date.now() - picked.at < PICK_GRACE_MS &&
+    fallback(active.value) === active.value
 
   // When visualized ion unfocused, leave the Match tab (see fallback()). A
   // newly visualized ion brings the Match tab forward in the layout without
@@ -64,7 +99,7 @@ export const useTab = defineStore('app.ui.tab', () => {
       if (!visualized && active.value === 'match') {
         leaveStale()
       } else if (visualized && active.value !== 'sample' && !peakAssignmentEnabled) {
-        active.value = 'match'
+        if (!pickHolds()) moveTo('match')
       }
     }
   )
@@ -84,7 +119,7 @@ export const useTab = defineStore('app.ui.tab', () => {
     (length, oldLength) => {
       if (hydrating.value) return
       if (oldLength === 0 && length > 0 && data.batch.focused) {
-        active.value = 'batch'
+        if (!pickHolds()) moveTo('batch')
       }
     }
   )
@@ -102,6 +137,22 @@ export const useTab = defineStore('app.ui.tab', () => {
   return {
     active,
     hydrating,
+    moved,
+    /**
+     * The user picked a tab by hand, on its header or on the ledger's scope
+     * switch: open it, and keep the watchers from moving it for PICK_GRACE_MS.
+     */
+    pick: (tab) => {
+      active.value = tab
+      picked = { tab, at: Date.now() }
+    },
+    /**
+     * Forget the last pick: the user went to another place since (browser
+     * Back, a link), and that place's tab is the newer choice.
+     */
+    forgetPick: () => {
+      picked = null
+    },
     default: () => {
       active.value = DEFAULT_TAB
     },
@@ -113,6 +164,7 @@ export const useTab = defineStore('app.ui.tab', () => {
     hydrate: (tab) => {
       if (!tab) return
       hydrating.value = true
+      picked = null
       active.value = tab
       clearTimeout(hydrateTimer)
       hydrateTimer = setTimeout(endHold, HYDRATE_MAX_MS)

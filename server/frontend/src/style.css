@@ -191,6 +191,20 @@
     gap: 0.5rem;
   }
 
+  /* A tab, or the ledger's scope, that the app moved to by itself flashes once
+     in the accent and fades to its own ground. The class is on for as long as
+     the animation runs (MOVED_FLASH_MS, stores/ui/tab.js). */
+  @keyframes tab-moved {
+    from {
+      background-color: color-mix(in srgb, var(--p-primary-color) 45%, transparent);
+    }
+  }
+
+  .tab-moved,
+  .scope-moved .p-togglebutton-checked .p-togglebutton-content {
+    animation: tab-moved 1.5s ease-out;
+  }
+
   .center {
     display: grid;
     place-items: center;
