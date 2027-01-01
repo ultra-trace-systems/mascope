@@ -196,6 +196,12 @@ Mascope's facts:
   formula on below 4, by the rule that holds each (`G2_level_held`), read off
   the head of the row's level line, where the rules write the rule that
   decided first.
+- **A decoy arm** is levelled in its control's calibrated window, as the
+  contract levels an arm in its main run's context (§10.4): its rows are
+  placed, and their competitors counted, in the window the control recorded.
+  The arm's own line efficiency and 13C band are still its own, where the
+  contract takes its main run's; on the demo bromide sample the two runs'
+  efficiencies agree and neither 13C band is calibrated.
 
 ## Negative records
 

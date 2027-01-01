@@ -247,6 +247,7 @@ def record_sample_window(
     reagent_lines: Sequence[dict] = (),
     source_line_cap: Optional[SourceLineCap] = None,
     instrument_type: Optional[str] = None,
+    inherited: Optional[dict] = None,
 ) -> dict:
     """Record a sample's calibrated window (:func:`sample_window`), and on
     each committed row and each anchoring source line what it is of it.
@@ -257,18 +258,29 @@ def record_sample_window(
     rows' positions read by its batch (:func:`peak_window`), whose pool or run
     sigma it is then lent.
 
-    :return: The window's record, for the run's measurement model record.
+    :param inherited: A window another run recorded, which the rows are placed
+        in instead of one fitted on their own anchors: a decoy arm's, its
+        control's (``decoy.DecoyPlan.calibrated_window``). It rests on none of
+        the rows, and none anchors it.
+    :return: The window's record, for the run's measurement model record; an
+        inherited one says so (``inherited``).
     """
-    window = sample_window(rows, reagent_lines, source_line_cap, instrument_type)
+    if inherited is not None:
+        window = {**inherited, "inherited": "control"}
+        anchoring: set[int] = set()
+    else:
+        window = sample_window(rows, reagent_lines, source_line_cap, instrument_type)
+        anchoring = {
+            id(row) for row in anchoring_source_lines(reagent_lines, source_line_cap)
+        }
     mu, sigma = window.get("mu_ppm"), window.get("sigma_ppm")
-    anchoring = {
-        id(row) for row in anchoring_source_lines(reagent_lines, source_line_cap)
-    }
     marked = [row for row in rows if is_committed(row)] + [
         row for row in reagent_lines if id(row) in anchoring
     ]
     for row in marked:
-        fact: dict = {"anchor": id(row) in anchoring or is_anchor(row)}
+        fact: dict = {
+            "anchor": inherited is None and (id(row) in anchoring or is_anchor(row))
+        }
         found = position(row.get("mz_error_ppm"), mu, sigma)
         if found is not None:
             fact.update(found)

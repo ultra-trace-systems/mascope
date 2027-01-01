@@ -165,6 +165,34 @@ def test_a_rows_position_reads_against_the_unwidened_sigma():
     assert line["provenance"][CALIBRATED_WINDOW]["anchor"] is True
 
 
+def test_rows_placed_in_an_inherited_window_read_it_and_anchor_nothing():
+    # A decoy arm's rows: their own anchors would fit a window of their own,
+    # wider and off centre; they are placed in the control's instead
+    # (peaky's contract, section 10.4).
+    rows = [commit(k, e) for k, e in enumerate(spread(CAL_MIN_N, 1.0, step=0.2))]
+    line = source_line(0, 1.0)
+    own = sample_window(rows, [line])
+    control = {"calibrated_alone": True, "mu_ppm": -0.15, "sigma_ppm": 0.3}
+    assert (own["mu_ppm"], own["sigma_ppm"]) != (-0.15, 0.3)
+
+    recorded = record_sample_window(rows, [line], inherited=control)
+
+    assert recorded == {**control, "inherited": "control"}
+    # The control's record is copied, never written into.
+    assert "inherited" not in control
+    for row in rows:
+        assert row["provenance"][CALIBRATED_WINDOW] == {
+            "anchor": False,
+            **position(row["mz_error_ppm"], -0.15, 0.3),
+        }
+    # A source line anchors no inherited window, and is not marked.
+    assert "provenance" not in line
+    # A control short of its own window lends none: no row has a place.
+    short = record_sample_window(rows, inherited={"calibrated_alone": False})
+    assert short == {"calibrated_alone": False, "inherited": "control"}
+    assert rows[0]["provenance"][CALIBRATED_WINDOW] == {"anchor": False}
+
+
 def test_a_short_samples_rows_carry_their_anchors_and_no_position():
     rows = [commit(k, 0.1) for k in range(5)] + [commit(9, 0.2, tracked=False)]
     window = record_sample_window(rows)

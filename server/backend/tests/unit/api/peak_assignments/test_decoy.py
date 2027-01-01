@@ -362,9 +362,11 @@ def _control(
     profile="UR",
     scoring=True,
     envelope=None,
+    window=None,
     **settings,
 ) -> dict:
-    """A control's stored config, as a completed in-app run records it."""
+    """A control's stored config, as a completed in-app run records it;
+    ``window`` the calibrated window it recorded beside its model."""
     config = PeakAssignmentConfig(**settings).model_dump()
     if envelope is not None:
         config[ENVELOPE_TOLERANCE_KEY] = envelope
@@ -378,8 +380,20 @@ def _control(
             ranked_at=v1,
             scoring={"mz_tolerance_ppm": float(tolerance)},
             gate={"cap_z": 3.0},
+            window=window,
         )
     return config
+
+
+#: A calibrated window an Orbitrap control recorded (``calibrated_window``).
+CONTROL_WINDOW = {
+    "k_sigma": 3.0,
+    "min_anchors": 20,
+    "anchors": 117,
+    "calibrated_alone": True,
+    "mu_ppm": -0.15,
+    "sigma_ppm": 0.31,
+}
 
 
 class TestPlanningADecoy:
@@ -400,15 +414,33 @@ class TestPlanningADecoy:
         )
         # The wider of the search's 3 ppm and the 5 ppm lines are matched in.
         assert plan.window_ppm == 5.0
+        # A control that recorded no calibrated window leaves the arm its own.
+        assert plan.calibrated_window is None
         assert plan.record() == {
             "arm": "mz_shift_ppm=+9",
             "control_run_id": "run-c",
             "calibration": "control",
             "model_version": 2,
             "source_ions": "stored_axis",
+            "calibrated_window": "own",
             "window_ppm": 5.0,
             "swapped_channels": None,
         }
+
+    def test_a_decoy_inherits_its_control_s_calibrated_window(self):
+        # Peaky's contract levels a decoy arm in its main run's window
+        # (section 10.4): the arm's rows are placed and their competitors
+        # counted in the window the control recorded.
+        control = _control(window=dict(CONTROL_WINDOW))
+
+        plan = plan_decoy(SHIFT, PeakAssignmentConfig(decoy=SHIFT), "run-c", control)
+
+        assert plan.calibrated_window == CONTROL_WINDOW
+        assert plan.record()["calibrated_window"] == "control"
+        # A copy: the arm's record never writes into its control's.
+        plan.calibrated_window["inherited"] = "control"
+        window = control[MEASUREMENT_MODEL_KEY]["calibrated_window"]
+        assert "inherited" not in window
 
     def test_a_decoy_inherits_its_control_s_envelope_tolerance(self):
         record = _curve_record()
@@ -687,6 +719,63 @@ class TestADecoyRun:
         assert ctx.path is pipeline.DECOY
         assert ctx.path.measurement is pipeline.Measurement.CONTROL
         assert ctx.ran == list(pipeline.STAGES)
+
+    @pytest.mark.parametrize("inherits", [True, False])
+    @pytest.mark.asyncio
+    async def test_a_decoy_places_its_rows_in_its_control_s_calibrated_window(
+        self, inherits
+    ):
+        # The window its level reads and its record keeps is the control's,
+        # and each committed row's position is read in it; a plan with no
+        # window of its control's fits the arm's own, as a run's.
+        from mascope_backend.api.new.peak_assignments import pipeline
+        from mascope_backend.api.new.peak_assignments.calibrated_window import (
+            CALIBRATED_WINDOW,
+            position,
+        )
+        from mascope_backend.api.new.peak_assignments.mass_gate import is_committed
+
+        passes = []
+        run_stages = pipeline.run_stages
+
+        async def recording(ctx):
+            passes.append(ctx)
+            return await run_stages(ctx)
+
+        window = dict(CONTROL_WINDOW) if inherits else None
+        self._start(_plan(calibrated_window=window))
+        patch(
+            "mascope_backend.api.new.peak_assignments.service.run_stages",
+            side_effect=recording,
+        ).start()
+
+        await _run(PeakAssignmentConfig(decoy=SHIFT))
+
+        (ctx,) = passes
+        committed = [
+            row
+            for row in ctx.judged.rows
+            if is_committed(row) and row.get("role") == "M0"
+        ]
+        assert committed
+        if not inherits:
+            # Two peaks anchor no window of the arm's own, so its rows have
+            # no competitors counted in one.
+            assert "inherited" not in ctx.window
+            assert ctx.window["calibrated_alone"] is False
+            assert ctx.level_space["window"] is None
+            return
+        assert ctx.window == {**CONTROL_WINDOW, "inherited": "control"}
+        for row in committed:
+            assert row["provenance"][CALIBRATED_WINDOW] == {
+                "anchor": False,
+                **(position(row.get("mz_error_ppm"), -0.15, 0.31) or {}),
+            }
+        # The competitors are counted in it: the control calibrated alone.
+        assert ctx.level_space["window"] == {
+            "low_ppm": round(-0.15 - 3 * 0.31, 4),
+            "high_ppm": round(-0.15 + 3 * 0.31, 4),
+        }
 
     @pytest.mark.asyncio
     async def test_a_decoy_reads_its_control_s_context_whatever_its_batch_names_now(
