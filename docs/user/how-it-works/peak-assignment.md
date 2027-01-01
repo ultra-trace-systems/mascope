@@ -381,11 +381,24 @@ keeps (*A sample's run reads what the batch decided*, under
 - **The reagent's own ladder.** The ion a CIMS source is dosed with and what it makes of
   itself: nitrate, its clusters with nitric acid [Jokinen et al. 2012][jok12] and its
   hydrates [Skalný et al. 2004][ska04], [2007][ska07], with every nitrogen labelled on a
-  15N-nitrate source [Zhang et al. 2026][zha26]; bromide, its hydrates and its dimer
-  [Sanchez et al. 2016][san16], [Rissanen et al. 2019][ris19], [Wang et al. 2021][wa21];
-  iodide and its hydrate [Dörich et al. 2021][dor21], and its dimer and trimer [Gómez
-  Martín et al. 2022][gom22]; protonated urea and its dimer [Shcherbinin et al.
+  15N-nitrate source [Zhang et al. 2026][zha26]; bromide and its hydrates [Sanchez et al.
+  2016][san16], [Rissanen et al. 2019][ris19], [Wang et al. 2021][wa21]; iodide and its
+  hydrate [Dörich et al. 2021][dor21]; protonated urea and its dimer [Shcherbinin et al.
   2025][shc25].
+- **Molecular bromine and iodine on a halide source.** The halide dimers and trimers,
+  Br2-, Br3-, I2- and I3-, are claimed with the reagent's ladder but are not the reagent's
+  alone. They are how a halide source shows Br2 or I2: the trimer is the reagent's ion
+  with the halogen molecule, the dimer the molecule as an anion. The Br2 or I2 can come
+  from the reagent's supply or from the sample. A 79Br81Br- peak on an iodide source is
+  Br2 added to the sample flow as a calibrant [Sanchez et al. 2016][san16]; (79Br2 81Br)-
+  stands beside the reagent on a CH2Br2-fed bromide source [Wang et al. 2021][wa21]; and
+  I-, I2- and I3- appear when I2 is added to a nitrate source, with I3- read as a proxy for
+  I2 [Gómez Martín et al. 2022][gom22]. They are claimed all the same: their identity is
+  certain, no formula grid holds bromine or iodine, and the bright dimers are good
+  anchors. But they do not follow the reagent ion: across Mascope's bromide test spectra
+  the trimer stands at 1.5 to 35% of the base peak. Their height says how much Br2 or I2
+  reached the source, not how much reagent it makes. Br2 and I2 are also among the small
+  inorganics the *carbon-free formula* flag lets through as real neutrals.
 - **The air's ions.** What a discharge makes of nitrogen, oxygen, water and carbon dioxide
   before any reagent or analyte is involved. On a charge-transfer source they are the
   source; on a reagent source, its background.
@@ -426,17 +439,19 @@ keeps (*A sample's run reads what the batch decided*, under
   is anthracene's and phenanthrene's ion, so on this source a PAH of these compositions
   is not read as an analyte.
 
-Seven of these ions are named by no work found. They are claimed on what Mascope's test
-spectra show instead, and each row says so: bromide's trimer Br3-, in all 15 files of the
-three bromide sets at 1.5 to 35% of the base peak; its oxide BrO-, in 11 of the 15 at up
-to 1.8%; bromate, BrO3-, and bromide's cluster with HBr, in every file of one set at 0.6%
-and 0.06%; protonated urea's trimer, in every file of one of the two uronium sets at
+Six of these ions are named by no work found. They are claimed on what Mascope's test
+spectra show instead, and each row says so: bromide's oxide BrO-, in 11 of the 15 files
+of the three bromide sets at up to 1.8%; bromate, BrO3-, and bromide's cluster with HBr,
+in every file of one set at 0.6% and 0.06%; protonated urea's trimer, in every file of one of the two uronium sets at
 0.08%; and the beam's C14H10+. and C15H12+., in all 19 files of the three
 certified-cylinder sets, zero air among them, at up to 4.3% and 6%.
 
 **What is left to the stages.** An ion a work reads as an analyte's is not claimed,
 however much it looks like the source's, and neither is an ion no work names that the
-test spectra do not show:
+test spectra do not show. The one exception is the halide dimers and trimers above: the
+works cite them as the signal of Br2 and I2, but their identity is certain and no grid
+could name them otherwise, so they are claimed and the row names the ion, not where its halogen came from.
+Left to the stages:
 
 - ammonia's ions, NH4+ and its hydrates: how a protonated-water source measures ammonia
   [Pfeifer et al. 2020][pfe20]; ammonia with urea is the urea source's reading of it

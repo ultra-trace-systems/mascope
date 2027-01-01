@@ -108,6 +108,38 @@ class TestTheLibraryMasses:
                 assert separation > DEFAULT_ANCHOR_PPM, profile
 
 
+class TestTheHalogenMolecule:
+    """Br2-, Br3-, I2- and I3-: molecular bromine and iodine, claimed all the same.
+
+    They are how a halide source shows Br2 and I2, from its supply or the
+    sample, and the works cited name them so. Rewording what they are changes
+    no claim: the formulas, kinds and anchors stay as they were.
+    """
+
+    @pytest.mark.parametrize(
+        "profile, label, formula, kind, anchor, references",
+        [
+            ("BR", "[Br2]-", "Br2", "cluster", True, ("san16",)),
+            ("BR", "[Br3]-", "Br3", "cluster", False, ("wa21",)),
+            ("IODIDE", "[I2]-", "I2", "cluster", True, ("gom22",)),
+            ("IODIDE", "[I3]-", "I3", "cluster", False, ("gom22",)),
+        ],
+    )
+    def test_the_rung_is_claimed_as_before_and_cites_a_work_that_names_it(
+        self, profile, label, formula, kind, anchor, references
+    ):
+        rung = _by_label(profile)[label]
+        assert (rung.formula, rung.charge, rung.kind, rung.anchor) == (
+            formula,
+            -1,
+            kind,
+            anchor,
+        )
+        assert rung.family == FAMILY_REAGENT
+        assert rung.references == references
+        assert rung.observed == ""
+
+
 class TestWhatTheLibraryRefusesToClaim:
     """The exclusions. Each one is an ion that is really an analyte."""
 
@@ -189,8 +221,8 @@ class TestWhatTheLibraryRefusesToClaim:
             (
                 "BR",
                 FAMILY_REAGENT,
-                {"[Br]-", "[Br+H2O]-", "[Br+2xH2O]-", "[Br2]-"},
-                {"[Br3]-", "[Br+HBr]-", "[BrO]-", "[BrO3]-"},
+                {"[Br]-", "[Br+H2O]-", "[Br+2xH2O]-", "[Br2]-", "[Br3]-"},
+                {"[Br+HBr]-", "[BrO]-", "[BrO3]-"},
             ),
             ("IODIDE", FAMILY_REAGENT, {"[I]-", "[I+H2O]-", "[I2]-", "[I3]-"}, set()),
             (

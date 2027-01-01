@@ -1281,12 +1281,23 @@ DEFAULT_MAX_NEUTRAL = 2
 #: The bromide reagent's ladder. The bare monomer and dimer anchor the pass:
 #: they are the two brightest ions a bromide source makes and no analyte shares
 #: their mass. Both parities of the bare ladder are real ions - the trimer is a
-#: closed-shell anion, the dimer a radical one - and both are pure reagent, so
-#: the closed-shell preference a same-ion family is ranked by (see
-#: ``heuristic_filter``) has no bearing here.
+#: closed-shell anion, the dimer a radical one - so the closed-shell preference a
+#: same-ion family is ranked by (see ``heuristic_filter``) has no bearing here.
 #:
-#: The monomer, its hydrates and the dimer are named in the literature. The
-#: trimer, the monomer's cluster with the HBr the source sheds, and the two
+#: The dimer and the trimer are not the reagent's alone. They are molecular
+#: bromine as a halide source shows it - the trimer the reagent's ion with Br2,
+#: the dimer Br2 as an anion - whether the Br2 comes from the reagent's supply
+#: or from the sample. Sanchez et al. (2016, fig. 6) read a 79Br81Br- peak on an
+#: iodide source as Br2 added to the sample flow as a calibrant; Wang et al.
+#: (2021) name (79Br2 81Br)- beside the reagent on a CH2Br2 source. They are
+#: claimed all the same: their identity is certain, no formula grid holds
+#: bromine, and where bright the dimer is a good anchor. But they do not follow
+#: the reagent ion the way its hydrates do - the trimer stands at 1.5 to 35% of
+#: the base peak across Mascope's bromide test spectra - so their height says
+#: how much Br2 reached the source, not how much reagent it makes.
+#:
+#: The monomer, its hydrates, the dimer and the trimer are named in the
+#: literature. The monomer's cluster with the HBr the source sheds and the two
 #: oxides are named by no work found; Mascope's bromide test spectra - fifteen
 #: files, in three sets - show them, and each says how often.
 _BROMIDE_LADDER: tuple[ReagentCluster, ...] = (
@@ -1294,16 +1305,7 @@ _BROMIDE_LADDER: tuple[ReagentCluster, ...] = (
     _rung("BrH2O", -1, "[Br+H2O]-", KIND_ADDUCT, "san16", "ris19", "wa21"),
     _rung("BrH4O2", -1, "[Br+2xH2O]-", KIND_ADDUCT, "ris19"),
     _rung("Br2", -1, "[Br2]-", KIND_CLUSTER, "san16", anchor=True),
-    _rung(
-        "Br3",
-        -1,
-        "[Br3]-",
-        KIND_CLUSTER,
-        observed=_seen(
-            "Mascope's bromide test spectra show it in all 15 files, at 1.5 to "
-            "35% of the base peak"
-        ),
-    ),
+    _rung("Br3", -1, "[Br3]-", KIND_CLUSTER, "wa21"),
     _rung(
         "Br2H",
         -1,
@@ -1337,11 +1339,15 @@ _BROMIDE_LADDER: tuple[ReagentCluster, ...] = (
 )
 
 #: The iodide reagent's ladder: the bare ion, its hydrate, and the dimer and
-#: trimer, the dimer anchoring beside the monomer as bromide's does. The iodine
-#: oxides are not here - they are the iodine oxyacids' analyte channel - and
-#: neither are HOI2- and I2NO2-, which are the [M+I]- readings of HOI and INO2,
-#: reactive iodine species that vary in time and are exactly what an iodide
-#: deployment is measuring.
+#: trimer, the dimer anchoring beside the monomer as bromide's does. As on
+#: bromide, the dimer and the trimer are molecular iodine as a halide source
+#: shows it, from its supply or from the sample: Gomez Martin et al. (2022) see
+#: I-, I2- and I3- appear when I2 is added to a nitrate source's flow, and read
+#: I3-, which rises with the I2 added, as a proxy for I2. They are claimed for the same reasons as bromide's, and their height says
+#: how much I2 reached the source. The iodine oxides are not here - they are the
+#: iodine oxyacids' analyte channel - and neither are HOI2- and I2NO2-, which are
+#: the [M+I]- readings of HOI and INO2, reactive iodine species that vary in time
+#: and are exactly what an iodide deployment is measuring.
 _IODIDE_LADDER: tuple[ReagentCluster, ...] = (
     _rung("I", -1, "[I]-", KIND_CLUSTER, "dor21", anchor=True),
     _rung("H2IO", -1, "[I+H2O]-", KIND_ADDUCT, "dor21"),
