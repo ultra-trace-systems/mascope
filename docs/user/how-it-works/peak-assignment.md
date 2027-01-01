@@ -4576,7 +4576,8 @@ is only a flag: nothing is joined, and no tier, level or batch stage reads it, s
 count of species or of assigned rows still counts such a reading twice. A known
 species split over two batch peaks has its own mark where one of them claims it: each
 other one is held as its twin, with the m/z of the batch peak that claims it
-(*Deciding known species*, above), and gets no second mark. A batch peak of a known
+(*Deciding known species*, above), and gets no second mark. The batch peak that
+claims it is then the reading's principal, even where a twin has more members. A batch peak of a known
 species that is not held as a twin, such as one decided in too few samples to pool,
 is marked like any other. An isotope line
 is its owner's line and shares no reading: its ion is another, such as a 13C or 81Br

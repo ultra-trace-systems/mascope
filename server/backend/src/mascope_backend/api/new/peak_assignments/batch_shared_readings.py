@@ -7,7 +7,9 @@ peaks of one partition carry the same consensus reading: the same formula
 through the same mechanism, as the same ion. Each batch peak of such a reading but one is
 marked with the one it shares the reading with, its principal: the batch peak
 with the most members, the first by id on a tie, as
-``batch_known_species.settle_twins`` picks its claiming twin. The mark says
+``batch_known_species.settle_twins`` picks its claiming twin; and where that
+stage held one of them as the twin of another, the one it names
+(``twin_of``), since the first that claims wins there. The mark says
 how far apart the two traces' centres sit, in ppm and in half-FWHMs, and of
 what kind the gap is:
 
@@ -83,6 +85,8 @@ class Reading:
     :ivar markable: False for a known species' twin, held for the batch peak
         that claims it: it keeps its twin record and gets no second mark. It
         can still be a principal.
+    :ivar twin_of: For such a twin, the batch peak that claims the species
+        (its record's ``twin_of``), else None.
     """
 
     batch_peak_id: str
@@ -95,6 +99,7 @@ class Reading:
     half_fwhm_ppm: Optional[float]
     samples: frozenset = frozenset()
     markable: bool = True
+    twin_of: Optional[str] = None
 
 
 def half_fwhm_ppm(
@@ -110,8 +115,19 @@ def half_fwhm_ppm(
 
 def principal_of(readings: Iterable[Reading]) -> Reading:
     """The principal of a reading's batch peaks: the most members, the first
-    by id on a tie (``batch_known_species.settle_twins``)."""
-    return min(readings, key=lambda r: (-r.n_members, r.batch_peak_id))
+    by id on a tie (``batch_known_species.settle_twins``).
+
+    Where the known-species stage held one of them as the twin of another of
+    them, the principal is the one it claims for (``twin_of``), whatever its
+    members: ``settle_twins`` tries the batch peaks most members first, but
+    the first that claims wins, and that can be one with fewer members than
+    the twin it holds. The principal is then the claimer, so the claimer
+    carries no mark naming its own twin.
+    """
+    readings = list(readings)
+    by_id = {r.batch_peak_id: r for r in readings}
+    claimers = [by_id[r.twin_of] for r in readings if r.twin_of in by_id]
+    return min(claimers or readings, key=lambda r: (-r.n_members, r.batch_peak_id))
 
 
 def gap_mark(reading: Reading, principal: Reading) -> dict:
@@ -205,6 +221,7 @@ def _reading(anchor: Any, members: list) -> Reading:
         if members
         else anchor.mz
     )
+    twin = _held_as_twin(anchor)
     return Reading(
         batch_peak_id=anchor.batch_peak_id,
         partition=(
@@ -219,16 +236,20 @@ def _reading(anchor: Any, members: list) -> Reading:
         centre=centre,
         half_fwhm_ppm=half_fwhm_ppm(anchor.mz_tol_ppm),
         samples=frozenset(sample for sample, _ in members),
-        markable=not _held_as_twin(anchor),
+        markable=twin is None,
+        twin_of=twin,
     )
 
 
-def _held_as_twin(anchor: Any) -> bool:
-    """Whether the known-species stage holds a batch peak as a twin of the
-    one that claims its species (its record's ``held``): such a twin carries
-    its principal in ``twin_of`` already."""
+def _held_as_twin(anchor: Any) -> Optional[str]:
+    """The batch peak that claims a batch peak's species, where the
+    known-species stage holds it as that one's twin (its record's ``held``
+    and ``twin_of``), else None: such a twin carries its principal in
+    ``twin_of`` already."""
     record = known_species_record_of(anchor)
-    return record is not None and record.get("held") == HELD_TWIN
+    if record is None or record.get("held") != HELD_TWIN:
+        return None
+    return record.get("twin_of") or ""
 
 
 async def mark_shared_readings(session, sample_batch_ids: Iterable[str]) -> int:
