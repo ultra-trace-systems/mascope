@@ -17,7 +17,7 @@ from mascope_backend.api.new.file.service import (
 from mascope_backend.api.new.workspaces.dependencies import (
     check_batch_or_file_instrument_access,
     check_sample_access_bulk,
-    check_sample_file_instrument_access,
+    check_sample_file_instrument_or_item_access_bulk,
 )
 from mascope_backend.api.routes.sample.files.sample_files_routes import (
     RAW_DOWNLOAD_WINDOW_SECONDS,
@@ -29,10 +29,11 @@ from mascope_backend.runtime import runtime
 
 file_router = APIRouter(prefix="/api/file", tags=["Parameters"])
 
-#: The count `POST /api/file/download` and `POST /api/file/download/batch`
-#: share. Each request counts once, one file or many: a request of many files
-#: writes them into one zip in the caller's temp store, kept for a day, so how
-#: often an account may ask is what bounds the space it can take. The budget
+#: The count `POST /api/file/download`, `POST /api/file/download/batch` and
+#: `POST /api/file/mzml` share. Each request counts once, one file or many: a
+#: request of many files writes them into one zip in the caller's temp store,
+#: kept for a day, and an export writes its mzML there, so how often an
+#: account may ask is what bounds the space it can take. The budget
 #: is the source data file route's, `[backend] raw_download_limit` per
 #: `RAW_DOWNLOAD_WINDOW_SECONDS`, counted apart from that route's own.
 RAW_BUNDLE_SCOPE = "sample-file-download"
@@ -69,16 +70,17 @@ async def download_file_route(
 ):
     """Download one or more sample files if available.
 
-    Checks that the user has guest-level access to the instrument workspace
-    for each requested file. One file is named by its id for the web app to
+    Checks that the user has guest-level access to each requested file,
+    through its instrument workspace or a sample of it, for the whole list in
+    one go: one foreign id refuses the request. One file is named by its id for the web app to
     fetch from ``GET /api/sample/files/{id}/raw``; more are written into one
     zip in the user's temp store, which is refused when it would leave less
     than ``[backend] tus_min_free_disk_gb`` free there.
 
     Each account may make at most ``[backend] raw_download_limit`` requests
-    in ten minutes (60 by default; 0 sets no limit) on this route and
-    ``POST /api/file/download/batch`` together, one file or many each; past
-    that it answers 429 with ``Retry-After``. The count is apart from the
+    in ten minutes (60 by default; 0 sets no limit) on this route,
+    ``POST /api/file/download/batch`` and ``POST /api/file/mzml`` together,
+    one file or many each; past that it answers 429 with ``Retry-After``. The count is apart from the
     source data file route's.
 
     :param body: The request body containing sample file IDs to download.
@@ -88,8 +90,9 @@ async def download_file_route(
     :return: Dictionary containing a message and the process ID.
     """
     await _count_download_request(user)
-    for fid in body.sample_file_ids:
-        await check_sample_file_instrument_access(fid, user, "guest")
+    await check_sample_file_instrument_or_item_access_bulk(
+        body.sample_file_ids, user, "guest"
+    )
 
     process_id = gen_id(8)
 
@@ -124,7 +127,7 @@ async def download_batch_files_route(
     guest in the instrument workspace of each of the batch's files.
 
     The request counts towards the same budget as that route's, in the count
-    the two share: at most ``[backend] raw_download_limit`` requests per
+    the download routes and ``POST /api/file/mzml`` share: at most ``[backend] raw_download_limit`` requests per
     account in ten minutes (0 sets no limit), past which it answers 429 with
     ``Retry-After``. The zip is refused, as that route's, when it would leave
     less than ``[backend] tus_min_free_disk_gb`` free in the temp store.
@@ -174,16 +177,29 @@ async def export_mzml_route(
     centroids. Only Thermo raw files can be written.
 
     A sample file needs the same access as downloading it, a sample guest
-    access to its workspace. The files are written in the background, and the
+    access to its workspace; each list is checked whole, and one id refused
+    refuses the request. The files are written in the background, and the
     notification that says they are done names the download.
+
+    The request counts towards the download routes' budget, in the count they
+    share: at most ``[backend] raw_download_limit`` requests per account in
+    ten minutes (0 sets no limit), past which it answers 429 with
+    ``Retry-After``. It is counted before the access checks. The export
+    keeps ``[backend] tus_min_free_disk_gb`` free in the temp store as it
+    writes: below that it stops, removes what it wrote and ends in a 507
+    error notification.
 
     :param body: The sample files and samples to write.
     :type body: MzMLExportBody
     :param user: The authenticated user.
+    :raises HTTPException: 429 when the account is over its budget.
     :return: Dictionary containing a message and the process ID.
     """
-    for fid in body.sample_file_ids:
-        await check_sample_file_instrument_access(fid, user, "guest")
+    await _count_download_request(user)
+    if body.sample_file_ids:
+        await check_sample_file_instrument_or_item_access_bulk(
+            body.sample_file_ids, user, "guest"
+        )
     if body.sample_item_ids:
         await check_sample_access_bulk(body.sample_item_ids, user, "guest")
 

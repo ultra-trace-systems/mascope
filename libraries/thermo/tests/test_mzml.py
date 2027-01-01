@@ -190,6 +190,77 @@ def test_a_failed_write_leaves_no_file(tmp_path, monkeypatch):
     assert os.listdir(tmp_path) == []
 
 
+def _staged(directory) -> list[str]:
+    """What a write has on disk in ``directory``, the two staging files by
+    their suffix."""
+    return sorted(
+        ".full"
+        if name.endswith(".full")
+        else ".part"
+        if name.endswith(".part")
+        else name
+        for name in os.listdir(directory)
+    )
+
+
+def test_the_checkpoint_is_called_once_the_copy_is_on_disk(tmp_path):
+    seen = []
+    out = tmp_path / "out.mzML"
+
+    write_mzml(
+        POS_ORBI_FILE_PATH, str(out), checkpoint=lambda: seen.append(_staged(tmp_path))
+    )
+
+    # Once, with the writer's copy written and the pass not begun: the output
+    # is far short of the interval.
+    assert seen == [[".full", ".part"]]
+    assert os.path.getsize(tmp_path / "out.mzML") > 0
+
+
+def test_the_checkpoint_is_called_as_the_pass_writes(tmp_path, monkeypatch):
+    import mascope_thermo.mzml as m_mzml
+
+    interval = 4096
+    monkeypatch.setattr(m_mzml, "CHECKPOINT_CHARS", interval)
+    sizes = []
+    part = []
+
+    def checkpoint():
+        part[:] = [n for n in os.listdir(tmp_path) if n.endswith(".part")]
+        sizes.append(os.path.getsize(tmp_path / part[0]))
+
+    out = tmp_path / "out.mzML"
+    write_mzml(POS_ORBI_FILE_PATH, str(out), checkpoint=checkpoint)
+
+    # The first call is before the pass, with nothing of it written; then at
+    # most one per interval of the output, and more than none.
+    assert sizes[0] == 0
+    assert 1 < len(sizes) <= 1 + os.path.getsize(out) // interval
+
+
+def test_a_raising_checkpoint_stops_the_write_and_leaves_nothing(tmp_path, monkeypatch):
+    import mascope_thermo.mzml as m_mzml
+
+    monkeypatch.setattr(m_mzml, "CHECKPOINT_CHARS", 4096)
+    calls = []
+
+    class Stop(Exception):
+        pass
+
+    def checkpoint():
+        calls.append(None)
+        if len(calls) == 3:
+            raise Stop
+
+    with pytest.raises(Stop):
+        write_mzml(
+            POS_ORBI_FILE_PATH, str(tmp_path / "out.mzML"), checkpoint=checkpoint
+        )
+
+    assert len(calls) == 3
+    assert os.listdir(tmp_path) == []
+
+
 def test_two_writes_of_one_output_do_not_share_a_staging_file(tmp_path, monkeypatch):
     """A second write of the same output, started while the first one is
     writing, leaves both whole: neither truncates nor publishes the other's

@@ -37,6 +37,13 @@ The pass relies on the layout ``to_mzml`` writes, one element tag per line,
 and checks what it relies on: a spectrum whose scan number it cannot read, or
 a spectrum count that disagrees with the list's, raises :class:`MzMLLayoutError`
 instead of writing a file that would not parse.
+
+**Stopping a write.** A caller that has to stop a long write part way, say
+when the disk it writes to runs low, gives a ``checkpoint``: it is called once
+the writer's own copy is on disk and after about every
+:data:`CHECKPOINT_CHARS` of the pass's output, and whatever it raises stops
+the write with both staging files removed. ``to_mzml``'s own write is one
+call, so nothing is called while it runs.
 """
 
 from __future__ import annotations
@@ -44,6 +51,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+from collections.abc import Callable
 from typing import NamedTuple
 from xml.sax.saxutils import quoteattr
 
@@ -60,6 +68,10 @@ _SPECTRUM_OPEN = re.compile(r"<spectrum\s")
 _SPECTRUM_SCAN = re.compile(r'\bid="[^"]*\bscan=(\d+)[^"]*"')
 _SPECTRUM_INDEX = re.compile(r'\bindex="\d+"')
 _CONFIGURATION_OPEN = re.compile(r'<instrumentConfiguration\s[^>]*\bid="([^"]*)"')
+
+#: How much of the pass's output, in characters, goes between two calls of a
+#: write's ``checkpoint``: 64 Mi, about as many bytes, as the output is ASCII.
+CHECKPOINT_CHARS = 64 * 1024**2
 
 
 class MzMLLayoutError(ValueError):
@@ -98,6 +110,7 @@ def write_mzml(
     t_min: float | None = None,
     t_max: float | None = None,
     instrument: InstrumentConfiguration | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> int:
     """Write ``datafile_path`` as mzML 1.1.0 to ``out_path``.
 
@@ -112,6 +125,10 @@ def write_mzml(
     :param t_max: The window's end [s], inclusive.
     :param instrument: The instrument, written in place of the writer's
         ``instrumentConfigurationList``; None keeps the writer's.
+    :param checkpoint: Called once the writer's own copy is written and after
+        about every :data:`CHECKPOINT_CHARS` of the output; what it raises
+        stops the write, leaves no file behind and propagates. None calls
+        nothing.
     :raises NoScansFoundError: The window holds no scan.
     :raises MzMLLayoutError: The writer's output could not be read.
     :return: The number of spectra written.
@@ -142,17 +159,42 @@ def write_mzml(
         # trailer, as userParams): about a tenth of the file, and what the
         # instrument recorded of the scan beyond the CV terms.
         opentfraw.RawFile(datafile_path).to_mzml(full.name)
+        if checkpoint is not None:
+            checkpoint()
         with (
             open(full.name, encoding="utf-8") as source,
             open(part, "w", encoding="utf-8") as sink,
         ):
-            written = _filter(source, sink, keep, instrument=instrument)
+            written = _filter(
+                source,
+                sink if checkpoint is None else _CheckedSink(sink, checkpoint),
+                keep,
+                instrument=instrument,
+            )
         os.replace(part, out_path)
     finally:
         for leftover in (full.name, part):
             if os.path.exists(leftover):
                 os.remove(leftover)
     return written
+
+
+class _CheckedSink:
+    """A text sink that calls ``checkpoint`` after about every
+    :data:`CHECKPOINT_CHARS` written through it."""
+
+    def __init__(self, sink, checkpoint: Callable[[], None]):
+        self._sink = sink
+        self._checkpoint = checkpoint
+        self._since = 0
+
+    def write(self, text: str) -> int:
+        written = self._sink.write(text)
+        self._since += len(text)
+        if self._since >= CHECKPOINT_CHARS:
+            self._since = 0
+            self._checkpoint()
+        return written
 
 
 def _filter(

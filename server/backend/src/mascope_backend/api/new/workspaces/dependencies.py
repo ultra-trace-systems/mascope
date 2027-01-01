@@ -45,7 +45,8 @@ All return ``WorkspaceMember`` on success or raise ``ForbiddenAccessException``.
 from collections.abc import Awaitable
 
 from fastapi import Depends, Path, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, any_, bindparam, func, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.auth.dependencies import current_active_user
@@ -194,7 +195,14 @@ async def _get_workspace_ids_from_samples(
             .distinct()
             .join(SampleBatch, SampleBatch.dataset_id == Dataset.dataset_id)
             .join(SampleItem, SampleItem.sample_batch_id == SampleBatch.sample_batch_id)
-            .where(SampleItem.sample_item_id.in_(sample_item_ids))
+            .where(
+                SampleItem.sample_item_id
+                == any_(
+                    bindparam(
+                        "sample_item_ids", list(sample_item_ids), type_=ARRAY(String)
+                    )
+                )
+            )
         )
         return set(result.scalars().all())
 
@@ -408,7 +416,8 @@ async def check_sample_file_instrument_or_item_access_bulk(
 
     The instruments are resolved in one query, each once, and only the files
     whose instrument workspace refuses go on to the item check, itself one
-    query. An id that names no file fails closed, as in the single form, so
+    query. The ids are bound as one array in both, so a list of any length
+    is one query: the file routes cap none of theirs. An id that names no file fails closed, as in the single form, so
     the answer never tells which raw files exist.
 
     :param sample_file_ids: The files; repeats are checked once.
@@ -426,7 +435,12 @@ async def check_sample_file_instrument_or_item_access_bulk(
         rows = (
             await session.execute(
                 select(SampleFile.sample_file_id, SampleFile.instrument).where(
-                    SampleFile.sample_file_id.in_(wanted)
+                    SampleFile.sample_file_id
+                    == any_(
+                        bindparam(
+                            "sample_file_ids", sorted(wanted), type_=ARRAY(String)
+                        )
+                    )
                 )
             )
         ).all()
@@ -865,7 +879,12 @@ async def check_sample_file_access_bulk(
                 WorkspaceMember.workspace_id == Dataset.workspace_id,
             )
             .where(
-                SampleItem.sample_file_id.in_(sample_file_ids),
+                SampleItem.sample_file_id
+                == any_(
+                    bindparam(
+                        "sample_file_ids", list(sample_file_ids), type_=ARRAY(String)
+                    )
+                ),
                 WorkspaceMember.user_id == user.id,
                 WorkspaceMember.workspace_role.in_(
                     [r for r, lvl in _role_levels.items() if lvl >= min_level]

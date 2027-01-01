@@ -20,10 +20,23 @@ has grown: they all pass, and between them they can take ``temp/`` below the
 floor, or fill it. That race is accepted here; what would bound it is one
 stored zip per account at a time, which is not done. The floor stops a zip
 that alone would cross it, and the download rate limit bounds how often an
-account can ask. A floor of 0 turns the check off, and free space
-that cannot be read never refuses: an unreadable filesystem is a reason to
-stop guarding, not a reason to stop working - the same rule the CLI's update
-guard applies before an update.
+account can ask.
+
+An mzML export is the third writer, and its size is not known before it is
+written: it depends on the scans each file holds and the window asked for. It
+is not estimated. The export checks the floor with nothing needed before each
+file and again as it writes, and stops, removing what it wrote, once the free
+space is below the floor; the download budget bounds how often an account can
+start one. The reader's own copy of a file is written in one call, between
+two checks. Exports running together can each be inside that call at once, so
+the free space can go below the floor by one such copy for each export
+running at the time before they stop. That is accepted here, as the zips'
+race is.
+
+A floor of 0 turns the check off, and free space that cannot be read never
+refuses: an unreadable filesystem is a reason to stop guarding, not a reason
+to stop working - the same rule the CLI's update guard applies before an
+update.
 """
 
 import shutil
@@ -77,12 +90,16 @@ class DiskShortfall:
         :param what: What was refused, as in "this upload" without the
             "this": ``"upload"``, ``"download"``.
         :return: How much is free, how much the write needs and how much must
-            stay free, and that it can be tried again once space is freed.
+            stay free, and that it can be tried again once space is freed. A
+            write of no known size, checked as it goes (an mzML export), is
+            not said to need anything.
         """
+        needs = (
+            f"the {what} needs {self.needed / _GB:.1f} GB and " if self.needed else ""
+        )
         return (
             f"Not enough free disk space for this {what}: "
-            f"{self.free / _GB:.1f} GB free, the {what} needs "
-            f"{self.needed / _GB:.1f} GB and "
+            f"{self.free / _GB:.1f} GB free, {needs}"
             f"{self.floor / _GB:.1f} GB must remain free. "
             "Retry once space has been freed."
         )
@@ -91,12 +108,14 @@ class DiskShortfall:
         """
         The refusal as the server logs it.
 
-        :param what: What was refused (see :meth:`message`).
+        :param what: What was refused (see :meth:`message`); for a write of
+            no known size, with its article: ``"an mzML export"``.
         :param path: Where the free space was read.
         :return: The warning to log.
         """
+        refused = f"a {self.needed / _GB:.1f} GB {what}" if self.needed else what
         return (
-            f"Refusing a {self.needed / _GB:.1f} GB {what}: only "
+            f"Refusing {refused}: only "
             f"{self.free / _GB:.1f} GB free at {path}, "
             f"{self.floor / _GB:.1f} GB must stay free"
         )
