@@ -15,7 +15,7 @@ library.
 
 The guards live in the CLI suite, which every pull request runs, rather than
 among the library tests the option splits. They run pytest on a throwaway
-suite, in this process but for the run under xdist.
+suite, in this process but for the runs under xdist.
 """
 
 import re
@@ -108,6 +108,23 @@ def test_the_workers_of_a_shard_run_exactly_its_tests(project):
     assert result.ret == pytest.ExitCode.OK, result.outlines + result.errlines
     ran = re.findall(r"^PASSED (\S+)", "\n".join(result.outlines), re.MULTILINE)
     assert sorted(ran) == sorted(expected)
+
+
+def test_pandas_is_imported_before_the_workers_start(project):
+    """xdist's main process imports the module of each warning a worker
+    reports, in a thread per worker, and two threads importing pandas at once
+    crash the run. So pandas must be there before the first worker is."""
+    project.makepyfile(
+        probe="import pathlib, sys, pytest\n"
+        "@pytest.hookimpl(trylast=True)\n"
+        "def pytest_xdist_setupnodes():\n"
+        "    pathlib.Path('probe.txt').write_text(str('pandas' in sys.modules))\n"
+    )
+    result = project.runpytest_subprocess(
+        "-p", "no:cacheprovider", "-p", "probe", "-n", "2"
+    )
+    assert result.ret == pytest.ExitCode.OK, result.outlines + result.errlines
+    assert (project.path / "probe.txt").read_text() == "True"
 
 
 @pytest.mark.parametrize("spec", ["0/2", "3/2", "two", "1/2/3"])
