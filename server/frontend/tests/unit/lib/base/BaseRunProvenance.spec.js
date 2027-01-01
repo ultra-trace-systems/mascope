@@ -232,7 +232,7 @@ describe('BaseRunProvenance', () => {
       expect(wrapper.vm.calibrationTooltip).toContain('How this copy was made')
       // The manifest itself, not an import's calibration wording.
       expect(wrapper.vm.calibrationTooltip).toContain('source_sample_item_name')
-      expect(wrapper.vm.calibrationTooltip).not.toContain('m/z verification gate')
+      expect(wrapper.vm.calibrationTooltip).not.toContain('m/z calibration to be verified')
     })
 
     it('falls back to naming no sample rather than "undefined"', () => {
@@ -331,8 +331,8 @@ describe('BaseRunProvenance: the chemistry', () => {
     const chip = mountRecording(withChemistry(RESOLVED)).findAll('.tag')[1]
     expect(chip.attributes('data-tooltip')).toBe(
       [
-        "Chemistry profile: Bromide CIMS, read off the sample's ionization mechanisms",
-        "Chemistry context: Ambient air, the profile's own",
+        "Chemistry profile: Bromide CIMS, chosen from the sample's ionization mechanisms",
+        "Chemistry context: Ambient air, the profile's default",
         'Element grid: C1-40 H0-80 N0-3 O0-18 S0-1 Cl0-2 Br0-2',
         'm/z window: 3 ppm',
         'Also searched through: [M+CO3]-'
@@ -343,9 +343,9 @@ describe('BaseRunProvenance: the chemistry', () => {
   // Step 3.6: on Auto the context is the one the sample's batch or dataset
   // names, where either names one.
   it.each([
-    ['batch', 'Chemistry context: Chamber, the one the batch names'],
-    ['dataset', 'Chemistry context: Chamber, the one the dataset names'],
-    ['profile', "Chemistry context: Chamber, the profile's own"]
+    ['batch', 'Chemistry context: Chamber, the one set for the batch'],
+    ['dataset', 'Chemistry context: Chamber, the one set for the dataset'],
+    ['profile', "Chemistry context: Chamber, the profile's default"]
   ])('says where auto found a context the %s gave', (source, line) => {
     const chip = mountRecording(
       withChemistry({
@@ -368,7 +368,7 @@ describe('BaseRunProvenance: the chemistry', () => {
       })
     ).findAll('.tag')[1]
     expect(chip.attributes('data-tooltip').split('\n')).toContain(
-      "m/z window: 6.708 ppm (bounded by the sample's fitted width, from 10 ppm)"
+      "m/z window: 6.708 ppm (narrowed from 10 ppm by the scatter of the sample's own mass errors)"
     )
   })
 
@@ -378,7 +378,9 @@ describe('BaseRunProvenance: the chemistry', () => {
     ).findAll('.tag')[1]
     const lines = chip.attributes('data-tooltip').split('\n')
     expect(lines).toContain('Also searched through: [M+CO3]-')
-    expect(lines).toContain('Shown by the spectrum but not configured, so not searched: [M-H]-')
+    expect(lines).toContain(
+      'Seen in the spectrum, but no ionization mechanism is set up for them, so not searched: [M-H]-'
+    )
   })
 
   it('says which names and values the run was given rather than resolved', () => {
@@ -399,11 +401,11 @@ describe('BaseRunProvenance: the chemistry', () => {
     ).findAll('.tag')[1]
     expect(chip.attributes('data-tooltip')).toBe(
       [
-        'Chemistry profile: Bromide CIMS, named for this run',
-        'Chemistry context: Chamber, named for this run',
+        'Chemistry profile: Bromide CIMS, chosen for this run',
+        'Chemistry context: Chamber, chosen for this run',
         'Element grid: C0-20 H0-40 (set for this run)',
         'm/z window: 5 ppm (set for this run)',
-        'Shown by the spectrum but not configured, so not searched: [M+Br2]-'
+        'Seen in the spectrum, but no ionization mechanism is set up for them, so not searched: [M+Br2]-'
       ].join('\n')
     )
   })

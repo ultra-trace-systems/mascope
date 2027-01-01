@@ -36,18 +36,18 @@ export const GRADE_META = {
   [GRADE_RED]: {
     label: 'Unstable',
     meaning:
-      'the ratio drifts with nothing saying the two traces co-vary, or it jumps: two species ' +
-      'may share a trace'
+      'the ratio drifts with no sign that the two peaks co-vary, or it jumps: two species ' +
+      'may share one of the peaks'
   },
   [GRADE_DRIFT]: {
     label: 'Drift',
     meaning:
-      "the ratio drifts while the two channels' traces co-vary: the source's chemistry moved " +
-      'and the assignment stands'
+      "the ratio drifts while the two channels co-vary: the source's chemistry changed over " +
+      'the batch, and the assignment remains valid'
   },
   [GRADE_STABLE]: {
     label: 'Stable',
-    meaning: 'the ratio holds flat across the batch, as one species keeps it'
+    meaning: 'the ratio stays constant across the batch, as it does for one species'
   },
   [GRADE_INCONCLUSIVE]: {
     label: 'Inconclusive',
@@ -57,7 +57,7 @@ export const GRADE_META = {
   },
   [GRADE_INSUFFICIENT]: {
     label: 'Insufficient',
-    meaning: 'too few samples or acquisition times hold both peaks to read the ratio'
+    meaning: 'too few samples or acquisition times have both peaks to grade the ratio'
   }
 }
 
@@ -65,14 +65,14 @@ export const GRADE_META = {
 const GRADE_ORDER = GRADES.map((grade) => GRADE_META[grade].label.toLowerCase()).join(', ')
 
 const DISPLAY_ONLY =
-  'Shown for reading only: it says two peaks behave as one species, never which species, ' +
-  'and no tier moves on it.'
+  'For information only: it shows whether two peaks behave as one species, never which ' +
+  'species, and it does not change any tier.'
 
 const PARTIAL_SENTENCE =
-  'Partial: the batch had more pairs than one pass grades, and some of these were left ungraded.'
+  'Partial: the batch had more pairs than one batch run grades, and some of these were left ungraded.'
 
 const PARTIAL_NONE_SENTENCE =
-  'Partial: the batch had more pairs than one pass grades, and none of these was graded.'
+  'Partial: the batch had more pairs than one batch run grades, and none of these was graded.'
 
 const WITHDRAWN_REASONS = {
   gap:
@@ -139,14 +139,14 @@ function staleSentence(row) {
   if (detail.formula !== row.consensus_formula)
     return `Graded for ${detail.formula ?? 'no formula'} - the consensus is now ${
       row.consensus_formula ?? 'unassigned'
-    }. It is graded again when the pass next runs.`
+    }. It is graded again the next time the batch is assigned.`
   if (
     detail.n_present_at_compute != null &&
     row.n_present != null &&
     detail.n_present_at_compute !== row.n_present
   )
-    return `Graded at ${detail.n_present_at_compute} samples - the batch peak is in ${row.n_present} now. It is graded again when the pass next runs.`
-  return 'The batch peak has moved since it was graded. It is graded again when the pass next runs.'
+    return `Graded at ${detail.n_present_at_compute} samples - the batch peak is in ${row.n_present} now. It is graded again the next time the batch is assigned.`
+  return 'The batch peak has changed since it was graded. It is graded again the next time the batch is assigned.'
 }
 
 /**

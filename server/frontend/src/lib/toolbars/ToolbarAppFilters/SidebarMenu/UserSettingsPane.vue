@@ -379,12 +379,9 @@ const vHelpLayer = app.ui.help.directive(layer)
         'Pair an agent'.
       </p>
       <p>
-        Machines you have paired appear under 'Paired machines', with the instrument
-        each one reports watching and the agent release it last connected with,
-        where each can be renamed or revoked on its own. A paired machine holds its
-        own credential,
-        so Regenerate does not affect it: Regenerate replaces the tokens issued to
-        you, and revoking a machine is what stops that machine.
+        Machines you have paired are listed under 'Paired machines', where each can
+        be renamed or revoked on its own. Regenerate replaces only the tokens issued
+        to you and does not affect a paired machine: to stop a machine, revoke it.
       </p>
     `,
       doc: app.ui.help.docUrl('instruments/#the-file-agent')

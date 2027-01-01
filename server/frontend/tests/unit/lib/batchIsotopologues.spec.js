@@ -61,15 +61,16 @@ describe('batchIsotopologues', () => {
 
   it('says whose isotopologue a line is, how well it held and where it came from', () => {
     expect(stampTooltip(STAMP)).toBe(
-      'Stamped as the 81Br isotopologue of C2H4O2 (97.3% of its height): its height held in 6 ' +
-        'of the 6 samples that could tell (100%), predicted by the stamping in 4 samples and ' +
-        'found by the peak picker in 2. Shown for reading only: no tier moves on it.'
+      'Stamped as the 81Br isotopologue of C2H4O2 (97.3% of its height): its height matched ' +
+        'the predicted ratio in 6 of the 6 samples with enough signal to test it (100%). ' +
+        "The batch alone found it in 4 samples; the sample's own run had already assigned it " +
+        'as this line in 2. For information only: it does not change any tier.'
     )
     expect(stampTooltip({ ...STAMP, n_picker: 0 })).toMatch(
-      /predicted by the stamping in all 4 samples\./
+      /The batch alone found it, in all 4 samples: in none of them had the sample's own run assigned it as this line\./
     )
     expect(stampTooltip({ ...STAMP, n_predicted: 0 })).toMatch(
-      /found by the peak picker in all 2 samples, and confirmed\./
+      /Each sample's own run had already assigned it as this line, in all 2 samples\./
     )
     expect(stampTooltip(null)).toBe('')
   })
@@ -78,12 +79,14 @@ describe('batchIsotopologues', () => {
     expect(isotopologuesSummary(PARENT)).toBe('1 of 5 isotope lines stamped')
     const text = isotopologuesTooltip(PARENT)
     expect(text).toMatch(/^Isotope lines predicted for C2H4O2: 1 of 5 isotope lines stamped\./)
-    expect(text).toMatch(/81Br: stamped, held in 6 of 6 samples \(100%\)\./)
-    expect(text).toMatch(/18O: predicted, no batch peak at its mass\./)
+    expect(text).toMatch(/81Br: stamped, at its predicted height in 6 of 6 samples \(100%\)\./)
+    expect(text).toMatch(/18O: no batch peak at its predicted mass\./)
     expect(text).toMatch(/15N: not separated from another line at this resolution\./)
-    expect(text).toMatch(/34S: found, held in 2 of 8 samples only\./)
-    expect(text).toMatch(/37Cl: held, but the line is another peak's isotopologue\./)
-    expect(text).toMatch(/no tier moves on it\.$/)
+    expect(text).toMatch(/34S: not stamped, at its predicted height in only 2 of 8 samples\./)
+    expect(text).toMatch(
+      /37Cl: at its predicted height, but stamped as another compound's isotopologue\./
+    )
+    expect(text).toMatch(/it does not change any tier\.$/)
     expect(isotopologuesTooltip(null)).toBe('')
   })
 
@@ -92,32 +95,34 @@ describe('batchIsotopologues', () => {
       ...PARENT,
       predicted: [{ label: '34S', stamped: false, verdict: 'untestable', reason: 'few_spectra' }]
     }
-    expect(isotopologuesTooltip(record)).toMatch(/34S: found, in too few samples that can tell\./)
+    expect(isotopologuesTooltip(record)).toMatch(
+      /34S: not stamped, too few samples have enough signal to test it\./
+    )
   })
 
   it("says on a sample's row whose isotope line the batch reads its peak as", () => {
     const predicted = { ...STAMP, stamp_source: 'predicted' }
     expect(sampleStampSummary(predicted)).toBe(
-      'Stamped by the batch as the 81Br isotopologue of C2H4O2 (predicted)'
+      'Stamped by the batch as the 81Br isotopologue of C2H4O2 (found by the batch alone)'
     )
     expect(sampleStampSummary({ ...STAMP, stamp_source: 'picker' })).toBe(
-      'Stamped by the batch as the 81Br isotopologue of C2H4O2 (found by the peak picker)'
+      "Stamped by the batch as the 81Br isotopologue of C2H4O2 (also assigned by this sample's own run)"
     )
     expect(sampleStampSummary({ ...predicted, formula: null })).toBe(
-      'Stamped by the batch as the 81Br isotopologue of another batch peak (predicted)'
+      'Stamped by the batch as the 81Br isotopologue of another batch peak (found by the batch alone)'
     )
     expect(sampleStampSummary(null)).toBe('')
   })
 
   it("explains this sample's stamp before the batch's reading", () => {
     const text = sampleStampTooltip({ ...STAMP, stamp_source: 'predicted' })
-    expect(text).toMatch(/^In this sample the stamping predicted the line/)
+    expect(text).toMatch(/^In this sample the run had not assigned the peak as this isotope line/)
     expect(text).toContain(stampTooltip(STAMP))
     expect(text).not.toMatch(/Click/)
     expect(sampleStampTooltip({ ...STAMP, stamp_source: 'picker' })).toMatch(
-      /^In this sample the run's own isotope match had read the peak as its line/
+      /^In this sample the run had already assigned the peak as this isotope line/
     )
-    expect(sampleStampTooltip(STAMP, { linked: true })).toMatch(/Click to focus its main peak\.$/)
+    expect(sampleStampTooltip(STAMP, { linked: true })).toMatch(/Click to select its main peak\.$/)
     expect(sampleStampTooltip(null)).toBe('')
   })
 

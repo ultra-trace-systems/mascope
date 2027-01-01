@@ -37,13 +37,15 @@ export function isPredicted(record) {
   return (record?.n_predicted ?? 0) > 0
 }
 
-/** Where a stamped line's stamps came from, as a clause. */
+/** Where a stamped line's stamps came from, as a sentence. */
 function sources(record) {
   const predicted = record.n_predicted ?? 0
   const picker = record.n_picker ?? 0
-  if (!picker) return `predicted by the stamping in all ${samples(predicted)}`
-  if (!predicted) return `found by the peak picker in all ${samples(picker)}, and confirmed`
-  return `predicted by the stamping in ${samples(predicted)} and found by the peak picker in ${picker}`
+  if (!picker)
+    return `The batch alone found it, in all ${samples(predicted)}: in none of them had the sample's own run assigned it as this line.`
+  if (!predicted)
+    return `Each sample's own run had already assigned it as this line, in all ${samples(picker)}.`
+  return `The batch alone found it in ${samples(predicted)}; the sample's own run had already assigned it as this line in ${picker}.`
 }
 
 /** The stamped line's account: whose isotope line, how well, and from where. */
@@ -52,9 +54,9 @@ export function stampTooltip(record) {
   const ratio = record.ratio != null ? ` (${percent.format(record.ratio)} of its height)` : ''
   return [
     `Stamped as the ${record.label} isotopologue of ${record.formula ?? 'its main peak'}${ratio}:`,
-    `its height held in ${record.holds} of the ${samples(record.judged)} that could tell`,
-    `(${percent.format(record.share ?? 0)}), ${sources(record)}.`,
-    'Shown for reading only: no tier moves on it.'
+    `its height matched the predicted ratio in ${record.holds} of the ${samples(record.judged)}`,
+    `with enough signal to test it (${percent.format(record.share ?? 0)}). ${sources(record)}`,
+    'For information only: it does not change any tier.'
   ].join(' ')
 }
 
@@ -62,15 +64,15 @@ export function stampTooltip(record) {
 function entryLine(entry) {
   const label = entry.label
   if (entry.stamped)
-    return `${label}: stamped, held in ${entry.holds} of ${samples(entry.judged)} (${percent.format(entry.share ?? 0)})`
+    return `${label}: stamped, at its predicted height in ${entry.holds} of ${samples(entry.judged)} (${percent.format(entry.share ?? 0)})`
   if (entry.reason === 'unresolved')
     return `${label}: not separated from another line at this resolution`
-  if (entry.reason === 'not_found') return `${label}: predicted, no batch peak at its mass`
+  if (entry.reason === 'not_found') return `${label}: no batch peak at its predicted mass`
   if (entry.reason === 'another_parent')
-    return `${label}: held, but the line is another peak's isotopologue`
+    return `${label}: at its predicted height, but stamped as another compound's isotopologue`
   if (entry.verdict === VERDICT_NOT_STAMPED)
-    return `${label}: found, held in ${entry.holds} of ${samples(entry.judged)} only`
-  return `${label}: found, in too few samples that can tell`
+    return `${label}: not stamped, at its predicted height in only ${entry.holds} of ${samples(entry.judged)}`
+  return `${label}: not stamped, too few samples have enough signal to test it`
 }
 
 /** The parent's mark: how many of its predicted isotope lines were stamped. */
@@ -87,12 +89,15 @@ export function isotopologuesTooltip(record) {
   return [
     `Isotope lines predicted for ${record.formula}: ${isotopologuesSummary(record)}.`,
     ...lines.map((line) => `${line}.`),
-    'Shown for reading only: no tier moves on it.'
+    'For information only: it does not change any tier.'
   ].join(' ')
 }
 
 /** Where one sample's stamp came from, in a word for the inspector's line. */
-const SAMPLE_SOURCE_WORD = { predicted: 'predicted', picker: 'found by the peak picker' }
+const SAMPLE_SOURCE_WORD = {
+  predicted: 'found by the batch alone',
+  picker: "also assigned by this sample's own run"
+}
 
 /**
  * The inspector's line for a sample's peak the batch stamped: whose isotope
@@ -113,9 +118,9 @@ export function sampleStampTooltip(record, { linked = false } = {}) {
   if (!record) return ''
   const here =
     record.stamp_source === 'picker'
-      ? "In this sample the run's own isotope match had read the peak as its line, and the stamping confirmed it."
-      : "In this sample the stamping predicted the line where the run's own match did not read it so."
-  return [here, stampTooltip(record), ...(linked ? ['Click to focus its main peak.'] : [])].join(
+      ? 'In this sample the run had already assigned the peak as this isotope line, and the batch confirmed it.'
+      : 'In this sample the run had not assigned the peak as this isotope line; the batch found it at its predicted mass and height.'
+  return [here, stampTooltip(record), ...(linked ? ['Click to select its main peak.'] : [])].join(
     ' '
   )
 }

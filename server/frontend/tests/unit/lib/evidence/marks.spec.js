@@ -277,13 +277,15 @@ describe('the readings of a batch peak', () => {
       tier_reasons: ROW.tier_reasons,
       consensus_tier: 'candidate'
     })
-    expect(MARKS.persistence.tooltip(persistence.record)).toMatch(/is held at candidate until/)
+    expect(MARKS.persistence.tooltip(persistence.record)).toMatch(
+      /the tier stays at candidate until/
+    )
   })
 
   it('folds a reading of two steps into one badge that says both', () => {
     const [isotopes] = ledgerMarks(ROW, ['isotopes'])
     expect(MARKS.isotopes.summary(isotopes.record)).toBe(
-      "1 of 2 isotope lines stamped; 2 rows stripped to this compound's isotope lines"
+      "1 of 2 isotope lines stamped; 2 rows stripped and reassigned as this compound's isotope lines"
     )
     const [reagent] = ledgerMarks(ROW, ['reagent'])
     expect(MARKS.reagent.summary(reagent.record)).toBe(

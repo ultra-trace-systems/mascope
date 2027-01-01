@@ -89,9 +89,9 @@ describe('batchContinuity tooltip and warning', () => {
   it("gives the grade's meaning over its pairs, and that it is shown only", () => {
     const text = continuityTooltip(row('red'))
     expect(text).toMatch(
-      /^Unstable, the first grade among its 2 graded pairs in the order unstable, drift, stable, inconclusive, insufficient: .*two species may share a trace\./
+      /^Unstable, the first grade among its 2 graded pairs in the order unstable, drift, stable, inconclusive, insufficient: .*two species may share one of the peaks\./
     )
-    expect(text).toMatch(/never which species, and no tier moves on it\.$/)
+    expect(text).toMatch(/never which species, and it does not change any tier\.$/)
     expect(continuityWarning(row('red'))).toBe('')
   })
 

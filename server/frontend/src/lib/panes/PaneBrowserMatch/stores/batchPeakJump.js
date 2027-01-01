@@ -150,10 +150,13 @@ export const useBatchPeakJump = defineStore('browser.match.batchPeakJump', () =>
         measuredMembers(records?.[0])
       )
       if (opening === null) {
-        notify('This batch peak has no measured member among the loaded samples.')
+        notify('None of the loaded samples has a measured peak of this batch peak.')
       }
     } catch (err) {
-      notify(getApiErrorMessage(err, 'Could not read where this batch peak is brightest.'), 'error')
+      notify(
+        getApiErrorMessage(err, 'Could not find the sample where this batch peak is brightest.'),
+        'error'
+      )
     } finally {
       pendingId.value = null
     }
@@ -207,7 +210,7 @@ export const useBatchPeakJump = defineStore('browser.match.batchPeakJump', () =>
     if (!batchId || !row?.batch_peak_id || !member) return null
     const outcome = await openIn(row, batchId, member, members, level)
     if (outcome === null) {
-      notify("This member's sample is not among the loaded samples.")
+      notify('That sample is not among the loaded samples.')
     }
     return outcome
   }

@@ -105,7 +105,7 @@ function handleUnauthorizedError(error) {
   app.ui.notification.push({
     type: 'user_session_expired',
     status: 'warning',
-    message: 'Your session has expired. Please log in again.'
+    message: 'Your session has expired. Please sign in again.'
   })
 
   app.auth.identify()

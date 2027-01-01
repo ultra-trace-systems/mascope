@@ -19,11 +19,11 @@ const { app, sourceWhy, sourceMeasures, sourceNotes, batchMeasure } = useCard()
       message: `
         <h1>Reagent and artifact rows</h1>
         <p>
-        A <b>reagent</b> row is an ion of the run's chemistry, and an
-        <b>artifact</b> row a peak the detector made. Neither commits a
-        formula, so the card says what the row is and which claim took the
-        peak, shows what was measured of it, and says which readings of an
-        analyte it has none of.
+        A <b>reagent</b> row is an ion the ion source made, and an
+        <b>artifact</b> row a peak the detector made. Neither is a compound
+        of the sample, so no formula is assigned to it. The card says what the
+        peak is and how it was recognised, shows what was measured, and lists
+        the parts of an analyte's card that do not apply.
         </p>`,
       doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-peak-inspector')
     }"

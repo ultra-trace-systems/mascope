@@ -88,15 +88,15 @@ export function useBatchCard() {
           kind: 'earlier',
           text: `The batch peak as an earlier batch run left it: ${viewedRun.value}`,
           reason:
-            "An earlier run's ledger keeps each sample's intensity and tier, and not what " +
-            'its run read. Open the current run to see that.'
+            "An earlier run's ledger keeps each sample's intensity and tier, and not the " +
+            'formula its own run assigned. Open the current run to see that.'
         }
   )
   const goneLine = computed(() =>
     snapshotId.value == null
-      ? 'The batch ledger no longer holds this batch peak: it has changed since the card was ' +
-        'opened. Open another row by its m/z.'
-      : `The ledger of ${viewedRun.value} does not hold this batch peak. Open another row by ` +
+      ? 'This batch peak is no longer in the batch ledger: the ledger has changed since the ' +
+        'card was opened. Open another row by its m/z.'
+      : `This batch peak is not in the ledger of ${viewedRun.value}. Open another row by ` +
         'its m/z.'
   )
 
@@ -200,7 +200,7 @@ export function useBatchCard() {
         )?.ionization_mechanism ?? null)
   })
   const ionizationTooltip = computed(() =>
-    ionization.value ? "The batch's reading: the ionization mechanism of this ion" : ''
+    ionization.value ? 'The ionization mechanism the batch assigned to this ion' : ''
   )
   // An isotope line by its substitution, where a record of its own family
   // names it.

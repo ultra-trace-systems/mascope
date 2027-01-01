@@ -461,8 +461,9 @@ describe('PanePeakAssign co-variation', () => {
     })
     expect(line(wrapper).attributes('data-tooltip')).toBe(
       'Co-varies with its [M+NO3]- channel across the batch: r 0.82 over 412 spectra. ' +
-        "Log intensities, divided by each spectrum's reagent signal, with the batch's common " +
-        'mode taken out. Shown for reading only: no tier moves on it.'
+        "Compared as log intensities, divided by each spectrum's reagent signal, with the " +
+        'variation all peaks of the batch share removed. ' +
+        'For information only: it does not change any tier.'
     )
   })
 
@@ -474,7 +475,7 @@ describe('PanePeakAssign co-variation', () => {
     }
     const wrapper = await mountPane()
 
-    expect(line(wrapper).text()).toBe('Co-variation with [M+NO3]- cannot be read')
+    expect(line(wrapper).text()).toBe('Co-variation with [M+NO3]- could not be tested')
     expect(line(wrapper).classes()).toContain('untestable')
     expect(badgeOf(line(wrapper))).toMatchObject({ mark: 'coVariation', tone: 'neutral' })
   })
@@ -524,9 +525,11 @@ describe('PanePeakAssign batch checks', () => {
     expect(line(wrapper).text()).toBe('Batch facts: Br lock')
     expect(badgeOf(line(wrapper))).toMatchObject({ mark: 'facts', tone: 'supports' })
     expect(line(wrapper).attributes('data-tooltip')).toMatch(
-      /^Halogen lock: its 81Br line holds the share of 1 bromine at the exact spacing/
+      /^Halogen lock: its 81Br line is at the exact spacing, and at the height expected for 1 bromine atom/
     )
-    expect(line(wrapper).attributes('data-tooltip')).toMatch(/no tier moves on it\.$/)
+    expect(line(wrapper).attributes('data-tooltip')).toMatch(
+      /these checks do not change any tier\.$/
+    )
   })
 
   it('shows nothing where the batch states none for the row', async () => {
@@ -580,9 +583,9 @@ describe('PanePeakAssign persistence admission', () => {
     expect(line(wrapper).classes()).toContain('held')
     expect(badgeOf(line(wrapper))).toMatchObject({ mark: 'persistence', tone: 'holds-back' })
     expect(line(wrapper).attributes('data-tooltip')).toMatch(
-      /above the batch's split at 46 %, not because of its height\./
+      /above the batch's threshold of 46 %, not because of its height\./
     )
-    expect(line(wrapper).attributes('data-tooltip')).toMatch(/is held at candidate until/)
+    expect(line(wrapper).attributes('data-tooltip')).toMatch(/the tier stays at candidate until/)
   })
 
   it('says the reading is already below candidate where the vote put the batch peak there', async () => {
@@ -599,7 +602,7 @@ describe('PanePeakAssign persistence admission', () => {
     expect(line(wrapper).classes()).toContain('lower')
     expect(line(wrapper).classes()).not.toContain('held')
     expect(badgeOf(line(wrapper))).toMatchObject({ mark: 'persistence', tone: 'holds-back' })
-    expect(line(wrapper).attributes('data-tooltip')).toMatch(/would be held at candidate/)
+    expect(line(wrapper).attributes('data-tooltip')).toMatch(/would stay at candidate/)
   })
 
   it('names the share alone on a row that reads the peak another way', async () => {
@@ -664,9 +667,9 @@ describe('PanePeakAssign flat series', () => {
     expect(line(wrapper).classes()).not.toContain('source')
     expect(badgeOf(line(wrapper))).toMatchObject({ mark: 'flatSeries', tone: 'neutral' })
     expect(line(wrapper).attributes('data-tooltip')).toMatch(
-      /read against the batch's reagent ions, over 22 of the batch's 24 samples/
+      /compared across the 22 of the batch's 24 samples it is in \(92 %\), divided by the batch's reagent ion signal\./
     )
-    expect(line(wrapper).attributes('data-tooltip')).toMatch(/the tier stands\.$/)
+    expect(line(wrapper).attributes('data-tooltip')).toMatch(/so it does not change the tier\.$/)
   })
 
   it("names the ion where the source's list holds it", async () => {
@@ -744,11 +747,13 @@ describe('PanePeakAssign isotopologue stamping', () => {
     const wrapper = await mountPane({ recordTooltips: true })
 
     const line = stampLine(wrapper)
-    expect(line.text()).toBe('Stamped by the batch as the 81Br isotopologue of C2H4O2 (predicted)')
+    expect(line.text()).toBe(
+      'Stamped by the batch as the 81Br isotopologue of C2H4O2 (found by the batch alone)'
+    )
     expect(line.element.tagName).toBe('BUTTON')
     // Another peak's isotope line says nothing of this row's formula.
     expect(badgeOf(line)).toMatchObject({ mark: 'isotopes', tone: 'neutral' })
-    expect(line.attributes('data-tooltip')).toMatch(/Click to focus its main peak\.$/)
+    expect(line.attributes('data-tooltip')).toMatch(/Click to select its main peak\.$/)
     await line.trigger('click')
     expect(peakFocus).toHaveBeenCalledWith(PARENT_PEAK)
   })
@@ -763,7 +768,7 @@ describe('PanePeakAssign isotopologue stamping', () => {
 
     const line = stampLine(wrapper)
     expect(line.element.tagName).toBe('DIV')
-    expect(line.text()).toMatch(/\(found by the peak picker\)$/)
+    expect(line.text()).toMatch(/\(also assigned by this sample's own run\)$/)
     expect(line.classes()).toContain('picker')
     expect(line.attributes('data-tooltip')).not.toMatch(/Click/)
   })
@@ -797,7 +802,7 @@ describe('PanePeakAssign isotopologue stamping', () => {
     expect(recordLine(wrapper).classes()).toContain('stamped')
     expect(badgeOf(recordLine(wrapper))).toMatchObject({ mark: 'isotopes', tone: 'supports' })
     expect(recordLine(wrapper).attributes('data-tooltip')).toMatch(
-      /81Br: stamped, held in 6 of 6 samples .*18O: predicted, no batch peak at its mass\./
+      /81Br: stamped, at its predicted height in 6 of 6 samples .*18O: no batch peak at its predicted mass\./
     )
     expect(stampLine(wrapper).exists()).toBe(false)
   })
@@ -1630,7 +1635,7 @@ describe("PanePeakAssign the other channels' peaks", () => {
       'Focus this peak: C10H16 through [M+Na]+'
     )
     expect(wrapper.find('button.corroboration').attributes('data-tooltip')).toContain(
-      'Click for the peaks the other channels read.'
+      'Click to list the peaks of the other channels.'
     )
   })
 
@@ -1667,7 +1672,7 @@ describe("PanePeakAssign the other channels' peaks", () => {
     const badge = wrapper.find('button.corroboration')
     expect(badge.text()).toContain('via M0')
     expect(badge.attributes('data-tooltip')).toContain(
-      'Click for the peaks the other channels read.'
+      'Click to list the peaks of the other channels.'
     )
   })
 
@@ -1784,7 +1789,7 @@ describe('PanePeakAssign tier reasons', () => {
     for (const row of reasons(wrapper)) {
       expect(row.classes()).not.toContain('caps')
       expect(row.attributes('data-tooltip')).toBe(
-        'Caps nothing: this row holds the tier its evidence earned'
+        'Does not lower the tier: this row keeps the tier its evidence earned'
       )
     }
   })
@@ -1797,7 +1802,7 @@ describe('PanePeakAssign tier reasons', () => {
     const wrapper = await mountPane({ recordTooltips: true })
 
     expect(reasons(wrapper)[0].attributes('data-tooltip')).toBe(
-      'Holds this row at candidate - it cannot be assigned while this stands'
+      'Keeps this row at candidate - it cannot be assigned while this applies'
     )
   })
 
@@ -1807,7 +1812,7 @@ describe('PanePeakAssign tier reasons', () => {
     const wrapper = await mountPane({ recordTooltips: true })
 
     expect(reasons(wrapper)[0].attributes('data-tooltip')).toBe(
-      'Would hold this row at candidate, but its evidence already puts it lower'
+      'Would keep this row at candidate, but its evidence already puts it lower'
     )
   })
 
@@ -1869,7 +1874,7 @@ describe('PanePeakAssign tier reasons', () => {
       expect(row.classes()).toContain('inherited')
       expect(row.find('.reason-rule').text()).toContain('via M0')
       expect(row.attributes('data-tooltip')).toBe(
-        'Holds the M0 at candidate - it cannot be assigned while this stands. ' +
+        'Keeps the M0 at candidate - it cannot be assigned while this applies. ' +
           'Recorded on the M0, which this isotopologue inherits from.'
       )
     }
@@ -2408,7 +2413,7 @@ describe('PanePeakAssign identification level', () => {
         expect(tooltip).toContain('Why: two fragments fit one structure')
       }
       expect(section(wrapper).text()).toContain('diagnostic evidence')
-      expect(sourceText(wrapper)).toContain('claim, the engine read 4a')
+      expect(sourceText(wrapper)).toContain('claim; the engine gave 4a')
       expect(wrapper.find('[data-testid="level-evidence"]').text()).toContain(
         'two fragments fit one structure'
       )
@@ -2484,7 +2489,7 @@ describe('PanePeakAssign identification level', () => {
       expect(section(wrapper).find('.level-tag').attributes('data-level')).toBe('3')
       expect(section(wrapper).text()).toContain('recorded before the letters')
       expect(section(wrapper).find('.level-tag').attributes('data-tooltip')).toContain(
-        "recorded before the scale's letters"
+        'recorded before the levels had letters'
       )
     })
   })
@@ -2565,7 +2570,7 @@ describe('PanePeakAssign identification level', () => {
       const wrapper = await mountPane()
 
       expect(wrapper.find('[data-testid="level-source"]').text()).toContain(
-        "the batch: its batch peak's own level"
+        'the batch, for the batch peak as a whole'
       )
       expect(wrapper.find('[data-testid="level-evidence"]').text()).toContain(
         BATCH_PEAK_LEVEL.evidence
@@ -2604,7 +2609,7 @@ describe('PanePeakAssign identification level', () => {
       const wrapper = await mountPane()
 
       expect(wrapper.find('[data-testid="level-source"]').text()).toContain(
-        "claim, the batch's verdict, the engine read 4a"
+        "claim, the batch's verdict; the engine gave 4a"
       )
       expect(wrapper.find('[data-testid="level-served-note"]').exists()).toBe(false)
     })
@@ -2833,7 +2838,7 @@ describe('PanePeakAssign radical beside a molecule', () => {
     ])
     expect(rows[0].find('.alt-kind').exists()).toBe(false)
     expect(rows[1].attributes('data-tooltip').split('\n')[0]).toMatch(
-      /^A radical is no rival to a molecule: the rival set of a run leaves it out/
+      /^A radical is not counted as a rival to a molecule\./
     )
     expect(summary(wrapper)).toMatch(/^1 rival · C7H16O5 fit 70%$/)
   })
@@ -2859,7 +2864,7 @@ describe('PanePeakAssign radical beside a molecule', () => {
 
     expect(wrapper.findAll('.alt')[1].find('.f').text()).toContain('C6H13O5')
     expect(noteSentence(wrapper)).toContain(
-      'in place of C6H13O5, which is now among the close alternatives - Undo puts it back'
+      'in place of C6H13O5, which is now among the close alternatives. Undo puts it back'
     )
     expect(noteSentence(wrapper)).not.toContain('first')
 
@@ -2935,7 +2940,7 @@ describe('PanePeakAssign same-ion reading', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0].find('.alt-kind').text()).toBe('same ion')
     expect(rows[0].attributes('data-tooltip').split('\n')[0]).toMatch(
-      /It is not counted among the rivals here, as a run's rival set leaves it out\.$/
+      /It is not counted among the rivals\.$/
     )
     expect(rows[0].find('.alt-use').exists()).toBe(true)
   })
@@ -3163,10 +3168,10 @@ describe('PanePeakAssign manual curation', () => {
     const wrapper = await mountPane({ recordTooltips: true })
 
     const note = noteSentence(wrapper)
-    expect(note).toContain('puts back the 2 isotopologues unassigned with it')
+    expect(note).toContain('together with the 2 isotopologues unassigned with it')
     // The restore skips an isotopologue someone has curated since, so the note must
     // not promise all of them come back.
-    expect(note).toContain('except any of them assigned by hand since')
+    expect(note).toContain('except any assigned by hand since')
   })
 
   it('promises no restore for an override that unassigned nobody', async () => {
@@ -3230,7 +3235,7 @@ describe('PanePeakAssign manual curation', () => {
     detailRecord = { ...focusedAssignment, alternatives: ALTERNATIVES, provenance }
     const wrapper = await mountPane({ recordTooltips: true })
 
-    expect(noteSentence(wrapper)).toContain('puts back the 1 isotopologue ')
+    expect(noteSentence(wrapper)).toContain('together with the 1 isotopologue ')
   })
 
   // `source` rides on the slim ledger row while provenance waits on the detail
@@ -3299,10 +3304,10 @@ describe('PanePeakAssign an isotopologue stripped by an override', () => {
     expect(note).toContain('this peak was an isotope peak of C6H12O6')
     // The M0's peak may still read the formula, as one of its isotopes, so
     // neither half may speak of a replaced compound or of the formula alone.
-    expect(note).toContain('gave the main peak of C6H12O6 another assignment')
+    expect(note).toContain('the main peak of C6H12O6 was given another assignment by hand')
     expect(note).not.toContain('replaced')
     expect(note).toContain(
-      'Assigning C6H12O6 there as the main peak again, under the same adduct, restores this row'
+      'Assigning C6H12O6 to the main peak again, under the same adduct, restores this assignment'
     )
   })
 
@@ -3352,7 +3357,7 @@ describe('PanePeakAssign an isotopologue stripped by an override', () => {
     const note = noteSentence(wrapper)
 
     expect(note).toContain(
-      'Unassigned by hand when a hand edit gave the main peak of its compound another assignment'
+      'Unassigned by hand when the main peak of its compound was given another assignment by hand'
     )
     expect(note).not.toContain('Assigned by hand')
   })
@@ -3519,7 +3524,7 @@ describe('PanePeakAssign the note names what the edit changed', () => {
     expect(sentence).toMatch(
       new RegExp(
         `^Assigned by hand in place of ${FORMULA} at M\\+1, which is now among the close ` +
-          'alternatives - Undo puts it back'
+          'alternatives\\. Undo puts it back'
       )
     )
   })
@@ -3681,7 +3686,7 @@ describe('PanePeakAssign the undo of an isotope moved to its main peak', () => {
       `Assigned by hand in place of ${FORMULA} at M+1`
     )
     expect(noteSentence(wrapper)).toContain(
-      `in place of ${FORMULA} at M+1, which is now among the close alternatives - Undo puts it back`
+      `in place of ${FORMULA} at M+1, which is now among the close alternatives. Undo puts it back`
     )
     expect(wrapper.find('[data-testid="manual-undo"]').exists()).toBe(true)
   })
@@ -3853,9 +3858,9 @@ describe('PanePeakAssign an override whose previous winner named no adduct', () 
     const reason = wrapper.vm.altTooltip(PREVIOUS, 0)
 
     expect(reason).toContain('Cannot be undone here')
-    expect(reason).toContain('the assignment this replaced named no adduct')
+    expect(reason).toContain('the assignment this replaced had no adduct recorded')
     expect(reason).toContain('as a new assignment')
-    expect(reason).toContain('stay cleared')
+    expect(reason).toContain('stay unassigned')
     expect(reason).not.toContain('Not assignable to this peak')
   })
 
@@ -3899,7 +3904,7 @@ describe('PanePeakAssign an override whose previous winner named no adduct', () 
     const note = noteSentence(wrapper)
 
     expect(note).toContain('Undo puts it back')
-    expect(note).toContain('puts back the 1 isotopologue ')
+    expect(note).toContain('together with the 1 isotopologue ')
     expect(note).not.toContain('cannot be put back')
   })
 
@@ -4198,7 +4203,7 @@ describe('PanePeakAssign batch-level verdict overlay', () => {
     const pill = wrapper.find('.anchor-verdict')
     expect(pill.exists()).toBe(true)
     expect(pill.text()).toContain('Confirmed at batch level')
-    expect(pill.text()).toContain('records a per-sample exception')
+    expect(pill.text()).toContain('A verdict recorded here applies to this sample only')
     // The verdict's own icon with the batch's mark at its corner: borrowed,
     // and known, so never drawn dashed.
     expect(pill.find('.ph-check-circle').exists()).toBe(true)
@@ -4349,7 +4354,7 @@ describe('PanePeakAssign batch curation on a derived row', () => {
     expect(tooltip).toContain('lines in this spectrum: 2 of 3 lines (M0, M+1)')
     expect(tooltip).toContain('this sample now: C6H12O6, fit 95%, evidence 90%, assigned')
     expect(wrapper.text()).toContain(
-      'beside what it reads now: C6H12O6, fit 95%, evidence 90%, assigned'
+      'beside the current one: C6H12O6, fit 95%, evidence 90%, assigned'
     )
   })
 
@@ -4922,7 +4927,7 @@ describe('PanePeakAssign lines the run did not find', () => {
     const tip = wrapper.find('[data-testid="iso-missing"]').attributes('data-tooltip')
     expect(tip).toContain('no peak sits within')
     expect(tip).toContain("at this peak's signal-to-noise")
-    expect(tip).toContain('holds the row at candidate at most')
+    expect(tip).toContain('keeps the row at candidate at most')
   })
 
   it('names the share the run asked from on a peak with no signal-to-noise', async () => {
@@ -4998,11 +5003,11 @@ describe('PanePeakAssign lines the run did not find', () => {
     // The M0 is the line the others are asked against: it has no outcome
     expect(rows[0].attributes('data-tooltip')).not.toContain('Found')
     expect(rows[1].attributes('data-tooltip')).toContain(
-      'Found. Asked: predicted at 6.5% of M0, expected signal-to-noise 6.5, asked from 3.'
+      'Found. Asked: predicted at 6.5% of M0, expected signal-to-noise 6.5; the SNR threshold is 3.'
     )
     expect(rows[2].attributes('data-tooltip')).toContain('Not found:')
     expect(rows[2].attributes('data-tooltip')).toContain(
-      'Asked: predicted at 97.3% of M0, expected signal-to-noise 97.3, asked from 3.'
+      'Asked: predicted at 97.3% of M0, expected signal-to-noise 97.3; the SNR threshold is 3.'
     )
     const note = wrapper.find('[data-testid="iso-not-asked"]')
     expect(note.text()).toContain('Not asked: any isotope with abundance under 3% of M0.')
@@ -5091,7 +5096,7 @@ describe('PanePeakAssign lines the run did not find', () => {
           const tip = rows[2].attributes('data-tooltip')
           expect(tip).toContain(outcome)
           expect(tip).toContain(
-            'Asked: predicted at 97.3% of M0, expected signal-to-noise 97.3, asked from 3.'
+            'Asked: predicted at 97.3% of M0, expected signal-to-noise 97.3; the SNR threshold is 3.'
           )
           expect(tip).toContain('A person assigned this peak.')
           expect(tip).not.toContain('did not ask for it')
@@ -5203,14 +5208,14 @@ describe('PanePeakAssign lines the run did not find', () => {
     const summary = wrapper.find('[data-testid="section-isotopes"] .section-summary')
     expect(summary.text()).toBe('M0 only: none asked')
     expect(summary.attributes('data-tooltip')).toBe(
-      'None asked: every isotope beyond M0 is predicted under what this peak can show, under SNR threshold 3 (M0 at 2.5)'
+      'None asked: every isotope beyond M0 is predicted too small to show at this peak, under SNR threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-value').text()).toBe('M0 only')
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-caption').text()).toBe(
       'none asked: all under SNR threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.find('[data-testid="iso-not-asked"]').text()).toContain(
-      'such isotope peak would show under the SNR threshold 3'
+      'such an isotope peak would be under the SNR threshold 3'
     )
   })
 
@@ -5310,7 +5315,7 @@ describe('PanePeakAssign lines the run did not find', () => {
       expect(lines[0].find('.iso-rel').text()).toBe('97.3%')
       expect(lines[0].find('[data-testid="iso-holder"]').text()).toBe('M0 of C9H10O5 [M+NO3]-')
       expect(lines[0].attributes('data-tooltip')).toContain(
-        'Another reading holds the peak: M0 of C9H10O5 [M+NO3]-.'
+        'The peak belongs to another assignment: M0 of C9H10O5 [M+NO3]-.'
       )
       expect(lines[0].attributes('data-tooltip')).toContain('Asked: predicted at 97.3% of M0')
       // M0, the family's 13C row and the 81Br line: none is listed twice
@@ -5319,7 +5324,7 @@ describe('PanePeakAssign lines the run did not find', () => {
 
       const tile = read(wrapper)
       expect(tile.value).toBe('1 of 2')
-      expect(tile.caption).toContain("1 on another reading's peak")
+      expect(tile.caption).toContain("1 on another assignment's peak")
       expect(tile.caption).not.toContain('not found')
       expect(tile.hover).toContain('1 isotope peak found of the 2 isotopes the run asked for')
       expect(tile.hover).toContain('1 more has a peak where the isotope is predicted')
@@ -5335,7 +5340,7 @@ describe('PanePeakAssign lines the run did not find', () => {
       const line = wrapper.find('[data-testid="iso-elsewhere"]')
       expect(line.find('[data-testid="iso-holder"]').text()).toBe('unassigned peak')
       expect(line.find('.iso-mz').text()).toBe(num.mz.format(260.98056))
-      expect(line.attributes('data-tooltip')).toContain('No reading holds the peak.')
+      expect(line.attributes('data-tooltip')).toContain('The peak is unassigned.')
       expect(read(wrapper).value).toBe('1 of 2')
       expect(read(wrapper).caption).toContain('1 on an unassigned peak')
       expect(read(wrapper).caption).not.toContain('reading')
@@ -5359,7 +5364,7 @@ describe('PanePeakAssign lines the run did not find', () => {
       ]
       const all = await mountFound([BR81_FOUND, second], held, { child: false })
       expect(read(all).value).toBe('0 of 2')
-      expect(read(all).caption).toContain("2 on other readings' peaks")
+      expect(read(all).caption).toContain("2 on other assignments' peaks")
       expect(read(all).hover).toContain('2 more have peaks')
       expect(read(all).summary).toBe('0 of 2 found, 2 on other peaks')
       all.unmount()
@@ -5373,7 +5378,7 @@ describe('PanePeakAssign lines the run did not find', () => {
       const wrapper = await mountFound([C13, BR81_FOUND], [otherRow()], { noGate: true })
 
       expect(read(wrapper).value).toBe('1 of 2')
-      expect(read(wrapper).caption).toContain("1 on another reading's peak")
+      expect(read(wrapper).caption).toContain("1 on another assignment's peak")
       expect(read(wrapper).hover).toContain('not counted')
     })
 
@@ -5428,7 +5433,7 @@ describe('PanePeakAssign lines the run did not find', () => {
       const wrapper = await mountFound([C13, BR81_FOUND], [otherRow(fields)])
 
       expect(wrapper.find('[data-testid="iso-holder"]').text()).toBe(name)
-      expect(read(wrapper).caption).toContain("1 on another reading's peak")
+      expect(read(wrapper).caption).toContain("1 on another assignment's peak")
     })
 
     // A line assigned by hand stores its isotope formula as its ion, which
@@ -5531,7 +5536,7 @@ describe('PanePeakAssign lines the run did not find', () => {
       const wrapper = await mountPane({ recordTooltips: true })
 
       expect(read(wrapper).value).toBe('1 of 2')
-      expect(read(wrapper).caption).toContain("1 on another reading's peak")
+      expect(read(wrapper).caption).toContain("1 on another assignment's peak")
       const lines = wrapper.findAll('[data-testid="iso-elsewhere"]')
       expect(lines).toHaveLength(1)
       expect(lines[0].find('.iso-label').text()).toBe('[81Br]')
@@ -5617,7 +5622,7 @@ describe('PanePeakAssign lines the run did not find', () => {
   // focused line's own. A line assigned by hand carries no inherited reason,
   // so nothing but its M0 asks for that detail.
   describe("the isotope count on a line, before and after its M0's detail", () => {
-    const NO_RECORD = 'This row has no record of which isotopes a run asked for'
+    const NO_RECORD = 'There is no record of which isotopes a run asked for here'
     const HAND_LINE = {
       provenance: { manual: { action: 'set_assignment' } }
     }
@@ -5830,7 +5835,7 @@ describe('PanePeakAssign lines the run did not find', () => {
       expect(unasked[1].text()).toContain(num.mz.format(260.98023))
       expect(unasked[1].text()).toContain('97.3%')
       expect(unasked[1].attributes('data-tooltip')).toContain(
-        'Not asked: predicted at 97.3% of M0, expected signal-to-noise 2.4, under the SNR threshold 3. Its absence says nothing of the reading.'
+        'Not asked: predicted at 97.3% of M0, expected signal-to-noise 2.4, under the SNR threshold 3. Its absence is not evidence against the assignment.'
       )
       expect(wrapper.findAll('[data-testid="stick-unasked"]')).toHaveLength(3)
 
@@ -6412,7 +6417,7 @@ describe('PanePeakAssign the same ion read another way', () => {
     expect(readings(wrapper)[0].find('.reading-formula').text()).toBe('C3H4O')
     expect(readings(wrapper)[0].find('.reading-channel').text()).toBe('through [M+NH4]+')
     expect(readings(wrapper)[0].attributes('data-tooltip')).toContain(
-      'The same ion read as another neutral with another adduct.'
+      'The same ion explained as another neutral with another adduct.'
     )
     const order = blocks(wrapper)
     expect(order.indexOf('same-ion')).toBe(order.indexOf('tier-reasons') + 1)
@@ -6459,10 +6464,10 @@ describe('PanePeakAssign the same ion read another way', () => {
       rows.map((row) => (row.find('.alt-kind').exists() ? row.find('.alt-kind').text() : null))
     ).toEqual(['earlier reading', 'list compound', null, 'same ion'])
     const firstLines = rows.map((row) => row.attributes('data-tooltip').split('\n')[0])
-    expect(firstLines[0]).toContain("before a neighbour's isotope line claimed it")
+    expect(firstLines[0]).toContain("before a neighbour's isotope line took it")
     expect(firstLines[1]).toContain("A loaded list's compound for this peak")
     expect(firstLines[2]).toBe('fit: 40%')
-    expect(firstLines[3]).toContain('The same ion read as another neutral')
+    expect(firstLines[3]).toContain('The same ion explained as another neutral')
   })
 
   it('shows a radical that is another kind too as both', async () => {
@@ -6477,7 +6482,9 @@ describe('PanePeakAssign the same ion read another way', () => {
       'radical, no rival'
     ])
     expect(row.attributes('data-tooltip')).toContain("A loaded list's compound for this peak")
-    expect(row.attributes('data-tooltip')).toContain('A radical is no rival to a molecule')
+    expect(row.attributes('data-tooltip')).toContain(
+      'A radical is not counted as a rival to a molecule'
+    )
   })
 })
 
@@ -6729,7 +6736,7 @@ describe('PanePeakAssign ionization and reference lists', () => {
 
       expect(target.find('.v').text()).toBe('glucose')
       expect(field(wrapper, 'target-unlisted').exists()).toBe(false)
-      expect(target.attributes('data-tooltip')).toContain('The target declares no structure.')
+      expect(target.attributes('data-tooltip')).toContain('The target has no structure recorded.')
     })
   })
 
@@ -6894,7 +6901,7 @@ describe('PanePeakAssign the row read again', () => {
     const listed = wrapper.find('[data-testid="listed-as"]')
 
     expect(listed.find('.v').text()).toBe('Hexadecanol isomer +11')
-    expect(listed.attributes('data-tooltip')).toContain('and 11 more the lists hold for it')
+    expect(listed.attributes('data-tooltip')).toContain('and 11 more in the lists for this formula')
   })
 })
 
@@ -6923,7 +6930,7 @@ describe('PanePeakAssign hover text', () => {
     expect(parts.map(tip)).toEqual([
       'Ion formula',
       'Measured m/z',
-      'The isotope line of the ion this peak is; M0 is the monoisotopic line',
+      'Which isotope peak of the ion this is. M0 is the monoisotopic peak.',
       'Found by the formula search'
     ])
     // The source is named in words, not as the API's value ('untargeted').
@@ -7015,7 +7022,7 @@ describe('PanePeakAssign hover text', () => {
     expect(wrapper.findAll('.verify-buttons .verdict-button').map(tip)).toEqual([
       'The assignment is right',
       'The assignment is wrong',
-      'The evidence at hand cannot tell'
+      'The available evidence does not settle it'
     ])
   })
 
@@ -7100,7 +7107,7 @@ describe('PanePeakAssign a peak the source made', () => {
 
     const headline = wrapper.find('.insp-formula')
     expect(headline.text()).toBe('Br2-')
-    expect(headline.attributes('data-tooltip')).toMatch(/names an ion, and no compound/)
+    expect(headline.attributes('data-tooltip')).toMatch(/is assigned an ion only, not a compound/)
     const line = wrapper.find('[data-testid="ion-line"]').text()
     expect(line).toMatch(/^m\/z 157\.8367\s*·\s*M0\s*·\s*reagent$/)
     expect(line).not.toContain('Br2-')
@@ -7575,7 +7582,7 @@ describe('PanePeakAssign the card, answer first', () => {
         const wrapper = await mountPane()
 
         expect(field(wrapper, 'why-hold').text()).toBe(
-          'Held at candidate: no reason recorded - the run names no rule that holds this row'
+          'Held at candidate: no reason recorded for this row'
         )
       })
 
@@ -7904,7 +7911,7 @@ describe('PanePeakAssign the card, answer first', () => {
       expect(dash('confidence').text()).toBe('—')
       expect(dash('confidence').attributes('data-tooltip')).toMatch(/^Not recorded/)
       expect(dash('batch').text()).toBe('—')
-      expect(dash('batch').attributes('data-tooltip')).toMatch(/^No batch peak holds this peak/)
+      expect(dash('batch').attributes('data-tooltip')).toMatch(/^This peak is in no batch peak/)
       expect(tile(wrapper, 'batch').caption).toBe('in no batch peak')
     })
 
@@ -7932,7 +7939,7 @@ describe('PanePeakAssign the card, answer first', () => {
           .find('[data-testid="tile-confidence"] .tile-value')
           .attributes('data-tooltip')
         expect(hover).toBe(CONFIDENCE_OFF_TOOLTIP)
-        expect(hover).toMatch(/run settings do not offer it/)
+        expect(hover).toMatch(/through the API or the Python SDK only/)
       })
 
       it('shows the share where the run measured it', async () => {

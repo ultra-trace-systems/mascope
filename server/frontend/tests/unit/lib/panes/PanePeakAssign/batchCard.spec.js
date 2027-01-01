@@ -239,7 +239,9 @@ describe('the batch card: an agreed batch peak', () => {
 
     expect(wrapper.find('.insp-formula').text()).toBe('C3H6O3')
     expect(textOf(wrapper, 'ion-line')).toMatch(/^\[M-H\]- → C3H5O3- · m\/z 103\.0035 · M0$/)
-    expect(wrapper.find('[data-part="mz"]').attributes('data-tooltip')).toContain('fold into')
+    expect(wrapper.find('[data-part="mz"]').attributes('data-tooltip')).toContain(
+      'groups the peaks'
+    )
     expect(wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-tier')).toBe('assigned')
     expect(wrapper.find('[data-testid="chips"] .level-tag').attributes('data-level')).toBe('4a')
     expect(textOf(wrapper, 'batch-agreement-count')).toBe('in 3 of 4 samples, all 3 agree')
@@ -285,7 +287,7 @@ describe('the batch card: an agreed batch peak', () => {
     const wrapper = await mountCard()
     expect(textOf(wrapper, 'level-batch')).toContain('the lock')
     expect(textOf(wrapper, 'level-split-row')).toContain('3 samples')
-    expect(byId(wrapper, 'level-shown-mark').text()).toBe("members' level")
+    expect(byId(wrapper, 'level-shown-mark').text()).toBe("samples' level")
   })
 
   it('draws a tick per sample in acquisition order, and a gap where none is', async () => {
@@ -373,7 +375,9 @@ describe('the batch card: an agreed batch peak', () => {
     expect(byId(wrapper, 'batch-other-reading').exists()).toBe(false)
     const tick = allById(wrapper, 'strip-tick')[0]
     expect(tick.attributes('data-tone')).toBe('candidate')
-    expect(tick.attributes('aria-label')).toMatch(/its run reads C3H5O4, which the batch rewrote$/)
+    expect(tick.attributes('aria-label')).toMatch(
+      /its own run assigned C3H5O4, which the batch changed$/
+    )
   })
 
   it("says no run reads what an earlier stage wrote on a rewritten member's row", async () => {
@@ -402,7 +406,7 @@ describe('the batch card: an agreed batch peak', () => {
     const wrapper = await mountCard()
     expect(byId(wrapper, 'why-title').text()).toBe('Why assigned')
     expect(textOf(wrapper, 'why-batch-note')).toBe(
-      'The tier is a vote of the samples that read C3H6O3, by fit and intensity: ' +
+      'The tier comes from a vote of the samples assigned C3H6O3, weighted by fit and intensity: ' +
         '2 assigned, 1 candidate.'
     )
   })
@@ -422,7 +426,7 @@ describe('the batch card: the other cases', () => {
     const wrapper = await mountCard()
 
     expect(textOf(wrapper, 'batch-firmness')).toBe(
-      'in 3 of 4 samples, 2 of the 3 agree · 1 reads C3H5O4'
+      'in 3 of 4 samples, 2 of the 3 agree · 1 has C3H5O4'
     )
     expect(byId(wrapper, 'batch-other-reading').find('.mono').text()).toBe('C3H5O4')
     // The chip's cap mark, as the ledger's chip has it.
@@ -474,8 +478,8 @@ describe('the batch card: the other cases', () => {
     expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
     expect(byId(wrapper, 'why-title').text()).toBe('Why unassigned')
     expect(allById(wrapper, 'why-batch-note').map((note) => note.text())).toEqual([
-      'No sample votes for a formula on this peak.',
-      "2 samples' runs commit no formula on it.",
+      'No sample has a formula for this peak that the batch can count.',
+      "2 samples' runs assign no formula to it.",
       '1 sample has no run of its own.'
     ])
   })
@@ -491,7 +495,7 @@ describe('the batch card: the other cases', () => {
     const wrapper = await mountCard()
 
     expect(textOf(wrapper, 'batch-split')).toBe(
-      'Probable blend of C3H6O3 and C3H5O4, parted by acquisition time.'
+      'Probable blend of C3H6O3 and C3H5O4, separated by acquisition time.'
     )
     expect(allById(wrapper, 'strip-tick').map((tick) => tick.attributes('data-tone'))).toEqual([
       'second',
@@ -522,7 +526,7 @@ describe('the batch card: the other cases', () => {
     const wrapper = await mountCard()
     expect(
       allById(wrapper, 'batch-other-reading').map((other) => other.text().replace(/\s+/g, ' '))
-    ).toEqual(['· 3 read A1', '· 2 read B2', '· 2 read other formulas'])
+    ).toEqual(['· 3 have A1', '· 2 have B2', '· 2 have other formulas'])
   })
 
   it('names what a list calls the consensus, and the target it was matched to', async () => {
@@ -566,7 +570,9 @@ describe('the batch card: the other cases', () => {
     app = makeApp({ ...ROW, curated: true, n_assigned: 0, n_winner: 0 })
     let wrapper = await mountCard()
     expect(byId(wrapper, 'hand-row-mark').attributes('data-mark')).toBe('manual')
-    expect(textOf(wrapper, 'why-batch-note')).toContain('pinned by hand, and no sample reads it')
+    expect(textOf(wrapper, 'why-batch-note')).toContain(
+      'pinned by hand and no sample is assigned it'
+    )
     wrapper.unmount()
 
     app = makeApp({ ...ROW, consensus_formula: null, consensus_role: 'reagent' })
@@ -590,7 +596,7 @@ describe('the batch card: the other cases', () => {
     app = makeApp({ ...ROW, consensus_formula: null, consensus_role: 'reagent' })
     wrapper = await mountCard()
     expect(textOf(wrapper, 'why-batch-note')).toContain(
-      "claim it as the source's or the detector's"
+      'have it as a source ion or a detector artifact'
     )
     expect(byId(wrapper, 'hand-row-mark').exists()).toBe(false)
   })
@@ -773,7 +779,7 @@ describe('the batch card: its states', () => {
 
     app.data.batchPeak.pending = false
     await flushPromises()
-    expect(byId(wrapper, 'batch-peak-gone').text()).toContain('no longer holds this batch peak')
+    expect(byId(wrapper, 'batch-peak-gone').text()).toContain('is no longer in the batch ledger')
     expect(post).not.toHaveBeenCalled()
 
     app.data.batchPeak.error = 'refused'
@@ -796,7 +802,7 @@ describe('the batch card: its states', () => {
     expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
     land([SERIES])
     await flushPromises()
-    expect(textOf(wrapper, 'batch-firmness')).toContain('1 reads C3H5O4')
+    expect(textOf(wrapper, 'batch-firmness')).toContain('1 has C3H5O4')
   })
 
   it('keeps the level block while its samples are read again', async () => {
@@ -931,7 +937,7 @@ describe('the batch card: its states', () => {
     app.data.batchPeak.list = []
     await flushPromises()
     expect(byId(wrapper, 'batch-peak-gone').text()).toContain(
-      'The ledger of run #2, Assignment does not hold this batch peak'
+      'This batch peak is not in the ledger of run #2, Assignment'
     )
   })
 

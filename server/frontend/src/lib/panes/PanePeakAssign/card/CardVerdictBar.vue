@@ -86,8 +86,8 @@ const {
             aria-hidden="true"
         /></span>
         <span
-          >{{ anchorVerdictLabel }} at batch level &mdash; a verdict here records a per-sample
-          exception</span
+          >{{ anchorVerdictLabel }} at batch level. A verdict recorded here applies to this sample
+          only.</span
         >
       </div>
       <div v-if="verification && !editing" class="verify-current" data-testid="verdict-recorded">
@@ -138,7 +138,7 @@ const {
           aria-haspopup="dialog"
           :disabled="submitting || readOnly"
           :loading="submitting && pendingVerdict === 'unsure'"
-          v-tooltip.top="'The evidence at hand cannot tell'"
+          v-tooltip.top="'The available evidence does not settle it'"
           @click="openVerdict('unsure', $event)"
         />
         <Button
@@ -217,7 +217,7 @@ const {
               data-testid="verdict-refute"
             />
             <label :for="`${dialogId}-refute`"
-              >A reference standard disagrees: it refutes the confirmation, and the row reads the
+              >A reference standard disagrees: it refutes the confirmation, and the row shows the
               engine's level again</label
             >
           </div>

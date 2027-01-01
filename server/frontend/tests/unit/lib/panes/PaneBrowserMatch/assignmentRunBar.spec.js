@@ -239,10 +239,10 @@ describe('AssignmentRunBar stale-peaks mark', () => {
     expect(optionMark(wrapper).exists()).toBe(true)
     // Says what the ledger's notice says, before the run is opened.
     expect(optionMark(wrapper).attributes('data-tooltip')).toContain(
-      'The peaks were found again after this run'
+      "The sample's peaks were detected again after this run"
     )
     expect(closedMark(wrapper).attributes('data-tooltip')).toContain(
-      'Run the assignment again to read the current peaks'
+      'Assign the sample again to get rows for the current peaks'
     )
   })
 

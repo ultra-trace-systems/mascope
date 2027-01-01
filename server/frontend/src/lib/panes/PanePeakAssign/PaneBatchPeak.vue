@@ -66,21 +66,21 @@ function onEscape(event) {
       message: `
         <h1>Batch Peak</h1>
         <p>
-        The batch's reading of one species across its samples: the consensus
-        and how many samples agree, the samples its level comes from, where in
-        the batch the peak is, and why it holds its tier.
+        One m/z followed across the samples of the batch: the consensus
+        formula and how many samples agree with it, the samples its
+        identification level comes from, and the reasons for its tier.
         </p>
         <p>
-        Each tick of the strip is a sample, in acquisition order, and a gap
-        one without the peak. Click a tick, or a row of <b>Members</b>, to
-        open that sample's card;
-        <b>Open the batch peak</b> there comes back here. While the batch
-        ledger lists the row, <b>Escape</b> gives the keyboard back to it.
+        In the strip, each tick is a sample that has the peak, in acquisition
+        order, and a gap is a sample without it. Click a tick, or a row under
+        <b>Members</b>, to open that sample's card;
+        <b>Open the batch peak</b> there brings you back. <b>Escape</b>
+        returns the keyboard to the peak's row in the ledger.
         </p>
         <p>
-        The folded sections hold the batch's readings in full, what its
-        decisions changed in the samples, and the members. The bar at the
-        foot records the batch-level verdict.
+        The sections below list what the batch stages found for the peak,
+        which samples they changed, and each sample's own result. Record a
+        verdict for the whole batch at the bottom.
         </p>`,
       doc: app.ui.help.docUrl('how-it-works/peak-assignment/#a-batch-peaks-card')
     }"

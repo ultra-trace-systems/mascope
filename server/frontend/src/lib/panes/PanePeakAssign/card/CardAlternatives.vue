@@ -132,10 +132,10 @@ const summary = computed(() => {
         </div>
       </div>
       <div v-if="derivedRun && !curateDenied && canChange" class="note">
-        <span class="pi ph ph-info" /> Derived from the batch ledger: <b>Use</b> pins the identity
-        on the batch peak for the whole batch and measures it in every sample. Each alternative
-        shows what the pin would read in this sample<template v-if="measuredCurrent"
-          >, beside what it reads now: {{ measuredCurrent }}</template
+        <span class="pi ph ph-info" /> From the batch ledger: <b>Use</b> pins the identity on the
+        batch peak for the whole batch and measures it in every sample. Each alternative shows the
+        result the pin would give in this sample<template v-if="measuredCurrent"
+          >, beside the current one: {{ measuredCurrent }}</template
         >.
       </div>
       <div v-if="curateDenied || !canEdit" class="note" data-testid="curate-denied">

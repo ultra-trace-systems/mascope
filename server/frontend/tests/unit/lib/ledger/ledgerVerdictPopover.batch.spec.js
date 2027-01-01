@@ -438,7 +438,7 @@ describe('LedgerVerdictPopover, batch scope', () => {
     await button(wrapper, 'Unsure').trigger('click')
     await flushPromises()
     expect(ledgerLoad).toHaveBeenCalled()
-    expect(wrapper.text()).toContain('The consensus changed since this row was read')
+    expect(wrapper.text()).toContain('The consensus changed since this row was loaded')
     expect(wrapper.emitted('done')).toBeUndefined()
   })
 

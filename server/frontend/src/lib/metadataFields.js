@@ -110,7 +110,7 @@ export const formProblem = (form, creating) => {
     return 'The key is lower case letters, digits and underscores, a letter first.'
   if (!form.label.trim()) return 'A field needs a label.'
   if (form.type === 'enum' && !parseAllowedValues(form.allowedValues).length)
-    return 'A field of one of a list needs at least one allowed value.'
+    return 'A field of type One of a list needs at least one allowed value.'
   return null
 }
 
@@ -121,7 +121,7 @@ export const formProblem = (form, creating) => {
  * @returns {string|null}
  */
 export const deleteBlocked = (field) => {
-  if (field.system) return 'Mascope ships this field: it stays.'
+  if (field.system) return 'Mascope ships this field, so it cannot be deleted.'
   if (field.in_use) return 'In use: a template selects it. Retire it instead.'
   return null
 }

@@ -217,7 +217,7 @@ export function casConflictMessage(compound, other) {
   const label = (c) => c.target_compound_name?.trim() || c.target_compound_formula
   return (
     `'${label(compound)}' has the CAS number ${norm(compound.cas_number)} of ` +
-    `'${label(other)}', whose InChIKey ${inchikeyOf(other)} is another: ` +
+    `'${label(other)}', whose InChIKey ${inchikeyOf(other)} is different: ` +
     'one CAS number names one substance. Correct the CAS number or the InChIKey.'
   )
 }

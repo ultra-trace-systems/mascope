@@ -325,7 +325,7 @@ describe('useBatchPeakJump', () => {
     expect(app.ui.notification.push).toHaveBeenCalledWith(
       expect.objectContaining({
         status: 'warning',
-        message: expect.stringContaining('no measured member')
+        message: expect.stringContaining('has a measured peak of this batch peak')
       })
     )
   })

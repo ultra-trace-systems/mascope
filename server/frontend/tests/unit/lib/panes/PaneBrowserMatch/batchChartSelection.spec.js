@@ -87,7 +87,7 @@ describe('useBatchChartSelection', () => {
     // not at a tab that does not exist.
     const { message } = app.ui.notification.push.mock.calls.at(-1)[0]
     expect(message).toContain('Batch peaks ledger')
-    expect(message).toContain("click the batch name in this ledger's header")
+    expect(message).toContain("click Batch peaks in this ledger's header")
     expect(message).not.toContain('tab')
   })
 

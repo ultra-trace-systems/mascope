@@ -60,10 +60,11 @@ const {
       message: `
         <h1>Peak Inspector</h1>
         <p>
-        The selected peak's assignment: its formula and ionization, why it
-        holds its tier, four measurements, and folded sections for the isotope
-        pattern, the alternatives, the batch's readings and the identification
-        level. The verdict bar sits at the foot.
+        The selected peak's assignment and how far to trust it: its formula
+        and ionization, the reasons for its tier, four measurements, and
+        sections you can open for the isotope pattern, the alternatives, what
+        the batch found and the identification level. Record your verdict in
+        the bar at the bottom.
         </p>
         <p>
         Select a peak in the spectrum or the <b>Assignments</b> ledger.

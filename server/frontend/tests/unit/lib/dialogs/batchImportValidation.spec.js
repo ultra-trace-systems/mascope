@@ -32,7 +32,7 @@ describe('useColsValidation', () => {
     validation.execute({ cols: [col('Name'), col(''), col('Name')] })
     expect(validation.passed).toBe(false)
     expect(validation.issues.join(' ')).toContain('All columns should be labeled')
-    expect(validation.issues.join(' ')).toContain('duplicated')
+    expect(validation.issues.join(' ')).toContain('is used more than once')
   })
 
   it('requires labels on attribute columns past the third', () => {

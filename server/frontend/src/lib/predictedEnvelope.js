@@ -223,16 +223,16 @@ export function notFoundWord(line) {
  * signal-to-noise, or on a peak the file records none for, its share alone.
  */
 function askedBecause(line, asksShare) {
-  if (line?.tof_m2) return 'On a TOF a bromine or chlorine reading must show its own M+2 isotope.'
+  if (line?.tof_m2) return 'On a TOF a bromine or chlorine formula must show its own M+2 isotope.'
   if (line?.bromine_m2) {
-    return 'A bromine reading must show its own 81Br isotope, nearly as tall as its M0.'
+    return 'A bromine formula must show its own 81Br isotope, nearly as tall as its M0.'
   }
   if (line?.expected_snr != null) {
-    return "The run's detectability gate says the spectrum should show it at this peak's signal-to-noise."
+    return "The spectrum should show it at this peak's signal-to-noise."
   }
   return Number.isFinite(asksShare)
-    ? `The peak has no signal-to-noise, so the run's detectability gate asks for every isotope from ${shareText(asksShare)} of M0.`
-    : "The peak has no signal-to-noise, so the run's detectability gate asks for isotopes by their share of M0."
+    ? `The file records no signal-to-noise for this peak, so the run asks for every isotope from ${shareText(asksShare)} of M0.`
+    : 'The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0.'
 }
 
 /**
@@ -248,13 +248,13 @@ export function notFoundTooltip(line, provenance = null) {
   if (line?.state === LINE_UNTESTABLE) {
     const owner = lineOwnerText(line)
     if (owner) {
-      return `Not tested: the peak where it should be is ${owner}, which that reading's own pattern explains, so it is not counted for this one. It refutes nothing.`
+      return `Not tested: the peak where it should be is ${owner}, which that formula's own pattern explains, so it is not counted for this one. This is not evidence against the assignment.`
     }
     if (line.untestable === UNTESTABLE_NEIGHBOUR) {
       const taller = Number.isFinite(line.height_ratio)
         ? `${heightFormat.format(line.height_ratio)} times its predicted height`
-        : 'taller than the line can be'
-      return `Not tested: a peak ${taller} sits within one peak width, so the line cannot stand apart from it. It refutes nothing.`
+        : 'taller than the isotope can be'
+      return `Not tested: a peak ${taller} sits within one peak width, so the isotope cannot be told apart from it. This is not evidence against the assignment.`
     }
     return line.untestable === 'out_of_range'
       ? 'Not tested: the isotope falls outside the m/z range the run took the spectrum to have measured.'
@@ -266,7 +266,7 @@ export function notFoundTooltip(line, provenance = null) {
   const numbers = asksAlways(line)
     ? `Predicted at ${shareText(line.predicted_share)} of M0.`
     : askedNumbers(line, provenance)
-  return `Not found: no peak sits within the run's window of this predicted isotope, its match window or half the peak width where that is wider. ${why} ${numbers} It holds the row at candidate at most.`
+  return `Not found: no peak sits within the run's window around this predicted isotope (its match window, or half the peak width where that is wider). ${why} ${numbers} It keeps the row at candidate at most.`
 }
 
 /**
@@ -340,14 +340,15 @@ export function gateText(gate) {
 export function askedNumbers(line, provenance) {
   const share = `predicted at ${shareText(line.predicted_share)} of M0`
   if (line?.tof_m2)
-    return `Asked: ${share}, and on a TOF a bromine or chlorine reading must show its own M+2 isotope.`
+    return `Asked: ${share}, and on a TOF a bromine or chlorine formula must show its own M+2 isotope.`
   if (line?.bromine_m2)
-    return `Asked: ${share}, and a bromine reading must show its own 81Br isotope.`
+    return `Asked: ${share}, and a bromine formula must show its own 81Br isotope.`
   const gate = envelopeGate(provenance)
   if (Number.isFinite(line?.expected_snr) && gate?.detectSnr != null) {
-    return `Asked: ${share}, expected signal-to-noise ${snrFormat.format(line.expected_snr)}, asked from ${snrFormat.format(gate.detectSnr)}.`
+    return `Asked: ${share}, expected signal-to-noise ${snrFormat.format(line.expected_snr)}; the SNR threshold is ${snrFormat.format(gate.detectSnr)}.`
   }
-  if (gate) return `Asked: ${share}, asked from ${shareText(gate.asksShare)} of M0.`
+  if (gate)
+    return `Asked: ${share}; the run asks for isotopes from ${shareText(gate.asksShare)} of M0.`
   return `Asked: ${share}.`
 }
 
@@ -375,7 +376,7 @@ export function notAskedNote(provenance) {
     ? ` ${floored === 1 ? 'One more was' : `${floored} more were`} not asked because the peak list keeps no peak that small near ${floored === 1 ? 'it' : 'them'}.`
     : ''
   if (gateHasSnr(gate)) {
-    return `${under} At the M0 peak's measured signal-to-noise of ${snrFormat.format(gate.snr)}, such isotope peak would show under the SNR threshold ${snrFormat.format(gate.detectSnr)}.${tofM2}${floor}`
+    return `${under} At the M0 peak's measured signal-to-noise of ${snrFormat.format(gate.snr)}, such an isotope peak would be under the SNR threshold ${snrFormat.format(gate.detectSnr)}.${tofM2}${floor}`
   }
   return `${under} ${NO_SNR_REASON}${tofM2}${floor}`
 }
@@ -404,15 +405,15 @@ export function notAskedTooltip(line, provenance) {
   const gate = envelopeGate(provenance)
   let why
   if (line?.under_list_floor) {
-    why = `${share}, smaller than any peak the peak list keeps near it, so the list could not hold it.`
+    why = `${share}, smaller than any peak the peak list keeps near it, so it could not be in the list.`
   } else if (Number.isFinite(line?.expected_snr) && gate?.detectSnr != null) {
     why = `${share}, expected signal-to-noise ${snrFormat.format(line.expected_snr)}, under the SNR threshold ${snrFormat.format(gate.detectSnr)}.`
   } else if (gate) {
-    why = `${share}, under the ${shareText(gate.asksShare)} of M0 the run asks isotopes from.`
+    why = `${share}, under the ${shareText(gate.asksShare)} of M0 from which the run asks for isotopes.`
   } else {
     why = `${share}.`
   }
-  return `Not asked: ${why} Its absence says nothing of the reading.`
+  return `Not asked: ${why} Its absence is not evidence against the assignment.`
 }
 
 /**
@@ -517,9 +518,9 @@ export function bromineM2UnderGate(lines) {
  */
 export function underGateNote(lines, gate) {
   if (tofM2UnderGate(lines, gate))
-    return " The exception is the reading's own M+2 isotope, which a TOF always asks for."
+    return " The exception is the formula's own M+2 isotope, which the run always asks for on a TOF."
   if (bromineM2UnderGate(lines))
-    return " The exception is a bromine reading's own 81Br isotope, which the run always asks for where the peak list could hold it."
+    return " The exception is a bromine formula's own 81Br isotope, which the run always asks for when it would be large enough to be in the peak list."
   return ''
 }
 
@@ -535,7 +536,7 @@ export function noneAskedSummary(provenance) {
   const gate = envelopeGate(provenance)
   if (!gate || predictedLines(provenance).length) return null
   return gateHasSnr(gate)
-    ? `None asked: every isotope beyond M0 is predicted under what this peak can show, under ${gateText(gate)}`
+    ? `None asked: every isotope beyond M0 is predicted too small to show at this peak, under ${gateText(gate)}`
     : `None asked: every isotope beyond M0 is predicted under ${gateText(gate)}. ${NO_SNR_REASON}`
 }
 

@@ -69,7 +69,9 @@ describe('BaseClaimStructure', () => {
   it('asks a class claim for its class by name, and no structure', async () => {
     const wrapper = mountPicker({ evidence: 'msms', detail: 'loss' })
     expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0)
-    expect(wrapper.text()).toContain('Level 3b: a class, by name; no structure.')
+    expect(wrapper.text()).toContain(
+      'Level 3b: a statement about the class you name, not about a structure.'
+    )
     expect(claim(wrapper)).toEqual({
       claimed_inchikey: null,
       claimed_name: null,
@@ -103,9 +105,9 @@ describe('BaseClaimStructure', () => {
 
   it('says the split of a pattern, open unless it is pinned', async () => {
     const wrapper = mountPicker({ evidence: 'pattern' })
-    expect(wrapper.text()).toContain('Level 4b: the formula')
+    expect(wrapper.text()).toContain('Level 4b: a statement about the formula')
     await wrapper.setProps({ detail: 'split_pinned' })
-    expect(wrapper.text()).toContain('Level 4a: the formula')
+    expect(wrapper.text()).toContain('Level 4a: a statement about the formula')
   })
 
   it('picks none on a pattern, where a structure is optional', () => {

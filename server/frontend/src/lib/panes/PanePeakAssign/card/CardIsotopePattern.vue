@@ -197,47 +197,20 @@ const STICK = 2.4
         message: `
             <h1>Isotope pattern</h1>
             <p>
-            The monoisotopic peak (M0) and its isotopologues, each named by its
-            heavy isotopes (<b>[13C]</b>, <b>[81Br]2</b>). The plot draws each
-            isotope's predicted share as an outline and its measured share
-            filled beside it, in grey where this reading does not hold the
-            peak. A grey fill taller than the plot is cut off at the top. An
-            isotope the run did not find, or could not test, is drawn hollow,
-            and one it did not ask for is drawn dashed.
+            The monoisotopic peak (M0) and its isotope peaks, each named by its
+            heavy isotopes (<b>[13C]</b>, <b>[81Br]2</b>). The plot outlines
+            each isotope's predicted abundance and fills the measured one
+            beside it, in grey where the peak is not part of this assignment.
+            An isotope not found or not tested is hollow, and one not asked is
+            dashed.
             </p>
             <p>
-            The list gives each isotope's measured m/z, its m/z error and its
-            predicted relative abundance (<b>abu.</b>, a fraction of the most
-            abundant isotope). Click an isotope to focus its peak; one with no
-            peak moves the spectrum to where it was expected. An isotope the run
-            expected and found no peak for reads <b>not found</b> and holds the
-            assignment at <i>candidate</i> at most; one only an artifact's peak
-            sits on, one beside a taller peak within one peak width, or one
-            beyond the ends of the spectrum, reads <b>not tested</b>.
-            Where a person assigned the peak of such an isotope, it is listed
-            once, as that peak, marked <b>assigned by hand</b>: the run's own
-            finding stands.
-            An isotope whose peak this reading does not hold names the reading
-            that does, or says <b>unassigned peak</b>; it is not counted as
-            found.
-            An isotope predicted under what the run asks an isotope to show at
-            this peak is <b>not asked</b>: its absence says nothing. The run
-            asks by its SNR threshold, or by the share of M0 where the file
-            records no signal-to-noise for the peak. On a TOF a bromine or
-            chlorine reading's own M+2 isotope is always asked for, and on any
-            instrument a bromine reading's own 81Br isotope wherever the peak
-            list could hold it. An isotope too small for any peak the list keeps
-            near it is not asked either. The run's newer records list each
-            isotope not asked under the others, with its numbers on hover, those
-            of 0.1% of M0 or more by name and the rest as a count; an
-            older run's do not, and the note under the list gives the abundance
-            under which no other isotope was asked for. It is relative to M0,
-            not to the most abundant isotope as <b>abu.</b> is.
-            </p>
-            <p>
-            Where the run recorded the whole predicted pattern, a line under
-            the list says what share of it the peaks found carry, M0 included.
-            For a bromide with only M0 found that is about half.
+            <b>not found</b>: the run expected the isotope and found no peak,
+            which keeps the assignment at <i>candidate</i> at most.
+            <b>not tested</b>: another peak covers the place, or it lies
+            outside the spectrum. <b>not asked</b>: too small to show at this
+            peak's signal, so its absence counts for nothing. Click an isotope
+            to find it in the spectrum.
             </p>`,
         doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-fit-score-a-pure-measurement')
       }"

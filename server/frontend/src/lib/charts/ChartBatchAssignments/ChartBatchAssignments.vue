@@ -47,7 +47,7 @@ const chartSubtitle = computed(() => {
   // data.traces includes a trailing TIC trace.
   const peakCount = data.traces.length ? data.traces.length - 1 : 0
   if (!peakCount) {
-    return 'Select batch peaks in the Assignments ledger to plot their time series'
+    return 'Select batch peaks in the Batch peaks ledger to plot their time series'
   }
   // The ledger caps its own selection, so the two counts normally agree; when
   // they do not, saying only the plotted one would claim the chart shows a
@@ -222,18 +222,15 @@ onUnmounted(() => {
       message: `
         <h1>Batch Assignments</h1>
         <p>
-        Time series of the batch peaks selected in the Assignments ledger: one
+        Time series of the batch peaks selected in the Batch peaks ledger: one
         trace per batch peak, one point per sample. Marker fill encodes the
         consensus tier &mdash; filled squares assigned, open squares
         candidate, open diamonds below assignability, open circles unassigned
-        &mdash; and an open x marks a reagent or artifact peak, which a role
-        accounts for rather than a formula. The neutral open-diamond trace is
-        the total ion current (TIC) reference.
-        </p>
-        <p>
-        Click a point to open it in the Sample tab: its sample is focused and
-        so is the peak the point was measured from. Drag with the select tool
-        to select samples instead.
+        &mdash; and an open x marks a reagent or artifact peak. The neutral
+        open-diamond trace is the total ion current (TIC) reference. Click a
+        point to open it in the Sample tab: its sample is focused and so is the
+        peak the point was measured from. Drag with the select tool to select
+        samples instead.
         </p>`,
       doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks')
     }"

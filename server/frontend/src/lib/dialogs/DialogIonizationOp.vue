@@ -63,16 +63,16 @@ watch(visible, () => {
                 <h1>Ionization Modes</h1>
 
                 <p>
-                  Define ionization modes, to configure the data processing pipeline to match
-                  with the experimental setup.
+                  Define ionization modes, so that files are processed to match
+                  the experimental setup.
                 </p>
                 <p>
-                  Ionization mode consists of the applicable ionization mechanisms, mass calibration
+                  An ionization mode consists of the applicable ionization mechanisms, mass calibration
                   compounds and default targets used for monitoring instrument performance.
                 </p>
                 <p>
-                  To enable automatic processing of files upon upload, the filename must contain a token
-                  matching with an ionization mode configured here.
+                  For a file to be processed automatically when it is uploaded, its filename must
+                  contain the token of an ionization mode configured here.
                 </p>
           `,
               { layer, doc: app.ui.help.docUrl('guides/import-files/#set-up-ionization-modes') }
@@ -113,13 +113,6 @@ watch(visible, () => {
                     transfer, the dot marking the radical ion
                   </li>
                 </ul>
-                <p>
-                  The older spelling (<code>+H+</code>, <code>-H+</code>,
-                  <code>+Br-</code>, a bare <code>+</code>) is still accepted and
-                  stored in the standard one. Its trailing sign is the charge of
-                  the species moved, not of the ion, so <code>-H+</code> is
-                  <code>[M-H]-</code>.
-                </p>
           `,
               { layer, doc: app.ui.help.docUrl('concepts/#ionization-modes-and-mechanisms') }
             )

@@ -66,7 +66,7 @@ describe('the co-variation reading in words', () => {
     )
     expect(
       coVariationSummary(record([partner('[M+NO3]-', 'untestable', { reason: 'flat' })]))
-    ).toBe('Co-variation with [M+NO3]- cannot be read')
+    ).toBe('Co-variation with [M+NO3]- could not be tested')
     expect(coVariationSummary(null)).toBe('')
   })
 
@@ -83,14 +83,15 @@ describe('the co-variation reading in words', () => {
     expect(text).toBe(
       'Co-varies with its [M+NO3]- channel across the batch: r 0.81 over 412 spectra. ' +
         'Does not co-vary with its [M+Br]- channel across the batch: r -0.30 over 1 spectrum. ' +
-        'Its co-variation with its [M+Cl]- channel cannot be read: the two are seen together ' +
-        'in 6 spectra only, fewer than the 10 the reading needs. ' +
-        'Its co-variation with its [M+I]- channel cannot be read: one of the two hardly ' +
-        'moves across the batch. ' +
-        'Its co-variation with its [M+F]- channel cannot be read: the two are never seen in ' +
-        'the same spectrum. ' +
-        "Log intensities, divided by each spectrum's reagent signal, with the batch's common " +
-        'mode taken out. Shown for reading only: no tier moves on it.'
+        'Its co-variation with its [M+Cl]- channel could not be tested: the two are seen ' +
+        'together in 6 spectra only, fewer than the 10 the test needs. ' +
+        'Its co-variation with its [M+I]- channel could not be tested: one of the two hardly ' +
+        'varies across the batch. ' +
+        'Its co-variation with its [M+F]- channel could not be tested: the two are never seen ' +
+        'in the same spectrum. ' +
+        "Compared as log intensities, divided by each spectrum's reagent signal, with the " +
+        'variation all peaks of the batch share removed. ' +
+        'For information only: it does not change any tier.'
     )
   })
 
@@ -98,7 +99,7 @@ describe('the co-variation reading in words', () => {
     const text = coVariationTooltip(
       record([partner('[M+NO3]-', 'co_varying', { r: 0.81 })], { normalised: false })
     )
-    expect(text).toContain('the batch peaks hold no reagent ion to normalise by')
+    expect(text).toContain('the batch has no reagent ion to normalise by')
   })
 
   it('reads a record with no partner list off its top', () => {

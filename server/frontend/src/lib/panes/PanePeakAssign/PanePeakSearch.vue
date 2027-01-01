@@ -253,7 +253,7 @@ const profileGrid = computed(() => resolved.value?.element_ranges ?? null)
 const profileGridReason = computed(() =>
   profileGrid.value
     ? "Use profile grid: fill the field with the chemistry profile's grid, to edit it"
-    : 'Use profile grid: the chemistry profile is not read yet'
+    : 'Use profile grid: the chemistry profile has not loaded yet'
 )
 function useProfileGrid() {
   if (!profileGrid.value) return

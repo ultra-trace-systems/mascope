@@ -45,10 +45,10 @@ describe('queueRows', () => {
 describe('queueTooltip', () => {
   it('names the tier edge and the verdicts held near it', () => {
     expect(queueTooltip({ reason: 'band_edge', near_band: 'candidate', labels_near: 0 })).toContain(
-      'edge of the candidate tier, where the instrument holds no verdict yet'
+      'edge of the candidate tier, where this instrument type and chemistry profile have no verdict yet'
     )
     expect(queueTooltip({ reason: 'band_edge', near_band: 'assigned', labels_near: 1 })).toContain(
-      'assigned tier, where the instrument holds 1 verdict so far'
+      'assigned tier, where this instrument type and chemistry profile have 1 verdict so far'
     )
     expect(queueTooltip({ reason: 'band_edge', near_band: 'assigned', labels_near: 7 })).toContain(
       '7 verdicts so far'

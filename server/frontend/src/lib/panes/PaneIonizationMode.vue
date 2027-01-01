@@ -185,9 +185,9 @@ const mode = {
         header: 'Confirm ionization mode update',
         message:
           `Changing the calibration collection makes ${next} of this mode. Samples ` +
-          'already processed keep the version they were calibrated under. Affected batches ' +
-          'will be flagged for re-calibration, which moves their samples onto the new ' +
-          'version (then re-matches them). Do you want to proceed?',
+          'already calibrated keep their calibration until their batch is recalibrated. ' +
+          'Every batch containing samples of this mode will be marked for recalibration; ' +
+          'after recalibrating a batch, refresh its matches. Do you want to proceed?',
         accept: doSave,
         acceptProps: { icon: 'pi pi-check', label: 'Update', severity: 'warn' },
         rejectProps: { label: 'Cancel', severity: 'secondary' }
@@ -198,9 +198,9 @@ const mode = {
         header: 'Confirm ionization mode update',
         message:
           `Changing the ionization mechanisms makes ${next} of this mode. Samples already ` +
-          'processed keep the version they were matched under. Batches containing them ' +
-          'will be flagged for re-matching, which moves their samples onto the new ' +
-          'version. Do you want to proceed?',
+          "matched keep their matches until their batch's matches are refreshed. Every " +
+          'batch containing samples of this mode will be marked as needing a match ' +
+          'refresh. Do you want to proceed?',
         accept: doSave,
         acceptProps: { icon: 'pi pi-check', label: 'Update', severity: 'warn' },
         rejectProps: { label: 'Cancel', severity: 'secondary' }
@@ -211,11 +211,10 @@ const mode = {
         header: 'Confirm ionization mode update',
         message:
           `Changing the diagnostic collection makes ${next} of this mode. Samples already ` +
-          'processed keep the version they were matched under. Daily acquisition batches ' +
-          'containing them will be flagged for re-matching, which moves their samples onto ' +
-          'the new version. Analysis batches keep their status and their own collections; ' +
-          'their samples move onto the new version when you re-match or re-calibrate them. ' +
-          'Do you want to proceed?',
+          "matched keep their matches until their batch's matches are refreshed. Daily " +
+          'acquisition batches containing samples of this mode will be marked as needing ' +
+          'a match refresh. Analysis batches keep their status, because they are matched ' +
+          'against their own collections. Do you want to proceed?',
         accept: doSave,
         acceptProps: { icon: 'pi pi-check', label: 'Update', severity: 'warn' },
         rejectProps: { label: 'Cancel', severity: 'secondary' }
@@ -418,7 +417,7 @@ defineExpose({
           !add.ionization_mechanism_ids.length
         "
         style="align-self: flex-end"
-        v-tooltip="{ value: 'Add this ionization mode to the database', showDelay: 500 }"
+        v-tooltip="{ value: 'Create this ionization mode', showDelay: 500 }"
       />
     </menu>
   </Fieldset>
@@ -456,7 +455,7 @@ defineExpose({
               severity="secondary"
               class="version"
               v-tooltip="{
-                value: `Version ${data.version}. Samples processed under an earlier version keep it until they are reprocessed.`,
+                value: `Version ${data.version}. Samples processed under an earlier version keep it until their batch is recalibrated or its matches are refreshed.`,
                 showDelay: 300
               }"
             />

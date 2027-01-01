@@ -41,9 +41,9 @@ const toggle = (event) => form.value?.toggle(event)
     data-testid="batch-verdict-bar"
     v-help.right="{
       title: 'Batch-level verdict',
-      message: `One verdict per species at this batch peak. It covers every sample of the batch
-        that has no verdict of its own; a sample's own verdict always wins. The batch ledger's
-        Verdict column records the same one.`,
+      message: `One verdict per species at this batch peak. It applies to every sample of the
+        batch that has no verdict of its own; a sample's own verdict takes precedence. The
+        <b>Verdict</b> column of the batch ledger shows and records the same verdict.`,
       doc: app.ui.help.docUrl('how-it-works/peak-assignment/#verifying-assignments')
     }"
   >

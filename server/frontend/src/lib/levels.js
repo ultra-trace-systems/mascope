@@ -153,8 +153,8 @@ const VERSION_ONE_META = Object.freeze(
           token: `--level-${band}`,
           name: 'recorded before the letters',
           description:
-            `Level ${number}: stated by a claim recorded before the scale's letters ` +
-            "(version 1 of the claims' mapping), so it names no kind of evidence",
+            `Level ${number}: stated by a claim recorded before the levels had letters, ` +
+            'so it does not say what kind of evidence it rests on',
           rank: first - 0.5,
           versionOne: true
         })

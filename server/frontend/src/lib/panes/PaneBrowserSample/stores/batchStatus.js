@@ -7,8 +7,8 @@ export const useBatchStatus = defineStore('browser.sample.batchStatus', () => {
       icon: 'ph ph-scales',
       tooltip:
         'The calibration collection changed, or the compounds in it did. Click to ' +
-        're-calibrate this batch so the new calibration takes effect (afterwards ' +
-        'the batch will need re-matching)',
+        'recalibrate this batch so the new calibration takes effect. Afterwards, ' +
+        'refresh its matches.',
       severity: 'warn'
     },
     rematch: {

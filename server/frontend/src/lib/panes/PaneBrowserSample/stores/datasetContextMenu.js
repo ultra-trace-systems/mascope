@@ -145,7 +145,8 @@ export const useDatasetContextMenu = defineStore('browser.sample.datasetCtxMenu'
                 `Refresh matches for every batch in dataset ` +
                 `"${dataset.dataset_name}"? Batches are processed one at a ` +
                 `time and batches that are already up to date are skipped, ` +
-                `so this can take a while on a large dataset.`,
+                `so this can take a while on a large dataset. It cannot be ` +
+                `stopped once it starts.`,
               accept: () => {
                 app.data.dataset.rematch({ dataset_id: dataset.dataset_id })
               },

@@ -1003,7 +1003,7 @@ describe('PanePeakSearch profile grid', () => {
 
     expect(gridButton(wrapper).attributes('disabled')).toBeDefined()
     expect(holder(wrapper).attributes('data-tooltip')).toBe(
-      'Use profile grid: the chemistry profile is not read yet'
+      'Use profile grid: the chemistry profile has not loaded yet'
     )
   })
 

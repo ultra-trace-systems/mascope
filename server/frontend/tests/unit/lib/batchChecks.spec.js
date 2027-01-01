@@ -87,50 +87,57 @@ describe('batch checks tooltip', () => {
 
   it('says what a lock holds, and whose the atoms are', () => {
     expect(said({ halogen_lock: lock('locked') })).toBe(
-      'Halogen lock: its 37Cl line holds the share of 1 chlorine at the exact spacing, ' +
-        'in 6 of the 6 samples that could tell (1 chlorine in the compound). ' +
-        'Shown for reading only: no tier moves on it.'
+      'Halogen lock: its 37Cl line is at the exact spacing, and at the height expected for ' +
+        '1 chlorine atom in 6 of the 6 samples with enough signal to test it ' +
+        '(1 chlorine atom in the compound). ' +
+        'For information only: these checks do not change any tier.'
     )
     expect(
       said({ halogen_lock: lock('locked', { element: 'Br', label: '81Br', n_neutral: 0 }) })
-    ).toMatch(/1 bromine at the exact spacing.*\(the reagent's, not the compound's\)/)
+    ).toMatch(
+      /expected for 1 bromine atom in 6.*\(the bromine is the reagent's, not the compound's\)/
+    )
   })
 
   it.each([
     ['silicon', null, /the line is silicon's/],
-    ['not_locked', 'not_found', /no batch peak stands at its 37Cl line/],
+    ['not_locked', 'not_found', /the batch has no peak at the mass of its 37Cl line/],
     ['not_locked', 'another_parent', /another compound's isotope line/],
-    ['not_locked', 'offset', /0\.2 ppm off the exact spacing, outside the batch's 1 ppm/],
-    ['not_locked', 'ratio', /does not hold the share of 1 chlorine across the batch/],
-    ['untestable', 'both_halogens', /chlorine and bromine, whose lines share one M\+2 peak/],
+    ['not_locked', 'offset', /0\.2 ppm off the exact spacing, outside the batch's 1 ppm window/],
+    [
+      'not_locked',
+      'ratio',
+      /at the height expected for 1 chlorine atom in only 6 of the 6 samples with enough signal/
+    ],
+    ['untestable', 'both_halogens', /chlorine and bromine, whose lines fall in one M\+2 peak/],
     ['untestable', 'unresolved', /not separated from another line/],
     ['untestable', 'silicon_untestable', /too few samples show the 29Si line/],
     [
       'untestable',
       'no_offset',
-      /no sample its 37Cl line was stamped in for this compound still holds both lines, so its spacing was not read\./
+      /none of the samples where its 37Cl line was stamped for this compound still has both peaks, so its spacing could not be measured\./
     ],
-    ['untestable', 'few_spectra', /too few samples can tell its 37Cl line/]
+    ['untestable', 'few_spectra', /too few samples have enough signal to test its 37Cl line/]
   ])('reads a %s lock (%s) in words', (verdict, reason, words) => {
     expect(said({ halogen_lock: lock(verdict, { reason }) })).toMatch(words)
   })
 
   it('says where a twin stands, and how far its 14N line runs above the impurity', () => {
     expect(said({ label_twin: twin('present') })).toMatch(
-      /stands at its share in 6 of the 6 samples that would show it\./
+      /is at its expected height or above in 6 of the 6 samples where it would be detectable\./
     )
     expect(said({ label_twin: twin('present', { excess: 3.04 }) })).toMatch(
-      /the 14N line running 3 times the impurity's share/
+      /detectable, at a median of 3 times that height\./
     )
     expect(said({ label_twin: twin('absent', { present: 1 }) })).toMatch(
-      /missing from 5 of the 6 samples that would show it, so this ion is not the label's/
+      /missing from 5 of the 6 samples where it would be detectable, so this ion does not carry the label/
     )
     expect(said({ label_twin: twin('present', { impurity_factor: 0.41 }) })).toMatch(
-      /The share is the one the reagent's own ions show, 41% of what the setup's purity gives\./
+      /The expected height is the one the reagent's own ions show in this batch, 41% of what the label purity of the ionization setup gives\./
     )
     expect(said({ label_twin: twin('present') })).not.toMatch(/reagent's own ions/)
     expect(said({ label_twin: twin('untestable', { judged: 2 }) })).toMatch(
-      /too few samples would show the label's impurity line \(2\)/
+      /would be detectable in too few samples \(2\)/
     )
   })
 
@@ -142,10 +149,10 @@ describe('batch checks tooltip', () => {
       /does not co-vary with this one: r 0\.10/
     )
     expect(said({ neutral_pair: pair('untestable', { reason: 'flat', r: null }) })).toMatch(
-      /hardly moves across the batch/
+      /hardly varies across the batch/
     )
     expect(said({ neutral_pair: pair('untestable', { reason: 'few_spectra' }) })).toMatch(
-      /share too few spectra/
+      /are together in too few spectra/
     )
   })
 })

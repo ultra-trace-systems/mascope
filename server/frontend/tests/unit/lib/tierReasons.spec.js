@@ -201,22 +201,22 @@ describe('reasonTooltip', () => {
 
   it('says a capping reason holds a candidate row there', () => {
     expect(reasonTooltip(CAPS, 'candidate')).toBe(
-      'Holds this row at candidate - it cannot be assigned while this stands'
+      'Keeps this row at candidate - it cannot be assigned while this applies'
     )
   })
 
   // `caps` is what the rule would take. On a row the evidence already banded
-  // lower it took nothing, and saying it "holds" the row would claim a demote
+  // lower it took nothing, and saying it "keeps" the row there would claim a demote
   // that did not happen.
   it('says a capping reason took nothing from a row its evidence put lower', () => {
     expect(reasonTooltip(CAPS, 'below_assignability')).toBe(
-      'Would hold this row at candidate, but its evidence already puts it lower'
+      'Would keep this row at candidate, but its evidence already puts it lower'
     )
   })
 
   it('says a standing reason caps nothing', () => {
     expect(reasonTooltip(STANDS, 'assigned')).toBe(
-      'Caps nothing: this row holds the tier its evidence earned'
+      'Does not lower the tier: this row keeps the tier its evidence earned'
     )
   })
 
@@ -224,17 +224,17 @@ describe('reasonTooltip', () => {
     const grouping = { rule: 'in_source_fragment', caps: false }
     for (const tier of ['assigned', 'candidate']) {
       expect(reasonTooltip(grouping, tier)).toBe(
-        'Caps nothing and keeps nothing: a grouping the run records about this row'
+        'Neither lowers nor supports the tier: a grouping the run records about this row'
       )
     }
   })
 
-  // Not "holds the tier its evidence earned": the row can be capped for want
+  // Not "keeps the tier its evidence earned": the row can be capped for want
   // of the channel, which the other reasons say.
   it('says a channel that does not count caps nothing itself', () => {
     const note = { rule: 'shared_isotope_lines', caps: false }
     expect(reasonTooltip(note, 'candidate')).toBe(
-      "Caps nothing itself: this row lacks that channel's support, which the other reasons weigh"
+      "Does not lower the tier by itself: this row lacks that channel's support, which the other reasons take into account"
     )
     expect(reasonIcon(note)).toBe('ph-info')
   })
@@ -242,12 +242,12 @@ describe('reasonTooltip', () => {
   it('says a line that could not be read is no evidence against the row', () => {
     const unread = { rule: 'unread_line', caps: false }
     expect(reasonTooltip(unread, 'assigned')).toBe(
-      'Caps nothing: a line the file could not show apart is no evidence against this row'
+      'Does not lower the tier: an isotope line that could not be tested is no evidence against this row'
     )
   })
 
   // The band is where the row's evidence put it before any rule, so it does
-  // not "hold" or "would hold" anything: it is the floor the rules lower from.
+  // not "keep" or "would keep" anything: it is the floor the rules lower from.
   it('says the evidence band sets the tier, whatever the tier is', () => {
     // It never caps: no rule took anything. It is still why the row is low.
     const band = { rule: 'evidence_band', caps: false }
@@ -263,7 +263,7 @@ describe('reasonTooltip', () => {
   })
 
   // The decision set the tier, not the evidence: the general text for a
-  // reason that caps nothing ("holds the tier its evidence earned") says the
+  // reason that caps nothing ("keeps the tier its evidence earned") says the
   // opposite of what it did.
   describe("the batch's decision", () => {
     const DECISION = {
@@ -297,7 +297,7 @@ describe('reasonTooltip', () => {
     it('says the judging lowered a row the decision put at candidate', () => {
       for (const reasons of [[DECISION], [CAP, DECISION]]) {
         expect(hoverOf(reasons, 'below_assignability')).toEqual([
-          "The batch's decision put this row at candidate, and the judging after it lowered it"
+          "The batch's decision put this row at candidate, and the tiering that followed lowered it"
         ])
       }
     })
@@ -309,7 +309,7 @@ describe('reasonTooltip', () => {
             'Recorded on the M0, which this isotopologue inherits from.'
         ])
         expect(hoverOf(reasons, 'below_assignability', { viaM0: true })).toEqual([
-          "The batch's decision put the M0 at candidate, and the judging after it lowered it. " +
+          "The batch's decision put the M0 at candidate, and the tiering that followed lowered it. " +
             'Recorded on the M0, which this isotopologue inherits from.'
         ])
       }
@@ -339,7 +339,7 @@ describe('reasonTooltip', () => {
 
   it("names the M0 as the row a reason read off an isotopologue's M0 is about", () => {
     const text = reasonTooltip(CAPS, 'candidate', { viaM0: true })
-    expect(text).toContain('Holds the M0 at candidate')
+    expect(text).toContain('Keeps the M0 at candidate')
     expect(text).toContain('Recorded on the M0, which this isotopologue inherits from.')
     expect(text).not.toContain('this row')
   })

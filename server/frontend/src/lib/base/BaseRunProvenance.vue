@@ -179,22 +179,22 @@ const fromConfig = (source) => (source === 'config' ? ' (set for this run)' : ''
 // the profile's own. A run recorded before either could name one says nothing
 // of it, and its context is the profile's.
 const AUTO_CONTEXT = {
-  batch: ', the one the batch names',
-  dataset: ', the one the dataset names'
+  batch: ', the one set for the batch',
+  dataset: ', the one set for the dataset'
 }
 // A TOF's window the sample's own fitted width bounded says so, with the
 // instrument class's window it was bounded from (step 3.6).
 const windowFrom = (record) => {
   const bounded = record.fitted_window?.class_mz_precision_ppm
   if (record.mz_precision_source === 'fitted_width' && typeof bounded === 'number') {
-    return ` (bounded by the sample's fitted width, from ${bounded} ppm)`
+    return ` (narrowed from ${bounded} ppm by the scatter of the sample's own mass errors)`
   }
   return fromConfig(record.mz_precision_source)
 }
 const contextFrom = (record) =>
   isAuto(record.requested_context)
-    ? (AUTO_CONTEXT[record.context_source] ?? ", the profile's own")
-    : ', named for this run'
+    ? (AUTO_CONTEXT[record.context_source] ?? ", the profile's default")
+    : ', chosen for this run'
 const listed = (value) => (Array.isArray(value) ? value.filter(Boolean) : [])
 // A run recorded before the standard adduct notation lists its channels in the
 // legacy spelling; either is shown in the standard one.
@@ -208,8 +208,8 @@ const chemistryTooltip = computed(() => {
   return [
     `Chemistry profile: ${profileName(record)}` +
       (isAuto(record.requested_profile)
-        ? ", read off the sample's ionization mechanisms"
-        : ', named for this run'),
+        ? ", chosen from the sample's ionization mechanisms"
+        : ', chosen for this run'),
     `Chemistry context: ${contextName(record)}${contextFrom(record)}`,
     record.element_ranges
       ? `Element grid: ${record.element_ranges}${fromConfig(record.element_ranges_source)}`
@@ -219,7 +219,7 @@ const chemistryTooltip = computed(() => {
       : null,
     channels.length ? `Also searched through: ${channels.join(', ')}` : null,
     unconfigured.length
-      ? `Shown by the spectrum but not configured, so not searched: ${unconfigured.join(', ')}`
+      ? `Seen in the spectrum, but no ionization mechanism is set up for them, so not searched: ${unconfigured.join(', ')}`
       : null
   ]
     .filter(Boolean)
@@ -231,19 +231,18 @@ const chemistryTooltip = computed(() => {
 function engineOrigin() {
   if (isCopy.value) {
     return copySource.value
-      ? `Copied from sample ${copySource.value} by this Mascope deployment`
-      : 'Copied from another sample of this batch by this Mascope deployment'
+      ? `Copied from sample ${copySource.value} by Mascope`
+      : 'Copied from another sample of this batch by Mascope'
   }
   if (isDerived.value) {
     return (
-      "Derived from the batch ledger: this sample's peaks were folded into the " +
-      "batch's anchors and are read back from there. No assignment run was " +
-      'written for the sample; assign it for a ledger of its own.'
+      'This sample has no assignment run of its own: its assignments come from the ' +
+      'batch ledger. Use Assign sample to give it a run of its own.'
     )
   }
   return isExternal.value
     ? `Published into Mascope by an external engine: ${engine.value}`
-    : 'Computed by this Mascope deployment'
+    : "Computed by Mascope's own assignment engine"
 }
 
 const engineTooltip = computed(() => {
@@ -268,7 +267,7 @@ const showsDisclosure = computed(() => isExternal.value || isCopy.value)
 const calibrationTooltip = computed(() => {
   if (!showsDisclosure.value) return ''
   if (!calibration.value) {
-    return 'This run disclosed no calibration state.'
+    return 'This run did not state what it was calibrated against.'
   }
   if (isCopy.value) {
     return [
@@ -279,9 +278,9 @@ const calibrationTooltip = computed(() => {
     ].join('\n')
   }
   return [
-    'What this engine calibrated against, as it disclosed at import.',
-    'An import bypasses the server-side m/z verification gate, so this',
-    'disclosure is what stands in its place.',
+    'What this engine calibrated against, as it stated when the run was imported.',
+    "Mascope does not require a sample's m/z calibration to be verified for an",
+    'imported run, so this statement takes its place.',
     '',
     calibrationDump.value
   ].join('\n')

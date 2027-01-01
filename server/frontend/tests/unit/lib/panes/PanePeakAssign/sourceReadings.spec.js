@@ -53,9 +53,9 @@ describe('sourceStatement', () => {
     const why = sourceStatement(REAGENT, LIBRARY)
     expect(why.title).toBe('Why reagent')
     expect(why.lead).toBe(
-      "Br- is an ion of the run's chemistry, from the reagent's own ladder: the source made it, not the sample."
+      "Br- is an ion of the run's chemistry, from the reagent ion and its clusters: the source made it, not the sample."
     )
-    expect(why.claim).toBe("Claimed by the reagent pass, from the library of the run's chemistry.")
+    expect(why.claim).toBe("Recognised as one of the source ions of the run's chemistry.")
     expect(why.notes).toEqual(['Named in 2 published works.'])
   })
 
@@ -80,17 +80,17 @@ describe('sourceStatement', () => {
       }
     }
     expect(sourceStatement(REAGENT, provenance).claim).toBe(
-      "Claimed on the batch's word: Decide known species found it present in 5 of 6 samples."
+      'The batch identified it: Decide known species found it present in 5 of 6 samples.'
     )
     provenance.reagent.batch_known_species = { verdict: 'present' }
     expect(sourceStatement(REAGENT, provenance).claim).toBe(
-      "Claimed on the batch's word: Decide known species found it present."
+      'The batch identified it: Decide known species found it present.'
     )
   })
 
   it("names the batch's water ladder", () => {
     const provenance = { reagent: { ion: 'Br-(H2O)', reason: 'batch_water_ladder' } }
-    expect(sourceStatement(REAGENT, provenance).claim).toContain("batch's water ladder")
+    expect(sourceStatement(REAGENT, provenance).claim).toContain('Measure water ladders')
   })
 
   it('names the fragment claim and its parent', () => {
@@ -105,7 +105,7 @@ describe('sourceStatement', () => {
     const why = sourceStatement(REAGENT, provenance)
     expect(why.lead).toContain("from a fragment of an analyte's ion")
     expect(why.claim).toBe(
-      "Claimed by the fragment claim, after the stages committed a monoterpene: its height is 12 % of the parent's, at most 50 %."
+      "Recognised as a fragment after a monoterpene was assigned: its height is 12 % of the parent's, and up to 50 % is accepted."
     )
   })
 
@@ -115,21 +115,19 @@ describe('sourceStatement', () => {
     }
     const why = sourceStatement(REAGENT, provenance)
     expect(why.lead).toContain('from the calibrant beam')
-    expect(why.claim).toBe("Claimed by the reagent pass, from the library of the run's chemistry.")
+    expect(why.claim).toBe("Recognised as one of the source ions of the run's chemistry.")
   })
 
   it("defers a line to its ion's claim, and says when no claim is recorded", () => {
     // A ladder rung's isotope line records no ladder of its own.
     const line = { reagent: { ion: 'H3O+(H2O)2', family: 'solvent', predicted_relative: 0.01 } }
-    expect(sourceStatement(LINE, line).claim).toBe(
-      'Claimed by the reagent pass as a line of the ion it claimed.'
-    )
+    expect(sourceStatement(LINE, line).claim).toBe('Recognised as an isotope line of a source ion.')
     // A derived row carries the batch's reading of the peak, and no reagent record.
     expect(sourceStatement(REAGENT, { batch_peak: { n_present: 4 } }).claim).toBe(
-      "Read off the batch's peak, which does not record which claim took it."
+      'Taken from the batch peak, which does not record how the ion was recognised.'
     )
     expect(sourceStatement(REAGENT, null).claim).toBe(
-      'The row does not record which claim took the peak.'
+      'How this ion was recognised is not recorded.'
     )
   })
 
@@ -144,7 +142,7 @@ describe('sourceStatement', () => {
     }
     const why = sourceStatement(REAGENT, provenance)
     expect(why.claim).toBe(
-      'Claimed by the reagent pass on the water ladder: one H2O above H3O+(H2O).'
+      'Recognised as a source ion on the water ladder: one H2O above H3O+(H2O).'
     )
     expect(why.notes).toEqual(['No work found names it; seen in every file of a set.'])
   })
@@ -154,7 +152,7 @@ describe('sourceStatement', () => {
     expect(why.title).toBe('Why artifact')
     expect(why.lead).toMatch(/^A side lobe: /)
     expect(why.lead).toContain('It is no ion, so nothing is assigned to it.')
-    expect(why.claim).toContain('artifact pass')
+    expect(why.claim).toContain('artifact check')
     expect(sourceStatement(ARTIFACT, { artifact: { kind: 'other' } }).lead).toMatch(
       /^An artifact of the detector \(other\)\./
     )
@@ -191,9 +189,9 @@ describe('sourceTiles', () => {
     const anchor = tile(tiles, 'anchor')
     expect(anchor.value).toBe('3 source lines')
     expect(anchor.caption).toBe("the run's mass centre at +0.30 ppm was fitted on them")
-    expect(anchor.tooltip).toContain("on 3 of the source's own lines and 40 committed rows.")
+    expect(anchor.tooltip).toContain("on 3 of the source's own lines and 40 assignments.")
     expect(anchor.tooltip).toContain('1 line brighter than the calibrant cap was left out.')
-    expect(anchor.tooltip).toContain('Which lines anchored it is not recorded.')
+    expect(anchor.tooltip).toContain('Which lines were used is not recorded.')
   })
 
   it("reads a rung's share of the spectrum and a line's predicted share", () => {
@@ -209,7 +207,7 @@ describe('sourceTiles', () => {
     // A line is measured against its own mass, and anchors no calibration.
     expect(tile(tiles, 'mass').caption).toBe("against the line's own exact mass")
     expect(tile(tiles, 'anchor').value).toBe('—')
-    expect(tile(tiles, 'anchor').caption).toBe('an isotope line anchors no calibration')
+    expect(tile(tiles, 'anchor').caption).toBe('an isotope line is not used for calibration')
   })
 
   it("reads a v1 model's source lines as the source's offset, not the run's centre", () => {
@@ -223,10 +221,10 @@ describe('sourceTiles', () => {
     const anchor = tile(sourceTiles({ row: REAGENT, model: v1 }), 'anchor')
     expect(anchor.value).toBe('2 source lines')
     expect(anchor.caption).toBe(
-      "the source's offset at +0.25 ppm was read on them, not the run's centre"
+      "the source's offset at +0.25 ppm was measured on them, not the run's centre"
     )
     expect(anchor.tooltip).toContain(
-      "The run read the source's own offset on 2 of the source's own lines."
+      "The run measured the source's own offset on 2 of the source's own lines."
     )
     expect(anchor.tooltip).toContain(
       "The run's mass centre was fitted on 12 of the library's lines, not on these."
@@ -237,7 +235,7 @@ describe('sourceTiles', () => {
       'anchor'
     )
     expect(stand.caption).toBe(
-      "the source's offset at +0.25 ppm on them stands in as the run's mass centre"
+      "the source's offset at +0.25 ppm on them is used as the run's mass centre"
     )
     expect(stand.tooltip).toContain("that offset is the run's mass centre.")
     const unfitted = tile(
@@ -247,7 +245,7 @@ describe('sourceTiles', () => {
     expect(unfitted.tooltip).toContain('The run measured no mass centre.')
     const none = tile(sourceTiles({ row: REAGENT, model: null }), 'anchor')
     expect(none.value).toBe('—')
-    expect(none.caption).toBe('the run records no source lines among its anchors')
+    expect(none.caption).toBe('the run did not record its source lines')
   })
 
   it('says when a v2 model measured no centre, and when no source line anchored it', () => {
@@ -258,11 +256,11 @@ describe('sourceTiles', () => {
     const zero = { mu_ppm: 0.3, anchors: { commits: 40, source_lines: 0, source_capped: 0 } }
     const anchor = tile(sourceTiles({ row: REAGENT, model: zero }), 'anchor')
     expect(anchor.value).toBe('0 source lines')
-    expect(anchor.caption).toBe('none anchored the run')
-    expect(anchor.tooltip).toContain("read none of the source's own lines")
+    expect(anchor.caption).toBe('none was used by the run')
+    expect(anchor.tooltip).toContain("used none of the source's own lines")
     const v1 = { mu_ppm: 0.3, mu_source: 'fitted', anchors: { reagent_lines: 0 } }
     expect(tile(sourceTiles({ row: REAGENT, model: v1 }), 'anchor').caption).toBe(
-      'none anchored the run'
+      'none was used by the run'
     )
   })
 
@@ -288,7 +286,7 @@ describe('sourceTiles', () => {
     expect(tile(tiles, 'mass').caption).toBe('no ion to measure against')
     expect(tile(tiles, 'intensity').value).toBe(num.peakIntensity.format(1.2e4))
     expect(tile(tiles, 'isotopes').value).toBe('—')
-    expect(tile(tiles, 'anchor').caption).toBe('an artifact anchors nothing')
+    expect(tile(tiles, 'anchor').caption).toBe('an artifact is not used for calibration')
   })
 
   it('has no tiles for an analyte row', () => {
@@ -301,10 +299,10 @@ describe('sourceAbsences', () => {
     const lines = sourceAbsences(REAGENT)
     expect(lines.map((l) => l.key)).toEqual(['tier', 'rivals', 'level'])
     expect(lines[0].text).toBe(
-      'A reagent row commits no formula, so no evidence is weighed and no tier is read off it.'
+      'A reagent row has no formula assigned, so there is no evidence to weigh and no tier.'
     )
     expect(lines[1].text).toBe(
-      "No formula contests the claim: the peak is the source's, not a candidate's."
+      'No formula competes with it: the peak comes from the source, not from a compound.'
     )
   })
 
@@ -312,7 +310,7 @@ describe('sourceAbsences', () => {
     const alternatives = [{ assigned_formula: 'CHBr', displaced_by_claim: true }]
     const [, rivals] = sourceAbsences(REAGENT, { alternatives })
     expect(rivals.text).toBe(
-      'No formula contests the claim. The reading it displaced is under Alternatives.'
+      'No formula competes with it. The assignment it replaced is under Alternatives.'
     )
   })
 
@@ -322,22 +320,22 @@ describe('sourceAbsences', () => {
     }
     const [, rivals] = sourceAbsences(REAGENT, { alternatives: [], provenance })
     expect(rivals.text).toBe(
-      'No formula contests the claim. The stages had read the peak as C6H6 [M+H]+ before the claim.'
+      'No formula competes with it. The peak was assigned C6H6 [M+H]+ before it was recognised as a source ion.'
     )
     const batch = {
       reagent: { ion: 'Br-', read_as: { formula: 'CHBr', ion_formula: 'CHBr-' } }
     }
     const alternatives = [{ assigned_formula: 'CHBr', displaced_by_claim: true }]
     expect(sourceAbsences(REAGENT, { alternatives, provenance: batch })[1].text).toBe(
-      'No formula contests the claim. The stages had read the peak as CHBr before the claim. ' +
-        'The reading it displaced is under Alternatives.'
+      'No formula competes with it. The peak was assigned CHBr before it was recognised as a source ion. ' +
+        'The assignment it replaced is under Alternatives.'
     )
     // A reading with no formula (the peak was unassigned) names nothing.
     const blank = {
       reagent: { ion: 'Br-', read_as: { formula: null, ionization: '[M-H]-', tier: 'unassigned' } }
     }
     expect(sourceAbsences(REAGENT, { provenance: blank })[1].text).toBe(
-      "No formula contests the claim: the peak is the source's, not a candidate's."
+      'No formula competes with it: the peak comes from the source, not from a compound.'
     )
   })
 
@@ -345,16 +343,16 @@ describe('sourceAbsences', () => {
     // A derived row's batch candidates, or the runner-ups a batch-claimed line kept.
     const [, rivals] = sourceAbsences(REAGENT, { alternatives: [{ assigned_formula: 'CHBr' }] })
     expect(rivals.text).toBe(
-      'The claim weighed no formula against it. ' +
-        'Alternatives lists other readings of this m/z, which it was not weighed against.'
+      'No formula was compared with it. ' +
+        'Alternatives lists other formulas for this m/z, which it was not compared with.'
     )
   })
 
   it('adds the isotope pattern on an artifact row', () => {
     const lines = sourceAbsences(ARTIFACT)
     expect(lines.map((l) => l.key)).toEqual(['tier', 'rivals', 'level', 'pattern'])
-    expect(lines[0].text).toMatch(/^An artifact row commits no formula/)
-    expect(lines[1].text).toContain("the peak is the detector's")
+    expect(lines[0].text).toMatch(/^An artifact row has no formula assigned/)
+    expect(lines[1].text).toContain('the peak comes from the detector')
   })
 
   it('has none for an analyte row', () => {

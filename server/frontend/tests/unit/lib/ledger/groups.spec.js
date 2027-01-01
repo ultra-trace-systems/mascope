@@ -436,8 +436,8 @@ describe('a row that differs from its member', () => {
       {
         note: 'differs: batch reads C6H10O4',
         tooltip:
-          'The batch reads this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
-          "This sample's row reads it as C7H14O3 through [M-H]-"
+          'The batch assigns this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
+          "This sample's row assigns it as C7H14O3 through [M-H]-"
       }
     ])
   })
@@ -446,8 +446,8 @@ describe('a row that differs from its member', () => {
     expect(differsOf({ formula: 'C6H10O4', mechanism: '[M-H]-' })[1]).toEqual({
       note: 'differs: batch reads [M+NO3]-',
       tooltip:
-        'The batch reads this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
-        "This sample's row reads it as C6H10O4 through [M-H]-"
+        'The batch assigns this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
+        "This sample's row assigns it as C6H10O4 through [M-H]-"
     })
   })
 
@@ -458,8 +458,8 @@ describe('a row that differs from its member', () => {
       expect(differsOf({ ...SAME, isotope: '[13C]' })[1]).toEqual({
         note: 'differs: batch reads C6H10O4, not an isotope peak',
         tooltip:
-          'The batch reads this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
-          "This sample's row reads it as the [13C] isotope peak of C6H10O4 through [M+NO3]-"
+          'The batch assigns this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
+          "This sample's row assigns it as the [13C] isotope peak of C6H10O4 through [M+NO3]-"
       })
       expect(differsOf({ ...SAME, isotope: '[13C]' }, { current: false })[1].note).toBe(
         'differs: listed as C6H10O4, not an isotope peak'
@@ -470,8 +470,8 @@ describe('a row that differs from its member', () => {
       expect(differsOf({ ...SAME, formula: 'C7H14O3', isotope: '[13C]' })[1]).toEqual({
         note: 'differs: batch reads C6H10O4',
         tooltip:
-          'The batch reads this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
-          "This sample's row reads it as the [13C] isotope peak of C7H14O3 through [M+NO3]-"
+          'The batch assigns this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
+          "This sample's row assigns it as the [13C] isotope peak of C7H14O3 through [M+NO3]-"
       })
     })
 
@@ -497,7 +497,7 @@ describe('a row that differs from its member', () => {
   it('says so of a row with no formula, and of one that is a bare ion', () => {
     expect(differsOf({})[1].tooltip).toContain("This sample's row gives it no formula")
     expect(differsOf({ ion_formula: 'C6H10NO7-' })[1].tooltip).toContain(
-      "This sample's row reads it as C6H10NO7-"
+      "This sample's row assigns it as C6H10NO7-"
     )
   })
 
@@ -509,8 +509,8 @@ describe('a row that differs from its member', () => {
     ).toEqual({
       note: 'differs: batch reads C6H10NO7-',
       tooltip:
-        'The batch reads this peak as C6H10NO7-, so the group lists it. ' +
-        "This sample's row reads it as C7H14O3 through [M-H]-"
+        'The batch assigns this peak as C6H10NO7-, so the group lists it. ' +
+        "This sample's row assigns it as C7H14O3 through [M-H]-"
     })
   })
 
@@ -519,7 +519,7 @@ describe('a row that differs from its member', () => {
       note: 'differs: listed as C6H10O4',
       tooltip:
         'The group lists this peak as C6H10O4 through [M+NO3]-. ' +
-        'The row shown reads it as C7H14O3, as the ion C7H13O3-'
+        'The row shown assigns it as C7H14O3, as the ion C7H13O3-'
     }
     const row = { formula: 'C7H14O3', ion_formula: 'C7H13O3-' }
     expect(differsOf(row, { scope: 'batch' })[1]).toEqual(apart)
@@ -534,18 +534,18 @@ describe('a row that differs from its member', () => {
     expect(differsOf({ formula: 'C7H14O3' }, { current: false })[1]).toEqual({
       note: 'differs: listed as C6H10O4',
       tooltip:
-        'The batch read this peak as C6H10O4 through [M+NO3]- when the group was last read. ' +
-        'The row shown reads it as C7H14O3'
+        'The batch assigned this peak as C6H10O4 through [M+NO3]- when the group was last loaded. ' +
+        'The row shown assigns it as C7H14O3'
     })
   })
 
   it('names the isotope of a row that is an isotope line, beside an ion too', () => {
     const text = (reading) => differsOf({ isotope: '[13C]', ...reading })[1].tooltip
     expect(text({ formula: 'C7H14O3', mechanism: '[M-H]-' })).toContain(
-      'reads it as the [13C] isotope peak of C7H14O3 through [M-H]-'
+      'assigns it as the [13C] isotope peak of C7H14O3 through [M-H]-'
     )
     expect(text({ ion_formula: 'C7H13O3-' })).toContain(
-      'reads it as the [13C] isotope peak of C7H13O3-'
+      'assigns it as the [13C] isotope peak of C7H13O3-'
     )
     expect(text({})).toContain("This sample's row gives it no formula")
   })
@@ -562,14 +562,14 @@ describe('a row that differs from its member', () => {
       expect(listed(LINE)).toEqual({
         note: 'differs: batch reads the [81Br] isotope peak of C6H5BrO',
         tooltip:
-          'The batch reads this peak as the [81Br] isotope peak of C6H5BrO through [M-H]-, so the ' +
-          "group lists it. This sample's row reads it as C7H14O3 through [M-H]-"
+          'The batch assigns this peak as the [81Br] isotope peak of C6H5BrO through [M-H]-, so the ' +
+          "group lists it. This sample's row assigns it as C7H14O3 through [M-H]-"
       })
       expect(listed(LINE, { scope: 'batch' })).toEqual({
         note: 'differs: listed as the [81Br] isotope peak of C6H5BrO',
         tooltip:
           'The group lists this peak as the [81Br] isotope peak of C6H5BrO through [M-H]-. ' +
-          'The row shown reads it as C7H14O3 through [M-H]-'
+          'The row shown assigns it as C7H14O3 through [M-H]-'
       })
     })
 
@@ -604,13 +604,13 @@ describe('a row that differs from its member', () => {
       const member = { ...LINE, ...edit }
       const { note, tooltip } = listed(member)
       expect(note).toBe(`differs: batch reads ${line}${member.formula}`)
-      expect(tooltip).toContain(`The batch reads this peak as ${line}${member.formula}`)
+      expect(tooltip).toContain(`The batch assigns this peak as ${line}${member.formula}`)
     })
 
     it('but not of a bare ion, which shows it', () => {
       const { note, tooltip } = listed({ ...LINE, formula: null, mechanism: null })
       expect(note).toBe('differs: batch reads C6H4[81Br]O-')
-      expect(tooltip).toContain('The batch reads this peak as C6H4[81Br]O-, so')
+      expect(tooltip).toContain('The batch assigns this peak as C6H4[81Br]O-, so')
     })
   })
 

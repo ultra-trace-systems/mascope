@@ -87,7 +87,7 @@ watch(
 async function save() {
   if (!canEdit.value || !props.batch) return
   if (form.value && !form.value.commit()) {
-    error.value = 'The formula range does not parse. Fix it or clear it to save.'
+    error.value = 'The formula range is not valid. Fix it or clear it to save.'
     return
   }
   const { settings, changed } = batchSettingsBody(
@@ -132,8 +132,8 @@ async function save() {
     :style="{ width: '26rem' }"
   >
     <p class="lead">
-      Every assignment of this batch runs on these settings, whoever starts it. Saving starts
-      nothing: the next <b>Re-assign</b> uses them.
+      Every assignment of this batch runs on these settings, whoever starts it. Saving does not
+      start an assignment: the next <b>Re-assign</b> uses them.
     </p>
     <PeakAssignConfigForm
       v-if="ready"

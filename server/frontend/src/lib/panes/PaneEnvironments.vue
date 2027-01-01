@@ -136,7 +136,7 @@ const run = async (action) => {
     await action()
     return true
   } catch (e) {
-    error.value = getApiErrorMessage(e, 'The registry did not take the change.')
+    error.value = getApiErrorMessage(e, 'Could not save the change.')
     return false
   } finally {
     busy.value = false
@@ -180,8 +180,8 @@ defineExpose({ resetForm: close })
 <template>
   <section class="pane-environments">
     <p class="intro">
-      What a sample was drawn from. An environment names the chemistry context its samples are read
-      under, and the regimes whose reference lists they are read against.
+      What a sample was drawn from. An environment names the chemistry context of its samples, and
+      the regimes whose reference lists apply to them.
     </p>
     <menu class="toolbar">
       <div class="toggle">
@@ -334,7 +334,7 @@ defineExpose({ resetForm: close })
             optionValue="value"
             placeholder="Not named"
           />
-          <small class="hint">The context its samples are read under, if one is named.</small>
+          <small class="hint">The chemistry context of its samples, if one is named.</small>
         </div>
 
         <span id="environment-regimes">Regimes</span>
@@ -351,7 +351,7 @@ defineExpose({ resetForm: close })
               <span class="regime-description">{{ regime.description }}</span>
             </label>
           </div>
-          <small class="hint">The reference lists of these regimes are read for its samples.</small>
+          <small class="hint">The reference lists of these regimes apply to its samples.</small>
         </div>
       </div>
       <Message v-if="error" severity="error" class="error">{{ error }}</Message>

@@ -103,7 +103,7 @@ const unlistedBlank = computed(() => !unlistedKey.value.trim())
 const unlistedValid = computed(() => !unlistedBlank.value && isValidInchikey(unlistedKey.value))
 
 const MISSING = 'Name the structure this evidence identifies'
-const MALFORMED = 'Not an InChIKey: it reads like WQZGKKKJIJFFOK-GASJEMHNSA-N'
+const MALFORMED = 'Not an InChIKey. An InChIKey looks like WQZGKKKJIJFFOK-GASJEMHNSA-N'
 const none = (ready, problem) => ({ claimed_inchikey: null, claimed_name: null, ready, problem })
 
 const NO_CLASS = 'Name the class this evidence shows, such as a carboxylic acid'
@@ -143,10 +143,11 @@ const level = computed(() =>
 )
 const hint = computed(() => {
   if (!props.evidence) return ''
-  if (classClaim.value) return `${level.value}: a class, by name; no structure.`
+  if (classClaim.value)
+    return `${level.value}: a statement about the class you name, not about a structure.`
   if (required.value) return `${level.value}: a statement about this structure.`
   if (props.evidence === 'pattern')
-    return `${level.value}: the formula; a structure raises nothing.`
+    return `${level.value}: a statement about the formula; naming a structure does not raise it.`
   return 'No level of its own: the row keeps the engine’s.'
 })
 </script>

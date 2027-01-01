@@ -53,7 +53,7 @@ describe('flatSeriesSummary', () => {
     expect(flatSeriesSummary(record('varying', { cv: 0.613 }))).toBe(
       'Varies across the batch: cv 0.61'
     )
-    expect(flatSeriesSummary(record('untestable', { reason: 'rare' }))).toBe('Flatness not read')
+    expect(flatSeriesSummary(record('untestable', { reason: 'rare' }))).toBe('Flatness not tested')
     expect(flatSeriesSummary(null)).toBe('')
   })
 })
@@ -61,19 +61,21 @@ describe('flatSeriesSummary', () => {
 describe('flatSeriesTooltip', () => {
   it('names the normaliser, what it found, and that the tier stands', () => {
     const flat = flatSeriesTooltip(record(FLAT))
-    expect(flat).toMatch(/^Its trace was read against the samples' total ion current, over 22/)
-    expect(flat).toMatch(/a cv of 0\.08: likely a background of the source or the inlet/)
-    expect(flat).toMatch(/not whether the formula is right: the tier stands\.$/)
-    expect(flat).not.toMatch(/source's list/)
-    expect(flatSeriesTooltip(SOURCE)).toMatch(/The source's list names its ion, \[NO2\]-\./)
+    expect(flat).toMatch(
+      /^Its intensity was compared across the 22 of the batch's 24 samples it is in \(92 %\), divided by the samples' total ion current\./
+    )
+    expect(flat).toMatch(/\(cv 0\.08\): likely a background ion from the source or the inlet/)
+    expect(flat).toMatch(/not whether the formula is right, so it does not change the tier\.$/)
+    expect(flat).not.toMatch(/known ion of this source/)
+    expect(flatSeriesTooltip(SOURCE)).toMatch(/It is a known ion of this source, \[NO2\]-\./)
   })
 
   it('says where the traces were read undivided, or with the reagent ions', () => {
     expect(
       flatSeriesTooltip(record(FLAT, { normalised: false, normaliser_rejected: true }))
-    ).toMatch(/read against nothing: the normaliser moves too much/)
+    ).toMatch(/divided by nothing, because the normaliser itself varies too much to divide by\./)
     expect(flatSeriesTooltip(record(FLAT, { normaliser: 'reagent' }))).toMatch(
-      /read against the batch's reagent ions/
+      /divided by the batch's reagent ion signal\./
     )
   })
 
@@ -82,17 +84,17 @@ describe('flatSeriesTooltip', () => {
       record(FLAT, { normaliser: null, normalised: false, normaliser_rejected: false })
     )
     expect(none).toMatch(
-      /read against nothing: the batch holds neither reagent ions nor a total ion current,/
+      /divided by nothing, because the batch has neither reagent ions nor a total ion current\./
     )
-    expect(none).not.toMatch(/moves too much/)
+    expect(none).not.toMatch(/varies too much/)
   })
 
   it('says a varying trace follows what was sampled, and why one was not read', () => {
     expect(flatSeriesTooltip(record('varying', { cv: 0.61 }))).toMatch(
-      /varies, a cv of 0\.61: it follows what was sampled\.$/
+      /It varies \(cv 0\.61\), so the ion follows what was sampled\.$/
     )
     expect(flatSeriesTooltip(record('untestable', { reason: 'steady_batch' }))).toMatch(
-      /Not read: the batch holds still/
+      /Not tested: few traces in this batch vary/
     )
     expect(flatSeriesTooltip(null)).toBe('')
   })

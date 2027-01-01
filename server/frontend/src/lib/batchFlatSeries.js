@@ -21,14 +21,14 @@
 export const FLAT = 'flat'
 
 const NORMALISERS = Object.freeze({
-  reagent: "the batch's reagent ions",
+  reagent: "the batch's reagent ion signal",
   tic: "the samples' total ion current"
 })
 
 const UNTESTABLE = Object.freeze({
-  few_spectra: 'it is in too few samples to read',
-  rare: "it is in under half the batch's samples, so its flatness says nothing",
-  steady_batch: 'the batch holds still, so a flat trace tells a background from nothing'
+  few_spectra: 'it is in too few samples',
+  rare: "it is in under half of the batch's samples, too few for a flat trace to mean anything",
+  steady_batch: 'few traces in this batch vary, so a flat trace does not set a background ion apart'
 })
 
 const percent = (share) =>
@@ -73,7 +73,7 @@ export function flatSeriesSummary(record) {
     return record.source_ion ? `${line}, a ${record.source_ion.label} ion of the source` : line
   }
   if (record.verdict === 'varying') return `Varies across the batch: cv ${number(record.cv)}`
-  return 'Flatness not read'
+  return 'Flatness not tested'
 }
 
 /**
@@ -89,31 +89,31 @@ export function flatSeriesTooltip(record) {
   if (record.normalised) {
     against = NORMALISERS[record.normaliser] ?? record.normaliser
   } else if (record.normaliser_rejected) {
-    against = 'nothing: the normaliser moves too much to divide by'
+    against = 'nothing, because the normaliser itself varies too much to divide by'
   } else {
-    against = 'nothing: the batch holds neither reagent ions nor a total ion current'
+    against = 'nothing, because the batch has neither reagent ions nor a total ion current'
   }
   const lines = [
-    `Its trace was read against ${against}, over ${record.n_present ?? '?'} of the ` +
-      `batch's ${record.n_spectra ?? '?'} samples (${percent(record.share)}).`
+    `Its intensity was compared across the ${record.n_present ?? '?'} of the batch's ` +
+      `${record.n_spectra ?? '?'} samples it is in (${percent(record.share)}), divided by ${against}.`
   ]
   if (record.verdict === 'varying') {
-    lines.push(`Its ratio varies, a cv of ${number(record.cv)}: it follows what was sampled.`)
+    lines.push(`It varies (cv ${number(record.cv)}), so the ion follows what was sampled.`)
     return lines.join(' ')
   }
   if (record.verdict !== FLAT) {
-    lines.push(`Not read: ${UNTESTABLE[record.reason] ?? record.reason ?? 'unknown'}.`)
+    lines.push(`Not tested: ${UNTESTABLE[record.reason] ?? record.reason ?? 'unknown'}.`)
     return lines.join(' ')
   }
   lines.push(
-    `Its ratio holds still, a cv of ${number(record.cv)}: likely a background of the ` +
-      'source or the inlet rather than what was sampled.'
+    `It stays constant (cv ${number(record.cv)}): likely a background ion from the ` +
+      'source or the inlet rather than from what was sampled.'
   )
   if (record.source_ion) {
-    lines.push(`The source's list names its ion, ${record.source_ion.label}.`)
+    lines.push(`It is a known ion of this source, ${record.source_ion.label}.`)
   }
   lines.push(
-    'This says where the ion comes from, not whether the formula is right: the tier stands.'
+    'This says where the ion comes from, not whether the formula is right, so it does not change the tier.'
   )
   return lines.join(' ')
 }

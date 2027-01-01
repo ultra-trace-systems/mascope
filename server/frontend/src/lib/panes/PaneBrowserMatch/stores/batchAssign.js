@@ -183,7 +183,10 @@ export const useBatchAssign = defineStore('browser.match.batchPeaks.assign', () 
       return data
     } catch (error) {
       if (seq === readSeq) {
-        statusError.value = getApiErrorMessage(error, 'Could not read where the batch stands.')
+        statusError.value = getApiErrorMessage(
+          error,
+          "Could not load the batch's assignment status."
+        )
       }
       throw error
     } finally {

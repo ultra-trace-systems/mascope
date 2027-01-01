@@ -129,7 +129,7 @@ function recordStatus(mzCalibration) {
       clickable: true,
       tooltip:
         `m/z calibration failed${attempts}${error}. ` +
-        'The sample is uncalibrated and match computation is skipped. ' +
+        'The sample is not calibrated, so matching is skipped. ' +
         'Click to calibrate manually.'
     }
   }
@@ -149,8 +149,8 @@ function recordStatus(mzCalibration) {
       severity: 'secondary',
       clickable: true,
       tooltip:
-        'Not calibrated: the m/z axis is the one the acquisition wrote. ' +
-        'Match computation and peak assignment are skipped. Click to calibrate.'
+        'Not calibrated: the m/z axis is as the instrument recorded it. ' +
+        'Matching and peak assignment are skipped. Click to calibrate.'
     }
   }
 
@@ -206,7 +206,7 @@ function recordStatus(mzCalibration) {
         clickable: true,
         tooltip:
           `m/z calibration below the quality bar${detail ? ` (${detail})` : ''}: ${issues} ` +
-          'Accepted by an operator, so matches and assignments use it – ' +
+          'Accepted by a workspace admin, so matches and assignments use it – ' +
           `treat their mass errors with care.${carried}${drift}`
       }
     }
@@ -217,7 +217,7 @@ function recordStatus(mzCalibration) {
       clickable: true,
       tooltip:
         `m/z calibration below the quality bar${detail ? ` (${detail})` : ''}: ${issues} ` +
-        'Match computation and peak assignment are skipped. ' +
+        'Matching and peak assignment are skipped. ' +
         `Click to recalibrate, or to accept the fit.${carried}${drift}`
     }
   }

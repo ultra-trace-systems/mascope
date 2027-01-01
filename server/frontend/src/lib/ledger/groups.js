@@ -360,17 +360,17 @@ function differenceOf(member, reading, group, options) {
     return {
       note: `differs: batch reads ${apart}`,
       tooltip:
-        `The batch reads this peak as ${listed}, so the group lists it. ` +
-        (own ? `This sample's row reads it as ${own}` : "This sample's row gives it no formula")
+        `The batch assigns this peak as ${listed}, so the group lists it. ` +
+        (own ? `This sample's row assigns it as ${own}` : "This sample's row gives it no formula")
     }
   }
   return {
     note: `differs: listed as ${apart}`,
     tooltip:
       (options.scope === 'sample' && !group.local
-        ? `The batch read this peak as ${listed} when the group was last read. `
+        ? `The batch assigned this peak as ${listed} when the group was last loaded. `
         : `The group lists this peak as ${listed}. `) +
-      (own ? `The row shown reads it as ${own}` : 'The row shown gives it no formula')
+      (own ? `The row shown assigns it as ${own}` : 'The row shown gives it no formula')
   }
 }
 

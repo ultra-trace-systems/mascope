@@ -219,7 +219,9 @@ describe('PaneIonizationMode edit confirmation', () => {
         .vm.$emit('update:modelValue', ['m1', 'm2'])
     )
     expect(message).toContain('Changing the ionization mechanisms makes version 2')
-    expect(message).toContain('Batches containing them will be flagged for re-matching')
+    expect(message).toContain(
+      'Every batch containing samples of this mode will be marked as needing a match refresh'
+    )
     expect(message).not.toContain('Analysis batches')
   })
 

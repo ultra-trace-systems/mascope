@@ -36,7 +36,7 @@ describe('assignmentStatus', () => {
   it('says a sample is served from the ledger when it has no run of its own', () => {
     const badge = assignmentStatus(record())
     expect(badge.state).toBe('ledger')
-    expect(badge.tooltip).toContain('Served from the batch ledger')
+    expect(badge.tooltip).toContain('No assignment run of its own')
     expect(badge.tooltip).toContain('2 of 3 peaks')
   })
 

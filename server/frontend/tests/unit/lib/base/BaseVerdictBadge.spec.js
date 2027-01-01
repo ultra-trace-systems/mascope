@@ -199,7 +199,7 @@ describe('BaseVerdictBadge', () => {
     expect(outside.text()).not.toContain('WQZGKKKJIJFFOK')
     expect(outside.attributes('data-tooltip')).not.toContain('Structure:')
     expect(outside.attributes('data-tooltip')).toContain(
-      "acquired outside the claim's window: it keeps the verdict on the formula, names no structure and reads the engine's level"
+      "acquired outside the verdict's time window: it keeps the verdict on the formula, but not the structure, and shows the engine's level"
     )
   })
 
@@ -217,7 +217,7 @@ describe('BaseVerdictBadge', () => {
     const tag = mountBadge({ record: rejection }).find('.tag')
     expect(tag.text()).toBe('Rejected · refutes Level 1 · D-glucose')
     expect(tag.attributes('data-tooltip')).toContain(
-      "A reference standard disagreed: refutes the confirmation at Level 1, D-glucose. The row reads the engine's level again"
+      "A reference standard disagreed: refutes the confirmation at Level 1, D-glucose. The row shows the engine's level again"
     )
   })
 

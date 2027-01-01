@@ -56,8 +56,8 @@ watch(
     style="width: min(96rem, 95vw)"
   >
     <p class="intro">
-      The compound lists this deployment has loaded. Peak assignment names a formula after the lists
-      that hold it.
+      The compound lists loaded on your Mascope server. Peak assignment names a formula after the
+      lists that contain it.
     </p>
     <BaseLoadError
       v-if="reference.error"
@@ -70,7 +70,7 @@ watch(
       v-else-if="!reference.list.length"
       icon="pi ph ph-books"
       title="No reference lists loaded"
-      hint="An operator loads them on the server, the lists Mascope ships with one command."
+      hint="An administrator loads them on the server."
     >
       <template #actions>
         <Button
@@ -112,7 +112,7 @@ watch(
           <div class="nowrap">{{ data.license ?? '-' }}</div>
           <div v-if="!data.admitted" class="gated">
             <span class="pi pi-ban" aria-hidden="true" />
-            Not matched here: this deployment's licence settings leave it out.
+            Not matched here: the licence settings of your Mascope server leave it out.
           </div>
         </template>
       </Column>
@@ -137,7 +137,7 @@ watch(
             value="Always active"
             severity="secondary"
             class="always-active"
-            v-tooltip.top="'Read for every sample, whatever it was drawn from.'"
+            v-tooltip.top="'Used for every sample, whatever it was drawn from.'"
           />
         </template>
       </Column>

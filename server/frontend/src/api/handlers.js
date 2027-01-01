@@ -126,7 +126,7 @@ export default {
     if (status === 401) {
       app.ui.notification.push({
         type: 'user_signed_out',
-        message: data?.error || 'Please sign in to the Mascope.',
+        message: data?.error || 'Please sign in to Mascope.',
         status: 'warning'
       })
       return null

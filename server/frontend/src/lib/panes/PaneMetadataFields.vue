@@ -96,7 +96,7 @@ const run = async (action) => {
     await action()
     return true
   } catch (e) {
-    error.value = getApiErrorMessage(e, 'The registry did not take the change.')
+    error.value = getApiErrorMessage(e, 'Could not save the change.')
     return false
   } finally {
     busy.value = false
@@ -140,8 +140,8 @@ defineExpose({ resetFields: close })
 <template>
   <section class="pane-metadata-fields">
     <p class="intro">
-      The typed fields acquisition metadata is recorded under, shared by every instrument and
-      workspace. A field in use is retired, not deleted.
+      The fields acquisition metadata is recorded in, shared by every instrument and workspace. A
+      field in use can be retired but not deleted.
     </p>
     <menu class="toolbar">
       <div class="toggle">
@@ -277,7 +277,7 @@ defineExpose({ resetFields: close })
           <small class="hint">
             {{
               creating
-                ? 'The name values are stored under. It cannot be changed later.'
+                ? "The name the field's values are stored under. It cannot be changed later."
                 : 'A key never changes.'
             }}
           </small>

@@ -96,9 +96,9 @@ onBeforeUnmount(() => {
         <h1>Peak Browser</h1>
 
         <p>
-        Every detected peak in the selected sample and its committed assignment - formula and
-        confidence tier, with the evidence the tier was read off on hover - from the latest
-        assignment run. Click a peak to inspect it.
+        Every detected peak of the selected sample, with the formula and confidence tier its
+        assignment run gave it. Hover a tier for the evidence behind it, and click a peak to
+        inspect it.
         </p>
       `
           : `

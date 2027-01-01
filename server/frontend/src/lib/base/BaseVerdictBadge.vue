@@ -121,7 +121,7 @@ const tooltip = computed(() => {
   if (span) parts.push(`Level 1 for the samples acquired ${span}`)
   if (record.outside_window) {
     parts.push(
-      "This sample was acquired outside the claim's window: it keeps the verdict on the formula, names no structure and reads the engine's level"
+      "This sample was acquired outside the verdict's time window: it keeps the verdict on the formula, but not the structure, and shows the engine's level"
     )
   }
   if (refuted.value) {
@@ -130,7 +130,7 @@ const tooltip = computed(() => {
     parts.push(
       `A reference standard disagreed: refutes the confirmation${was ? ` at ${was}` : ''}${
         what ? `, ${what}` : ''
-      }. The row reads the engine's level again`
+      }. The row shows the engine's level again`
     )
   }
   if (record.note) parts.push(`Note: ${record.note}`)

@@ -41,7 +41,7 @@ const percentFormat = new Intl.NumberFormat('en', { style: 'percent', maximumFra
 
 const samples = (n) => `${n} sample${n === 1 ? '' : 's'}`
 const spectra = (n) => `${n} spectr${n === 1 ? 'um' : 'a'}`
-const atoms = (n, element) => `${n} ${ELEMENT_NAMES[element] ?? element}`
+const atoms = (n, element) => `${n} ${ELEMENT_NAMES[element] ?? element} atom${n === 1 ? '' : 's'}`
 
 /** A halogen lock's tag. */
 function lockTag(lock) {
@@ -105,44 +105,46 @@ function lockSentence(lock) {
   const whose =
     lock.n_neutral > 0
       ? `${atoms(lock.n_neutral, element)} in the compound`
-      : "the reagent's, not the compound's"
+      : `the ${ELEMENT_NAMES[element] ?? element} is the reagent's, not the compound's`
   switch (lock.verdict) {
     case LOCK_LOCKED:
       return (
-        `Halogen lock: ${line} holds the share of ${atoms(lock.n_ion, element)} at the exact ` +
-        `spacing, in ${lock.holds} of the ${samples(lock.judged)} that could tell (${whose}).`
+        `Halogen lock: ${line} is at the exact spacing, and at the height expected for ` +
+        `${atoms(lock.n_ion, element)} in ${lock.holds} of the ${samples(lock.judged)} with ` +
+        `enough signal to test it (${whose}).`
       )
     case LOCK_SILICON:
       return (
-        `Not a ${ELEMENT_NAMES[element]} lock: ${line} sits where a 30Si line would, and the ` +
-        "29Si line a silicon reading implies holds across the batch, so the line is silicon's."
+        `Not a ${ELEMENT_NAMES[element]} lock: ${line} is where a 30Si line would be, and the ` +
+        "batch shows the 29Si line that goes with it at its expected height, so the line is silicon's."
       )
     case LOCK_NOT_LOCKED:
-      if (lock.reason === 'not_found') return `No halogen lock: no batch peak stands at ${line}.`
+      if (lock.reason === 'not_found')
+        return `No halogen lock: the batch has no peak at the mass of ${line}.`
       if (lock.reason === 'another_parent')
         return `No halogen lock: ${line} is another compound's isotope line.`
       if (lock.reason === 'offset')
         return (
-          `No halogen lock: ${line} sits ${ppmFormat.format(Math.abs(lock.offset_error_ppm))} ppm ` +
-          `off the exact spacing, outside the batch's ${ppmFormat.format(lock.window_ppm)} ppm.`
+          `No halogen lock: ${line} is ${ppmFormat.format(Math.abs(lock.offset_error_ppm))} ppm ` +
+          `off the exact spacing, outside the batch's ${ppmFormat.format(lock.window_ppm)} ppm window.`
         )
       return (
-        `No halogen lock: ${line} does not hold the share of ${atoms(lock.n_ion, element)} ` +
-        `across the batch (${lock.holds} of ${samples(lock.judged)}).`
+        `No halogen lock: ${line} is at the height expected for ${atoms(lock.n_ion, element)} ` +
+        `in only ${lock.holds} of the ${samples(lock.judged)} with enough signal to test it.`
       )
     default:
       if (lock.reason === 'both_halogens')
-        return 'No halogen lock read: the ion carries chlorine and bromine, whose lines share one M+2 peak.'
+        return 'Halogen lock not tested: the ion holds both chlorine and bromine, whose lines fall in one M+2 peak.'
       if (lock.reason === 'unresolved')
-        return `No halogen lock read: ${line} is not separated from another line at this resolution.`
+        return `Halogen lock not tested: ${line} is not separated from another line at this resolution.`
       if (lock.reason === 'no_offset')
         return (
-          `No halogen lock read: no sample ${line} was stamped in for this compound still ` +
-          'holds both lines, so its spacing was not read.'
+          `Halogen lock not tested: none of the samples where ${line} was stamped for this ` +
+          'compound still has both peaks, so its spacing could not be measured.'
         )
       if (lock.reason === 'silicon_untestable')
-        return `No halogen lock read: ${line} could be a 30Si line, and too few samples show the 29Si line to tell.`
-      return `No halogen lock read: too few samples can tell ${line}.`
+        return `Halogen lock not tested: ${line} could be a 30Si line, and too few samples show the 29Si line to tell.`
+      return `Halogen lock not tested: too few samples have enough signal to test ${line}.`
   }
 }
 
@@ -150,29 +152,31 @@ function lockSentence(lock) {
 function twinSentence(twin) {
   const excess =
     twin.excess != null && twin.excess >= 2
-      ? `, the 14N line running ${factorFormat.format(twin.excess)} times the impurity's share`
+      ? `, at a median of ${factorFormat.format(twin.excess)} times that height`
       : ''
   // Where the reagent's own ions measured the impurity, the share is theirs.
   const measured =
     twin.impurity_factor != null
-      ? ` The share is the one the reagent's own ions show, ${percentFormat.format(
+      ? ` The expected height is the one the reagent's own ions show in this batch, ${percentFormat.format(
           twin.impurity_factor
-        )} of what the setup's purity gives.`
+        )} of what the label purity of the ionization setup gives.`
       : ''
   if (twin.verdict === TWIN_PRESENT)
     return (
-      "14N twin: the label's impurity line one unit down stands at its share in " +
-      `${twin.present} of the ${samples(twin.judged)} that would show it${excess}.${measured}`
+      "14N twin: the 14N line from the label's impurity, one unit down, is at its expected " +
+      `height or above in ${twin.present} of the ${samples(twin.judged)} where it would be ` +
+      `detectable${excess}.${measured}`
     )
   if (twin.verdict === TWIN_ABSENT)
     return (
-      "No 14N twin: the label's impurity line one unit down is missing from " +
-      `${twin.judged - twin.present} of the ${samples(twin.judged)} that would show it, ` +
-      "so this ion is not the label's." +
+      "No 14N twin: the 14N line from the label's impurity, one unit down, is missing from " +
+      `${twin.judged - twin.present} of the ${samples(twin.judged)} where it would be ` +
+      'detectable, so this ion does not carry the label.' +
       measured
     )
   return (
-    "14N twin not read: too few samples would show the label's impurity line " + `(${twin.judged}).`
+    "14N twin not tested: the 14N line from the label's impurity would be detectable in too " +
+    `few samples (${twin.judged}).`
   )
 }
 
@@ -182,12 +186,12 @@ function pairSentence(pair) {
   const reading =
     pair.r != null ? `: r ${rFormat.format(pair.r)} over ${spectra(pair.n_spectra ?? 0)}` : ''
   if (pair.verdict === PAIR_ESTABLISHED)
-    return `Uronium pair: the compound's ${partner} peak co-varies with this one across the batch${reading}.`
+    return `Urea pair: the compound's ${partner} peak co-varies with this one across the batch${reading}.`
   if (pair.verdict === PAIR_NOT_ESTABLISHED)
-    return `Uronium pair apart: the compound's ${partner} peak does not co-vary with this one${reading}.`
+    return `Urea pair apart: the compound's ${partner} peak does not co-vary with this one${reading}.`
   if (pair.reason === 'flat')
-    return `Uronium pair not read: one of the two peaks hardly moves across the batch.`
-  return `Uronium pair not read: the ${partner} peak and this one share too few spectra.`
+    return `Urea pair not tested: one of the two peaks hardly varies across the batch.`
+  return `Urea pair not tested: the ${partner} peak and this one are together in too few spectra.`
 }
 
 /**
@@ -201,7 +205,7 @@ export function checksTooltip(record) {
   if (record.label_twin) lines.push(twinSentence(record.label_twin))
   if (record.neutral_pair) lines.push(pairSentence(record.neutral_pair))
   if (!lines.length) return ''
-  return [...lines, 'Shown for reading only: no tier moves on it.'].join(' ')
+  return [...lines, 'For information only: these checks do not change any tier.'].join(' ')
 }
 
 /** The inspector's one line: the facts' tags, in words. */

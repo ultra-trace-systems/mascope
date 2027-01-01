@@ -38,13 +38,13 @@ const intensity = (member) =>
 const levelText = (member) => (member.levelKnown ? (member.level ?? 'no level') : '-')
 // What its run reads, where the batch reads the sample otherwise.
 const runText = (member) =>
-  member.runFormula ? ` Its run reads ${member.runFormula}, which the batch rewrote.` : ''
+  member.runFormula ? ` Its own run assigned ${member.runFormula}, which the batch changed.` : ''
 const formulaTooltip = (member) => {
-  if (member.other) return `Reads ${member.formula}, not the batch's consensus.${runText(member)}`
+  if (member.other) return `Has ${member.formula}, not the batch's consensus.${runText(member)}`
   if (member.formula && member.runFormula)
-    return `The batch reads ${member.formula}.${runText(member)}`
-  if (member.runFormula) return `Its run reads ${member.runFormula}, which the batch rewrote`
-  if (!member.formula) return 'What it reads is not known here'
+    return `The batch assigned ${member.formula}.${runText(member)}`
+  if (member.runFormula) return `Its own run assigned ${member.runFormula}, which the batch changed`
+  if (!member.formula) return 'Its formula is not known here'
   return ''
 }
 </script>

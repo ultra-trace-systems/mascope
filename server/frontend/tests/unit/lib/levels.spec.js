@@ -421,7 +421,7 @@ describe("a version-1 claim's level", () => {
   it("draws in its number's band and says it predates the letters", () => {
     const meta = levelMeta('4')
     expect(meta).toMatchObject({ label: '4', number: 4, band: 'formula' })
-    expect(meta.description).toContain("recorded before the scale's letters")
+    expect(meta.description).toContain('recorded before the levels had letters')
   })
 
   it("sorts just before its number's lettered levels", () => {

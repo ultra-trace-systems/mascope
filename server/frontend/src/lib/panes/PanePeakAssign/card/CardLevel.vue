@@ -32,12 +32,12 @@ const sourceLine = computed(() => {
   if (!level) return ''
   if (level.source === 'batch') {
     return level.about === 'member'
-      ? "the batch: its level of this sample's peak"
-      : "the batch: its batch peak's own level"
+      ? "the batch, for this sample's peak"
+      : 'the batch, for the batch peak as a whole'
   }
   if (level.source !== 'claim') return 'engine'
   const claim = level.fromBatch ? "claim, the batch's verdict" : 'claim'
-  return level.engineLevel ? `${claim}, the engine read ${level.engineLevel}` : claim
+  return level.engineLevel ? `${claim}; the engine gave ${level.engineLevel}` : claim
 })
 
 const summary = computed(() => {
@@ -170,7 +170,7 @@ const summary = computed(() => {
     testid="section-level"
   >
     <CardLedgerNote
-      text="Its batch peak states no level for this reading."
+      text="The batch peak has no level for this formula."
       data-testid="level-ledger-note"
     />
   </CardSection>

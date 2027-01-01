@@ -155,7 +155,7 @@ const staleText = computed(() => {
 
 const SCOPE_TEXT = {
   sample:
-    "One verdict per compound in this sample, recorded on the family's M0. It wins over a " +
+    'One verdict per compound in this sample, recorded on its main peak (M0). It wins over a ' +
     'batch-level verdict reaching this sample.',
   batch:
     'One verdict per species at this batch peak. It covers every sample in this batch that has ' +
@@ -269,7 +269,7 @@ async function retract() {
     </div>
     <template v-else>
       <div v-if="claimChanged" class="hint changed">
-        The consensus changed since this row was read. The ledger has reloaded - judge the formula
+        The consensus changed since this row was loaded. The ledger has reloaded - judge the formula
         it shows now.
       </div>
       <div class="buttons">
@@ -341,7 +341,7 @@ async function retract() {
       />
       <p v-if="refutes" class="hint">
         Rejecting on a reference standard refutes the confirmation: the record names the claim it
-        took back, and the row reads the engine's level again.
+        took back, and the row shows the engine's level again.
       </p>
       <InputText v-model="note" placeholder="Note (optional)" size="small" fluid />
       <div v-if="batch && record" class="retract">
@@ -354,7 +354,7 @@ async function retract() {
           :disabled="submitting"
           :loading="submitting && pendingVerdict === 'retract'"
           v-tooltip.top="
-            'Withdraw the verdict: the species reads as unverified again in every sample it covered'
+            'Withdraw the verdict: the species is unverified again in every sample it covered'
           "
           @click="retract"
         />
