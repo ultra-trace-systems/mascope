@@ -2272,8 +2272,8 @@ app.data.batch.create({
 });
 // dark theme enabled
 app.ui.darkmode.active;
-// left split size
-app.ui.split.left;
+// left column's share of the dashboard, in percent
+app.ui.split.columns[0];
 ```
 
 #### Frontend Store Data Library

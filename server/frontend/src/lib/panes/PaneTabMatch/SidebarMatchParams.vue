@@ -164,7 +164,7 @@ const isotopeAbundanceThresholdPercent = computed({
     v-model:visible="drawer"
     header="Match parameters"
     position="left"
-    :style="`width: ${app.ui.split.left}vw;`"
+    :style="`width: ${app.ui.split.columns[0]}vw;`"
     :modal="false"
   >
     <Menu

@@ -23,16 +23,8 @@ vi.mock('plotly.js-dist-min', () => ({
     Plots: { resize: vi.fn() }
   }
 }))
-// Reactive, so a case can take the right split away and give it back: the
-// chart redraws from the traces it already has, as after a pane change.
-vi.mock('@/stores', async () => {
-  const { reactive } = await import('vue')
-  const app = reactive({ ui: { split: { right: 50 } } })
-  return { useApp: () => app }
-})
 
 const { default: Plotly } = await import('plotly.js-dist-min')
-const { useApp } = await import('@/stores')
 const { default: BaseChartPlotly } = await import('@/lib/charts/BaseChartPlotly.vue')
 
 /** A measured profile: eleven samples one unit apart, zero at either end. */
@@ -137,6 +129,31 @@ describe('BaseChartPlotly sample dots', () => {
     const fresh = await mountChart([signal()])
     await drawn(fresh, [0, 10], between)
     expect(lastDrawn()[0].mode).toBe('lines')
+  })
+})
+
+describe('BaseChartPlotly layout', () => {
+  it('relays a new layout out once, without drawing the chart again', async () => {
+    const wrapper = await mountChart([peak()])
+    vi.clearAllMocks()
+
+    const layout = { xaxis: { autorange: false, range: [2, 4] }, yaxis: { autorange: true } }
+    await wrapper.setProps({ layout })
+    await flushPromises()
+
+    expect(Plotly.react).not.toHaveBeenCalled()
+    expect(Plotly.relayout).toHaveBeenCalledTimes(1)
+    expect(Plotly.relayout.mock.calls[0][1]).toMatchObject(layout)
+  })
+
+  it('does not draw the chart again for a new title', async () => {
+    const wrapper = await mountChart([peak()])
+    vi.clearAllMocks()
+
+    await wrapper.setProps({ title: 'Another chart' })
+    await flushPromises()
+
+    expect(Plotly.react).not.toHaveBeenCalled()
   })
 })
 
@@ -255,12 +272,9 @@ describe('BaseChartPlotly selection', () => {
       handlers.plotly_selected({ points: points.map((pointIndex) => ({ pointIndex })) })
     }
 
-    /** A redraw from the traces Plotly already has, as after a pane change. */
-    async function redrawInPlace() {
-      const app = useApp()
-      app.ui.split.right = 0
-      await flushPromises()
-      app.ui.split.right = 50
+    /** A redraw from the traces Plotly already has, as after a reload that changed none. */
+    async function redrawInPlace(wrapper) {
+      await wrapper.setProps({ data: [...wrapper.props('data')] })
       await flushPromises()
     }
 
@@ -276,7 +290,7 @@ describe('BaseChartPlotly selection', () => {
       await flushPromises()
       expect(lastUpdate()).toEqual([{ selectedpoints: [[8]] }, { selections: [] }])
 
-      await redrawInPlace()
+      await redrawInPlace(wrapper)
       expect(selectedOf(lastDrawn())).toEqual([[8], [8]])
       expect(lastLayout().selections).toEqual([])
       expect(marker).not.toHaveProperty('selectedpoints')
@@ -293,7 +307,7 @@ describe('BaseChartPlotly selection', () => {
       await flushPromises()
       expect(lastUpdate()).toEqual([{ selectedpoints: [null] }, { selections: [] }])
 
-      await redrawInPlace()
+      await redrawInPlace(wrapper)
       expect(selectedOf(lastDrawn())).toEqual([undefined, undefined])
       expect(lastLayout().selections).toEqual([])
       expect(marker).not.toHaveProperty('selectedpoints')
