@@ -36,9 +36,18 @@ describe('instrumentWorkspace', () => {
     expect(instrumentWorkspace(workspaces, 'orbion')?.workspace_id).toBe('ws-orbion')
   })
 
-  it('matches case-insensitively, staying looser than the backend lookup', () => {
+  it('matches case-insensitively, as the backend lookup does', () => {
     const workspaces = [acq('OrbiHel', 'admin')]
     expect(instrumentWorkspace(workspaces, 'orbihel')?.workspace_id).toBe('ws-OrbiHel')
+  })
+
+  it('ignores stray whitespace around the name a file records', () => {
+    expect(instrumentWorkspace([acq('orbion', 'admin')], ' orbion ')?.workspace_id).toBe(
+      'ws-orbion'
+    )
+    expect(instrumentWorkspace([legacyAcq('orbion', 'admin')], ' orbion ')?.workspace_id).toBe(
+      'ws-orbion'
+    )
   })
 
   it('falls back to the workspace name when no instrument field is present', () => {
@@ -207,6 +216,13 @@ describe('rawFileBlockedReason', () => {
   it('is null for an instrument admin and for a global admin', () => {
     expect(rawFileBlockedReason([acq('orbion', 'admin')], editor, ['orbion'])).toBe(null)
     expect(rawFileBlockedReason([own], admin, ['orbion'])).toBe(null)
+  })
+
+  it('reads a name with stray whitespace as the same instrument', () => {
+    expect(rawFileBlockedReason([acq('orbion', 'admin')], editor, ['orbion '])).toBe(null)
+    expect(rawFileBlockedReason([own], editor, ['orbion', 'orbion '])).toBe(
+      reason('workspace Acquisitions orbion')
+    )
   })
 
   it('is null while the answer is not known', () => {
