@@ -26,7 +26,8 @@ import { useApp } from '@/stores'
  * The Match view shows while a match is open (`app.data.match.visualized`
  * holds an ion: this entry's, or a shared link's), and from the click until
  * that match arrives. *Back to the assignment* closes it, and so does the
- * ledger's m/z, which opens a card in the view's place.
+ * ledger's m/z, which opens a card in the view's place: a match still on its
+ * way then does not open it again.
  */
 export const useOpenMatch = defineStore('openMatch', () => {
   const app = useApp()
@@ -164,17 +165,40 @@ export const useOpenMatch = defineStore('openMatch', () => {
   // From the click until the match arrives: `set` is debounced, and the
   // match loads after it.
   const requested = ref(false)
+  // The match the last `open` asked for, and the one a `close` (or the strip
+  // moving to another sample) cut short before it arrived. Nothing cancels
+  // the debounced `set` or the load after it, and `visualized.clear` has
+  // nothing to clear while no ion is there, so that match still arrives and
+  // would cover the card again: the one *Back* returned to, or the one the
+  // m/z opened. It is dropped when it arrives. The next `open` forgets it,
+  // and so does the first match to arrive, so a match another view opens
+  // later is not dropped for it.
+  let asked = null
+  let cutShort = null
+  // The match names its sample (the aggregate route's `match.sample_item_id`).
+  const isCutShort = (ion) =>
+    cutShort !== null &&
+    ion.target_ion_id === cutShort.ionId &&
+    ion.match?.sample_item_id === cutShort.sampleId
   watch(
     () => app.data.match?.visualized?.ion,
     (ion) => {
-      if (ion) requested.value = false
+      if (!ion) return
+      requested.value = false
+      const drop = isCutShort(ion)
+      cutShort = null
+      if (drop) app.data.match.visualized.clear()
     }
   )
-  // A match is one sample's: with none focused there is none to wait for.
+  // A match is one sample's: once the strip moves to another sample, or to
+  // none, the one still on its way is the previous sample's. Nothing is waited
+  // for, and it is dropped when it arrives. (An open match follows the strip
+  // by itself: the visualized store sets it again on the sample focused.)
   watch(
     () => app.data.sample?.focusedId,
-    (id) => {
-      if (!id) requested.value = false
+    () => {
+      if (requested.value) cutShort = asked
+      requested.value = false
     }
   )
 
@@ -187,6 +211,8 @@ export const useOpenMatch = defineStore('openMatch', () => {
   function open(entry) {
     if (!entry || entry.disabled) return
     requested.value = true
+    asked = { sampleId: entry.sampleId, ionId: entry.ionId }
+    cutShort = null
     if (app.data.match.collection.focusedId !== entry.collectionId) {
       app.data.match.collection.focus({ target_collection_id: entry.collectionId })
     }
@@ -202,10 +228,12 @@ export const useOpenMatch = defineStore('openMatch', () => {
   /**
    * *Back to the assignment*, or an m/z the ledger opens: close the match, and
    * the Match view with it. The m/z asks on every click, and with no view open
-   * there is nothing to close.
+   * there is nothing to close. A match still on its way is dropped when it
+   * arrives.
    */
   function close() {
     if (!viewOpen.value) return
+    if (requested.value) cutShort = asked
     requested.value = false
     app.data.match.visualized.clear()
   }
