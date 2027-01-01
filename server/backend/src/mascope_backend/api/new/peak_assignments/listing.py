@@ -98,13 +98,14 @@ def consensus_listing(
 def consensus_target_id(
     candidates: Any,
     formula: Optional[str],
-    members: Iterable[tuple[Any, Any]],
+    members: Iterable[tuple[Any, Any, Any]],
 ) -> Optional[str]:
     """The target compound a batch peak's consensus names, off its members.
 
     A member names the compound its own sample matched (its
-    ``target_compound_id``), else, folded before it kept one or re-pointed by
-    a batch stage, a pin or an import, the one its registry entry recorded:
+    ``target_compound_id``), and a member the fold read (``target_read``)
+    names that or none; else, folded before it kept one or re-pointed by a
+    batch stage, a pin or an import, the one its registry entry recorded:
     what the member's row shows (``fold_view.member_target_id``). The
     members that count are the ones whose entry reads the consensus formula,
     through any channel: a target compound is a neutral. The consensus names a compound only where
@@ -114,22 +115,24 @@ def consensus_target_id(
 
     :param candidates: The anchor's registry (``BatchPeak.candidates``).
     :param formula: The consensus formula; None names no target.
-    :param members: ``(candidate, target_compound_id)`` per member, or per
-        distinct pair: the registry index the member names and its own target,
-        either None.
+    :param members: ``(candidate, target_compound_id, target_read)`` per
+        member, or per distinct triple: the registry index the member names,
+        its own target, either None, and whether the fold read that target.
     :return: The ``target_compound_id``, or None where no member names one or
         the members disagree.
     """
     if not formula or not isinstance(candidates, list):
         return None
     named: set[str] = set()
-    for index, own in members:
+    for index, own, read in members:
         if not isinstance(index, int) or not 0 <= index < len(candidates):
             continue
         entry = candidates[index]
         if not isinstance(entry, dict) or entry.get("formula") != formula:
             continue
-        target = _text(own) or _text(entry.get("target_compound_id"))
+        target = _text(own)
+        if target is None and not read:
+            target = _text(entry.get("target_compound_id"))
         if target is not None:
             named.add(target)
     return next(iter(named)) if len(named) == 1 else None

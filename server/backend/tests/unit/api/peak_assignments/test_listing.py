@@ -363,7 +363,7 @@ def test_the_consensus_names_the_target_its_members_agree_on():
         _targeted("C6H12O6", "C6H12O6NO3-", "m-no3"),
     ]
     # Each member names its own; one that names none does not dissent.
-    members = [(0, "tc-1"), (1, "tc-1"), (1, None)]
+    members = [(0, "tc-1", False), (1, "tc-1", False), (1, None, False)]
     assert consensus_target_id(registry, "C6H12O6", members) == "tc-1"
 
 
@@ -371,7 +371,7 @@ def test_isomers_matched_by_two_members_leave_the_consensus_naming_none():
     """MAS-992: glucose and fructose through one ion share the entry, which
     keeps the first; the members keep their own, and disagree."""
     registry = [_targeted("C6H12O6", "C6H13O6+", "m-h", "tc-glucose")]
-    members = [(0, "tc-glucose"), (0, "tc-fructose")]
+    members = [(0, "tc-glucose", False), (0, "tc-fructose", False)]
     assert consensus_target_id(registry, "C6H12O6", members) is None
 
 
@@ -383,14 +383,36 @@ def test_a_member_naming_no_target_of_its_own_names_its_entrys():
         _targeted("C6H12O6", "C6H12O6NO3-", "m-no3"),
         _targeted("C6H12O6", "C6H13O6+", "m-h", "tc-glucose"),
     ]
-    assert consensus_target_id(registry, "C6H12O6", [(1, None)]) == "tc-glucose"
+    assert consensus_target_id(registry, "C6H12O6", [(1, None, False)]) == "tc-glucose"
     # Through another channel of the formula: a target compound is a neutral.
     assert (
-        consensus_target_id(registry, "C6H12O6", [(0, None), (1, None)]) == "tc-glucose"
+        consensus_target_id(registry, "C6H12O6", [(0, None, False), (1, None, False)])
+        == "tc-glucose"
     )
-    assert consensus_target_id(registry, "C6H12O6", [(1, None), (0, "tc-x")]) is None
+    assert (
+        consensus_target_id(registry, "C6H12O6", [(1, None, False), (0, "tc-x", False)])
+        is None
+    )
     # No member names one, and neither does its entry.
-    assert consensus_target_id(registry, "C6H12O6", [(0, None), (0, "")]) is None
+    assert (
+        consensus_target_id(registry, "C6H12O6", [(0, None, False), (0, "", False)])
+        is None
+    )
+
+
+def test_a_member_the_fold_read_names_its_own_target_or_none():
+    """MAS-1218: a member the fold wrote reads its own target, None included.
+    Sample A brought glucose to the entry, then folded again with no target;
+    sample B matched fructose through the same ion. The entry still keeps
+    glucose, but no member names it any more: the consensus names fructose."""
+    registry = [_targeted("C6H12O6", "C6H13O6+", "m-h", "tc-glucose")]
+    a_refolded, b = (0, None, True), (0, "tc-fructose", True)
+    assert consensus_target_id(registry, "C6H12O6", [a_refolded, b]) == "tc-fructose"
+    # Alone, A names none, not the entry's glucose.
+    assert consensus_target_id(registry, "C6H12O6", [a_refolded]) is None
+    # A member the fold did not read (folded before the flag, or re-pointed)
+    # still answers off its entry, and so disagrees with B as before.
+    assert consensus_target_id(registry, "C6H12O6", [(0, None, False), b]) is None
 
 
 def test_a_member_of_another_formula_is_not_the_consensuss():
@@ -398,13 +420,19 @@ def test_a_member_of_another_formula_is_not_the_consensuss():
         _targeted("C6H12O6", "C6H13O6+", "m-h", "tc-1"),
         _targeted("C7H14O6", "C7H15O6+", "m-h"),
     ]
-    assert consensus_target_id(registry, "C7H14O6", [(0, "tc-1"), (1, None)]) is None
-    assert consensus_target_id(registry, "C6H12O6", [(1, "tc-2"), (0, "tc-1")]) == (
-        "tc-1"
+    assert (
+        consensus_target_id(registry, "C7H14O6", [(0, "tc-1", False), (1, None, False)])
+        is None
     )
+    assert consensus_target_id(
+        registry, "C6H12O6", [(1, "tc-2", False), (0, "tc-1", False)]
+    ) == ("tc-1")
     # An index the registry does not hold, or none, reads no entry.
     assert (
-        consensus_target_id(registry, "C6H12O6", [(5, "tc-2"), (None, "tc-3")]) is None
+        consensus_target_id(
+            registry, "C6H12O6", [(5, "tc-2", False), (None, "tc-3", False)]
+        )
+        is None
     )
-    assert consensus_target_id(registry, None, [(0, "tc-1")]) is None
-    assert consensus_target_id(None, "C6H12O6", [(0, "tc-1")]) is None
+    assert consensus_target_id(registry, None, [(0, "tc-1", False)]) is None
+    assert consensus_target_id(None, "C6H12O6", [(0, "tc-1", False)]) is None
