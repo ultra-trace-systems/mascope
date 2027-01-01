@@ -13,9 +13,13 @@ the tables are in `docs/dev/assignment_performance.md`.
 
 `perf.py` runs both in its own process with the backend's code, against an
 env's database and filestore. `profile_report.py` reads a py-spy profile of
-such a run down to the functions. Neither is the bench
+such a run down to the functions. `storage.py` reads the database a run
+leaves: what the ledger's tables hold and what a step wrote to them
+("What is on disk" below). `repeats.py` runs a pass with the functions that
+predict an ion's lines counted: how many of their calls ask what the pass
+already answered ("What a pass does twice" below). None is the bench
 (`tooling/assignment_bench/`): the bench reads what the engine decides, this
-reads how long it takes.
+reads how long it takes and what it keeps.
 
 ## What a run records
 
@@ -152,6 +156,107 @@ keeps its timings. The report counts a frame as Mascope's when its file is
 under the backend's or a library's `src/`; every other package, and the
 standard library, is someone else's. cProfile is no substitute here: under asyncio it credits
 time to the wrong callers, and it does not see the threads `to_thread` runs.
+
+## What is on disk
+
+`storage.py` reads the env's database through the backend's engine, so it
+runs wherever `perf.py` does. A snapshot before a step and one after it say
+what the step wrote:
+
+```sh
+S="uv run python tooling/assignment_perf/storage.py"
+$S snapshot before.json --batch $B
+uv run python tooling/assignment_perf/perf.py whole $B whole20.json
+$S snapshot after.json --batch $B      # prints its tables; `table after.json` prints them again
+$S diff before.json after.json
+```
+
+A snapshot holds, for each table of the assignment ledger (`LEDGER_TABLES`
+in the script):
+
+- its rows, its heap, its indexes and its TOAST relation, and the bytes its
+  rows hold in their columns as stored. The heap and the TOAST over those
+  bytes is how much of the table is space that rewritten rows left behind: a
+  table of small rows reads 1.3 to 2 from the rows' headers alone;
+- each index with the scans it has served since the database's statistics
+  were last reset. A copy cloned for a run starts at zero, so an index at
+  zero after the run is one that run never used;
+- each column's stored bytes and how many rows hold a value, and for a JSON
+  column the length of its text, which is what the application wrote before
+  the database compressed it;
+- a JSON column's top-level keys, ranked by the bytes of text under each.
+
+Every other table is one row of totals, so the ledger's share of the
+database reads off the same snapshot. With `--batch` it counts the batch's
+samples, batch peaks and members, the passes kept and their snapshot rows,
+and gives the ledger per sample and per member.
+
+`diff` gives, per table, the rows inserted, updated and deleted between the
+two snapshots, how many of the updates were made in place (a "HOT" update,
+which writes no index entry), the dead rows left, and the growth of the
+heap, the indexes and the TOAST; and the WAL written meanwhile. The WAL
+position is the cluster's, every database's writes together: it is the
+step's own only while nothing else writes on the box.
+
+To see what fills one JSON column, descend into it. An array on the way
+stands for its elements:
+
+```sh
+$S keys batch_peak_run summary --path stages.outcomes.data
+$S keys batch_peak provenance --path batch_checks
+```
+
+The sizes are of the run's own database. Postgres reuses the space a
+vacuum frees but does not hand it back, so a table's size is the most it
+has needed, not what its rows need now; the counters are since the
+statistics were last reset, which for a cloned env is its creation.
+
+## What a pass does twice
+
+`profile_report.py` names the functions a pass spends its time in.
+`repeats.py` says how much of that time asks a question the pass has
+already answered: it wraps the functions that predict an ion's lines
+(`TARGETS` in the script) and counts, per function, the calls, the distinct
+(ion, file) questions among them, and the ions asked at more than one file
+with whether every file got the same answer.
+
+```sh
+R="uv run python tooling/assignment_perf/repeats.py"
+export MASCOPE_ENV=perf4        # a copy `perf.py limit` cut to N, nothing assigned
+$R whole <sample_batch_id> /tmp/repeats-whole.json
+$R foldin <sample_batch_id> /tmp/repeats-foldin.json   # on the copy `whole` left
+$R table /tmp/repeats-whole.json
+```
+
+Read it this way:
+
+- **Calls that repeat one** are calls an exact memo kept through the pass
+  would not make again: same ion, same file. Their seconds are what it
+  would save of that function, at most.
+- **Of them worked out again** are the repeats that took about as long as
+  the question's first call. For a function with no memo that is all of
+  them. For one that has a memo (`line_facts.predicted_envelope`, which
+  asks through the pass's own) they are the calls the memo missed, and the
+  rest of the repeats are its hits.
+- **Calls for an ion answered at another file** are what the samples of a
+  batch could share. **Of them one answer at all** says whether they can:
+  the ions asked at several files whose answer was the same at every one.
+  Where that is nearly all of them, the files' resolving powers differ by
+  less than the lines do, and a memo keyed on something coarser than the
+  file's own function would hit. Where it is few, only the fine structure
+  (`predict_isotopes`, which reads no file) is there to share.
+- A file is told apart by what its resolving power reads at four m/z, not
+  by the object, so two judgings of one sample count as one file.
+- The rows overlap: `predict_resolved_isotopes` calls `predict_isotopes`
+  and `resolve_lines`. The seconds are inclusive and do not add up.
+- The counting hashes every call's arguments and answer. The run is slower
+  than a timed one and its seconds are not a pass's: time with `perf.py`,
+  count with this.
+
+A function that is renamed or moved fails the run at its start, naming the
+target to update. A changed signature shows as a function whose every call
+is one question; `test_assignment_repeats.py` holds the library's
+signatures to the keys.
 
 ## Reading it
 
