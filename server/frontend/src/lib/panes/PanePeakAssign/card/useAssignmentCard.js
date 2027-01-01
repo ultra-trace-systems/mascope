@@ -232,6 +232,7 @@ export function useAssignmentCard({ showSearch }) {
         present: opened.n_present ?? null,
         assigned: opened.n_assigned ?? null,
         winners: opened.n_winner ?? null,
+        engines: opened.member_engines ?? null,
         ambiguous: Boolean(opened.is_ambiguous),
         tierReasons: opened.tier_reasons ?? null
       },

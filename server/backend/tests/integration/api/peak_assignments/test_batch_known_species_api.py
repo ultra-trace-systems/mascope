@@ -1381,11 +1381,21 @@ async def test_a_decision_that_no_longer_reads_a_species_present_withdraws_its_c
     earlier one's claims overwrote (MAS-874): S02's member and its in-app row
     read the other compound again, at what they measured, and S04's member
     its own reading below candidate. The hand assignment it never claimed is
-    as it was."""
+    as it was. The engine goes the same way (MAS-1438): S02's member was
+    folded from another engine's run, the claim is this server's reading, and
+    the withdrawal gives the member back to that engine."""
     batch, samples, ids = known_batch, known_batch["samples"], known_batch["ids"]
+    async with async_session_factory() as s:
+        await s.execute(
+            update(BatchPeakOccurrence)
+            .where(BatchPeakOccurrence.sample_item_id == samples["S02"])
+            .values(engine="peaky")
+        )
+        await s.commit()
     await run_batch_known_species(batch["batch_id"])
     claimed = (await _members(async_session_factory, ids["d"]))[samples["S02"]]
     assert claimed.batch_written["stage"] == "known_species"
+    assert claimed.engine == "mascope"
     await _the_lists_own_tests_go(async_session_factory, batch)
 
     await run_batch_known_species(batch["batch_id"])
@@ -1401,6 +1411,7 @@ async def test_a_decision_that_no_longer_reads_a_species_present_withdraws_its_c
     assert s02.tier == tier_code("candidate")
     assert s02.fit_score == pytest.approx(0.5)
     assert s02.batch_written is None
+    assert s02.engine == "peaky"
     s04 = members[samples["S04"]]
     assert s04.tier == tier_code("below_assignability")
     assert s04.fit_score == pytest.approx(0.4)

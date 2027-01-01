@@ -55,7 +55,8 @@ const NO_READING = {
   n_assigned: null,
   n_winner: null,
   is_ambiguous: false,
-  tier_reasons: null
+  tier_reasons: null,
+  member_engines: null
 }
 
 describe('brightestMember', () => {
@@ -156,7 +157,8 @@ describe('useBatchPeakJump', () => {
       n_assigned: 3,
       n_winner: 2,
       is_ambiguous: true,
-      tier_reasons: HELD
+      tier_reasons: HELD,
+      member_engines: { mascope: 2, peaky: 1 }
     }
 
     await jump.jumpToBrightest(row)
@@ -171,7 +173,8 @@ describe('useBatchPeakJump', () => {
       n_assigned: 3,
       n_winner: 2,
       is_ambiguous: true,
-      tier_reasons: HELD
+      tier_reasons: HELD,
+      member_engines: { mascope: 2, peaky: 1 }
     })
     expect(jump.opened.mz).toBeUndefined()
 

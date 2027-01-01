@@ -1005,6 +1005,27 @@ describe('card states: opened from the batch scope', () => {
     expect(textOf(wrapper, 'batch-count')).toBe('in 3 samples')
   })
 
+  it('says how many of the samples another engine read, and only where one did', async () => {
+    state.opened = opened({ member_engines: { mascope: 2, peaky: 1 } })
+    let wrapper = await mountCard()
+    expect(textOf(wrapper, 'batch-reading')).toBe(
+      'Batch: C6H12O6 · in 3 samples, 2 of the 3 agree · 1 of 3 samples read by peaky.'
+    )
+    expect(byTestId(wrapper, 'batch-engines').attributes('data-tooltip')).toContain(
+      'another engine'
+    )
+
+    // Every member the in-app engine's, or a row with no count: no clause.
+    for (const engines of [{ mascope: 3 }, null, undefined]) {
+      state.opened = opened({ member_engines: engines })
+      wrapper = await mountCard()
+      expect(byTestId(wrapper, 'batch-engines').exists()).toBe(false)
+      expect(textOf(wrapper, 'batch-reading')).toBe(
+        'Batch: C6H12O6 · in 3 samples, 2 of the 3 agree.'
+      )
+    }
+  })
+
   it("marks the batch's tier chip with the cap its own rules hold it at", async () => {
     const held = [
       {

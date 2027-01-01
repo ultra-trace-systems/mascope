@@ -21,7 +21,10 @@ What the import does, and does not do, deliberately:
 - It re-points members the in-app engine had assigned. The import is the
   engine's view of the batch, and the run that carries it snapshotted the
   ledger as it was (``batch_runs``), so nothing is lost: the run selector shows
-  both, and a rebuild puts the in-app view back.
+  both, and a rebuild puts the in-app view back. A member it re-points names
+  the engine (``BatchPeakOccurrence.engine``), as one folded from a run the
+  engine published per sample does, so the batch peak counts it as the
+  engine's reading; its fit stays this server's.
 - It leaves a curated anchor alone. A human pin outranks every engine.
 - It leaves an isotopologue anchor alone. The engine's rows are M0s, and a
   row landing on a peak this ledger reads as another peak's isotopologue is a
@@ -503,6 +506,22 @@ def _land(
     return annotations, verdicts, landed, by_partition
 
 
+async def _samples_of(anchors) -> list[str]:
+    """The samples that hold a member of any of these anchors, sorted."""
+    async with async_session() as session:
+        return sorted(
+            (
+                await session.execute(
+                    select(BatchPeakOccurrence.sample_item_id)
+                    .where(BatchPeakOccurrence.batch_peak_id.in_(list(anchors)))
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
 async def run_batch_import(
     sample_batch_id: str,
     engine: str,
@@ -517,7 +536,7 @@ async def run_batch_import(
 
     :param sample_batch_id: The batch.
     :param engine: The engine's normalized name; recorded as the source of the
-        registry entries this import creates.
+        registry entries this import creates, and on every member it re-points.
     :param tolerance_ppm: The m/z match tolerance.
     :param rows: The validated rows (``BatchImportRow``).
     :param mechanism_polarity: Mechanism id -> polarity, from validation.
@@ -563,18 +582,7 @@ async def run_batch_import(
         await write_engine_verdicts(sample_batch_id, {})
         return counts
 
-    async with async_session() as session:
-        sample_ids = sorted(
-            (
-                await session.execute(
-                    select(BatchPeakOccurrence.sample_item_id)
-                    .where(BatchPeakOccurrence.batch_peak_id.in_(list(annotations)))
-                    .distinct()
-                )
-            )
-            .scalars()
-            .all()
-        )
+    sample_ids = await _samples_of(annotations)
     # The ledger's own bands tier what the measurement finds, as the search's do.
     config = PeakAssignmentConfig()
     reports = process_id is not None
@@ -603,6 +611,7 @@ async def run_batch_import(
                     config,
                     only_unassigned=False,
                     source=engine,
+                    engine=engine,
                 )
                 counts["samples_rescored"] += 1
             except Exception:  # noqa: BLE001 - one bad sample must not abort the import

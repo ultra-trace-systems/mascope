@@ -20,7 +20,7 @@ import {
   targetTooltip
 } from '@/lib/referenceListings'
 import { TIERING_PROVISIONAL } from '@/lib/tiers'
-import { agreementLine } from './batchReadings.js'
+import { agreementLine, enginesLine } from './batchReadings.js'
 import { useCard } from './useCard.js'
 
 // The answer: what the peak is, before anything says why. The listed name and
@@ -65,6 +65,14 @@ const batchConsensus = computed(() => {
   return { formula: batch.formula || batch.ion || null, ion: !batch.formula && Boolean(batch.ion) }
 })
 const batchCount = computed(() => agreementLine(batchOpened.value?.batch ?? {}))
+// How many of those samples another engine read, where any did (enginesLine).
+const batchEngines = computed(() => {
+  const batch = batchOpened.value?.batch
+  return batch ? enginesLine(batch.engines, batch.present) : ''
+})
+const BATCH_ENGINES_TOOLTIP =
+  "The samples where another engine's published run or imported batch result read this peak; " +
+  "they vote in the batch beside Mascope's own readings"
 const BATCH_COUNT_TOOLTIP =
   "How many of the batch's samples have this batch peak, and how many of those with a " +
   'formula for it have the consensus formula. A sample with no formula for the peak is ' +
@@ -392,6 +400,11 @@ const provisional = TIERING_PROVISIONAL
           &middot;
           <span data-testid="batch-count" v-tooltip.top="BATCH_COUNT_TOOLTIP">{{
             batchCount
+          }}</span></template
+        ><template v-if="batchEngines">
+          &middot;
+          <span data-testid="batch-engines" v-tooltip.top="BATCH_ENGINES_TOOLTIP">{{
+            batchEngines
           }}</span></template
         >.</span
       >

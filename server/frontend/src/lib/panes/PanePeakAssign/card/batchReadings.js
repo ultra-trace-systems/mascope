@@ -54,6 +54,39 @@ export function agreementLine({ formula, present, assigned, winners }, total = n
   return `${inSamples}, ${winners} of the ${assigned}${whose} ${winners === 1 ? 'agrees' : 'agree'}`
 }
 
+// The engines whose readings are this deployment's own, mirrored from the
+// backend's reserved names (config.RESERVED_ENGINE_NAMES, as
+// BaseRunProvenance.vue reads them): the in-app engine, the retired copy
+// service and the fold with no run. Compared case-insensitively, as the
+// server reserves them.
+const FIRST_PARTY_ENGINES = ['mascope', 'mascope-copy', 'batch']
+
+/**
+ * How many of a batch peak's samples another engine read: "3 of 10 samples
+ * read by peaky". A member folded from a run another engine published names
+ * that engine, and so does one a batch import re-pointed (the server's
+ * `member_engines`, engine -> members). The in-app engine's members are left
+ * out; two other engines read as "3 of 10 samples read by A, 2 by B", the
+ * larger first.
+ *
+ * @param {?Object<string, number>} engines the row's `member_engines`
+ * @param {?number} present the samples that hold the peak (`n_present`); the
+ *   members that name an engine where it is unknown
+ * @returns {string} '' where no member was read by another engine
+ */
+export function enginesLine(engines, present = null) {
+  if (!engines || typeof engines !== 'object') return ''
+  const counts = Object.entries(engines).filter(([, n]) => Number.isInteger(n) && n > 0)
+  const others = counts
+    .filter(([engine]) => !FIRST_PARTY_ENGINES.includes(engine.trim().toLowerCase()))
+    .sort(([a, m], [b, n]) => n - m || a.localeCompare(b))
+  if (!others.length) return ''
+  const total = present ?? counts.reduce((sum, [, n]) => sum + n, 0)
+  const [[engine, n], ...rest] = others
+  const more = rest.map(([name, count]) => `, ${count} by ${name}`).join('')
+  return `${n} of ${samples(total)} read by ${engine}${more}`
+}
+
 // The stages that claim a member for the source.
 const CLAIMING_STAGES = ['water_ladders', 'known_species']
 
