@@ -26,13 +26,14 @@ import jwt
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, insert, select, text
 
 from mascope_backend.api.controllers.sample.files.process.service import (
     _clear_sample_items_for_reprocessing,
 )
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.metadata import acquisition_service
+from mascope_backend.api.new.metadata.acquisition_schema import MAX_BULK_ITEMS
 from mascope_backend.app.fast import fast
 from mascope_backend.db import (
     AcquisitionMetadata,
@@ -617,6 +618,104 @@ async def test_a_bulk_write_and_read_keep_the_order_given(seeded, clients):
     ]
 
 
+#: More ids than one statement binds parameters (32767).
+_PAST_THE_BIND_LIMIT = 40_000
+
+
+@pytest.mark.asyncio
+async def test_a_bulk_write_at_the_item_limit_is_written(
+    seeded, clients, async_session_factory
+):
+    """One value on as many files as a bulk write takes: past the bind limit
+    as one statement (7 parameters a row), so it is written in chunks."""
+    # Ids fit the column (16 characters).
+    ids = [f"mb{_SUFFIX}{i:05d}" for i in range(MAX_BULK_ITEMS)]
+    start = _NOW - timedelta(days=1)
+    async with async_session_factory() as session:
+        await session.execute(
+            insert(SampleFile),
+            [
+                {
+                    "sample_file_id": file_id,
+                    "filename": f"{file_id}.raw",
+                    "instrument": INSTRUMENT_A,
+                    "instrument_type": "orbi",
+                    "datetime": start.replace(tzinfo=None),
+                    "datetime_utc": start,
+                    "length": 60.0,
+                    "range": [50.0, 750.0],
+                    "polarity": "+",
+                }
+                for file_id in ids
+            ],
+        )
+        await session.commit()
+    try:
+        items = [{"sample_file_id": i, "values": {KEY["site"]: "Bulk"}} for i in ids]
+        response = await clients["inst_editor"].patch(PATH, json={"items": items})
+        assert response.status_code == 200, response.text
+        assert response.json()["results"] == MAX_BULK_ITEMS
+        async with async_session_factory() as session:
+            stored = await session.scalar(
+                select(func.count())
+                .select_from(AcquisitionMetadata)
+                .where(AcquisitionMetadata.sample_file_id.in_(ids[:1000]))
+            )
+            assert stored == 1000
+            effective = await acquisition_service.effective_by_file(session, ids)
+        assert len(effective) == MAX_BULK_ITEMS
+        assert {_named(v)["site"] for v in effective.values()} == {"Bulk"}
+    finally:
+        async with async_session_factory() as session:
+            for first in range(0, len(ids), 1000):
+                await session.execute(
+                    delete(SampleFile).where(
+                        SampleFile.sample_file_id.in_(ids[first : first + 1000])
+                    )
+                )
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_reads_take_more_files_than_one_statement_binds(
+    seeded, async_session_factory
+):
+    """A batch's files can pass the driver's 32767 parameters: each read
+    binds them as arrays, not one parameter per file."""
+    f1 = seeded["files"]["f1"]
+    missing = [f"meta-none-{i}" for i in range(_PAST_THE_BIND_LIMIT)]
+    user = seeded["users"]["batch_editor"]
+    async with async_session_factory() as session:
+        assert await acquisition_service.effective_by_file(session, missing) == {}
+        assert await acquisition_service.effective_by_file(session, [*missing, f1]) == {
+            f1: {}
+        }
+        assert await acquisition_service._instruments(session, [*missing, f1]) == {
+            f1: INSTRUMENT_A
+        }
+        # The batch editor reads f1 through its copies, not its instrument.
+        assert await acquisition_service._readable_files(
+            session, user, [*missing, f1]
+        ) == {f1}
+        assert set(await acquisition_service._batches_of(session, [*missing, f1])) == {
+            seeded["batches"][name] for name in ("acq", "b1", "b2")
+        }
+        records = await acquisition_service._read(
+            session, [(file_id, "") for file_id in missing] + [(f1, "w")], {f1}
+        )
+    assert len(records) == _PAST_THE_BIND_LIMIT + 1
+    assert records[0]["sample_file_id"] == missing[0]
+    assert records[-1] == {
+        "sample_file_id": f1,
+        "part_key": "w",
+        "values": {},
+        "effective": {},
+        "modified_utc": None,
+        "modified_by_user_id": None,
+        "writable": True,
+    }
+
+
 @pytest.mark.asyncio
 async def test_a_write_reloads_every_batch_holding_the_file(
     seeded, clients, monkeypatch
@@ -650,6 +749,11 @@ async def test_a_write_reloads_every_batch_holding_the_file(
         ("depth", True),
         ("sampled", "yesterday"),
         ("sampled", 1700000000),
+        # Out of range once moved to UTC.
+        ("sampled", "0001-01-01T00:00:00+01:00"),
+        ("sampled", "9999-12-31T23:00:00-05:00"),
+        # A finite integer too large for a double.
+        ("depth", 10**400),
         ("kind", "control"),
         ("env", "forest"),
         ("env", ["forest", "forest"]),
