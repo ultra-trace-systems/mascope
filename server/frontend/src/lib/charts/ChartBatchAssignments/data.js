@@ -1,4 +1,4 @@
-import { ref, shallowRef, computed, watch, watchEffect } from 'vue'
+import { ref, shallowRef, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { getApiErrorMessage } from '@/api/utils'
@@ -9,6 +9,7 @@ import { blendOf, blendSummary } from '@/lib/batchBlend'
 import { bucketName, bucketOf, ROLE_BUCKETS } from '@/lib/tiers'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
 import { chartInk, glasbey } from '../colors.js'
+import { useXFieldPick } from '../xField.js'
 
 // Confidence tier -> Plotly marker symbol. Fill decreases with confidence, mirroring
 // the target overview's filled/open square encoding of match_category.
@@ -298,10 +299,7 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
       .filter(({ type }) => type !== 'object')
   })
 
-  const xField = ref()
-  watchEffect(() => {
-    xField.value = xFields.value.find(({ field }) => field === 'datetime')
-  })
+  const xField = useXFieldPick(xFields)
 
   /**
    * Build traces from per-batch-peak series records (one trace per batch peak).
