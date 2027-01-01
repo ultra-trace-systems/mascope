@@ -329,14 +329,17 @@ async def cap(ctx: RunContext) -> None:
     if anchored:
         ctx.batch_applied["series"] = anchored
     ctx.tiering = {**ctx.judged.tiering, "series_anchored": anchored}
-    # The calibrated window the level will read, a fact of the settled
-    # ledger: on the anchors the last round's refit took, at the contract's
-    # minimum (``calibrated_window``). Nothing reads it yet.
+    # The calibrated window the level reads, a fact of the settled ledger: on
+    # the anchors the last round's refit took, at the contract's minimum
+    # (``calibrated_window``). A decoy arm's rows are placed in its control's,
+    # never in one fitted on its own wrong formulas (``decoy``).
+    plan = ctx.decoy_plan
     ctx.window = record_sample_window(
         ctx.judged.rows,
         ctx.reagent_rows,
         ctx.source_line_cap,
         ctx.instrument_type,
+        inherited=None if plan is None else plan.calibrated_window,
     )
     # And the instrument class the level reads the file by: R(200) of its
     # width model (``tof_facts``). Nothing reads it yet.

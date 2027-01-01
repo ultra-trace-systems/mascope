@@ -29,6 +29,17 @@ wrong formulas on a moved axis, and fitted on them a run would measure the
 shift back out of the spectrum it was put into, or fail to calibrate and
 judge with its mass gate off.
 
+The level reads the control's calibrated window the same way: each row of
+the arm is placed, and its competitors counted, in the window the control
+recorded (``calibrated_window``), never in one fitted on the arm's own
+anchors. Peaky's contract levels a decoy arm in its main run's context, its
+window included (``docs/EVIDENCE_LEVELS.md`` §10.4 at ``v0.11.0b1``).
+Fitted on the arm's wrong formulas, the window measures their spread
+instead of the instrument's: on a demo sample shifted 9 ppm it came out
+twice as wide as its control's, and a wider window holds competitors the
+instrument's would not. A control that recorded no window leaves the arm to
+fit its own, and the arm records which it read.
+
 A shift moves the axis off every formula of the sample, not off the source
 that made the spectrum. The two passes that look for the source's own ions,
 the secondary channels' carriers and the reagent pre-pass's lines, read the
@@ -68,6 +79,9 @@ from mascope_backend.api.new.peak_assignments.profiles import (
 from mascope_backend.api.new.peak_assignments.row_terms import (
     ENVELOPE_TOLERANCE_KEY,
     MEASUREMENT_MODEL_KEY,
+)
+from mascope_backend.api.new.peak_assignments.run_snapshot import (
+    CALIBRATED_WINDOW_KEY,
 )
 from mascope_tools.composition.measurement_model import (
     LEGACY_SCORING_KEY,
@@ -131,6 +145,10 @@ class DecoyPlan:
         (``batch_decisions.claim_source_ions``): a run claims them after its
         Stage A, on what its own rows read, and an arm's rows read otherwise.
         None where they were not read, and the arm then asks its own rows.
+    :param calibrated_window: The calibrated window the control recorded
+        (``calibrated_window.sample_window``), which the decoy's rows are
+        placed and levelled in instead of one fitted on its own anchors; None
+        where the control recorded none, and the arm then fits its own.
     """
 
     decoy: PeakAssignmentDecoy
@@ -142,6 +160,7 @@ class DecoyPlan:
     swapped: dict[str, str | None] = field(default_factory=dict)
     named_context: NamedContext = NamedContext()
     control_source_claims: frozenset[str] | None = None
+    calibrated_window: dict | None = None
 
     def record(self) -> dict:
         """What the decoy run records about it (:data:`DECOY_ARM_KEY`)."""
@@ -157,6 +176,12 @@ class DecoyPlan:
             # for: on the axis as stored, so the arm opens and claims what its
             # control did. A decoy recorded without it looked on the moved one.
             "source_ions": "stored_axis",
+            # The window its rows were levelled in: the control's, or its own
+            # where the control recorded none. A decoy recorded without it
+            # fitted its own.
+            "calibrated_window": (
+                "control" if self.calibrated_window is not None else "own"
+            ),
             "window_ppm": self.window_ppm,
             "swapped_channels": dict(self.swapped) if self.decoy.swap_adducts else None,
         }
@@ -261,6 +286,15 @@ def decoy_window_ppm(control_config: dict) -> float | None:
     ]
     known = [float(window) for window in windows if window is not None]
     return max(known) if known else None
+
+
+def recorded_calibrated_window(control_config: dict) -> dict | None:
+    """The calibrated window the control recorded beside its measurement
+    model (``run_snapshot.measurement_model_record``), or None where it
+    recorded none (a run from before the window)."""
+    model = control_config.get(MEASUREMENT_MODEL_KEY)
+    window = model.get(CALIBRATED_WINDOW_KEY) if isinstance(model, dict) else None
+    return dict(window) if isinstance(window, dict) else None
 
 
 def _recorded_window(control_config: dict) -> float | None:
@@ -409,4 +443,5 @@ def plan_decoy(
         envelope=inherited_envelope_fit(control_config.get(ENVELOPE_TOLERANCE_KEY)),
         window_ppm=window,
         named_context=recorded_named_context(control_config),
+        calibrated_window=recorded_calibrated_window(control_config),
     )

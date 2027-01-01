@@ -3164,6 +3164,17 @@ formulas, and too few to measure one of its own. A control recorded before the
 model was one record has none to give, and a decoy of it is refused: run the
 sample again first.
 
+The identification level of a decoy's rows is read in the control's calibrated
+window too: each row is placed, and its competitors are counted, in the window
+the control recorded, not in one fitted on the decoy's own wrong formulas. The
+reference levels a decoy arm the same way, inside its main run's context
+([peaky's `EVIDENCE_LEVELS.md`][pky13], section 10.4). Fitted on the decoy's
+own rows, the window measures how far apart those wrong formulas sit rather
+than how well the instrument measures mass: on a demo sample shifted 9 ppm it
+came out twice as wide as its control's, and it counted competitors the
+instrument's window would not. A control that recorded no window leaves the
+decoy to fit its own, and the decoy's record says which window it read.
+
 A decoy searches under its control's chemistry context. A run on *Auto* takes the
 context its batch or dataset names, read when the run starts. A decoy reads what they
 named when its control ran, not what they name now, so renaming the batch's context in
