@@ -203,14 +203,54 @@ The registry is shared reference data. An account with the global editor role
 or higher manages it in **Settings** › **Data** › **Metadata fields**: add a
 field, edit it, retire it, restore it or delete it. A field's key is set when
 the field is added and never changes. A field marked **In use**, one that an
-attribute template selects, cannot be deleted or change its type: retire it
-instead. A retired field keeps its key, and the list leaves it out unless
+attribute template selects or that has a value on a raw file, cannot be
+deleted or change its type: retire it instead. A retired field keeps its key
+and its values but takes no new ones, and the list leaves it out unless
 **Show retired** is on. Mascope ships one field, **Environment**, a tags
 field that says what was sampled; it cannot be deleted or retired, and its
 values are the environments described below.
 
-The registry defines the fields only: a sample has no values recorded under
-them.
+### Acquisition metadata
+
+**Acquisition metadata** is the value of a registry field written on a raw
+file, such as the site where the file was measured. It belongs to the file,
+not to a sample:
+
+- every sample of the file reads it, in every batch: the acquisition samples,
+  and the copies in batches of your own;
+- correcting a value corrects it in every batch at once;
+- re-processing the file keeps it;
+- a file acquired in two polarities carries it once.
+
+**Who writes it.** An editor of the file's instrument workspace writes a
+file's acquisition metadata. Everyone who can open a batch holding a sample of
+the file reads it, so an editor of your own batch who has no role in the
+instrument workspace sees the values and cannot change them.
+
+**In the sample table.** The registry fields are columns of the **Samples**
+table. To show one, press the cog above the table and pick the field; with
+peak assignment on, first click the
+[sample strip](../how-it-works/peak-assignment.md#the-main-area) on the main
+area's left edge to open the table. The picker lists the fields after the
+batch annotations, with the unit of a number. A link mark in a column's header
+says that its values are the raw file's. A date and time is shown in UTC, and
+tags are separated by commas.
+
+To change a value:
+
+1. Point at the cell and press the pencil, or double-click the cell. No pencil
+   appears where you may not write the file.
+2. Type or pick the value. A date and time is typed as `2026-06-01 12:00` and
+   read as UTC. Empty the editor to remove the value.
+3. Press Enter to save, or Escape to leave the value as it was. A list or tags
+   field saves when you pick.
+
+The new value shows on every sample of the file, in every batch.
+
+**In the batch chart.** With peak assignment off, the **X-axis** list of the
+chart on the **Batch** tab offers the registry fields that the batch's samples
+have a value of. A number field is drawn on a numeric axis and a date and time
+field on a time axis; any other field is drawn as categories.
 
 ### Environments
 
@@ -253,8 +293,9 @@ The **Reference lists** dialog, beside it under **Data**, shows the regimes
 each list declares, and marks a list that applies to every sample **Always
 active**.
 
-Environments are reference data only: a sample cannot be tagged with one, and
-peak assignment does not choose reference lists by environment.
+A raw file is tagged with environments in its **Environment** field, as with
+any other registry field ([Acquisition metadata](#acquisition-metadata)).
+Peak assignment does not choose reference lists by environment.
 
 ## Matching and match scores
 

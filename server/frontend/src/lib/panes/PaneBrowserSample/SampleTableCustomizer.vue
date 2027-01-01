@@ -7,6 +7,7 @@ import Listbox from 'primevue/listbox'
 import SelectButton from 'primevue/selectbutton'
 
 import { beautifySnakeCase } from '@/lib/utils'
+import { metadataColumns } from '@/lib/acquisitionMetadata'
 import { useApp } from '@/stores'
 import { runtime } from '@/lib/runtime'
 import { peakAssignmentEnabled } from '@/lib/features'
@@ -70,10 +71,15 @@ const availableColumns = computed(() => {
   // The status badge is a column of the table's own, not a field of the sample,
   // so it is listed rather than discovered - and only where peak assignment is
   // on, since there is no assignment status to show otherwise.
+  // The shared acquisition metadata fields come from the registry, typed, so
+  // one nobody has filled in yet can be shown to fill it in.
   return [
     ...listed(standard),
     ...(peakAssignmentEnabled ? [{ ...STATUS_COLUMN }] : []),
-    ...listed([{ field: 'time', kind: 'custom' }, ...custom])
+    ...listed([{ field: 'time', kind: 'custom' }, ...custom]),
+    ...metadataColumns(app.data.metadataField?.list, app.data.sample.list).map(
+      ({ field, kind, label, type }) => ({ field, kind, label, type })
+    )
   ]
 })
 

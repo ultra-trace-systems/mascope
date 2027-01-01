@@ -19,6 +19,9 @@ import { sampleUnit, withUnit } from '@/lib/intensityUnits'
 import { useApp } from '@/stores'
 import { escapeHtml } from '@/lib/utils'
 
+import { metadataKeyOf, metadataLabel } from '@/lib/acquisitionMetadata'
+
+import MetadataCell from './MetadataCell.vue'
 import SampleTableCustomizer from './SampleTableCustomizer.vue'
 import SampleContextMenu from './SampleContextMenu.vue'
 import { reorderColumns } from './columnOrder.js'
@@ -31,6 +34,20 @@ import {
 } from './stores'
 
 const app = useApp()
+
+// What a shared column's header says of it.
+const SHARED_TOOLTIP =
+  'Acquisition metadata: written on the raw file, the same in every batch holding it'
+
+// A shared column is headed by its field's label as the registry has it now:
+// the stored layout keeps the label it was picked under.
+const registryFields = computed(
+  () => new Map((app.data.metadataField?.list ?? []).map((field) => [field.key, field]))
+)
+const metadataHeader = (field, label) => {
+  const registered = registryFields.value.get(metadataKeyOf(field))
+  return registered ? metadataLabel(registered) : label
+}
 
 // The sample's peak-assignment badge: a run of its own, served from the batch
 // ledger, or nothing yet. One status read per batch, one record per row.
@@ -300,7 +317,7 @@ const openCalibration = (sample) => {
         </template>
       </Column>
 
-      <template v-for="{ field, label, kind } in customizer.config.columns" :key="field">
+      <template v-for="{ field, label, kind, type } in customizer.config.columns" :key="field">
         <Column
           v-if="kind == 'standard'"
           :field="field"
@@ -331,6 +348,30 @@ const openCalibration = (sample) => {
         >
           <template #body="{ data }">
             <BaseCopyableField :field="data.sample_item_attributes[field]" />
+          </template>
+        </Column>
+        <!-- A shared field of the acquisition metadata: written on the raw
+             file, not on this sample, so every batch holding a sample of the
+             file reads the same value, typed by the registry. Editable in
+             the cell by an editor of the file's instrument workspace. -->
+        <Column
+          v-if="kind == 'metadata'"
+          :field="field"
+          :columnKey="field"
+          sortable
+          headerClass="metadata-column"
+        >
+          <template #header>
+            <span class="metadata-header">
+              <span
+                class="pi ph ph-link-simple"
+                v-tooltip.top="{ value: SHARED_TOOLTIP, showDelay: 500 }"
+              />
+              {{ metadataHeader(field, label) }}
+            </span>
+          </template>
+          <template #body="{ data }">
+            <MetadataCell :sample="data" :fieldKey="metadataKeyOf(field)" :type="type" />
           </template>
         </Column>
         <!-- Which samples have been assigned: solid for a run of the sample's

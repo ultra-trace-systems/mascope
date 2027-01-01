@@ -478,4 +478,80 @@ describe('chart.batch.overview data store', () => {
       expect(store.xField).toMatchObject({ field: 'datetime', kind: 'standard' })
     })
   })
+
+  // The shared acquisition metadata fields the samples carry are x-axis
+  // choices typed by the registry: a number gets a linear axis and a datetime
+  // a date axis, where a batch annotation is read as text.
+  describe('shared acquisition metadata on the x axis', () => {
+    const FIELDS = [
+      { key: 'depth', label: 'Depth', type: 'number', unit: 'm' },
+      { key: 'sampled', label: 'Sampled', type: 'datetime' },
+      { key: 'env', label: 'Environment', type: 'tags', allowed_values: [] },
+      { key: 'site', label: 'Site', type: 'text' }
+    ]
+    const VALUES = [
+      { depth: 0, sampled: '2026-06-01T09:00:00+00:00', env: ['forest', 'coast'] },
+      { depth: 12.5, sampled: '2026-06-02T09:00:00+00:00' },
+      {}
+    ]
+
+    beforeEach(() => {
+      mockApp.data.metadataField = { list: FIELDS }
+      mockApp.data.sample.list.forEach((sample, i) => {
+        sample.acquisition_metadata = VALUES[i]
+      })
+    })
+
+    afterEach(() => {
+      delete mockApp.data.metadataField
+      mockApp.data.sample.list.forEach((sample) => delete sample.acquisition_metadata)
+    })
+
+    const shared = () => store.xFields.filter(({ kind }) => kind === 'metadata')
+
+    it('offers the fields a sample carries a value of, each with its axis', () => {
+      // A fresh store: the fields are read from the samples it sees.
+      store.$dispose()
+      store = useChartData()
+      expect(shared().map(({ key, label, axis }) => [key, label, axis])).toEqual([
+        ['depth', 'Depth (m)', 'linear'],
+        ['sampled', 'Sampled', 'date'],
+        ['env', 'Environment', 'category']
+      ])
+      // The object itself is no axis.
+      expect(store.xFields.find(({ field }) => field === 'acquisition_metadata')).toBeUndefined()
+    })
+
+    it("plots each sample's value, a number as a number, nothing where it has none", async () => {
+      store.$dispose()
+      store = useChartData()
+      store.xField = shared().find(({ key }) => key === 'depth')
+      await nextTick()
+      const tic = store.traces.at(-1)
+      expect(tic.x).toEqual([0, 12.5, null])
+
+      store.xField = shared().find(({ key }) => key === 'env')
+      await nextTick()
+      expect(store.traces.at(-1).x).toEqual(['forest, coast', null, null])
+    })
+
+    // Correcting a value reloads the sample list, and the registry's answer may
+    // come after the samples: the picked field stays, with the axis it has now.
+    it('keeps the picked field, with its new axis, when samples and registry reload', async () => {
+      mockApp.data.metadataField = { list: [] }
+      store.$dispose()
+      store = useChartData()
+      store.xField = shared().find(({ key }) => key === 'depth')
+      expect(store.xField.axis).toBe('category')
+
+      mockApp.data.metadataField = { list: FIELDS }
+      await nextTick()
+      expect(store.xField).toMatchObject({ key: 'depth', kind: 'metadata', axis: 'linear' })
+
+      mockApp.data.sample.list[0].acquisition_metadata = { depth: 3 }
+      await nextTick()
+      expect(store.xField).toMatchObject({ key: 'depth', axis: 'linear' })
+      expect(store.traces.at(-1).x).toEqual([3, 12.5, null])
+    })
+  })
 })
