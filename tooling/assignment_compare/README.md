@@ -244,12 +244,18 @@ That is one request a row, and a completed run's rows do not change. So with
 `--levels DIR` the card keeps each level it read in `DIR`, one file per
 reference run, `<run id>.json`, and the next card takes it from there and
 asks the detail route only for the rows the file lacks (MAS-1741,
-`compare_runs.KeptLevels`). A read that answered with no level is kept as
-such. A read that failed is not kept: it is counted on `ref_level_failed`,
-and the next card asks for it again. A re-published reference is a new run,
-with a file of its own. A file that cannot be read is taken as empty and
-written again. The console's last line before the card says how many levels
-were kept, how many were read, and how many of those reads failed. Without
+`compare_runs.KeptLevels`). Only a read that answered with a level is kept
+(MAS-1746). The first read goes through the backend of the ref the card is
+for, so a ref that serves no level there must not decide the level for every
+later card. A read that answered with no level is not kept, and the next
+card asks for it again; it is not counted on `ref_level_failed`. A read that
+failed is not kept either: it is counted on `ref_level_failed`, and the next
+card asks for it again. A null left in a file by an older card is taken as
+not kept. A re-published reference is a new run, with a file of its own. A
+file that cannot be read is taken as empty and written again. The console's
+last line before the card says how many levels were kept, how many were
+read, how many of those reads failed, and how many answered with no level
+and are asked again. Without
 `--levels` every card reads them all. The bench gives its home's
 `reference-levels/` (`tooling/assignment_bench/README.md`, "The bench's
 home").
