@@ -5319,6 +5319,17 @@ describe('PaneBrowserAssignment rows and their actions', () => {
     expect(peakFocus).toHaveBeenCalledWith({ peak_id: 'p-b' })
   })
 
+  // The card opens in the detail column, where an Open match shows the Match
+  // view in its place: the m/z closes that view.
+  it('closes the Match view from the m/z', async () => {
+    const wrapper = await mountPane()
+    const { useOpenMatch } = await import('@/lib/panes/PaneBrowserMatch/stores/openMatch.js')
+    const close = vi.spyOn(useOpenMatch(), 'close').mockReturnValue(undefined)
+    ledger(wrapper).vm.$emit('open-mz', wrapper.vm.rows[1])
+    expect(close).toHaveBeenCalledOnce()
+    expect(peakFocus).toHaveBeenCalledWith({ peak_id: 'p-b' })
+  })
+
   // One family at a time from its caret, against Show's choice.
   it("unfolds one family from its caret, and Show's switch sets them all again", async () => {
     const wrapper = await mountPane()

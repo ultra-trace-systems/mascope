@@ -214,6 +214,54 @@ describe('the entry', () => {
   })
 })
 
+// What a view that keeps an entry on screen follows, to ask again when the
+// entry waits for a look up nobody started.
+describe('the look up an entry waits for', () => {
+  it('is due until a request starts it, and again once the collections read again', async () => {
+    expect(store.lookupDue(SAMPLE_ROW, 'sample', true)).toBe('s-1|ti-1')
+
+    const asked = store.request(SAMPLE_ROW, 'sample', true)
+    // On its way counts as started.
+    expect(store.lookupDue(SAMPLE_ROW, 'sample', true)).toBeNull()
+    await asked
+    expect(store.lookupDue(SAMPLE_ROW, 'sample', true)).toBeNull()
+
+    app.data.match.collection.list = [...COLLECTIONS]
+    await nextTick()
+    expect(store.lookupDue(SAMPLE_ROW, 'sample', true)).toBe('s-1|ti-1')
+  })
+
+  // Asked again on a failure would ask for good while the reads fail.
+  it('is not due again after a look up that failed', async () => {
+    app.data.match.ion.ionIdsIn.mockRejectedValueOnce(new Error('down'))
+    await store.request(SAMPLE_ROW, 'sample', true)
+    expect(store.held.get('s-1|ti-1')).toBeInstanceOf(Error)
+    expect(store.lookupDue(SAMPLE_ROW, 'sample', true)).toBeNull()
+  })
+
+  it('is per sample', async () => {
+    await store.request(SAMPLE_ROW, 'sample', true)
+    app.data.sample.focusedId = 's-2'
+    expect(store.lookupDue(SAMPLE_ROW, 'sample', true)).toBe('s-2|ti-1')
+  })
+
+  it('is none for a row no target names, with no sample, or with no ion', () => {
+    expect(store.lookupDue(SAMPLE_ROW, 'sample', false)).toBeNull()
+    expect(store.lookupDue({ ...SAMPLE_ROW, target_ion_id: null }, 'sample', true)).toBeNull()
+    // On Whole batch the ion is the focused sample's row, which it has none of.
+    expect(store.lookupDue(BATCH_ROW, 'batch', true)).toBeNull()
+    app.data.sample.focusedId = null
+    expect(store.lookupDue(SAMPLE_ROW, 'sample', true)).toBeNull()
+  })
+
+  it("on Whole batch is due once the focused sample's rows name the ion", () => {
+    app.data.peakAssignment.peak.list = [
+      { assigned_formula: 'HNO3', ionization_mechanism_id: 'mech-no3', target_ion_id: 'ti-1' }
+    ]
+    expect(store.lookupDue(BATCH_ROW, 'batch', true)).toBe('s-1|ti-1')
+  })
+})
+
 describe('opening and closing the match', () => {
   const ENTRY = { disabled: false, sampleId: 's-1', ionId: 'ti-1', collectionId: 'tc-2' }
 
@@ -264,6 +312,18 @@ describe('opening and closing the match', () => {
     app.data.match.visualized.ion = { target_ion_id: 'ti-1' }
     store.close()
     expect(app.data.match.visualized.clear).toHaveBeenCalledOnce()
+    expect(store.viewOpen).toBe(false)
+  })
+
+  // The ledger's m/z asks on every click.
+  it('closes nothing while no view is open', () => {
+    store.close()
+    expect(app.data.match.visualized.clear).not.toHaveBeenCalled()
+  })
+
+  it('closes the view from the click, before the match arrives', () => {
+    store.open(ENTRY)
+    store.close()
     expect(store.viewOpen).toBe(false)
   })
 

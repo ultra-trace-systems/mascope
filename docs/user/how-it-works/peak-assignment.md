@@ -2126,7 +2126,8 @@ flowchart LR
   [the Match tab](../guides/target-collections.md#read-the-results) has them without
   peak assignment. It is on the right-click menu of a row a target compound names, the
   rows the **Targets** chip keeps, and under the answer on that row's card.
-  **Back to the assignment** returns to the card.
+  **Back to the assignment** returns to the card, and so does a click on an m/z in
+  the ledger, which opens that m/z's card.
     - The match is read in one sample: on **This sample** the ledger's sample, on
       **Whole batch** the sample focused in the strip. With none focused, the entry is
       off and hovering it says so.
