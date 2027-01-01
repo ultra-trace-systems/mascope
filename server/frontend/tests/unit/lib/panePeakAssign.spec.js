@@ -528,7 +528,7 @@ describe('PanePeakAssign batch checks', () => {
       /^Halogen lock: its 81Br line is at the exact spacing, and at the height expected for 1 bromine atom/
     )
     expect(line(wrapper).attributes('data-tooltip')).toMatch(
-      /These checks change no tier, but .* a stronger identification level\.$/
+      /These checks change no tier, but a missing 14N twin puts the batch peak at identification level 5b\.$/
     )
   })
 
