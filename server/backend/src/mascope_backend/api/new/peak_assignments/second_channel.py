@@ -253,8 +253,10 @@ PARTNER_RULE = SecondChannelRule(
 )
 
 #: The cross-channel pass's corroboration (``cross_channel.channels_by_neutral``):
-#: two channels committed the neutral, at any tier and through any channel the
-#: run searched, its opportunistic ones included.
+#: two channels committed the neutral. MEASUREMENT BRANCH (MAS-1891): a partner
+#: counts only at candidate or better and through one of the mode's own
+#: channels, as in the three configurations above; develop counts one at any
+#: tier through any channel the run searched.
 #:
 #: It differs from the three configurations above on purpose (MAS-1018). They
 #: decide whether a reading may stand, so they bar a partner the sample does
@@ -267,8 +269,8 @@ PARTNER_RULE = SecondChannelRule(
 CORROBORATION_RULE = SecondChannelRule(
     isotopologue=False,
     listed=False,
-    partner_tiers=None,
-    partner_channels=PARTNER_ANY_CHANNEL,
+    partner_tiers=SHOWN_TIERS,
+    partner_channels=PARTNER_MODE_CHANNELS,
 )
 
 

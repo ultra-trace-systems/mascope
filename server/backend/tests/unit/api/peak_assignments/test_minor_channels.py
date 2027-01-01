@@ -2201,7 +2201,7 @@ class TestEachSecondChannelConfigurationLiftsWhatItsTableSays:
     | SEARCH_READING_RULE | no | yes | mode channel, candidate or better |
     | LIST_READING_RULE | yes | no | mode channel, candidate or better |
     | PARTNER_RULE | no | no | mode channel, candidate or better |
-    | CORROBORATION_RULE | no | no | any channel, any tier |
+    | CORROBORATION_RULE | no | no | mode channel, candidate or better |
 
     The first two through the second-channel cap (``cap_second_channel``),
     on a search's reading and on a list's reading through a channel the run
@@ -2283,9 +2283,9 @@ class TestEachSecondChannelConfigurationLiftsWhatItsTableSays:
             "isotopologue": False,
             "list": False,
             "mode partner": True,
-            "partner under candidate": True,
-            "partner the mass gate holds under candidate": True,
-            "opportunistic partner": True,
+            "partner under candidate": False,
+            "partner the mass gate holds under candidate": False,
+            "opportunistic partner": False,
             "unnamed channel": False,
             "the reading's own channel": False,
         },
@@ -2358,7 +2358,7 @@ class TestEachSecondChannelConfigurationLiftsWhatItsTableSays:
                 for row in partners
             )
         channels = channels_by_neutral(
-            [self._reading(), *partners], self.NOTATIONS
+            [self._reading(), *partners], self.NOTATIONS, self.MINOR
         ).get(formula_identity(self.NEUTRAL), {})
         return bool(set(channels) - {"[M+NH4]+"})
 
