@@ -147,7 +147,7 @@ def test_chart_coverage_writes_a_png_an_html_and_its_csv(run, scope, synced, tmp
     )
     assert found["paths"] == [str(png), str(html), str(csv)]
     assert png.read_bytes().startswith(b"\x89PNG")
-    assert "plotly" in html.read_text()
+    assert "plotly" in html.read_text(encoding="utf-8")
     frame = pd.read_csv(csv)
     summary = found["summary"]
     # The numbers printed are the CSV's
