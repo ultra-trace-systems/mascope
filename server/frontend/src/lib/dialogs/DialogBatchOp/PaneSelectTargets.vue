@@ -28,6 +28,12 @@ const props = defineProps({
   },
   batch: {
     type: Object
+  },
+  // The workspace the batch is made in, where that is not the open one: its
+  // collections are the ones in scope.
+  workspaceId: {
+    type: String,
+    default: null
   }
 })
 
@@ -106,7 +112,9 @@ const targetCollections = computed(() =>
     })
     .map((coll) => ({
       ...coll,
-      _outOfScope: coll.workspace_id !== null && coll.workspace_id !== app.data.workspace.focusedId
+      _outOfScope:
+        coll.workspace_id !== null &&
+        coll.workspace_id !== (props.workspaceId ?? app.data.workspace.focusedId)
     }))
     .sort((a, b) => (a._outOfScope === b._outOfScope ? 0 : a._outOfScope ? 1 : -1))
 )

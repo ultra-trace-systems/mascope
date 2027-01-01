@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { api } from '@/api'
+import { API_SLOW_RESPONSE_TIMEOUT } from '@/api/timeouts'
 
 import { useData } from '@/lib/store'
 
@@ -89,6 +90,43 @@ export const useBatch = defineStore('app.data.batch', () => {
         {
           use: 'update',
           type: 'move_batch'
+        }
+      ),
+    // A batch made from a sample filter, which it keeps as its recipe
+    // (`source_filter`; docs/dev/sample_filters_and_metadata.md, section 4.3).
+    // The four calls leave their failures to the dialog that made them: a
+    // refusal is an answer there (a count to confirm, an append under way).
+    //
+    // The server counts what the filter selects before it makes the batch, and
+    // a request given up on meanwhile would make one all the same.
+    createFromFilter: async (body) => {
+      const { data } = await api.http.post('/sample/batches/from-filter', body, {
+        type: 'create_batch_from_filter',
+        errors: 'inline',
+        timeout: API_SLOW_RESPONSE_TIMEOUT
+      })
+      return { batch: data.data, count: data.count }
+    },
+    saveRecipe: ({ sample_batch_id, filter }) =>
+      api.http.put(
+        `/sample/batches/${sample_batch_id}/recipe`,
+        { filter },
+        { type: 'update_batch_recipe', errors: 'inline' }
+      ),
+    previewRefresh: ({ sample_batch_id }) =>
+      api.http.get(`/sample/batches/${sample_batch_id}/refresh`, {
+        use: 'read',
+        type: 'preview_batch_refresh',
+        errors: 'inline'
+      }),
+    refresh: ({ sample_batch_id, re_include = [] }) =>
+      api.http.post(
+        `/sample/batches/${sample_batch_id}/refresh`,
+        { re_include },
+        {
+          use: 'process',
+          type: 'refresh_batch',
+          errors: 'inline'
         }
       ),
     importSamples: async ({ batch, sample_items }) => {

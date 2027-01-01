@@ -26,6 +26,7 @@ vi.mock('@/lib/panes', () => ({
   PaneBrowserMatch: stub('PaneBrowserMatch'),
   PaneTabMatch: stub('PaneTabMatch'),
   PaneTabAcquisitions: stub('PaneTabAcquisitions'),
+  PaneFindSamples: stub('PaneFindSamples'),
   PaneRecent: stub('PaneRecent'),
   PaneTabSample: stub('PaneTabSample'),
   PaneTabBatch: stub('PaneTabBatch')
@@ -310,6 +311,18 @@ describe('the main area', () => {
     wrapper = mountDashboard()
 
     expect(shown(wrapper, 'PaneRecent')).toBe(true)
+    expect(shown(wrapper, 'PaneTabAcquisitions')).toBe(false)
+    expect(batchView(wrapper).style.display).toBe('none')
+  })
+
+  it('mounts the finder only while it is the destination', async () => {
+    mocks.app = makeApp({ batch: BATCH, samples: [SAMPLE] })
+    wrapper = mountDashboard()
+    expect(wrapper.find('.PaneFindSamples').exists()).toBe(false)
+
+    mocks.app.ui.destination.active = 'find-samples'
+    await nextTick()
+    expect(shown(wrapper, 'PaneFindSamples')).toBe(true)
     expect(shown(wrapper, 'PaneTabAcquisitions')).toBe(false)
     expect(batchView(wrapper).style.display).toBe('none')
   })

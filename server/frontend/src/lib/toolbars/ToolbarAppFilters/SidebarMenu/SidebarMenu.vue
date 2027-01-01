@@ -44,10 +44,10 @@ const datasetContextMenu = useDatasetContextMenu()
 const batchContextMenu = useBatchContextMenu()
 
 // The breadcrumb's root says where the person is: a destination of the
-// sidebar (Raw files, Recent) takes the main area. The workspace's chain
-// follows it, dimmed: the batch behind the list, and the way back to it in one
-// click at any sidebar width. A crumb of it leaves the destination for its
-// level, and the batch's goes back to the batch as it was left. The stepping
+// sidebar (Raw files, Find samples, Recent) takes the main area. The
+// workspace's chain follows it, dimmed: the batch behind the list, and the way
+// back to it in one click at any sidebar width. A crumb of it leaves the
+// destination for its level, and the batch's goes back to the batch as it was left. The stepping
 // arrows belong to the batch view, and wait for it.
 const destination = computed(() => destinationOf(app.ui.destination.active))
 const leave = () => app.ui.destination.home()

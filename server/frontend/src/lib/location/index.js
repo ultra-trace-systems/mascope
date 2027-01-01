@@ -351,6 +351,9 @@ export const useLocation = defineStore('app.location', () => {
     raw.batchPeak = scopeOf(ui.tab.active) === SCOPE_BATCH ? openCard : null
     raw.tab = ui.tab.active
     raw.destination = ui.destination.active
+    // The finder's filter only while the finder is open: a link to a batch
+    // says nothing of what was looked for before.
+    if (raw.destination === 'find-samples') raw.filter = data.finder.filter
     return normalizeLocation(raw)
   }
 
@@ -429,8 +432,10 @@ export const useLocation = defineStore('app.location', () => {
    * destination and the window, the chain, then the visualization and the
    * batch peak's card, then the active tab. The destination is set at once:
    * it needs nothing loaded, and a link to Raw files opens on it while the
-   * chain behind it converges. So is the window, held with the batch the
-   * location names, so it is the scope as soon as that batch is open.
+   * chain behind it converges. So is the finder's filter, where the location
+   * is the finder's; any other leaves it as it was. So is the window, held
+   * with the batch the location names, so it is the scope as soon as that
+   * batch is open.
    */
   const apply = (input) => {
     const loc = normalizeLocation(input)
@@ -438,6 +443,7 @@ export const useLocation = defineStore('app.location', () => {
     logger.debug('applying location', { data: { loc } })
     holdUntilSettled(loc)
     ui.destination.go(loc.destination)
+    if (loc.destination === 'find-samples') data.finder.setFilter(loc.filter)
     ui.scope.apply(loc.window, loc.batch)
 
     for (const level of LOCATION_LEVELS) {

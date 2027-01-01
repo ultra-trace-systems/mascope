@@ -8,6 +8,7 @@ import {
   useBatchPeakWindow
 } from './modules/batchPeak'
 import { useEnvironment } from './modules/environment'
+import { useFinder } from './modules/finder'
 import { useInstrument } from './modules/instrument'
 import { useIonizationMechanism, useIonizationMode } from './modules/ionization'
 import { useMetadataField } from './modules/metadataField'
@@ -71,5 +72,6 @@ export const useData = () => ({
     ion: useMatchIon(),
     visualized: useMatchVisualized()
   },
-  acquisition: useAcquisition()
+  acquisition: useAcquisition(),
+  finder: useFinder()
 })

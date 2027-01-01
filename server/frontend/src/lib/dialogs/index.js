@@ -1,6 +1,8 @@
 export { default as BaseFormDialog } from './BaseFormDialog.vue'
 export { default as DialogBatchOp } from './DialogBatchOp'
 export * from './dialogBatchDelete.js'
+export { default as DialogBatchAddFiltered } from './DialogBatchAddFiltered.vue'
+export { default as DialogBatchFromFilter } from './DialogBatchFromFilter.vue'
 export { DialogBatchImport } from './DialogBatchImport'
 export { default as DialogFileUpload } from './DialogFileUpload.vue'
 export { default as DialogChooseChemistry } from './DialogChooseChemistry.vue'

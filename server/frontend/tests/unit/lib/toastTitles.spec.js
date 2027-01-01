@@ -20,6 +20,13 @@ describe('the heading of a toast', () => {
     ['match_compositions_by_mz', 'Composition search'],
     ['calibration_mz_fit', 'Calibration fit'],
     ['rematch_batch', 'Match refresh'],
+    ['find_samples', 'Find samples'],
+    ['copy_found_samples', 'Samples copied'],
+    ['create_batch_from_filter', 'Batch from filter'],
+    ['append_from_recipe', 'Batch from filter'],
+    ['refresh_batch', 'Batch from filter'],
+    ['update_batch_recipe', 'Batch from filter'],
+    ['preview_batch_refresh', 'Batch from filter'],
     ['sample_file_upload', 'Upload'],
     ['file_processing', 'Processing'],
     ['export_dataset_package', 'Deposit package']

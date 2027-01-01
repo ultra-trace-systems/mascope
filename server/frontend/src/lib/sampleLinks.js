@@ -1,11 +1,11 @@
 /**
  * From a raw file to the samples made from it (docs/dev/raw_file_sample_links.md).
  *
- * Raw files counts on each row the samples made from the file that the person
- * can open (`sample_item_count`), and the count is the link. Following it
- * fetches the file's items with their chain, `GET /sample/files/{id}/items`,
- * and turns the answer into a location: one batch is opened at once, several
- * are offered in a picker (DialogOpenSamples). The location is driven through
+ * Raw files, and the finder, count on each row the samples made from the file
+ * that the person can open (`sample_item_count`), and the count is the link.
+ * Following it fetches the file's items with their chain,
+ * `GET /sample/files/{id}/items`, and turns the answer into a location: one
+ * batch is opened at once, several are offered in a picker (DialogOpenSamples). The location is driven through
  * `useLocation().open`, the path a shared link takes, so a jump converges as a
  * link does and says so when it cannot.
  *
@@ -151,13 +151,14 @@ export const useSampleLinks = defineStore('app.sampleLinks', () => {
   }
 
   // A count promised samples the answer did not have (made before a
-  // re-process, or the samples deleted since): the row says 0 until the list
-  // is next loaded.
+  // re-process, or the samples deleted since): every row of the file says 0
+  // until its list is next loaded. Raw files has one, and the finder one for
+  // each sample of the file it found.
   const zeroCount = (file) => {
-    const row = useApp().data.acquisition.list.find(
-      (candidate) => candidate.sample_file_id === file.sample_file_id
-    )
-    if (row) row.sample_item_count = 0
+    const { acquisition, finder } = useApp().data
+    for (const row of [...acquisition.list, ...finder.list]) {
+      if (row.sample_file_id === file.sample_file_id) row.sample_item_count = 0
+    }
   }
 
   /**

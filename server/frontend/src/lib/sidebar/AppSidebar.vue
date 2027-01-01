@@ -205,9 +205,10 @@ watch(
         <p>
           <b>Raw files</b> lists the data files uploaded to the server, where you import files
           and process them into samples and batches. Its <b>Samples</b> column counts the samples
-          made from each file; click the number to open them. <b>Recent</b> lists the batches you opened
-          lately. Both open in the main area. Click the open one again, or press Esc, to go back
-          to your batch.
+          made from each file; click the number to open them. <b>Find samples</b> finds acquisition
+          samples of any instrument and time, and makes a batch of them. <b>Recent</b> lists the
+          batches you opened lately. Each opens in the main area. Click the open one again, or
+          press Esc, to go back to your batch.
         </p>
         <p>
           Then the outline of the workspace: its datasets, and under each its batches. Click a

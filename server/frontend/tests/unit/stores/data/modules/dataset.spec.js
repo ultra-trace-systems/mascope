@@ -43,3 +43,13 @@ describe('dataset store: rematch', () => {
     expect(config.use).toBe('process')
   })
 })
+
+describe('dataset store: another workspace', () => {
+  it("reads a workspace's datasets without touching the open one's", () => {
+    useDataset().ofWorkspace('ws-9')
+
+    const [url, config] = get.mock.calls.at(-1)
+    expect(url).toBe('/workspaces/ws-9/datasets')
+    expect(config).toMatchObject({ use: 'read', errors: 'inline' })
+  })
+})

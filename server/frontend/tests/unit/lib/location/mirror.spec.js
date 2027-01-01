@@ -142,6 +142,26 @@ describe('the address bar follows the location', () => {
     expect(window.history.state.position).toBe(1)
   })
 
+  // The finder is a place, and narrowing its filter is a click in it: Back
+  // leaves the finder in one step, however many chips it took.
+  it('pushes an entry for the finder, and rewrites it as its filter changes', async () => {
+    app.current.data.finder = { filter: { v: 1 } }
+    start()
+
+    app.current.ui.destination.active = 'find-samples'
+    await nextTick()
+    vi.advanceTimersByTime(DEBOUNCE_MS)
+    expect(pushState).toHaveBeenCalledTimes(1)
+    expect(query().get('to')).toBe('find-samples')
+    expect(query().get('f')).toBeNull()
+
+    app.current.data.finder.filter = { v: 1, polarity: ['+'] }
+    await nextTick()
+    vi.advanceTimersByTime(DEBOUNCE_MS)
+    expect(pushState).toHaveBeenCalledTimes(1)
+    expect(query().get('f')).toBe('{"v":1,"polarity":["+"]}')
+  })
+
   it('pushes an entry for another batch', async () => {
     start()
     app.current.data.batch.focusedId = 'b2'
@@ -152,7 +172,7 @@ describe('the address bar follows the location', () => {
     expect(query().get('b')).toBe('b2')
     expect(window.history.state).toMatchObject({
       position: 2,
-      back: '/?w=w1&d=d1&b=b1&tab=batch&v=2',
+      back: '/?w=w1&d=d1&b=b1&tab=batch&v=3',
       current: `/?${query()}`
     })
   })
@@ -611,11 +631,11 @@ describe('a restore holds the mirror', () => {
   })
 
   it('keeps a shared link in the address bar', async () => {
-    const link = '/?w=w1&d=d1&b=b1&s=s1&tab=sample&v=2'
+    const link = '/?w=w1&d=d1&b=b1&s=s1&tab=sample&v=3'
     openOn(link)
     app.current.data.sample.list = [{ sample_item_id: 's1' }]
     start()
-    expect(window.location.search).toBe('?w=w1&d=d1&b=b1&s=s1&tab=sample&v=2')
+    expect(window.location.search).toBe('?w=w1&d=d1&b=b1&s=s1&tab=sample&v=3')
 
     app.current.data.sample.selectedIds = ['s1']
     app.current.ui.tab.active = 'sample'
@@ -930,7 +950,7 @@ describe('Back onto the Batch peaks ledger', () => {
 describe('Share link', () => {
   it('copies the address bar when it carries the location', async () => {
     start()
-    window.history.replaceState(window.history.state, '', '/?w=w1&d=d1&b=b1&tab=batch&v=2#x')
+    window.history.replaceState(window.history.state, '', '/?w=w1&d=d1&b=b1&tab=batch&v=3#x')
 
     const url = await store.copyShareLink()
 
@@ -970,6 +990,13 @@ describe('isNewPlace', () => {
     const window = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
     expect(isNewPlace(batch, { ...batch, window })).toBe(false)
     expect(isNewPlace({ ...batch, window }, batch)).toBe(false)
+  })
+
+  it('is no new place for another filter in the finder', () => {
+    const finder = { ...batch, destination: 'find-samples' }
+    const filter = { v: 1, polarity: ['+'] }
+    expect(isNewPlace(finder, { ...finder, filter })).toBe(false)
+    expect(isNewPlace({ ...finder, filter }, finder)).toBe(false)
   })
 
   it('is a new place for another workspace or dataset', () => {
