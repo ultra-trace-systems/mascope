@@ -933,13 +933,10 @@ reading (`rivals_unlisted_tied`).
 
 **The untargeted stage's winners.** A database-stage row always reports its confidence
 and whether it is a tie. An untargeted row reports them only from a run started with the
-`stage_b_confidence` setting on, through the API or the Python SDK. It stays off by
-default. It was measured on the bench sets before the identification level followed the
-reference engine's (peaky's) rules, and let decoy rows reach level 4 about as often as
-real ones. The level now reads every ion of its own space in the calibrated window, with
-the setting on or off, so the setting can only add a competitor to a row's level. What it
-does under these rules has not been measured. The untargeted search shortlists every
-composition whose mass fits a
+`stage_b_confidence` setting on, through the API or the Python SDK. It is off by default,
+and the [identification level](#identification-level) does not need it: the level counts
+every ion in the calibrated window with the setting on or off. The untargeted search
+shortlists every composition whose mass fits a
 peak, but keeps only their formulas, so there is no measured fit to take a share of.
 With the setting on, the run measures that shortlist for its most intense winners,
 up to `stage_b_confidence_peaks` of them (200 by default), and each formula joins its
@@ -1793,36 +1790,36 @@ compared between two runs together with the rules that produced it.
 --8<-- "_help/assignment-level.md"
 
 The tier and the level answer different questions. The tier is the engine's own choice
-of what to do with a reading. The level says what a reader may state of the peak, and it
-is the one statement of confidence. They can disagree: a row can hold *assigned* at 5a,
-or *candidate* at 4a. Neither is derived from the other. Both read what the run measured
-of the peak, kept on the row as facts with no verdict, so no tier rule moves a level.
+of what to do with a reading. The level says what you may state of the peak, and it is the
+one statement of confidence. They can disagree: a row can be *assigned* at 5a, or
+*candidate* at 4a. Neither is derived from the other.
 
-**The scale and its rules are peaky's.** The scale is the one of [Schymanski et al.
-(2014)][sch14], adapted to chemical ionization, where there is no chromatography and the
-reagent is part of the ion. Its codes and the rules that give each are those of the
-reference engine's evidence-level contract, [peaky's `EVIDENCE_LEVELS.md`][pky13] at
-release `v0.11.0b1` (scale 0.13). Mascope implements them in its own code from the facts
-its runs record. The rules sit in one module with a version. A change to a rule bumps the
-version, and the stored levels are derived again from the stored facts, never by a new
-run (*Re-levelling stored runs* in the [maintenance guide](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#re-levelling-stored-runs)).
+**Where the rules come from.** The scale is the one of [Schymanski et al. (2014)][sch14],
+adapted to chemical ionization, where there is no chromatography and the reagent is part
+of the ion. Its codes, and the rules that give each, are those of the reference engine
+peaky ([`EVIDENCE_LEVELS.md`][pky13], scale 0.13). Two levels compare only when the same
+version of the rules gave them, so each run records its version. After an upgrade that
+changes the rules, ask your administrator to derive the stored levels again ([Re-levelling
+stored runs](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#re-levelling-stored-runs)).
+No sample needs a new run for that, unless its run recorded too little. Such a sample shows
+no level until you assign it again.
 
-| Level | Meaning | Mascope states it from |
+| Level | What you may state | When Mascope gives it |
 |---|---|---|
-| 5b | Rejected by a check, or nothing could be enumerated | a batch veto (the 13C carbon count, a required line absent, a line too high, another ion's isotope line, the 15N label's twin), the reading's own lines (tests a, b, c), a setter of implausible chemistry, an ion no molecule of the space makes |
-| 5a | A competitor ion left in the calibrated window | an ion of the run's level space within mu ± 3 sigma that no isotope test or series excludes; or a 5a ceiling |
-| 4c | The ion's formula only | the split open, an ion-only channel, an acid cluster, a row no stage elected |
-| 4b | The neutral formula by exclusion | the split pinned, no positive fact |
-| 4a | The neutral formula with a positive fact | the split pinned and an own in-band isotope line of the molecule's elements, the 15N label, rule C's 13C count, or two co-varying routes |
-| 3c | A named candidate | the split pinned, one compound for the formula in the reference lists, named by a list that may name it |
-| 2c | One structure by enumeration | a 4a whose formula permits a single structure |
-| 3b | A class from MS2 data | not stated yet: no run records MS2 facts |
-| 1, 2a, 2b, 3a, 3d | A standard, a library spectrum, MS2 diagnostics, data and a list, a homologue series | a person's review only ([Naming the structure](#naming-the-structure)); the engine never states 3a |
-| reagent, NA | Buckets, not levels | a neutral made of the reagent's own molecules; not assessed on the instrument class |
+| 5b | A measured mass | a check rejects the formula, or no molecule the search allows makes the ion |
+| 5a | A measured mass | another ion fits the mass too, or a ceiling holds the row |
+| 4c | The formula of the ion | no other ion is left, and more than one molecule can make this one |
+| 4b | The formula of the molecule, by exclusion | no other ion and no other molecule is left |
+| 4a | The formula of the molecule | as 4b, and a fact supports it |
+| 3c | A named compound, as a candidate | as 4b, and the reference lists know one compound for the formula |
+| 2c | The structure | as 4a, and the formula permits one structure |
+| 1, 2a, 2b, 3a, 3b, 3d | A structure, a class or a series | only from your verdict ([Naming the structure](#naming-the-structure)) |
 
-**How a level is read.** Each committed reading is one pooled pair: a sample's row is one
-file alone, a batch peak its samples pooled. Each takes the first outcome that applies,
-in this order:
+Two words can stand in a level's place. **reagent** marks a molecule of the reagent itself.
+**NA** marks data these rules do not assess.
+
+**How a level is read.** A sample's row is read from that sample alone, and a batch peak
+from its samples together. Each takes the first outcome that applies:
 
 ```mermaid
 flowchart TD
@@ -1830,95 +1827,89 @@ flowchart TD
   B -- no --> NA["NA, or no level"]
   B -- yes --> C{"Reagent molecules only?"}
   C -- yes --> R[reagent]
-  C -- no --> D{"Rejected or untestable?"}
+  C -- no --> D{"Rejected, or no molecule?"}
   D -- yes --> L5b[5b]
-  D -- no --> E{"Competitor left, or a ceiling?"}
+  D -- no --> E{"Another ion left, or a ceiling?"}
   E -- yes --> L5a[5a]
-  E -- no --> F{"Split pinned?"}
+  E -- no --> F{"One molecule left?"}
   F -- no --> L4c[4c]
-  F -- yes --> G{"Positive fact?"}
+  F -- yes --> G{"A supporting fact?"}
   G -- "yes, one structure" --> L2c[2c]
-  G -- "one named compound" --> L3c[3c]
+  G -- "one listed compound" --> L3c[3c]
   G -- yes --> L4a[4a]
   G -- no --> L4b[4b]
 ```
 
-- **Assessed, with a window.** The scale is built for Orbitrap-class data: a file whose
-  width model resolves 50,000 or more at m/z 200. A TOF batch with a fitted mass axis is
-  assessed by its batch; a TOF sample alone, and a file with no width model, read **NA**.
-  A sample needs its own calibrated window, 20 isotope-backed rows at least; one short of
-  them states no level, and its batch lends it a window.
-- **The reagent bucket.** A neutral made only of the reagent's own molecules (HNO3, HBr
-  and water on a nitrate or bromide channel; urea, NH3 and water on a uronium one), read
-  on a reagent channel. Water alone counts only on a cluster channel.
-- **Rejected (5b).** A batch veto (*Reading batch checks*); the reading contradicted by
-  its own isotope lines, a line absent or out of band, another reading's line it cannot
-  explain, or a carbon count too far from its formula's; or a setter of implausible
-  chemistry: a plausibility under the [Seven Golden Rules][kf07] floor, an oxygen
-  lattice, a carbon-free formula, an oxygen-free neutral on an oxygen-bound anion, a mass
-  more than six sigma off the run's calibration, a CF2 ladder its own lines refute. A list
-  that names the formula spares it the lattice and the carbon-free setter. A radical is
-  not rejected for being one, and the evidence band alone rejects nothing.
-- **The competitors (5a).** Every ion of the run's level space whose mass error lies
-  inside mu ± 3 sigma of the file's calibration is a competitor, whatever its fit, with
-  the engine's own tied alternatives and another reading's isotope line that explains half
-  the peak. One is put out by its own isotope lines (a line absent, a line of another
-  reading it cannot make, a carbon count off its formula, a labelled twin it lacks) or,
-  on a batch, by an anchored CH2 or CF2 series whose shift it does not follow. A
-  competitor only a family with no evidence proposes is listed, not counted. A radical
-  is no competitor, even one a list names. Any competitor left reads 5a.
-- **The ceilings (5a).** A pooled reading under 0.80 evidence in every sample, a fluorine
-  count of 4 or more no 34S, 37Cl or 81Br line confirms (or a CF2 ladder that lifts the
-  refusal and is not full), and on a TOF a reading outside its axis window or silicon off
-  any siloxane chain, read 5a at most whatever their other facts give. The evidence is the
-  number the tier is read off, the fit times the plausibility, and 0.80 is the score at
-  which peaky's own grade turns from *Low* to *Good*. One sample at 0.80 or above lifts
-  that ceiling. It is the level's own bar and no tier's, so a row can hold *assigned* and
-  still read 5a by it.
-- **The split (4c).** The ion's decompositions over the run's channels, each plausible
-  or not. The split is pinned where the 15N label pins it, or where one plausible
-  decomposition is left: the committed one. Plausible is asked in the space the
-  competitors are counted in: the search's elements, the families the run's own peaks
-  evidence, and every formula its lists name. A bromide source's own bromine is always
-  in it. So a compound seen only as its bromide cluster reads 4c wherever the molecule
-  with one more HBr exists, since that molecule deprotonated is the same ion; a
-  saturated compound has no such twin and is pinned. On a urea or charge-transfer
-  Orbitrap run, a formula's own 37Cl or 81Br line in band opens that halogen for it
-  alone. A reading outside only the context's windows is out, and the split says *pinned
-  only by the context window*; the X + reagent isobar of a reagent cluster stays live. A
-  committed neutral outside that space or its windows leaves its own split open. A
-  radical always does, one a list names (HO2) as much as one the search chose: neither
-  the 15N label nor the amine gate pins it, so a radical reads 4c at most. On a uronium
-  run the amine gate decides a reading on `[M+NH4]+`: an NH4 reading it keeps leaves the
-  split open, tracking its parent being a tag, not a fact. It pins one only where the
-  compound holds silicon, where the amine of the same ion cannot exist, or where the
-  compound is known without the search: a person set it, or a list names one the
-  search's elements cannot make. An open split, an ion-only channel, an acid cluster and
-  a row no stage elected read 4c, and the level's **why** says which (`ion_only_why` on
-  the ledger route and in the SDK; a 4a's facts are `fact_kind` and `fact_family`).
-- **The rungs above.** A pinned split reads 4a with a positive fact, 4b without one. The
-  label alone is no fact (the hand-over's final run sets `label_alone_4b`): such a row
-  reads 4b. A 4a whose formula permits one structure reads 2c. A pinned split whose
-  formula has exactly one compound in the reference lists, named by a list that may name
-  it, reads 3c; on a TOF only with a positive fact. A batch peak in a CH2 series of four
-  or more, itself included, reads no 3c by its name: one of a series of homologues, its
-  one listed compound stays a candidate. The lists' name universe needs every
-  source its roles require; while one is missing (the MCM species list awaits its
-  terms), no formula is evaluated, and the row says *not evaluated* in its 3c line.
-- **The urea cluster partner.** On a uronium Orbitrap batch, a urea cluster whose split
-  is open only against its covalent X + urea reading is pinned as the cluster where its
-  `[M+H]+` partner reads 4b or better, the two co-vary beyond the batch's common trend at
-  r 0.9 over 30 samples or more, the cluster passes its own tests, and the covalent
-  reading has no evidence of its own.
+- **What is assessed.** The rules are made for Orbitrap data, with a resolution of 50,000
+  or more at m/z 200. A TOF batch is assessed once its mass axis is fitted across the
+  batch, so a TOF sample alone reads **NA**.
+- **The calibrated window.** It is the median mass error of the sample, plus and minus
+  three standard deviations. The errors are those of the source's own ions and of rows that
+  isotope lines support, 20 at least. A sample with fewer has no level of its own.
+- **The reagent.** The molecule is made only of the reagent's own: HNO3, HBr and water on
+  a nitrate or bromide source, and urea, NH3 and water on a uronium source.
+- **Rejected (5b).** One of these holds:
+    - A check across the batch contradicts the ion
+      ([Reading batch checks](#reading-batch-checks)).
+    - Its own isotope lines contradict it: a line is missing or has the wrong height, or
+      the 13C line gives another carbon count.
+    - Its formula is implausible. It falls under the floor of the
+      [Seven Golden Rules][kf07], holds more than 1.3 oxygens per carbon with five oxygens
+      or more, holds no carbon, or holds no oxygen on an anion that binds through oxygen.
+      A reference list that names the formula lifts the second and third of these.
+    - Its mass lies more than six standard deviations off the sample's calibration.
+    - The lines of its own CF2 series refute its fluorine.
+- **Other ions (5a).** Every ion the search's elements can make inside the calibrated
+  window competes, however well it fits. So does another compound's isotope line that
+  explains half of the peak. An ion is out when its own isotope lines are missing or have
+  the wrong height. In a batch it is also out when the batch's CH2 or CF2 series
+  contradicts it. One that needs an element the run shows no evidence of is listed and
+  does not count.
+- **The ceilings (5a).** Four conditions hold a row at 5a, whatever else supports it:
+    - Its evidence is under 0.80 in every sample. The evidence is the fit times the
+      plausibility, the number the tier is read off. One sample at 0.80 or above lifts this
+      ceiling. At 0.80 peaky's own grade turns from *Low* to *Good*. It is no band of the
+      tier's, so an *assigned* row can read 5a.
+    - It holds four fluorines or more, and no 34S, 37Cl or 81Br line confirms the formula.
+      Fluorine has one isotope, so it has no line of its own. A CF2 series with three
+      assigned members or more lifts this, and a shorter one does not.
+    - On a TOF, its mass lies outside the window of the fitted axis.
+    - On a TOF, it holds silicon and belongs to no siloxane series.
+- **Which molecule makes the ion (4c or 4b).** One ion can come from several molecules. A
+  molecule X clustered with bromide is the same ion as X with one more HBr, deprotonated.
+  Mascope lists every molecule that makes the ion through the source's adducts, and keeps
+  the plausible ones. With one left, the molecule is settled. With more, the row reads 4c
+  and its **why** names them.
+    - A compound seen only as its bromide cluster usually reads 4c, for that reason. A
+      saturated compound has no such twin.
+    - An ion that carries the 15N label of a labelled nitrate reagent is its cluster.
+    - On a uronium source, `[M+NH4]+` is also the protonated amine, one NH3 heavier. The
+      row reads 4c unless that amine cannot exist, the compound holds silicon, or a person
+      or a list named the compound and not the search.
+    - A molecule outside only the chemistry context's element ranges is left out, and the
+      row's **why** says so.
+- **Radicals.** A radical is not rejected for being one, and it reads 4c at most. It does
+  not count as another ion or another molecule, even where a list names it.
+- **A supporting fact (4a).** An isotope line of the molecule's own elements stands at its
+  predicted height, the batch's 13C lines give the formula's carbon count, or two adducts
+  of the molecule co-vary across the batch. The 15N label settles the molecule and is no
+  support by itself, so such a row reads 4b.
+- **One listed compound (3c).** The reference lists hold one compound for the formula, and
+  a list that may name it does. On a TOF the row also needs a supporting fact. A batch
+  peak in a CH2 series of four or more reads no 3c: its one listed compound is one of a
+  row of homologues. While a list the count needs is not loaded, no row reads 3c, and
+  **would lift it** says *not evaluated*.
+- **One structure (2c).** The formula permits a single structure, as those of sulfuric acid
+  and formic acid do.
+- **Urea clusters.** In a uronium batch, a urea cluster is also a molecule with one more
+  urea. It is settled as the cluster where the same compound's `[M+H]+` peak reads 4b or
+  better and co-varies with it (r 0.9 or more over 30 samples or more), and nothing in the
+  batch supports the other molecule.
 
-**A run made before these rules** keeps its level of the earlier scale beside the new one,
-never relabelled: the letters are not the same letters for the same evidence. Its levels
-are derived again from its facts by the maintenance script, and a run that recorded too
-few of them states no level until its sample is assigned again.
-
-**Where it shows.** The peak inspector shows the level as a chip beside the tier, and its
-**Identification level** section, folded until you open it, shows **why** the row holds it, what **would lift it** and the **rivals**, the
-competitors in its window, each put out by isotopes or a series or *open*. The sample ledger has a **Level** column, with a filter in its
+**Where it shows.** The peak inspector shows the level as a chip beside the tier: slate at
+level 5, blue at 4, plum from 3 up. Its **Identification level** section, folded until you
+open it, shows **why** the row holds the level, what **would lift it** and the **rivals**,
+the other ions in its window, each put out by isotopes or a series or *open*. The sample ledger has a **Level** column, with a filter in its
 header, and on a run imported from another engine that stated levels it shows the
 engine's level as an outlined chip in that column while **Show › Engine tier and level**
 is on. The *Batch peaks* ledger's **Level** column shows the batch's own level, below,
@@ -1936,18 +1927,18 @@ name on hover (*Narrow ledgers*, below). The level's filter and sort are then un
 also offers them at any width. An
 isotope line carries none of its own: its main peak's row shows it. A reagent or artifact peak, an unassigned peak, a run imported from
 another engine and a run made before the level show none. A peak you assign by hand
-reads 5a, its competitors not enumerated by any run, or 5b where a setter rejects it.
+reads 5a, because no run compared your formula with the other ions in the window, or 5b
+where the formula is implausible.
 
-**The batch's level.** The last stage of **Assign batch**, *Identification level*, levels
-each batch peak that reads a formula as one pooled pair of its samples, every file-count
-minimum 3, by the same rules. It reads the facts only a batch has: the vetoes *Read batch
-checks* records ([Reading batch checks](#reading-batch-checks)), the route fact of
-*Reading co-variation*, the series line test and rule C's 13C count on an Orbitrap, the
-TOF test set, the CH2 and CF2 chains whose anchors put competitors out (iterated with the
-anchors to a fixed point), and the amine gate's tracking. It runs after those stages and
-after *Probable blends*, so a pass that checks again states the level again. On a
-sample's peak, the inspector's **Identification level** section shows the batch's level
-beside the row's own, marked *the batch's*, where the two differ; the row's own level,
+**The batch's level.** The last stage of **Assign batch**, *Identification level*, reads
+the samples of each batch peak together, as one reading, by the rules above. An isotope
+line is tested over every sample that could show it, and needs three such samples. The
+batch adds what no single sample can show: the checks across the batch
+([Reading batch checks](#reading-batch-checks)), two adducts of one molecule that co-vary
+([Reading co-variation](#reading-co-variation)), and CH2 and CF2 series that rule out
+another ion. The stage runs last, so each pass of **Assign batch** states the level
+again. On a sample's peak, the inspector's **Identification level** section shows the
+batch's level beside the row's own, marked *the batch's*, where the two differ; the row's own level,
 the sample ledger's **Level** column and its filter stay the run's.
 
 **A sample with no run of its own** is served from the batch ledger: each of its rows is
@@ -2135,7 +2126,7 @@ same mark and the same words.
 | **Ion** | the ionization mechanism, and a **×N** pill where the sample's rows read the neutral through N channels | the ion formula the batch peak is, and a **×N** pill where the batch reads the neutral through N channels |
 | **Intensity** | the peak's intensity | **Max intensity**: the brightest sample's |
 | **Tier** | the tier chip, a down arrow on it where a rule holds it down | the consensus tier, the same arrow |
-| **Level** | where any row has one | the samples' level, where any row has one |
+| **Level** | where any row has one | the batch peak's own level, else the one most of its samples have, where any row has one |
 | **Samples** | | **n/N**: the species is in n of the N samples of its ionization mode and instrument type whose peaks the batch peaks include |
 | **Across the batch** | | the batch's readings, as badges |
 | **Verdict** | an icon once someone has judged the row | the batch-level verdict, the same |
@@ -3194,14 +3185,10 @@ model was one record has none to give, and a decoy of it is refused: run the
 sample again first.
 
 The identification level of a decoy's rows is read in the control's calibrated
-window too: each row is placed, and its competitors are counted, in the window
-the control recorded, not in one fitted on the decoy's own wrong formulas. The
-reference levels a decoy arm the same way, inside its main run's context
-([peaky's `EVIDENCE_LEVELS.md`][pky13], section 10.4). Fitted on the decoy's
-own rows, the window measures how far apart those wrong formulas sit rather
-than how well the instrument measures mass: on a demo sample shifted 9 ppm it
-came out twice as wide as its control's, and it counted competitors the
-instrument's window would not. A control that recorded no window leaves the
+window too, as the reference engine does
+([peaky's `EVIDENCE_LEVELS.md`][pky13], section 10.4). A window fitted on the
+decoy's own rows would measure how far apart wrong formulas sit, not how well
+the instrument measures mass. A control that recorded no window leaves the
 decoy to fit its own, and the decoy's record says which window it read.
 
 A decoy searches under its control's chemistry context. A run on *Auto* takes the
@@ -4600,8 +4587,9 @@ ledger does not serve them. No tier reads them. The batch's
   abundance together; two compounds a formula coincidence put under one neutral need
   not.
 
-These three facts are shown, never weighed: no tier, level, reason or member moves on
-them until a benchmark has measured how reliable each one is. The ledger shows them as a check badge
+These three facts change no tier, no reason and no member. One of them reaches the
+[level](#identification-level): an ion read as labelled whose 14N twin is missing puts the
+batch peak at 5b. The ledger shows the facts as a check badge
 in its **Across the batch** column once a reading has run: green where the facts hold,
 amber where one refutes, each fact's account on hover. The inspector shows the
 same tags on a sample's peak where the sample reads the peak as the batch does:
