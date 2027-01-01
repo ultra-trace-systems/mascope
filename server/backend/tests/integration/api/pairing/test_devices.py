@@ -350,6 +350,32 @@ async def test_revoking_one_device_leaves_the_other(
 
 
 @pytest.mark.asyncio
+async def test_a_revoked_device_is_answered_401_on_upload(
+    fake_redis, public_client, editor_client
+):
+    """Never 403: the File Agent offers to pair again on a 401 alone, and
+    reads a 403 as a role its machine account lacks."""
+    token, device_id = await _pair(public_client, editor_client, "REVOKED-PC")
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "X-Service-Name": "file-agent",
+        "Tus-Resumable": "1.0.0",
+        "Upload-Length": "8",
+    }
+    url = "/api/sample/files/upload/tus/"
+    # Accepted as a credential first, which also fills the token cache: the
+    # upload is refused only for the metadata it lacks.
+    before = await public_client.post(url, headers=headers)
+    assert before.status_code == 400, before.text
+
+    resp = await editor_client.delete(f"/api/auth/devices/{device_id}")
+    assert resp.status_code == 200, resp.text
+
+    after = await public_client.post(url, headers=headers)
+    assert after.status_code == 401, after.text
+
+
+@pytest.mark.asyncio
 async def test_cannot_revoke_another_users_device(
     fake_redis, public_client, editor_client, guest_client
 ):

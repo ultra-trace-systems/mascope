@@ -24,6 +24,7 @@ from mascope_sdk.exceptions import (
     MascopeAPIError,
     MascopeConnectionError,
     NotFoundError,
+    PermissionDeniedError,
     ValidationError,
 )
 
@@ -140,6 +141,20 @@ def _rejection_guidance(error: Exception) -> str:
     :return: A sentence or two of guidance, appended to the log line.
     :rtype: str
     """
+    if isinstance(error, PermissionDeniedError):
+        # Before the look for "instrument" in the message, which carries the
+        # URL: a host can have the word in its name.
+        return (
+            "The server accepted this machine's credential but not the upload. "
+            "Usually the machine's account lacks the editor role on the "
+            "instrument's acquisition workspace. If the machine is listed "
+            "among that workspace's members, have a workspace admin make it "
+            "an editor. If it is not, run the agent's setup to pair it again, "
+            "approved by someone who is an editor of that workspace. If the "
+            "role is in place, a proxy in front of the server may be refusing "
+            "the upload."
+        )
+
     message = str(error).lower()
 
     if "instrument" in message:
@@ -598,6 +613,13 @@ class FileUploader:
             except ValueError as ve:
                 self.logger.error(f"File upload failed: {ve}")
                 break  # do not retry on validation errors
+            except (PermissionDeniedError, NotFoundError, ValidationError) as e:
+                # Ahead of AuthenticationError, which a PermissionDeniedError
+                # is too: its token was accepted, so the credential is fine.
+                self.logger.error(
+                    f"File upload failed for file {name}: {e} {_rejection_guidance(e)}"
+                )
+                break  # a refused upload cannot heal by waiting
             except AuthenticationError as e:
                 if self.credentials.offer_repair(token_used, str(e)):
                     counted += 1
@@ -612,11 +634,6 @@ class FileUploader:
                     f"{self.credentials.repair.advice_on_upload}"
                 )
                 break  # a rejected token stays rejected until the machine re-pairs
-            except (NotFoundError, ValidationError) as e:
-                self.logger.error(
-                    f"File upload failed for file {name}: {e} {_rejection_guidance(e)}"
-                )
-                break  # a rejected file cannot heal by waiting
             except Exception as e:
                 if _is_outage(e):
                     # The server cannot be reached: wait for it, however long

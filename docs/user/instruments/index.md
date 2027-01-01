@@ -405,6 +405,16 @@ instrument wrote.
   affects the others. (The agent renews its token on its own while it
   is running, so this only happens after a long offline period or a
   deliberate revocation.)
+- *Uploads fail with HTTP 403*: the server knows the machine but does not let
+  it upload to this instrument. Usually the machine lacks the *editor* role in
+  the instrument's `Acquisitions <instrument>` workspace. Right-click the
+  workspace and choose **Manage members**. If the machine is listed, a
+  workspace admin can change its role to *editor*. If it is not listed, start
+  the agent with `--setup` and pair it again, and have someone who is an
+  editor of that workspace approve the pairing. If the role is in place, ask
+  your IT whether a proxy between the instrument PC and the server blocks
+  uploads. The agent does not retry these files: copy them back from
+  `failed_uploads` once the cause is fixed.
 - *Uploads fail with HTTP 404*: the configured `host` is answering but is
   not Mascope. Set `host` to the address you open the Mascope web app at.
 - *A large file is refused*: the server accepts files up to 5 GB each unless

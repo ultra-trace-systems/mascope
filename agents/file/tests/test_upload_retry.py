@@ -344,6 +344,49 @@ def test_a_repaired_credential_still_refused_is_tried_a_counted_number_of_times(
     assert (tmp_path / "failed_uploads" / "x.raw").exists()
 
 
+def test_a_403_is_a_refusal_and_not_a_dead_credential(
+    file_uploader, monkeypatch, tmp_path
+):
+    """Through the SDK's own upload: the server accepts the credential and
+    refuses the upload. Pairing again is not offered, the file is not tried
+    again, and the log says which role is missing.
+
+    The host has "instrument" in its name, which must not turn the guidance
+    into the one on how files are named."""
+    file_uploader.url = "https://instruments.example.com"
+    offers = []
+    monkeypatch.setattr(
+        file_uploader.credentials,
+        "offer_repair",
+        lambda token, why: offers.append(why) or True,
+    )
+    requests_made = []
+
+    def server(self, method, url, **kwargs):
+        requests_made.append(method.upper())
+        answer = requests.Response()
+        answer.url = url
+        answer.status_code = 403
+        answer._content = b'{"error": "Access denied. You do not have permission."}'
+        return answer
+
+    monkeypatch.setattr(requests.sessions.Session, "request", server)
+    sample = tmp_path / "x.raw"
+    sample.write_bytes(b"raw-bytes")
+
+    file_uploader.process_file_upload(str(sample))
+
+    assert requests_made == ["POST"]
+    assert offers == []
+    assert (tmp_path / "failed_uploads" / "x.raw").exists()
+    refused, gave_up = file_uploader.logger.errors
+    assert "You do not have permission." in refused
+    assert "lacks the editor role" in refused
+    assert "revoked" not in refused
+    assert "filename_prefix" not in refused
+    assert "after 1 attempt." in gave_up
+
+
 def test_a_server_that_refuses_connections_for_a_while_gets_the_file(
     file_uploader, monkeypatch, tmp_path
 ):
