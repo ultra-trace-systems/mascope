@@ -124,6 +124,11 @@ does the same while it draws a new bundle. `check-findings <bundle>
 --findings PATH` checks a draft before you attach it. The exit status is 1
 while a number is missing.
 
+The report and the dashboard are drawn only when findings are attached.
+After you fix a number, in your draft or in the bundle's own `findings.md`,
+run `digest findings` again with that file: until you do, they still show
+the old text.
+
 Write a few short bullets or paragraphs: what the scope covered, what the
 charts show, and the caveats above that apply. Quote numbers as
 `summary.json` gives them, rounded to what matters (`0.753` as `75 %`,
@@ -155,7 +160,9 @@ it shows."*
    ```
 
 6. Attach and check: `mascope-viz digest findings <bundle> findings.md
-   --author "Claude (agent)"`, then `mascope-viz check-findings <bundle>`
-   until it passes.
+   --author "Claude (agent)"`, then `mascope-viz check-findings <bundle>`.
+   While it lists a number, fix or remove it in `findings.md` and run
+   both again: the report and the dashboard show the findings as last
+   attached.
 7. Answer with the paths of `dashboard.html` and `report.pdf` and the
    findings, not with the frames.

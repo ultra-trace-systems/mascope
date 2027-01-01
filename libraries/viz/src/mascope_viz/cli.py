@@ -2556,21 +2556,22 @@ def digest(
         ),
     ] = None,
     dpi: Annotated[
-        int,
+        Optional[int],
         typer.Option(
             "--dpi",
             help="The resolution report.pdf embeds its charts at, "
-            f"{pdf.DPI_RANGE[0]} to {pdf.DPI_RANGE[1]}: lower for a smaller file.",
+            f"{pdf.DPI_RANGE[0]} to {pdf.DPI_RANGE[1]}: lower for a smaller file. "
+            f"Default {pdf.DPI}.",
         ),
-    ] = pdf.DPI,
+    ] = None,
     plotlyjs: Annotated[
-        str,
+        Optional[str],
         typer.Option(
             "--plotlyjs",
             help="How dashboard.html loads plotly.js: inline (it opens offline) "
-            "or cdn (a small file that needs the network).",
+            "or cdn (a small file that needs the network). Default inline.",
         ),
-    ] = "inline",
+    ] = None,
     static: Annotated[
         bool,
         typer.Option(
@@ -2612,6 +2613,8 @@ def digest(
                 "--out": out,
                 "--sync": sync_first or None,
                 "--findings": findings_path,
+                "--dpi": dpi,
+                "--plotlyjs": plotlyjs,
                 "--static": static or None,
                 "--dataset": dataset,
                 "--batches": batches,
@@ -2625,7 +2628,7 @@ def digest(
                 "--server": server,
                 "--workspace": workspace,
             }
-            stray = [option for option, value in given.items() if value]
+            stray = [option for option, value in given.items() if value is not None]
             payload = _attach(list(ctx.args), author, stray)
         else:
             payload = _digest(
@@ -2646,8 +2649,8 @@ def digest(
                 sync_first,
                 server,
                 workspace,
-                dpi,
-                plotlyjs,
+                pdf.DPI if dpi is None else dpi,
+                "inline" if plotlyjs is None else plotlyjs,
                 static,
                 findings_path,
                 author,

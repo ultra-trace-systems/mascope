@@ -534,4 +534,5 @@ def test_poppler_reads_the_cover_findings_methods_and_appendix(campaign_bundle):
     assert "**" not in pages[1] and "# What" not in pages[1]
     assert "Gap handling" in pages[-3] and "mascope_viz" in pages[-3]
     assert "data/species_series.csv" in pages[-2]
+    assert "figures/<section>.png, .svg, .html and .json for" in pages[-2]
     assert "Campaign digest - campaign - page 1" in pages[0]

@@ -14,11 +14,13 @@ and for the evaluation.
 What :func:`check` reads as a number:
 
 - a number as written, ``4,320``, ``0.75``, ``-1.2``, ``3.2e-5``,
-  ``3.2 x 10^-5``, ``1.2 million``; one followed by ``%`` or ``percent``
+  ``3.2 x 10^-5`` (with the ``^``: ``3 x 1000`` is 3 and 1000),
+  ``1.2 million``; one followed by ``%`` or ``percent``
   also matches a fraction a hundred times smaller (``75 %`` is ``0.75``);
   a number without a sign matches a negative one too;
 - an ISO date, ``2026-06-12``, with a time or not, which matches a time in
-  ``summary.json`` that starts with it;
+  ``summary.json`` that starts with it; both dates of a window
+  ``2026-06-01..2026-06-07``;
 - a time of day, ``14:00``, which matches such a time, or an hour
   (``hour_max`` 14);
 
@@ -246,7 +248,9 @@ def attach(bundle: "str | Path", text: str, author: str | None = None) -> "Bundl
     """Write *text* into *bundle* as its findings, and draw its report and
     its dashboard again, so that they lead with them.
 
-    Findings already there are replaced. The report and the dashboard are
+    Findings already there are replaced. *text* may be a ``findings.md``
+    as :func:`document` writes it, the bundle's own edited in place: its
+    heading and label are replaced, not kept as narrative. The report and the dashboard are
     drawn as the bundle's were (its resolution, how the page loads
     plotly.js, static or not), from the figure documents under
     ``figures/``; one the build did not write is not written now.
@@ -268,7 +272,8 @@ def attach(bundle: "str | Path", text: str, author: str | None = None) -> "Bundl
     path, manifest, summary = read_bundle(bundle)
     drawn = figures(path, manifest)
 
-    (path / FILE).write_text(document(text, author), encoding="utf-8")
+    # The bundle's own findings.md, edited in place, attaches as its narrative
+    (path / FILE).write_text(document(narrative(text), author), encoding="utf-8")
     manifest["findings"] = {"file": FILE, "authored": True, "author": author}
     # The files as the build listed them when it drew the dashboard
     files = [
@@ -302,16 +307,17 @@ def attach(bundle: "str | Path", text: str, author: str | None = None) -> "Bundl
 _MINUS = "-+\u2212"
 
 #: A number, a date or a time, never after a letter, a digit, ``_`` or ``.``:
-#: the digits of a name, a formula or a version's second part.
+#: the digits of a name, a formula or a version's second part; but after
+#: ``..``, the end of a window ``FROM..TO``.
 _TOKEN = re.compile(
-    r"(?<![\w.])(?:"
+    r"(?:(?<![\w.])|(?<=\.\.))(?:"
     r"(?P<date>\d{4}-\d{2}-\d{2}"
     r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?)(?![\d:])"
     r"|(?P<time>\d{1,2}:\d{2})(?![\d:])"
     rf"|(?P<sign>[{_MINUS}])?"
     r"(?P<mantissa>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
     rf"(?:[eE](?P<exp>[{_MINUS}]?\d+)"
-    rf"|\s?[x\u00d7]\s?10\^?(?P<power>[{_MINUS}]?\d+))?"
+    rf"|\s?[x\u00d7]\s?10\^(?P<power>[{_MINUS}]?\d+))?"
     r"(?:\s(?P<scale>thousand|million|billion)\b)?"
     r"(?P<percent>\s?(?:%|percent\b))?"
     r")"

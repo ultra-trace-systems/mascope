@@ -983,7 +983,8 @@ made before, under the heading "Authored findings" and the line
 `Authored by <author>.`, records the author in the manifest's `findings`,
 and draws the report and the dashboard again, as the build drew them, from
 the figure documents under `figures/`. Findings already there are
-replaced. A bundle without those documents, one made before them, is
+replaced. `text` may be the bundle's own `findings.md`, edited in place:
+its heading and label are replaced, not kept as narrative. A bundle without those documents, one made before them, is
 refused: draw the digest again with its findings. `digest.digest(...,
 findings=text, author=name)` gives a new bundle its findings from the
 start; the report is the same bytes either way.
@@ -994,14 +995,16 @@ to; `check_bundle(bundle)` checks a bundle's `findings.md`, or a draft
 given as `findings=`. It reads:
 
 - a number as written, `4,320`, `0.75`, `-1.2`, `3.2e-5`, `1.96 x 10^6`,
-  `1.2 million`. One written to *d* decimals matches a value within half
+  `1.2 million`. The power of ten needs its `^`: `3 x 1000` is 3 and
+  1000. One written to *d* decimals matches a value within half
   of its last place; an integer of more than two significant digits, its
   trailing zeros too, so `1,200` matches 1,234 and `100` does not match
   96. One followed by `%` or `percent` also matches a fraction a hundred
   times smaller: `75 %` matches 0.753. One without a sign matches a
   negative value of its size;
 - an ISO date, `2026-06-12`, with a time or not, which matches a time in
-  the summary that starts with it, in the summary's zone;
+  the summary that starts with it, in the summary's zone; both dates of a
+  window `2026-06-01..2026-06-07`;
 - a time of day, `14:00`, which matches such a time or a whole hour
   (`hour_max`).
 
@@ -1136,8 +1139,9 @@ is `invalid_parameter`, and no bundle is made.
 
 `digest findings BUNDLE PATH --author NAME` attaches findings written
 after the build (`findings.attach`) and prints `bundle`, `findings`,
-`report` and `dashboard` as `digest` does; it takes no scope or output
-option, since the bundle's are its own. `check-findings BUNDLE` prints
+`report` and `dashboard` as `digest` does; it refuses a scope or output
+option (`--out`, `--dpi`, `--plotlyjs`, `--static`, ...) with
+`invalid_parameter`, since the bundle's are its own. `check-findings BUNDLE` prints
 `ok`, `n_numbers`, `n_missing` and `missing`, each with its `text`,
 `kind` (`number`, `date`, `time`), `line`, `column` and `excerpt`, and
 exits 1 while one is missing, so that it can gate a digest's hand-over;
