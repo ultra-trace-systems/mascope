@@ -104,8 +104,9 @@ agent.stop(timeout=30)
   start the files that arrived while it was stopped, and the ones it had not
   finished with when it stopped: see `mascope_file_agent.catch_up`, and the
   `catch_up_days` and `catch_up_files` settings. Those files are not handed
-  to the `on_ready` steps. Without one, the agent uploads only the files it
-  sees arrive.
+  to the `on_ready` steps. A start with no record yet records the files in
+  the watched folder as there already and sends none of them. Without a
+  `state_path`, the agent uploads only the files it sees arrive.
 
 Only one agent may watch a folder: two would upload every file twice.
 

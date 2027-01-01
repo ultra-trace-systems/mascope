@@ -15,10 +15,27 @@ once the credential has been checked, the agent queues:
    ``catch_up_files`` of them, the newest, queued oldest first.
 
 Each is waited on to be complete, as a new file is, and then goes to the
-uploader. A file the record does not know but the server already holds -
-on a new PC, with the state file deleted, at the first start after the
-upgrade that brought the record in, or one uploaded from another machine -
-is sent, and the server refuses it as a file it holds.
+uploader.
+
+The first look with a record (:attr:`UploadRecord.first_look_due
+<mascope_file_agent.state.UploadRecord.first_look_due>`) queues none of the
+files it finds: it records them as there already, all of them whatever
+``catch_up_files`` says, but for those the agent is handling, and the next
+start catches up from there. A record that has never looked cannot tell a
+file that arrived while the agent was stopped from one it uploaded before it
+kept a record: on a new PC, with the state file deleted, at the first start
+after the upgrade that brought the record in. Sending them would send up to
+a week of files the server holds, each refused only after its whole upload.
+What arrived while the agent was stopped before that start is not sent,
+which is how the agent behaved before it kept a record: Raw files in the app
+uploads them. A first look a stop cuts short records nothing and does not
+count, so that the next start looks for the first time again; one that runs
+out of time records what it found, and a later start may send a file it did
+not reach.
+
+A file the record does not know but the server holds, as one uploaded from
+another machine, or every file at a start whose state file could not be
+read, is sent, and the server refuses it as a file it holds.
 
 The look is bounded, because an acquisition folder can hold years of files
 on a network share: by the two settings, and by :data:`LOOK_TIME_BUDGET`,
@@ -183,6 +200,8 @@ def catch_up(
             stop,
             watcher.ignored_folders,
         )
+        if record.first_look_due:
+            return _first_look(record, found, complete, days, len(left), logger, stop)
         new = [
             (when, path)
             for when, path, stat in found
@@ -218,5 +237,41 @@ def catch_up(
             f"after {LOOK_TIME_BUDGET:g} s, before it had been through every "
             "file. Files it did not reach were not queued: upload them in Raw "
             "files, or move them out of the watched folder and back in."
+        )
+    if days > 0 and limit > 0 and (complete or not stop()):
+        # Only a start that found the file damaged has not looked before: the
+        # next start catches up from this one.
+        record.looked()
+    return queued
+
+
+def _first_look(record, found, complete, days, queued, logger, stop) -> int:
+    """Record what the first look found, and send none of it; see the module.
+
+    :return: How many files were queued: those the agent had not finished with
+    """
+    if not complete and stop():
+        # Seconds into a first start: the next start looks for the first time
+        # again, over the same files.
+        return queued
+    seeded = sum(record.seed(path, stat) for _, path, stat in found)
+    record.looked()
+    logger.info(
+        f"Catch-up at start: queued {queued} file{'' if queued == 1 else 's'} "
+        "the agent had not finished with when it stopped. The agent has no "
+        "record yet of what it uploaded before, so the "
+        f"{seeded} file{'' if seeded == 1 else 's'} in the watched folder "
+        f"from the last {days:g} day{'' if days == 1 else 's'} "
+        f"{'was' if seeded == 1 else 'were'} recorded as there already and "
+        "not sent; upload any of them that the server lacks in Raw files. From "
+        "the next start on, files that arrive while the agent is stopped are "
+        "uploaded."
+    )
+    if not complete:
+        logger.warning(
+            "Catch-up at start: the look through the watched folder stopped "
+            f"after {LOOK_TIME_BUDGET:g} s, before it had been through every "
+            "file. Files it did not reach were not recorded, and a later start "
+            "may send them; the server refuses those it holds."
         )
     return queued

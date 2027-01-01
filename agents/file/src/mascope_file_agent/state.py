@@ -12,7 +12,9 @@ folder still need uploading (:mod:`mascope_file_agent.catch_up`). Its layout::
          "at": "2027-01-01T00:00:00Z"}
       ],
       "set_aside": [ ...the same fields... ],
-      "pending": ["D:\\\\Data\\\\y.raw"]
+      "seeded": [ ...the same fields... ],
+      "pending": ["D:\\\\Data\\\\y.raw"],
+      "first_look": "2027-01-01T00:00:00Z"
     }
 
 - ``uploaded``: each file the server accepted, as it was when it was sent:
@@ -22,20 +24,31 @@ folder still need uploading (:mod:`mascope_file_agent.catch_up`). Its layout::
   the same shape, so that a restart does not send it again. A copy put back
   in the watched folder is a new file to the record: its modification time
   is the copy's.
+- ``seeded``: each file the first look through the watched folder found,
+  in the same shape, recorded as there already and not sent (below).
 - ``pending``: every file the agent had seen and not finished with, whether
   it was waiting to be complete, waiting its turn, or being uploaded. The
   next start queues each of them that is still there.
+- ``first_look``: when the catch-up first looked through the watched folder
+  with this record, in UTC. Until it has, the record cannot tell a file that
+  arrived while the agent was stopped from one it uploaded before it kept a
+  record: on a new PC, with the state file deleted, at the first start after
+  the upgrade that brought the record in. So the start that finds no
+  ``first_look`` - no file at all, or one a run wrote whose catch-up never
+  ran, as with a refused credential - records what its look finds in
+  ``seeded`` and sends none of it (:mod:`mascope_file_agent.catch_up`).
 
-An entry of ``uploaded`` or ``set_aside`` older than the catch-up's age bound
-(``catch_up_days``) is dropped when the file is written: the catch-up does
-not look at a file that old, so the entry can say nothing it needs. Keys the
-agent does not know are kept as they were, for a newer agent that shares the
-file.
+An entry of ``uploaded``, ``set_aside`` or ``seeded`` older than the
+catch-up's age bound (``catch_up_days``) is dropped when the file is
+written: the catch-up does not look at a file that old, so the entry can say
+nothing it needs. Keys the agent does not know are kept as they were, for a
+newer agent that shares the file.
 
-A missing file is an empty record. So is one that cannot be read or parsed,
-with a warning in the log: the agent never refuses to start over it, and the
-worst it costs is a file sent again, which the server refuses as one it
-holds. Writes go to a file beside it that is then moved into place, so an
+A missing file is an empty record with no ``first_look``. One that cannot
+be read or parsed is an empty record too, with a warning in the log, but the
+start that finds it sends what its look finds, as it would with the record
+whole: the agent never refuses to start over it, and the worst it costs is a
+file sent again, which the server refuses as one it holds. Writes go to a file beside it that is then moved into place, so an
 interrupted write leaves the previous record whole.
 """
 
@@ -55,8 +68,8 @@ STATE_FILENAME = "state.json"
 #: The layout this module writes; see the module's description.
 STATE_VERSION = 1
 
-#: The two lists of files the agent is done with.
-_DONE = ("uploaded", "set_aside")
+#: The lists of files the agent is done with.
+_DONE = ("uploaded", "set_aside", "seeded")
 
 #: Windows keeps a file locked while another process has it open (a virus
 #: scanner, an indexer), so the move into place is tried a few times.
@@ -100,7 +113,8 @@ class UploadRecord:
     :param path: The state file; None to keep the record in memory only, when
         nothing is read at start and nothing written.
     :param logger: Where the lines go.
-    :param max_age: Seconds an entry of ``uploaded`` or ``set_aside`` is kept.
+    :param max_age: Seconds an entry of ``uploaded``, ``set_aside`` or
+        ``seeded`` is kept.
     """
 
     def __init__(self, path: str | None = None, logger=None, max_age: float = 0):
@@ -115,6 +129,11 @@ class UploadRecord:
         # What the last start found in the file: the files the agent had not
         # finished with when it stopped.
         self._previous: list[str] = []
+        # When the catch-up first looked with this record; None while it has
+        # not (see the module).
+        self._first_look: str | None = None
+        # Whether the file was there but could not be read.
+        self._damaged = False
         # Keys of the file this module does not know, written back as read.
         self._other: dict = {}
         self._dirty = False
@@ -140,6 +159,7 @@ class UploadRecord:
             )
             return
         except (OSError, ValueError) as e:
+            self._damaged = True
             self.logger.warning(
                 f"The upload record {self.path} could not be read ({e}). Starting "
                 "with an empty one: files in the watched folder the agent "
@@ -161,15 +181,18 @@ class UploadRecord:
             self._done = done
             self._pending = pending
             self._previous = list(pending.values())
+            first_look = data.get("first_look")
+            self._first_look = first_look if isinstance(first_look, str) else None
             self._other = {
                 key: value
                 for key, value in data.items()
-                if key not in ("version", "pending", *_DONE)
+                if key not in ("version", "pending", "first_look", *_DONE)
             }
 
     @staticmethod
     def _entry(entry) -> dict | None:
-        """An entry of ``uploaded`` or ``set_aside`` as read; None when it is not one."""
+        """An entry of one of the lists of files done with, as read; None when it
+        is not one."""
         if not isinstance(entry, dict):
             return None
         path, size, mtime = entry.get("path"), entry.get("size"), entry.get("mtime_ns")
@@ -178,6 +201,47 @@ class UploadRecord:
         if not isinstance(size, int) or not isinstance(mtime, int):
             return None
         return {"path": path, "size": size, "mtime_ns": mtime, "at": entry.get("at")}
+
+    @property
+    def first_look_due(self) -> bool:
+        """Whether the catch-up has not yet looked through the folder with this
+        record, which cannot then tell what it uploaded before; see the module.
+
+        False for a file that was there but could not be read: that start
+        sends what it finds.
+        """
+        with self._lock:
+            return self._first_look is None and not self._damaged
+
+    def looked(self) -> None:
+        """The catch-up looked through the folder with this record.
+
+        Written at the next flush even when nothing else changed, so that the
+        next start catches up rather than looking for the first time again.
+        """
+        with self._lock:
+            if self._first_look is None:
+                self._first_look = _utc_now()
+                self._dirty = True
+
+    def seed(self, path: str, stat: os.stat_result) -> bool:
+        """Record a file the first look found as there already, not to send.
+
+        :return: False, and nothing recorded, for a file the agent is handling
+            (its upload must not be forgotten) or one the record holds already
+        """
+        key = _key(path)
+        with self._lock:
+            if key in self._pending or any(key in self._done[n] for n in _DONE):
+                return False
+            self._done["seeded"][key] = {
+                "path": path,
+                "size": stat.st_size,
+                "mtime_ns": stat.st_mtime_ns,
+                "at": _utc_now(),
+            }
+            self._dirty = True
+            return True
 
     def previous_pending(self) -> list[str]:
         """The files the agent had not finished with when it last stopped."""
@@ -233,7 +297,7 @@ class UploadRecord:
             self._dirty = True
 
     def knows(self, path: str, stat: os.stat_result) -> bool:
-        """Whether the file was uploaded or set aside as it is now.
+        """Whether the file was uploaded, set aside or seeded as it is now.
 
         The same size and modification time as when it was: a file written
         again since, in place, is a file to upload again.
@@ -276,6 +340,8 @@ class UploadRecord:
                 **{name: list(self._done[name].values()) for name in _DONE},
                 "pending": list(self._pending.values()),
             }
+            if self._first_look is not None:
+                document["first_look"] = self._first_look
             self._dirty = False
         try:
             self._write(document)

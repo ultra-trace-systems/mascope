@@ -84,6 +84,8 @@ def test_the_file_holds_the_layout_the_module_documents(state_path, sample):
     assert written["version"] == 1
     assert written["pending"] == ["/data/y.raw"]
     assert written["set_aside"] == []
+    assert written["seeded"] == []
+    assert "first_look" not in written
     (entry,) = written["uploaded"]
     assert entry["path"] == sample
     assert entry["size"] == 4
@@ -128,8 +130,120 @@ def test_a_missing_file_is_an_empty_record_with_one_line(state_path):
     record = record_at(state_path)
 
     assert record.previous_pending() == []
+    assert record.first_look_due
     assert record.logger.said("info", "No upload record")
     assert not record.logger.said("warning", "")
+
+
+def _write_file(state_path, document):
+    os.makedirs(os.path.dirname(state_path), exist_ok=True)
+    with open(state_path, "w", encoding="utf-8") as file:
+        json.dump(document, file)
+
+
+def test_a_file_written_before_any_look_is_still_due_its_first(state_path):
+    """As a run whose credential was refused writes it: no catch-up ran."""
+    _write_file(state_path, {"version": 1, "pending": ["/data/x.raw"]})
+
+    record = record_at(state_path)
+
+    assert record.first_look_due
+    assert record.previous_pending() == ["/data/x.raw"]
+
+
+def test_a_look_is_kept_in_the_file(state_path):
+    record = record_at(state_path)
+    record.looked()
+    assert not record.first_look_due
+    # Nothing else changed, and the file is written all the same: a first
+    # start on an empty folder must not leave the next start a first look.
+    record.flush()
+
+    with open(state_path, encoding="utf-8") as file:
+        written = json.load(file)
+    assert written["first_look"].endswith("Z")
+    again = record_at(state_path)
+    assert not again.first_look_due
+
+    # Looking again changes nothing, and keeps the first time.
+    again.looked()
+    writes = []
+    again._write = writes.append
+    again.flush()
+    assert writes == []
+    again.add_pending("/data/x.raw")
+    again.flush()
+    assert writes[0]["first_look"] == written["first_look"]
+
+
+def test_a_file_that_cannot_be_read_is_due_no_first_look(state_path):
+    """The brief's empty record: that start sends what it finds."""
+    os.makedirs(os.path.dirname(state_path))
+    with open(state_path, "wb") as file:
+        file.write(b"{not json")
+
+    assert not record_at(state_path).first_look_due
+
+
+def test_a_first_look_that_is_not_a_time_is_no_look(state_path):
+    _write_file(state_path, {"first_look": 3})
+
+    assert record_at(state_path).first_look_due
+
+
+def test_a_seeded_file_is_known_as_it_is(state_path, sample):
+    record = record_at(state_path)
+
+    assert record.seed(sample, os.stat(sample))
+    record.flush()
+
+    with open(state_path, encoding="utf-8") as file:
+        (entry,) = json.load(file)["seeded"]
+    assert entry["path"] == sample
+    assert entry["size"] == 4
+    assert entry["mtime_ns"] == os.stat(sample).st_mtime_ns
+    assert entry["at"].endswith("Z")
+    again = record_at(state_path)
+    assert again.knows(sample, os.stat(sample))
+    assert not again.is_pending(sample)
+    with open(sample, "ab") as file:
+        file.write(b"more")
+    assert not again.knows(sample, os.stat(sample))
+
+
+def test_a_file_being_handled_is_not_seeded(state_path, sample):
+    """Its upload would be forgotten at a stop before it."""
+    record = record_at(state_path)
+    record.add_pending(sample)
+
+    assert not record.seed(sample, os.stat(sample))
+    assert record.is_pending(sample)
+    assert not record.knows(sample, os.stat(sample))
+
+
+def test_a_file_done_with_is_not_seeded_again(state_path, sample):
+    record = record_at(state_path)
+    record.set_aside(sample, os.stat(sample))
+    record.flush()
+
+    assert not record.seed(sample, os.stat(sample))
+    record.flush()
+    with open(state_path, encoding="utf-8") as file:
+        written = json.load(file)
+    assert written["seeded"] == []
+    assert [e["path"] for e in written["set_aside"]] == [sample]
+
+
+def test_an_upload_takes_a_seeded_file_over(state_path, sample):
+    record = record_at(state_path)
+    record.seed(sample, os.stat(sample))
+    record.uploaded(sample, os.stat(sample))
+    record.flush()
+
+    with open(state_path, encoding="utf-8") as file:
+        written = json.load(file)
+    assert written["seeded"] == []
+    assert [e["path"] for e in written["uploaded"]] == [sample]
 
 
 @pytest.mark.parametrize(
@@ -188,18 +302,23 @@ def test_entries_older_than_the_catch_up_looks_are_dropped(
 ):
     old = tmp_path / "old.raw"
     old.write_bytes(b"old")
+    older = tmp_path / "older.raw"
+    older.write_bytes(b"older")
     record = record_at(state_path, max_age=7 * DAY)
     now = time.time()
     monkeypatch.setattr(state, "_utc_now", lambda: _stamp(now - 8 * DAY))
     record.uploaded(str(old), os.stat(old))
     monkeypatch.setattr(state, "_utc_now", lambda: _stamp(now - 6 * DAY))
     record.uploaded(sample, os.stat(sample))
+    monkeypatch.setattr(state, "_utc_now", lambda: _stamp(now - 8 * DAY))
+    record.seed(str(older), os.stat(older))
     record.flush()
 
     again = record_at(state_path)
 
     assert again.knows(sample, os.stat(sample))
     assert not again.knows(str(old), os.stat(old))
+    assert not again.knows(str(older), os.stat(older))
 
 
 def test_with_the_catch_up_off_nothing_is_kept(state_path, sample):

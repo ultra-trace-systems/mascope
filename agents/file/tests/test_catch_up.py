@@ -63,6 +63,17 @@ def wait_for(condition, timeout=10):
     return condition()
 
 
+#: A record whose catch-up has looked through the folder before, so that a
+#: start catches up rather than recording the folder (``first_look``).
+LOOKED = {"version": 1, "first_look": "2027-01-01T00:00:00Z"}
+
+
+def write_state(path, **fields):
+    """Write a state file that has looked before, with ``fields`` in it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**LOOKED, **fields}))
+
+
 def write(path, data=b"data", age_days=0):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
@@ -126,7 +137,9 @@ def make_watcher(folder):
 
 @pytest.fixture
 def record(tmp_path):
-    record = UploadRecord(str(tmp_path / STATE_FILENAME), RecordingLogger(), 7 * DAY)
+    path = tmp_path / STATE_FILENAME
+    write_state(path)
+    record = UploadRecord(str(path), RecordingLogger(), 7 * DAY)
     record.load()
     return record
 
@@ -178,7 +191,7 @@ def test_what_the_agent_had_not_finished_with_goes_first(
     gone = str(folder / "gone.raw")
     new = write(folder / "new.raw", age_days=1)
     path = tmp_path / STATE_FILENAME
-    path.write_text(json.dumps({"pending": [gone, left]}))
+    write_state(path, pending=[gone, left])
     record = UploadRecord(str(path), RecordingLogger(), 7 * DAY)
     record.load()
     watcher = make_watcher(record=record)
@@ -197,7 +210,7 @@ def test_a_pending_file_that_is_no_file_to_upload_now_is_let_go(
     elsewhere = write(tmp_path / "other" / "x.raw")
     unmasked = write(folder / "x.txt")
     path = tmp_path / STATE_FILENAME
-    path.write_text(json.dumps({"pending": [elsewhere, unmasked]}))
+    write_state(path, pending=[elsewhere, unmasked])
     record = UploadRecord(str(path), RecordingLogger(), 7 * DAY)
     record.load()
     watcher = make_watcher(record=record)
@@ -435,6 +448,172 @@ def test_a_file_that_turns_out_no_file_to_upload_is_let_go(
 
 
 # ---------------------------------------------------------------------------
+# The first look: a record that has not looked before records the folder
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def first_record(tmp_path):
+    """A record with no state file: its first look is due."""
+    record = UploadRecord(str(tmp_path / STATE_FILENAME), RecordingLogger(), 7 * DAY)
+    record.load()
+    assert record.first_look_due
+    return record
+
+
+def test_a_first_look_records_every_file_and_queues_none(
+    mtime_is_arrival, folder, first_record, make_watcher
+):
+    files = [write(folder / f"{n}.raw", age_days=n + 1) for n in range(3)]
+    old = write(folder / "old.raw", age_days=8)
+    watcher = make_watcher(record=first_record)
+
+    # More than catch_up_files: every one is recorded, or the next start
+    # would send the rest.
+    count, logger = run_catch_up(first_record, watcher, limit=1)
+
+    assert count == 0
+    assert queued(watcher) == []
+    assert all(first_record.knows(f, os.stat(f)) for f in files)
+    assert not any(first_record.is_pending(f) for f in files)
+    # Older than the look: no later look reaches it either.
+    assert not first_record.knows(old, os.stat(old))
+    assert not first_record.first_look_due
+    assert logger.said("info", "Catch-up at start: queued 0 files")
+    assert logger.said("info", "the 3 files in the watched folder")
+    assert logger.said("info", "from the last 7 days were recorded")
+    assert not logger.said("warning", "more file")
+
+
+def test_a_first_look_still_queues_what_the_agent_had_not_finished_with(
+    tmp_path, folder, make_watcher
+):
+    """A record a run wrote before any look, as with a refused credential."""
+    left = write(folder / "left.raw")
+    new = write(folder / "new.raw")
+    path = tmp_path / STATE_FILENAME
+    path.write_text(json.dumps({"version": 1, "pending": [left]}))
+    record = UploadRecord(str(path), RecordingLogger(), 7 * DAY)
+    record.load()
+    watcher = make_watcher(record=record)
+
+    count, logger = run_catch_up(record, watcher)
+
+    assert count == 1
+    assert queued(watcher) == [left]
+    assert record.is_pending(left)
+    assert not record.knows(left, os.stat(left))
+    assert record.knows(new, os.stat(new))
+    assert logger.said("info", "queued 1 file the agent had not finished")
+    assert logger.said("info", "the 1 file in the watched folder")
+
+
+def test_a_first_look_leaves_a_file_the_watcher_has_in_hand(
+    folder, first_record, make_watcher
+):
+    fname = write(folder / "x.raw")
+    watcher = make_watcher(record=first_record)
+    watcher.seen(fname)
+    watcher._seen.get_nowait()
+
+    run_catch_up(first_record, watcher)
+
+    assert first_record.is_pending(fname)
+    assert not first_record.knows(fname, os.stat(fname))
+
+
+def test_a_first_look_a_stop_cuts_short_records_nothing(
+    folder, first_record, make_watcher
+):
+    fname = write(folder / "x.raw")
+    watcher = make_watcher(record=first_record)
+
+    count, logger = run_catch_up(first_record, watcher, stop=lambda: True)
+
+    assert count == 0
+    assert first_record.first_look_due
+    assert not first_record.knows(fname, os.stat(fname))
+    assert not logger.said("warning", "stopped after")
+
+
+def test_a_first_look_that_runs_out_of_time_records_what_it_found(
+    monkeypatch, folder, first_record, make_watcher
+):
+    write(folder / "a.raw")
+    monkeypatch.setattr(catch_up, "LOOK_TIME_BUDGET", -1)
+    watcher = make_watcher(record=first_record)
+
+    count, logger = run_catch_up(first_record, watcher)
+
+    assert count == 0
+    assert queued(watcher) == []
+    assert not first_record.first_look_due
+    assert logger.said("warning", "stopped after -1 s")
+    assert logger.said("warning", "were not recorded, and a later start")
+
+
+@pytest.mark.parametrize("days, limit", [(0, 1000), (7, 0)])
+def test_with_the_catch_up_off_no_first_look_is_made(
+    folder, first_record, make_watcher, days, limit
+):
+    fname = write(folder / "a.raw")
+    watcher = make_watcher(record=first_record)
+
+    run_catch_up(first_record, watcher, days=days, limit=limit)
+
+    assert first_record.first_look_due
+    assert not first_record.knows(fname, os.stat(fname))
+
+
+def test_after_an_unreadable_file_the_start_sends_and_counts_as_a_look(
+    tmp_path, folder, make_watcher
+):
+    path = tmp_path / STATE_FILENAME
+    path.write_bytes(b"{not json")
+    record = UploadRecord(str(path), RecordingLogger(), 7 * DAY)
+    record.load()
+    fname = write(folder / "x.raw")
+    watcher = make_watcher(record=record)
+
+    count, _ = run_catch_up(record, watcher)
+
+    assert count == 1
+    assert queued(watcher) == [fname]
+    record.flush()
+    assert json.loads(path.read_text())["first_look"].endswith("Z")
+
+
+def test_a_look_a_stop_cuts_short_after_an_unreadable_file_is_no_look(
+    tmp_path, folder, make_watcher
+):
+    path = tmp_path / STATE_FILENAME
+    path.write_bytes(b"{not json")
+    record = UploadRecord(str(path), RecordingLogger(), 7 * DAY)
+    record.load()
+    write(folder / "x.raw")
+    watcher = make_watcher(record=record)
+
+    run_catch_up(record, watcher, stop=lambda: True)
+    # Nothing was queued, and no look was marked: nothing to write.
+    writes = []
+    record._write = writes.append
+    record.flush()
+
+    assert writes == []
+
+
+def test_a_catch_up_after_a_look_keeps_the_first_time(folder, record, make_watcher):
+    watcher = make_watcher(record=record)
+    record.add_pending(str(folder / "y.raw"))
+
+    run_catch_up(record, watcher)
+    record.flush()
+
+    with open(record.path, encoding="utf-8") as file:
+        assert json.load(file)["first_look"] == LOOKED["first_look"]
+
+
+# ---------------------------------------------------------------------------
 # Through the agent
 # ---------------------------------------------------------------------------
 
@@ -469,11 +648,15 @@ def check(monkeypatch):
 
 @pytest.fixture
 def make_agent(monkeypatch, make_settings, uploads, check, folder, tmp_path):
-    """Agents that keep their record in the test's folder, stopped after it."""
+    """Agents that keep their record in the test's folder, stopped after it.
+
+    The record has looked before; a test of a first look deletes it.
+    """
     monkeypatch.setattr(watcher, "POLL_INTERVAL", 0.01)
     monkeypatch.setattr(uploader, "POLL_INTERVAL", 0.01)
     monkeypatch.setattr(status.StatusFollower, "poll_due", lambda self: None)
     monkeypatch.setattr(capabilities.ServerCapabilities, "ask", lambda self: {})
+    write_state(tmp_path / "data" / STATE_FILENAME)
     state_path = str(tmp_path / "data" / STATE_FILENAME)
     made = []
 
@@ -560,8 +743,7 @@ def test_a_refused_credential_catches_nothing_up_and_keeps_the_pending_list(
     left = write(folder / "left.raw")
     write(folder / "new.raw")
     state_path = tmp_path / "data" / STATE_FILENAME
-    state_path.parent.mkdir()
-    state_path.write_text(json.dumps({"pending": [left]}))
+    write_state(state_path, pending=[left])
     check[0] = CREDENTIAL_REJECTED
 
     agent = make_agent()
@@ -679,7 +861,7 @@ def test_the_record_is_written_while_the_agent_runs(
             written = json.loads(state_path.read_text())
         except (OSError, ValueError):
             return False
-        return [entry["path"] for entry in written["uploaded"]] == [fname]
+        return [entry["path"] for entry in written.get("uploaded", ())] == [fname]
 
     assert wait_for(uploaded)
     assert agent.running
@@ -743,3 +925,97 @@ def test_the_catch_up_bounds_are_the_agents_settings(
     time.sleep(0.2)
     assert older not in uploads.calls
     assert agent.logger.said("warning", "1 more file arrived")
+
+
+def test_a_first_start_with_no_state_file_records_the_folder_and_sends_none(
+    make_agent, uploads, folder, tmp_path
+):
+    """The first start after the upgrade: the folder holds what it sent before."""
+    state_path = tmp_path / "data" / STATE_FILENAME
+    state_path.unlink()
+    before = [write(folder / f"{name}.raw") for name in ("a", "b")]
+    first = make_agent()
+    first.start()
+    assert caught_up(first)
+    time.sleep(0.2)
+    assert first.stop(timeout=10)
+
+    assert uploads.calls == []
+    assert first.logger.said("info", "the 2 files in the watched folder")
+    written = json.loads(state_path.read_text())
+    assert sorted(e["path"] for e in written["seeded"]) == before
+    assert written["first_look"].endswith("Z")
+
+    arrived = write(folder / "c.raw")
+    second = make_agent()
+    second.start()
+
+    assert caught_up(second)
+    assert wait_for(lambda: uploads.calls == [arrived])
+    time.sleep(0.2)
+    assert uploads.calls == [arrived]
+    assert second.logger.said("info", "queued 1 file to upload")
+
+
+def test_a_first_start_on_an_empty_folder_writes_the_record(
+    make_agent, uploads, folder, tmp_path
+):
+    """Or the next start would look for the first time again, and send nothing
+    of what arrived in between."""
+    state_path = tmp_path / "data" / STATE_FILENAME
+    state_path.unlink()
+    first = make_agent()
+    first.start()
+    assert caught_up(first)
+    assert wait_for(state_path.exists)
+    assert first.stop(timeout=10)
+
+    arrived = write(folder / "x.raw")
+    second = make_agent()
+    second.start()
+
+    assert caught_up(second)
+    assert wait_for(lambda: uploads.calls == [arrived])
+
+
+def test_the_start_after_a_refused_credential_records_the_folder(
+    make_agent, uploads, check, folder, tmp_path
+):
+    """The refused start wrote the file but looked at nothing; the pending
+    list it kept is still uploaded."""
+    state_path = tmp_path / "data" / STATE_FILENAME
+    state_path.unlink()
+    left = write(folder / "left.raw")
+    check[0] = CREDENTIAL_REJECTED
+    refused = make_agent(timeout=3600)
+    refused.start()
+    assert wait_for(lambda: refused.logger.said("error", "credential was refused"))
+    refused.uploader.enqueue(left)
+    assert refused.stop(timeout=10)
+    written = json.loads(state_path.read_text())
+    assert written["pending"] == [left]
+    assert "first_look" not in written
+
+    before = write(folder / "before.raw")
+    check[0] = CREDENTIAL_OK
+    accepted = make_agent()
+    accepted.start()
+
+    assert caught_up(accepted)
+    assert wait_for(lambda: uploads.calls == [left])
+    time.sleep(0.2)
+    assert before not in uploads.calls
+    assert accepted.logger.said("info", "the 1 file in the watched folder")
+
+
+def test_a_start_whose_state_file_cannot_be_read_sends_what_it_finds(
+    make_agent, uploads, folder, tmp_path
+):
+    (tmp_path / "data" / STATE_FILENAME).write_bytes(b"{not json")
+    fname = write(folder / "x.raw")
+    agent = make_agent()
+    agent.start()
+
+    assert caught_up(agent)
+    assert wait_for(lambda: uploads.calls == [fname])
+    assert agent.logger.said("warning", "could not be read")

@@ -222,14 +222,32 @@ Entries older than `catch_up_days` are dropped, so the record stays small.
 - Without `state.json` the agent does not know what it uploaded before.
   That is the case on a new PC, with `state.json` deleted, and at the first
   start after upgrading to the version that brought the catch-up in, since
-  older versions kept no record. It then sends the files in the look again:
-  up to `catch_up_files` from the last `catch_up_days`. The server keeps the
-  copy it already has of each, and reports each file it refuses as a failed
-  upload. A damaged `state.json` is treated as a missing one, with a
-  warning, and never keeps the agent from starting. A reinstall keeps
-  `state.json`, as it keeps the configuration.
+  older versions kept no record. That start records the files its look
+  finds as there already, all of them, and sends none. From the next start
+  on, the catch-up works as above. So files written while the agent was
+  stopped before that start are not uploaded: upload them in Raw files.
+  The log says how many files it recorded (below). A machine that has to be
+  paired again records the folder at the start after it is paired. If that
+  first look stops after 10 seconds, the files it did not reach are not
+  recorded, and a later start may send them.
+- A damaged `state.json` is not treated as a missing one. The agent starts
+  with an empty record and a warning, and sends the files in the look: up to
+  `catch_up_files` from the last `catch_up_days`. The server keeps the copy
+  it already has of each, and reports each file it refuses as a failed
+  upload. A damaged file never keeps the agent from starting.
+- A reinstall keeps `state.json`, as it keeps the configuration.
+- Setting `catch_up_days` to `0` empties the record of uploads. Turning it
+  back on later sends the files of the last `catch_up_days` again, as a
+  damaged record does. On a PC where the catch-up never ran, the first start
+  with it on records the folder instead.
 - A file overwritten in place while the agent runs is not uploaded again:
   the agent sees new files only.
+
+A start without `state.json` logs what it recorded:
+
+```
+Catch-up at start: queued 0 files the agent had not finished with when it stopped. The agent has no record yet of what it uploaded before, so the 12 files in the watched folder from the last 7 days were recorded as there already and not sent; upload any of them that the server lacks in Raw files. From the next start on, files that arrive while the agent is stopped are uploaded.
+```
 
 ### Upgrading
 
