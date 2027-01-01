@@ -461,8 +461,12 @@ async def update_workspace_member(
         member.workspace_role = workspace_role
         await session.commit()
 
+    # The member too: their browser is in the workspace's room only while it
+    # shows that workspace, and reads what it may offer from their role.
     await emit_record_reload(
-        record_type="workspace", record_id=workspace_id, room=workspace_id
+        record_type="workspace",
+        record_id=workspace_id,
+        room=[workspace_id, f"user-{user_id}"],
     )
     return {"data": member.to_dict()}
 

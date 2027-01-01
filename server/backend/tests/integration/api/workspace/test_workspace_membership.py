@@ -405,10 +405,12 @@ def _reload_targets(emit):
 async def test_update_member_announces_the_workspace_it_changed(
     admin_client, outsider_user, ws_alpha, monkeypatch
 ):
-    """A role edit broadcasts to the workspace room, naming that workspace.
+    """A role edit broadcasts to the workspace and the member, naming it.
 
     Without the ``record_id`` the dialog drops the broadcast, and an
     administrator watching the roster keeps seeing the member's old role.
+    Without the member's own room, a member who has another workspace open
+    keeps the actions of their old role until they reload the page.
     """
     workspace_id = ws_alpha["workspace_id"]
     await admin_client.post(
@@ -428,7 +430,10 @@ async def test_update_member_announces_the_workspace_it_changed(
     )
     assert resp.status_code == 200
 
-    assert (workspace_id, workspace_id) in _reload_targets(emit)
+    assert (
+        workspace_id,
+        [workspace_id, f"user-{outsider_user.id}"],
+    ) in _reload_targets(emit)
 
     # Clean up
     await admin_client.delete(_members_url(workspace_id, outsider_user.id))
