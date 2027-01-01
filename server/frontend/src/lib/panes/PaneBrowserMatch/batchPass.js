@@ -147,7 +147,7 @@ const RESULTS = {
   },
   series: (d) =>
     isCount(d.families_committed) && isCount(d.anchors_in_series)
-      ? `series kept for ${plural(d.families_committed, 'repeat unit')}, ` +
+      ? `${plural(d.families_committed, 'series', 'series')} kept, ` +
         `${plural(d.anchors_in_series, 'batch peak')} in a series`
       : null,
   co_variation: (d) =>

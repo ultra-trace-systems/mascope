@@ -56,7 +56,7 @@ export function stampTooltip(record) {
     `Stamped as the ${record.label} isotopologue of ${record.formula ?? 'its main peak'}${ratio}:`,
     `its height matched the predicted ratio in ${record.holds} of the ${samples(record.judged)}`,
     `with enough signal to test it (${percent.format(record.share ?? 0)}). ${sources(record)}`,
-    'For information only: it does not change any tier.'
+    "A stamped line can change the batch peak's identification level; it does not change any tier."
   ].join(' ')
 }
 
@@ -89,7 +89,7 @@ export function isotopologuesTooltip(record) {
   return [
     `Isotope lines predicted for ${record.formula}: ${isotopologuesSummary(record)}.`,
     ...lines.map((line) => `${line}.`),
-    'For information only: it does not change any tier.'
+    "A stamped line can change the batch peak's identification level; it does not change any tier."
   ].join(' ')
 }
 

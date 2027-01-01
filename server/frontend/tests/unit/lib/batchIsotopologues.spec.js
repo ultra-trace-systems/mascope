@@ -64,7 +64,8 @@ describe('batchIsotopologues', () => {
       'Stamped as the 81Br isotopologue of C2H4O2 (97.3% of its height): its height matched ' +
         'the predicted ratio in 6 of the 6 samples with enough signal to test it (100%). ' +
         "The batch alone found it in 4 samples; the sample's own run had already assigned it " +
-        'as this line in 2. For information only: it does not change any tier.'
+        "as this line in 2. A stamped line can change the batch peak's identification level; " +
+        'it does not change any tier.'
     )
     expect(stampTooltip({ ...STAMP, n_picker: 0 })).toMatch(
       /The batch alone found it, in all 4 samples: in none of them had the sample's own run assigned it as this line\./

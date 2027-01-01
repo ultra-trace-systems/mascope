@@ -205,7 +205,11 @@ export function checksTooltip(record) {
   if (record.label_twin) lines.push(twinSentence(record.label_twin))
   if (record.neutral_pair) lines.push(pairSentence(record.neutral_pair))
   if (!lines.length) return ''
-  return [...lines, 'For information only: these checks do not change any tier.'].join(' ')
+  return [
+    ...lines,
+    'These checks change no tier, but a halogen lock or a 14N twin can give the batch peak a ' +
+      'stronger identification level.'
+  ].join(' ')
 }
 
 /** The inspector's one line: the facts' tags, in words. */

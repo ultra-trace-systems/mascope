@@ -21,7 +21,7 @@ const KEPT = {
   target_library: 'matched from the target library',
   line_of_another: "assigned as another ion's isotope line",
   claimed_otherwise: 'assigned as another source ion',
-  carries_lines: 'with isotope lines the species cannot have',
+  carries_lines: 'assigned a formula with isotope lines of its own',
   reads_on_twin: 'with this species on another batch peak at its mass'
 }
 
@@ -93,8 +93,8 @@ export function knownSpeciesTooltip(record) {
   if (!record) return ''
   const kind = record.species?.kind === 'listed' ? 'listed as background' : 'a source ion'
   const evidence =
-    `Its peak is in ${record.present ?? 0} of ${record.files ?? 0} samples, and in ` +
-    `${samples(record.test_held ?? 0)} the sample's own run identified it as this species.`
+    `Its peak is in ${record.present ?? 0} of ${record.files ?? 0} samples, and the samples' ` +
+    `own runs identified it as this species in ${record.test_held ?? 0} of them.`
   const parts = [`${knownSpeciesSummary(record)} (${kind}).`, evidence]
   if (record.verdict === 'present') {
     if (record.held) {

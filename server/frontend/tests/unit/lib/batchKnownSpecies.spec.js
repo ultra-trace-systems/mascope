@@ -44,9 +44,9 @@ describe('batchKnownSpecies', () => {
     )
     expect(text).toBe(
       '[(CH4N2O)3+H]+: present across the batch (a source ion). ' +
-        "Its peak is in 5 of 6 samples, and in 1 sample the sample's own run identified it as this species. " +
+        "Its peak is in 5 of 6 samples, and the samples' own runs identified it as this species in 1 of them. " +
         'The batch assigned it as this species in 4 more samples. ' +
-        'Left unchanged: 1 sample assigned by hand, 2 samples with isotope lines the species cannot have.'
+        'Left unchanged: 1 sample assigned by hand, 2 samples assigned a formula with isotope lines of its own.'
     )
   })
 
@@ -76,7 +76,7 @@ describe('batchKnownSpecies', () => {
     const text = knownSpeciesTooltip(
       record({ verdict: 'absent', test_held: 0, files_by_reason: { batch_claim: 4 } })
     )
-    expect(text).toMatch(/in 0 samples the sample's own run identified it as this species\./)
+    expect(text).toMatch(/the samples' own runs identified it as this species in 0 of them\./)
     expect(text).toMatch(
       /Still assigned as this species from an earlier batch decision: 4 samples\.$/
     )
