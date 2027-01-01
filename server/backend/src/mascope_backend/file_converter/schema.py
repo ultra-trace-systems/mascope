@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -157,6 +159,18 @@ class SampleFileProps(BaseModel):
             "The instrument class, 'orbi' or 'tof', decided by the reader that "
             "converted the file. Recorded here and on the sample_file row so "
             "an instrument's name need not say which class it is."
+        ),
+    )
+
+    source_format: Literal["tofwerk_h5", "ionicon_h5", "thermo_raw"] = Field(
+        description=(
+            "Which reader converted the file: 'tofwerk_h5' for a TofDaq file, "
+            "'ionicon_h5' for one IoniTOF wrote, 'thermo_raw' for a Thermo "
+            "one. Two readers convert .h5 files, so the extension does not "
+            "say which one a stored file is read with again "
+            "(mascope_file.name.get_sample_file_type). It says nothing of the "
+            "instrument's vendor. A file converted before the field existed "
+            "has none, and is 'tofwerk_h5' or 'thermo_raw' by its extension."
         ),
     )
 

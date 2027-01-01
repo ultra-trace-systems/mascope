@@ -30,8 +30,8 @@ RAW_FILE = (
 
 #: The fields a stored file keeps when it is read again: its name, its time
 #: and its zone, which its upload gave as much as the file; the record of its
-#: MS2 store, which is written with the store; and the instrument class, which
-#: the reader that opens the file decides.
+#: MS2 store, which is written with the store; and the instrument class and the
+#: source format, which the reader that opens the file decides.
 NOT_READ_FROM_THE_FILE = {
     "filename",
     "timestamp",
@@ -40,6 +40,7 @@ NOT_READ_FROM_THE_FILE = {
     "acquisition_timezone",
     "ms2_store",
     "instrument_type",
+    "source_format",
 }
 
 
