@@ -4,6 +4,6 @@
   its own channel, which of them anchor the chain by being seen through
   both of the reagent's routes at the right mass spacing, and the chain's
   size. Where a chain is anchored, it also records which of the peak's
-  competing ions the reference engine's series test would rule out. No
-  level or tier reads them yet, and the series shown in the ledger is
-  unchanged.
+  competing ions the reference engine's series test would rule out. The
+  batch's identification level reads them. No tier does, and the series
+  shown in the ledger is unchanged.

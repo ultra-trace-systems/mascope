@@ -6,8 +6,8 @@ inside the calibrated window, the engine's own alternatives, and the isotope
 lines of other committed readings; one ion met as several readings is one
 competitor. The space and its rules are ``mascope_tools.composition.
 level_space``'s. This records what they find on a run, with no verdict on the
-level (``docs/dev/assignment_levels.md``, "The fact map", step 1). Nothing
-reads it yet (MAS-1634 will), and it moves no row, tier or level.
+level (``docs/dev/assignment_levels.md``, "The fact map", step 1). The
+identification level reads it (``level_inputs``); it moves no row or tier.
 
 - **The file's families** (:func:`sample_level_space`, the run's record under
   ``row_terms.LEVEL_SPACE_KEY``): the families the sample's committed readings

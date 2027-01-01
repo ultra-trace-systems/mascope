@@ -4,5 +4,5 @@
   calibrated window, with where each came from, which ones a chemistry
   context's ratio windows or an element family with too little evidence
   keep out, and which element families the sample's readings open. A batch
-  peak records the same in the batch's windows. Nothing reads them yet: no
-  tier, level or formula moves.
+  peak records the same in the batch's windows. The identification level
+  reads them; no tier or formula moves.

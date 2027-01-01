@@ -28,7 +28,7 @@ export const VERDICT_META = {
 // A claim is a confirmation that names a structure, an InChIKey and its name,
 // or at 3b a class (docs/dev/identification_claims.md section 5). The server
 // fixes the level it states, its number and the shared scale's letter, from
-// the evidence and what the person says it showed (mapping version 2); these
+// the evidence and what the person says it showed (mapping version 3); these
 // mirror its rules so the form can say them before a request
 // (peak_assignments/claims.py).
 

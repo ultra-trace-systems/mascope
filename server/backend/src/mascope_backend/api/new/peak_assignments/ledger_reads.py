@@ -856,7 +856,7 @@ async def _with_batch_readings(
     (``batch_peaks.continuity_reading``). ``batch_known_species``,
     ``batch_water_ladder`` and ``batch_blend``: the ledger's records.
     ``batch_level``: the batch's level beside the row's own, where the
-    batch's isotope checks move it (``batch_level.row_batch_level``); on a
+    two differ (``batch_level.row_batch_level``); on a
     row derived from the ledger, the batch peak's own level it already
     carries (``fold_view.member_batch_level``); None elsewhere.
     ``batch_groups``: the batch's groups the batch peak is in

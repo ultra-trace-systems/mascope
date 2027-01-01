@@ -934,10 +934,12 @@ reading (`rivals_unlisted_tied`).
 **The untargeted stage's winners.** A database-stage row always reports its confidence
 and whether it is a tie. An untargeted row reports them only from a run started with the
 `stage_b_confidence` setting on, through the API or the Python SDK. It stays off by
-default: measured on the bench sets, it let decoy rows reach identification level 4 about
-as often as real ones, since the search's own rivals say only that it found nothing better.
-It is measured again once the identification level follows the reference engine's
-(peaky's) rules. The untargeted search shortlists every composition whose mass fits a
+default. It was measured on the bench sets before the identification level followed the
+reference engine's (peaky's) rules, and let decoy rows reach level 4 about as often as
+real ones. The level now reads every ion of its own space in the calibrated window, with
+the setting on or off, so the setting can only add a competitor to a row's level. What it
+does under these rules has not been measured. The untargeted search shortlists every
+composition whose mass fits a
 peak, but keeps only their formulas, so there is no measured fit to take a share of.
 With the setting on, the run measures that shortlist for its most intense winners,
 up to `stage_b_confidence_peaks` of them (200 by default), and each formula joins its
@@ -1374,8 +1376,9 @@ What caps a row at candidate:
   run's own rows, not to a formula you assign by hand or to the rivals the level weighs.
   The fit score still uses such a peak. A line that cannot be read is not evidence
   against the formula. It
-  does not cap the row; the row's reasons name it (*isotope line not read*), and its
-  identification level is 5a at most. The fit only weighs a missing line by its share, so a bromide
+  does not cap the row; the row's reasons name it (*isotope line not read*). It counts
+  neither for nor against the identification level, which reads isotope lines by tests
+  of its own. The fit only weighs a missing line by its share, so a bromide
   reading whose 81Br line, almost as tall as its main line, is missing could still
   reach the top band; isotope patterns are a constraint on a formula, not a
   decoration of it ([Kind & Fiehn 2007][kf07]; [Böcker et al. 2009][bo09]). Every
@@ -1984,10 +1987,11 @@ no run, the one the batch stated of it. `level_source` says whose it is, `run` o
 `batch`, and is empty where the row carries no level. The level moves no tier, no
 member and no per-sample run.
 
-**From a batch row's level to its samples.** A batch peak's level is the one most of its
-samples hold, read under the batch's facts where the batch states its own. So it comes
-from a set of samples, and some of them may state a better one: 4a in three samples and
-5a in forty reads 5a. Click the level chip in the *Batch peaks* ledger, or press Enter or
+**From a batch row's level to its samples.** The batch's own level reads its samples
+pooled, as one reading, and each sample's level reads that sample alone. So a sample may
+state a better or a weaker one than the batch. Where the batch states none of its own, the
+row shows the level most of its samples hold: 4a in three samples and 5a in forty reads
+5a. Click the level chip in the *Batch peaks* ledger, or press Enter or
 Space on it, to see where it comes from:
 
 - how the samples split over the levels, the level stated of most of them marked. A
@@ -2008,8 +2012,8 @@ focus, where the inspector's **Identification level** section shows the full evi
 the rivals and the lift; **Other samples** on the card then steps through the samples at
 that level. **All** lists them, with their acquisition time and intensity, to open
 another. Where the batch states its own level, the popover shows it first, with its
-evidence and lift, and under it how the samples split, before the batch's
-facts. Where a live batch-level verdict states the level, the popover says so before
+evidence and lift, and under it how the samples split, each read alone.
+Where a live batch-level verdict states the level, the popover says so before
 either. An earlier run's ledger
 keeps no levels per sample, so there the popover says to open the current run. The row's
 own action, the arrow at its end, still opens the brightest sample of all: that is where
@@ -2026,7 +2030,7 @@ are not listed. A level-1 batch claim reaches only the samples inside its window
 sample outside it reads the engine's level. The *Batch peaks* ledger's **Level** column
 shows the level of the batch-level verdict on the batch peak's present formula, the
 window aside, and its hover says what is stated of the members. A claim recorded before
-the scale's letters shows its number alone, *3* rather than *3a*, and its hover says
+the scale's letters shows its number alone, *3* rather than *3c*, and its hover says
 why: no letter is guessed for it.
 
 A run imported per sample can state its engine's own level for each row, as
@@ -2972,11 +2976,17 @@ decides the level the confirmation states. The level speaks the scale of the
 
 | Evidence | What the form asks | Level |
 |---|---|---|
-| Reference standard: an authentic standard on this instrument, with the same reagent chemistry | **Independent line** beside it: MS/MS, a separation, or another instrument | 1: confirmed structure. With no line, 2b, and what would lift it is "an independent line" |
+| Reference standard: an authentic standard on this instrument, with the same reagent chemistry | **Independent line** beside it: MS/MS, a separation, or another instrument | 1: confirmed structure. With no line, 3c: a named compound, and what would lift it is "an independent line" |
 | MS/MS | **What it showed**: a library spectrum match, two or more fragments that fit one structure, or one loss | 2a, 2b, or 3b: a class |
-| Orthogonal | **What it showed**: a separation that leaves one structure, the data and a list agree, a class, a context list, or a homologue series | 2b, 3a, 3b, 3c or 3d |
-| Isotope/adduct pattern | **What it showed**: which molecule and reagent make the ion is open, or pinned | 4b, or 4a. Open unless you say pinned |
+| Orthogonal | **What it showed**: a separation that agrees with one structure, the data and a list agree, a class, a context list, or a homologue series | 3b for a class, 3d for a homologue series, 3c for each of the others |
+| Isotope/adduct pattern | **What it showed**: which molecule and reagent make the ion is open, or pinned | 4c: the ion's formula only, or 4a. Open unless you say pinned |
 | Visual | nothing | none of its own |
+
+The scale says what evidence each of its codes above 3c takes: 1 a standard and a second
+property beside it, 2a a library spectrum, 2b MS/MS fragments that single out the
+structure, 3a an exchange count or an MS/MS class loss beside a list's name. A standard
+alone, a separation alone, and the data and a list agreeing each name a compound and hold
+none of these, so each states 3c.
 
 A level of 1, of 2, or of 3 naming a candidate is a statement about a structure, so
 confirming on it needs one. The form picks the first candidate for you, and *Confirm*
@@ -3015,10 +3025,11 @@ A claim is part of its verdict. A later verdict on the same peak replaces it, an
 retracted batch-level verdict takes its claim off every sample it covered. Verdicts
 recorded before claims existed keep their evidence level, name no structure and read as
 level 4. A claim made before the letters (version 1 of the mapping, when a reference
-standard alone stated 1 and any MS/MS 2) keeps its level, with no letter. Naming a
-structure, or a level, changes nothing in the labelled record that confidence
-calibration is fit on: a confirmation counts once, whatever level it states, and a
-refutation counts as the rejection it is.
+standard alone stated 1 and any MS/MS 2) keeps its level, with no letter. One made under
+version 2, when a standard alone or a separation stated 2b, the data and a list 3a and an
+open split 4b, keeps its level and its letter. Naming a structure, or a level, changes
+nothing in the labelled record that confidence calibration is fit on: a confirmation
+counts once, whatever level it states, and a refutation counts as the rejection it is.
 
 ### Batch-level verdicts
 
@@ -4011,15 +4022,14 @@ crowded mass the reading is held at *candidate* in every sample, as in the sampl
 search read it in. Only a tier is kept of this measurement, so a search's reading is
 put to the element ranges only where the rivals can still lower one: where it reads
 *assigned* before the caps, or one of its isotope lines does, and no second channel or
-series of the batch already spares it the rivals' rule. Where one of the sample's lists holds the ion, its level also
-lists those rivals. The search's reading still reads 5a with *rivals not measured*
-there, as a search's winner does in a run that does not measure its shortlist. A run finds
-such a reading by searching, so it is judged as the search's reading in each sample,
-unless one of that sample's lists holds the ion through that adduct: a run then
-matches it from the list, and it is judged as the list's match. So a reading that
-stands on one peak, with no line of its isotope pattern beside it, is held at
-*candidate* (*one peak only*, or *no isotope line read* for a reference list's match), in the
-batch ledger as in a run.
+series of the batch already spares it the rivals' rule. A rival that ties the reading, or
+lies in the sample's calibrated window, is a competitor of its identification level too,
+as in a run. A run finds such a reading by searching, so it is judged as the search's
+reading in each sample, unless one of that sample's lists holds the ion through that
+adduct: a run then matches it from the list, and it is judged as the list's match. So a
+reading that stands on one peak, with no line of its isotope pattern beside it, is held
+at *candidate* (*one peak only*, or *no isotope line read* for a reference list's
+match), in the batch ledger as in a run.
 
 **A faint peak that recurs is searched too.** The intensity threshold and the peak
 ceiling decide which batch peaks the search takes by height, as a run's untargeted
@@ -4524,8 +4534,9 @@ lines *Stamp isotopologues* stamped, every batch peak's members, and the co-vari
 not read, and the run's summary says which. The same stage also reads the reference
 engine's batch isotope vetoes: a 13C line's carbon count, a heavy line the formula needs
 and the batch lacks, a line too tall for the formula, and on a 15N-nitrate batch the
-label's refutations of a 14N line. They are kept in the batch peak's record only: the
-ledger does not serve them, and no tier or level reads them yet.
+label's refutations of a 14N line. They are kept in the batch peak's record only, and the
+ledger does not serve them. No tier reads them. The batch's
+[identification level](#identification-level) does: a veto on the ion reads 5b.
 
 - **The halogen lock.** A compound holding chlorine or bromine carries its heavier
   isotope line two units up: one 37Cl atom at 32 % of a monochloride's height, one 81Br
@@ -4575,8 +4586,8 @@ ledger does not serve them, and no tier or level reads them yet.
   abundance together; two compounds a formula coincidence put under one neutral need
   not.
 
-The facts are shown, never weighed: no tier, reason or member moves on them until a
-benchmark has measured how reliable each one is. The ledger shows them as a check badge
+These three facts are shown, never weighed: no tier, level, reason or member moves on
+them until a benchmark has measured how reliable each one is. The ledger shows them as a check badge
 in its **Across the batch** column once a reading has run: green where the facts hold,
 amber where one refutes, each fact's account on hover. The inspector shows the
 same tags on a sample's peak where the sample reads the peak as the batch does:
@@ -4586,8 +4597,7 @@ The ledger route and `batch_peaks.list` carry them as `batch_checks`, with a
 `halogen_lock`, a `label_twin` and a `neutral_pair` where each applies, and every member
 row of the ledger's CSV export and of `batch_peaks.members` closes with the batch peak's
 `halogen_lock`, `halogen_element`, `label_twin`, `neutral_pair` and `neutral_pair_r`. In
-these, the `neutral_pair` value `established` means only that the two peaks co-vary. The
-batch's [identification level](#identification-level) reads the lock and the twin. A
+these, the `neutral_pair` value `established` means only that the two peaks co-vary. A
 batch peak keeps its facts for as long as its consensus names the ion, formula and
 ionization they were read for. A lock stands only beside the stamping it read and a pair
 beside the co-variation reading: a later *Stamp isotopologues* or *Read co-variation*

@@ -36,8 +36,8 @@ as ``formula_shape.exempt`` spares it), the mass gate's z past
 as refuted on a fluorine row (``fluorine_facts``). The z and the ladder are
 facts of the spectrum, asked of a list-named row too.
 
-Nothing reads any of it yet (MAS-1634 will), and it moves no member, tier or
-level.
+The identification level reads it (``level_inputs``, ``batch_level``), and it
+moves no member or tier.
 """
 
 from __future__ import annotations

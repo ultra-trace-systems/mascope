@@ -5,5 +5,5 @@
   signal-to-noise, as the reference engine does. It records which lines lie
   in band, the elements they confirm, and the carbon counts its 13C line
   allows. Each sample's run also records whether each committed formula's
-  13C line lies in that sample's own band. Nothing reads them yet: no tier,
-  level or formula moves.
+  13C line lies in that sample's own band. The identification level reads
+  them; no tier or formula moves.

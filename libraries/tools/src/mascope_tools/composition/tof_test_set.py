@@ -6,7 +6,7 @@ batch whose mass axis was fitted; every other source reads ``NA`` (peaky's
 contract at ``v0.11.0b1``, section 1.2). On a TOF batch they read the mass
 axis, the isotope lines, silicon, the split and the reagent differently
 (section 1.3). This module holds those rules as Mascope measures their inputs,
-for the identification level to read (MAS-1634). Nothing reads them yet
+for the identification level to read
 (``docs/dev/assignment_levels.md``, "The fact map", the run and the source).
 
 **The instrument class** (:func:`instrument_class_record`): R(200) of the

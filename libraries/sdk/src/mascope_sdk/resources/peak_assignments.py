@@ -1287,16 +1287,17 @@ class PeakAssignmentsResource(BaseResource):
         its name: an identification claim. The server fixes the identification
         level the verdict states in the shared scale, ``level`` and
         ``level_letter``, from its evidence and what that evidence showed
-        (mapping version 2):
+        (mapping version 3):
 
         - ``reference_standard`` (an authentic standard on this instrument
           with the same reagent chemistry): 1 with an ``independent_line``
-          beside it, else 2b, its lift "an independent line";
+          beside it, else 3c, its lift "an independent line";
         - ``msms``: ``evidence_detail`` ``library`` 2a, ``fragments`` 2b, or
           ``loss`` 3b, a class;
-        - ``orthogonal``: ``separation`` 2b, ``data_and_list`` 3a, ``class``
+        - ``orthogonal``: ``separation`` 3c, ``data_and_list`` 3c, ``class``
           3b, ``context_list`` 3c, ``homologue`` 3d;
-        - ``pattern``: ``split_pinned`` 4a, ``split_open`` (or none) 4b;
+        - ``pattern``: ``split_pinned`` 4a, ``split_open`` (or none) 4c, the
+          ion formula only;
         - ``visual``, a rejection, an unsure verdict: none, and the row's
           level is the engine's.
 

@@ -26,8 +26,8 @@ polarities, and its batch peaks are kept apart per mode), and records:
   that reading (``batch_peaks.compute_consensus``).
 
 The level stage runs it before it states the levels (``batch_stages``), the
-last stage of a pass, so it reads every sample as the pass left it. Nothing
-reads it yet (MAS-1634 will), and it moves no member, tier or level. A sample
+last stage of a pass, so it reads every sample as the pass left it. The
+batch's level reads it (``batch_level``); it moves no member or tier. A sample
 whose run predates the record is left out, and counted.
 """
 

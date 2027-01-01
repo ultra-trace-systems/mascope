@@ -14,9 +14,9 @@ import {
 
 /**
  * What a confirmation's evidence showed, which decides the level it states
- * (docs/dev/identification_claims.md section 5.4, version 2): beside a
+ * (docs/dev/identification_claims.md section 5.4, version 3): beside a
  * reference standard, the independent line that takes it to level 1 (none
- * states 2b); for MS/MS, a library spectrum, fragments or one loss; for
+ * states 3c); for MS/MS, a library spectrum, fragments or one loss; for
  * orthogonal evidence, what it left; for a pattern, whether the molecule-reagent
  * split is pinned. A visual look asks nothing.
  *

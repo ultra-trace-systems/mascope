@@ -8,8 +8,8 @@ across a batch. The reference engine's level scale reads that as a positive
 fact of the split (peaky's contract at ``v0.11.0b1``, §1.3 and §8,
 ``levels/routes.py`` and ``levels/source.py``): a pinned pair whose two routes
 co-vary above the run's own bar may read 4a. The fact pins no split and
-excludes no rival. This module records it as the contract defines it; nothing
-in Mascope reads it yet (``docs/dev/assignment_levels.md``, "The fact map").
+excludes no rival. This module records it as the contract defines it, for the
+identification level to read (``docs/dev/assignment_levels.md``, "The fact map").
 
 It is not the co-variation reading of step 4.2
 (:mod:`mascope_tools.composition.coherence`), which is display-only and stays

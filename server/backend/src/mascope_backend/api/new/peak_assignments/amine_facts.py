@@ -33,7 +33,7 @@ uronium run's grid: each plausible reading of the split record
   batch peak within :data:`amine_gate.PARENT_PPM` of the parent's ion), in
   two-hour bins of acquisition time, r over the bins both hold and the count.
 
-Nothing reads them yet; MAS-1634's level does.
+The identification level reads them (``level_inputs.amine_calls``).
 """
 
 from __future__ import annotations

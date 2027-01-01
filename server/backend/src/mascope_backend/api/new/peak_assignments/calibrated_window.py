@@ -4,8 +4,8 @@ Peaky's level rules count a reading's competitors only inside the calibrated
 window of the file it was read in: mu +- 3 sigma of the file's mass
 calibration (its contract at ``v0.11.0b1``, section 5.1, and its ``MERGE.md``
 section 3 step 1a for the pooled core). This records that window as Mascope
-measures it, for the identification level to read (MAS-1634). Nothing reads it
-yet, and it moves no row, tier or level (``docs/dev/assignment_levels.md``,
+measures it, for the identification level to read (``level_inputs``,
+``batch_level``). It moves no row or tier (``docs/dev/assignment_levels.md``,
 "The fact map").
 
 **The core** (decision MAS-1710, 4A). A window rests on the rows the mass

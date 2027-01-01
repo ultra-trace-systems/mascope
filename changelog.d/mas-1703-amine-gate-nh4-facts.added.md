@@ -7,4 +7,4 @@
   list or person names Y, and which of Y's protonated and urea-cluster ions
   the run holds, under which reading. A batch peak records the same over the
   whole batch, with how its trace follows those ions' traces in two-hour
-  bins. Nothing reads them yet: no tier, level or formula moves.
+  bins. The identification level reads them; no tier or formula moves.

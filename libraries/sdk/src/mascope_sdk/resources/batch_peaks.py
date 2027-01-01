@@ -192,9 +192,10 @@ class BatchPeaksResource(BaseResource):
                  and absent from a server that predates it),
                  ``level``, ``level_evidence``, ``level_lift`` and
                  ``identification_level`` (the batch peak's own
-                 identification level, read off its members' runs and the
-                 batch's isotope checks by the pass's *Identification
-                 level* stage, its two lines and its whole record; null
+                 identification level, read by the pass's *Identification
+                 level* stage of its members' runs pooled as one reading,
+                 with the facts only a batch has, its two lines and its
+                 whole record; null
                  where none stands for the consensus, on an earlier run's
                  ledger, and absent from a server that predates them),
                  ``series`` (the
@@ -782,7 +783,8 @@ class BatchPeaksResource(BaseResource):
         ``engine_claim`` (free text, up to 1024 characters: an evidence level,
         the rule that decided) and ``engine_level`` (the identification level
         the engine stated, in the scale the engines share: ``5a``, ``5b``,
-        ``4a``, ``4b``, ``3a`` to ``3d``, ``2a`` or ``2b``; anything else is
+        ``4a`` to ``4c``, ``3a`` to ``3d`` or ``2a`` to ``2c``, or one of its
+        buckets, ``reagent`` or ``NA``; anything else is
         refused, ``1`` included, since level 1 is a confirmed structure, a
         person's claim in review). They are kept on the batch peak the row landed
         on, beside the consensus tier the server derives, wherever the

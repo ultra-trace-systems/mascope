@@ -6,8 +6,9 @@ line and S/N, and reads the carbon counts its 13C line admits (its contract at
 ``v0.11.0b1``, section 5.3.1, "M10"). The test is
 ``mascope_tools.composition.series_lines``'s; this module finds the files and
 the peaks it reads, and records what it says with no verdict on a tier or a
-level (``docs/dev/assignment_levels.md``, "The fact map", step 4). Nothing
-reads it yet (MAS-1634 will), and step 4.2c's stamps stay as they are.
+level (``docs/dev/assignment_levels.md``, "The fact map", step 4). The
+batch's identification level reads it (``batch_level``), and step 4.2c's
+stamps stay as they are.
 
 **The series** is the batch ledger: the fold snaps every detected peak of a
 sample to a batch peak, assigned or not, so a batch peak's members are its

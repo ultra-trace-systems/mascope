@@ -1,11 +1,11 @@
 """Where a batch ledger row's level comes from: its members and their levels.
 
-The ledger's Level column shows the batch peak's own level, the one most of
-its members hold under the batch's isotope checks (step 5.8c of the
-assignment quality plan, ``batch_level``), and where the batch states none
-the level stated of most of its members for the consensus formula
-(``batch_peaks_records._with_member_levels``). Either is a set of samples,
-and the set can hide better ones: 4a in three samples and 5a in forty reads
+The ledger's Level column shows the batch peak's own level, which reads its
+members pooled as one reading (``batch_level``), and where the batch states
+none the level stated of most of its members for the consensus formula
+(``batch_peaks_records._with_member_levels``). Either comes of a set of
+samples, each with a level of its own read alone, and can hide better ones:
+4a in three samples and 5a in forty reads
 5a. This read names the set, for one batch peak, on the reader's click: each
 member that reads the consensus formula and is stated a level, with that
 level's evidence and lift and whose it is, its sample's run's or the batch's

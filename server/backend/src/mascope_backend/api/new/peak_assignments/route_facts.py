@@ -22,7 +22,7 @@ What it records:
   exclusions that apply, and ``fact``: whether a route clears its bar with
   nothing excluding it.
 
-Nothing reads it yet: the level does once MAS-1634 takes peaky's rules. The
+The batch's identification level reads it, for 4a (``batch_level``). The
 co-variation record (``provenance.co_variation``) is left as it is. The record
 stands while the batch peak's consensus names the formula and mechanism it was
 read for, as the co-variation record does (``batch_peaks.compute_consensus``).

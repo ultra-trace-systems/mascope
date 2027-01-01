@@ -25,7 +25,7 @@ it tests):
   ion; an isotope line untested. With no anchored chain nothing is excluded,
   and no competitor is listed.
 
-Nothing reads it yet: the level does once MAS-1634 takes peaky's rules. The
+The batch's identification level reads it (``batch_level``). The
 batch's series record (``provenance.series``, step 4.1's walk) is left as it
 is. The record stands while the batch peak's consensus names the reading it
 was read for, as the window record does.

@@ -6,8 +6,8 @@ verdict on a tier or a level: the facts of ``docs/dev/assignment_levels.md``
 ("The fact map", step 0 and step 4), the reference's batch vetoes
 (``iso_veto``, ``label_veto``) under its own names. The rules are the
 library's (``mascope_tools.composition.batch_vetoes``); this module finds the
-lines each reads and records what they say. Nothing reads them yet: the
-identification level does (MAS-1634).
+lines each reads and records what they say. The batch's identification level
+reads them (``batch_level``).
 
 Per committed monoisotopic batch peak (``batch_isotopologues.is_parent``):
 
