@@ -905,6 +905,27 @@ describe('the keyboard in the outline', () => {
     expect(mocks.app.data.batch.focus).not.toHaveBeenCalled()
   })
 
+  it("brings the focused node's own row into view, not its box with the children", async () => {
+    await setup()
+    const scrolled = []
+    const scrollIntoView = vi.fn(function (options) {
+      scrolled.push([this.closest('[role="treeitem"]'), options])
+    })
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+    try {
+      node('Run 1').focus()
+      await press('ArrowLeft')
+      expect(focused()).toBe('Alpha')
+      const [element, options] = scrolled.at(-1)
+      expect(element).toBe(node('Alpha'))
+      expect(scrollIntoView.mock.contexts.at(-1).classList.contains('node-row')).toBe(true)
+      expect(options).toEqual({ block: 'nearest' })
+    } finally {
+      Element.prototype.scrollIntoView = original
+    }
+  })
+
   it('goes to a node with Enter or Space, as a click on its name does', async () => {
     await setup()
     node('Run 2').focus()

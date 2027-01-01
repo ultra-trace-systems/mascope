@@ -160,9 +160,14 @@ const itemOf = (target) => {
   const item = target?.closest?.('[role="treeitem"]')
   return item && list.value?.contains(item) ? item : null
 }
+// The browser scrolls a focused element into view only when none of it shows,
+// and an open node's box holds all its children: its own row can be out of
+// sight while a child is on screen. So the row is brought into view itself.
 const onFocusin = (event) => {
   const item = itemOf(event.target)
-  if (item) last.value = item.dataset.key
+  if (!item) return
+  last.value = item.dataset.key
+  item.querySelector(':scope > .node-row')?.scrollIntoView?.({ block: 'nearest' })
 }
 const focusNode = (key) =>
   [...(list.value?.querySelectorAll('[role="treeitem"]') ?? [])]
