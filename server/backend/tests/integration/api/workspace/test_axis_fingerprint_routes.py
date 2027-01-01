@@ -926,13 +926,18 @@ async def test_a_stored_document_answers_small_and_quick(
     made = await make_item()
     target = made.file if route == FILE_ROUTE else made.item
 
-    started = time.perf_counter()
-    resp = await guest_client.get(route.format(target))
-    elapsed = time.perf_counter() - started
+    took = []
+    for _ in range(3):
+        started = time.perf_counter()
+        resp = await guest_client.get(route.format(target))
+        took.append(time.perf_counter() - started)
+        served(resp)
+        assert len(resp.content) < 64 * 1024
 
-    served(resp)
-    assert len(resp.content) < 64 * 1024
-    assert elapsed < 1.0
+    # A request takes some 20 ms. A CI runner stalls for a second or more now
+    # and then, which lengthens the request in flight and not the next one, so
+    # the fastest of the three is held to the bound.
+    assert min(took) < 1.0, took
 
 
 # ============= Who may read them =============
