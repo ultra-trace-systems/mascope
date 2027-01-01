@@ -248,12 +248,26 @@ const profileOptions = computed(() => [
     label: profileName({ profile: preset.name, profile_label: preset.label })
   }))
 ])
+// How many samples took the context from each source, and how their
+// environments named one, over every record of the preview. A server that
+// counts neither names one source a record.
+const counted = (key, fallback = () => null) => {
+  const counts = {}
+  for (const record of preview.value ?? []) {
+    const own = record[key] ?? { [fallback(record)]: record.samples ?? 1 }
+    for (const [name, count] of Object.entries(own)) counts[name] = (counts[name] ?? 0) + count
+  }
+  return counts
+}
+const contextSources = computed(() =>
+  counted('context_sources', (record) => record.context_source ?? 'profile')
+)
+const environmentContexts = computed(() => counted('environment_contexts'))
+
 // Samples whose contexts differ take each profile's own, unless a sample's
 // environments named one: then they differ per sample.
 const severalContexts = computed(() =>
-  (preview.value ?? []).some((record) => record.context_source === 'environment')
-    ? 'per sample'
-    : "each profile's own"
+  contextSources.value.environment ? 'per sample' : "each profile's own"
 )
 const contextOptions = computed(() => [
   {
@@ -281,19 +295,30 @@ const NAMED_BY = {
 }
 const contextFrom = computed(() => {
   if (!contextIsAuto.value) return null
-  const source = shared('context_source')?.context_source
+  const sources = Object.keys(contextSources.value)
   const whose = forBatch.value ? "each sample's" : "the sample's"
-  if (source === 'environment') return `The context is the one set by ${whose} environments.`
-  if (NAMED_BY[source]) return NAMED_BY[source]
-  const disagree = (preview.value ?? []).some(
-    (record) => record.context_source === 'profile' && record.environment_context === 'disagree'
-  )
+  if (sources.length === 1) {
+    if (sources[0] === 'environment') {
+      return `The context is the one set by ${whose} environments.`
+    }
+    if (NAMED_BY[sources[0]]) return NAMED_BY[sources[0]]
+  }
+  const disagree = environmentContexts.value.disagree
+  if (sources.includes('environment')) {
+    const mixed =
+      "Some samples take the context their environments name, the others their profile's default."
+    return disagree ? `${mixed} Some samples' environments name different contexts.` : mixed
+  }
   if (disagree) {
     return forBatch.value
       ? "Some samples' environments name different contexts: those take their profile's default."
       : "The sample's environments name different contexts, so the profile's default is used."
   }
-  return profileIsAuto.value ? null : "The context is the profile's default."
+  // Said for an auto profile too where a tagged sample's environments name no
+  // context; over untagged samples alone it goes without saying.
+  return profileIsAuto.value && !environmentContexts.value.none
+    ? null
+    : "The context is the profile's default."
 })
 const resolvedFrom = computed(() => {
   const said = []
@@ -335,12 +360,24 @@ const listsText = computed(() => {
   const names = (entries) => entries.map((entry) => entry.name).join(', ')
   return `Reads ${read.length} of ${lists.length} reference lists. Leaves out ${names(left)}.`
 })
-// A sample retagged since its last run: nothing re-runs by itself.
+// The environments changed since samples were assigned: their own, or those of
+// other samples of the batch, which select the lists for all of them. Nothing
+// re-runs by itself. Re-assigning the batch reads the lists again for every
+// sample but one with a run of its own, which only its own run does.
 const staleText = computed(() => {
   const count = previewEnvironments.value?.stale_samples ?? 0
   if (!count) return null
-  const verb = count === 1 ? 'has' : 'have'
-  return `${samplesText(count)} ${verb} other environments than at their last run. Assign again to read the lists they select now.`
+  if (!forBatch.value) {
+    return "The batch's environments changed since this sample was last assigned. Assign it again to read the lists they select now."
+  }
+  const runs = previewEnvironments.value.stale_runs ?? 0
+  const changed = `The batch's environments changed since ${samplesText(count)} ${count === 1 ? 'was' : 'were'} last assigned.`
+  const pass = 'Re-assign the batch to read the lists they select now.'
+  if (!runs) return `${changed} ${pass}`
+  const own =
+    runs === 1 ? '1 sample has a run of its own' : `${runs} samples have a run of their own`
+  const again = `${own}: assign ${runs === 1 ? 'it' : 'each'} again from the sample.`
+  return runs < count ? `${changed} ${pass} ${again}` : `${changed} ${again}`
 })
 
 // A named profile is applied as named: over samples of the other polarity it

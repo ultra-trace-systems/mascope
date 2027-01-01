@@ -326,6 +326,7 @@ class TestWhenAPassFoldsFirst:
             "current_action": "assign",
             "last_pass": {"library": LIBRARY, "engine_version": "1.0.0"},
             "library": LIBRARY,
+            "stale_environments": False,
             "engine_version": "1.0.0",
         }
         args.update(overrides)
@@ -348,6 +349,13 @@ class TestWhenAPassFoldsFirst:
 
     def test_another_engine_version(self):
         assert self._reasons(engine_version="1.1.0") == ["engine_changed"]
+
+    def test_environments_changed_since_the_folds(self):
+        assert self._reasons(stale_environments=True) == ["environments_changed"]
+        # Each sample keeps what its fold read, so no pass is needed to compare.
+        assert self._reasons(stale_environments=True, last_pass=None) == [
+            "environments_changed"
+        ]
 
     def test_no_pass_yet_compares_no_library_and_no_engine(self):
         assert self._reasons(last_pass=None, engine_version="9.9.9") == []

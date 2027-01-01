@@ -855,7 +855,8 @@ class BatchPeaksResource(BaseResource):
         with its ``status`` (``done``, ``failed``, ``cancelled`` or
         ``not_run``), ``utc_started``, ``utc_ended`` and the ``outcomes`` of
         its steps; and ``first_stage``, ``fold`` (whether it ran, and why),
-        the ``samples`` it covered and the ``library`` it read. Requires the
+        the ``samples`` it covered, and the ``library`` and the
+        ``environments`` it read. Requires the
         editor role on the batch's workspace.
 
         :param batch_id: The ID of the sample batch.
@@ -924,7 +925,8 @@ class BatchPeaksResource(BaseResource):
         current ones, or recorded none), ``library_changed`` (a target collection or
         reference list since), ``settings_changed`` (the batch's
         assignment settings hash otherwise than the ones the pass ran on),
-        ``engine_changed`` and ``stages_stale``. A
+        ``engine_changed``, ``environments_changed`` (samples read under other
+        environments than select the reference lists now) and ``stages_stale``. A
         curation, a verdict or an import is no reason. ``needs_fold`` says
         whether the next pass folds every sample first, ``fold_reasons`` why.
 

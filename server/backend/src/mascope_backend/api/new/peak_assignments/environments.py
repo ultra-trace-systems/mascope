@@ -19,11 +19,12 @@ cannot lose an identification.
 name exactly one chemistry context takes it (``profiles.resolve_profile``);
 none, or several, falls to what ``auto`` read before environments.
 
-**Stale.** A run records its reading (:meth:`EnvironmentReading.record`).
+**Stale.** A run records its reading (:meth:`EnvironmentReading.record`), and
+a fold without a run keeps it for the sample (``environment_records``).
 Metadata is read through (decision 9), so nothing is written when a tag
 changes: a sample reads stale when its current reading differs from the one
-its latest run recorded, compared on read (:func:`stale_samples`, decision 15,
-MAS-107). Nothing re-runs.
+recorded, compared on read (:func:`stale_samples`, decision 15, MAS-107).
+Nothing re-runs.
 """
 
 from __future__ import annotations
@@ -140,10 +141,12 @@ class EnvironmentReading:
             regimes=None if regimes is None else tuple(regimes),
         )
 
-    def reads_as(self, other: EnvironmentReading) -> bool:
-        """Whether a run under *other* read the lists and the sample's
-        environments as a run under this one would: the stale test."""
-        return self.sample == other.sample and self.regimes == other.regimes
+    def reads_as(
+        self, sample: tuple[str, ...], regimes: tuple[str, ...] | None
+    ) -> bool:
+        """Whether a sample of these environments, in a batch of these
+        regimes, would be read as this reading was: the stale test."""
+        return self.sample == sample and self.regimes == regimes
 
 
 #: The reading of a sample no environment is in play for: every list.
@@ -282,16 +285,21 @@ async def read_batch_environments(
 def stale_samples(
     batch: BatchEnvironments, recorded: Mapping[str, EnvironmentReading]
 ) -> list[str]:
-    """The samples whose latest run read other environments than they carry.
+    """The samples read under other environments than they would be now: their
+    own changed, or the regimes of their batch did.
+
+    The batch's regimes are worked out once, so the cost is one comparison a
+    sample: a launcher asks at every change of its chemistry.
 
     :param batch: The batch's environments now.
-    :param recorded: Each sample's latest run's recorded reading, by sample
-        id; a sample with no run is absent and cannot be stale.
+    :param recorded: The reading each sample was last assigned under, by
+        sample id; a sample never assigned is absent and cannot be stale.
     :return: The stale samples' ids, sorted.
     """
+    regimes = batch.regimes()
     return sorted(
         sample_id
         for sample_id, reading in recorded.items()
         if sample_id in batch.by_sample
-        and not batch.reading(sample_id).reads_as(reading)
+        and not reading.reads_as(batch.by_sample[sample_id], regimes)
     )

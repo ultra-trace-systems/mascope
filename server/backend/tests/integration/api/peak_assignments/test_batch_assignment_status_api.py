@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, insert, select, update
+from sqlalchemy import delete, event, insert, select, update
 
 from mascope_backend.api.new.peak_assignments import batch_stages
 from mascope_backend.api.new.peak_assignments.batch_assignment_status import (
@@ -63,11 +63,15 @@ from mascope_backend.api.new.peak_assignments.config import (
     PeakAssignmentConfig,
     settings_hash,
 )
+from mascope_backend.api.new.peak_assignments.model_readers import (
+    record_sample_model,
+)
 from mascope_backend.api.new.peak_assignments.row_terms import BATCH_DECISIONS_KEY
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakRun,
     Dataset,
+    InstrumentFunction,
     PeakAssignment,
     PeakAssignmentRun,
     SampleBatch,
@@ -760,6 +764,62 @@ async def test_a_new_samples_run_makes_it_new_not_resampled(
         await session.commit()
     await _add_run(async_session_factory, s3)
     assert set(_reasons(await _status(guest_client, batch_id))) == {"new_samples"}
+
+
+async def test_a_fold_under_other_environments_is_environments_changed(
+    guest_client, folded, stand_ins, async_session_factory
+):
+    """Samples with no run, whose folds kept environments they no longer
+    carry: the next pass folds them again, and the status says so."""
+    batch_id = folded["batch_id"]
+    async with async_session_factory() as session:
+        function_id = gen_id()
+        session.add(
+            InstrumentFunction(
+                instrument_function_id=function_id,
+                instrument="orbi-test",
+                method_file="assignment-status.meth",
+                datetime_utc=datetime.now(timezone.utc),
+            )
+        )
+        await session.flush()
+        for item in (folded["s1"], folded["s2"]):
+            sample = await session.get(SampleItem, item)
+            file = await session.get(SampleFile, sample.sample_file_id)
+            file.instrument_function_id = function_id
+        # The run the fixture folded each sample from goes; the members stay.
+        await session.execute(
+            delete(PeakAssignmentRun).where(
+                PeakAssignmentRun.sample_item_id.in_([folded["s1"], folded["s2"]])
+            )
+        )
+        await session.commit()
+    await _pass(batch_id)
+    status = await _status(guest_client, batch_id)
+    assert (status["state"], status["needs_fold"]) == ("current", False)
+
+    await record_sample_model(
+        folded["s1"],
+        {
+            "environments": {
+                "sample": ["forest"],
+                "batch": {"forest": 2},
+                "untagged": 0,
+                "regimes": ["biogenic_soa"],
+            }
+        },
+    )
+    status = await _status(guest_client, batch_id)
+    assert status["state"] == "behind"
+    assert _reasons(status) == {
+        "environments_changed": {
+            "reason": "environments_changed",
+            "count": 1,
+            "sample_item_ids": [folded["s1"]],
+            "detail": None,
+        }
+    }
+    assert status["fold_reasons"] == ["environments_changed"]
 
 
 async def _attach_collection(async_session_factory, batch_id) -> str:

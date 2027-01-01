@@ -89,6 +89,7 @@ const FOLD_REASONS = {
   import: 'the current run was an imported result',
   library_changed: 'a target collection or reference list changed',
   engine_changed: 'the last assignment ran under another engine version',
+  environments_changed: "the batch's environments changed",
   asked: 'asked for: Re-assign from scratch'
 }
 

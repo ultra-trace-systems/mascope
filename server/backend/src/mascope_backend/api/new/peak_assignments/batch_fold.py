@@ -44,6 +44,9 @@ from mascope_backend.api.new.peak_assignments.engine import (
     measurement_model_record,
     scoring_snapshot,
 )
+from mascope_backend.api.new.peak_assignments.environment_records import (
+    ENVIRONMENTS_KEY,
+)
 from mascope_backend.api.new.peak_assignments.fold_view import fold_run_id
 from mascope_backend.api.new.peak_assignments.pipeline import (
     INGEST_FOLD,
@@ -706,7 +709,8 @@ async def keep_fold(
     them). Its rows are shaped as ledger rows, stamped with the derived run's
     id: the run they will never be. The model it scored and capped them at is
     kept for the sample (``model_readers.record_sample_model``), which every reader
-    outside a run reads where the sample has no run.
+    outside a run reads where the sample has no run, and so are the environments
+    it read the sample under (``environment_records``).
 
     :param defer_consensus_to: As for ``fold_sample_into_batch_peaks``: a
         whole-batch walk collects the anchors touched and recomputes once.
@@ -742,6 +746,9 @@ async def keep_fold(
                 window=ctx.window,
             ),
             ENVELOPE_TOLERANCE_KEY: ctx.envelope.record(),
+            # What it read the sample's lists and context under, so a retag
+            # shows (``environment_records.stale_environments``).
+            ENVIRONMENTS_KEY: ctx.resolved_profile.environments.record(),
         },
     )
     return batch

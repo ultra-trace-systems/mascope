@@ -12,9 +12,9 @@ one context.
 
 Beside the resolutions, the preview says what the environments of the batch
 make of the reference lists (:func:`environment_preview`): the environments
-with their sample counts, the regimes, every active list and whether it will
-be read, and whether the batch is stale, its samples' environments now not
-those their latest runs recorded (decision 15 of
+with their sample counts, the regimes, every list the samples may read and
+whether it will be read, and whether the batch is stale, its samples'
+environments now not those they were last assigned under (decision 15 of
 ``docs/dev/sample_filters_and_metadata.md``). A mixed batch is shown, not
 refused.
 """
@@ -26,18 +26,17 @@ from collections import Counter
 from sqlalchemy import select
 
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
-from mascope_backend.api.new.peak_assignments.config import (
-    IN_APP_ENGINE,
-    PeakAssignmentConfig,
+from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+from mascope_backend.api.new.peak_assignments.environment_records import (
+    lists_read,
+    stale_environments,
 )
 from mascope_backend.api.new.peak_assignments.environments import (
     BatchEnvironments,
     EnvironmentReading,
     read_batch_environments,
-    stale_samples,
 )
 from mascope_backend.api.new.peak_assignments.profiles import (
-    RESOLVED_PROFILE_KEY,
     NamedContext,
     SampleChemistry,
     preview_resolutions,
@@ -46,13 +45,11 @@ from mascope_backend.db import (
     Dataset,
     IonizationMechanism,
     IonizationMode,
-    PeakAssignmentRun,
     SampleBatch,
     SampleFile,
     SampleItem,
     async_session,
 )
-from mascope_reference import sources_read
 
 
 async def named_context_for(sample_batch_id: str | None, session=None) -> NamedContext:
@@ -124,66 +121,28 @@ async def _mode_mechanisms(session, mode_ids: set[str]) -> tuple[dict, dict]:
     return modes, mechanisms
 
 
-async def recorded_environments(
-    session, sample_item_ids: list[str]
-) -> dict[str, EnvironmentReading]:
-    """The environments each sample's latest run recorded.
-
-    The latest completed in-app run that is no decoy: the run the sample's
-    result is. A run recorded before environments were read records none, and
-    reads as an untagged sample's (``EnvironmentReading.from_record``).
-
-    :param session: An open session.
-    :param sample_item_ids: The samples.
-    :return: The recorded reading per sample that has such a run.
-    """
-    if not sample_item_ids:
-        return {}
-    rows = (
-        await session.execute(
-            select(
-                PeakAssignmentRun.sample_item_id,
-                PeakAssignmentRun.config[RESOLVED_PROFILE_KEY],
-            )
-            .where(
-                PeakAssignmentRun.sample_item_id.in_(sample_item_ids),
-                PeakAssignmentRun.status == "completed",
-                PeakAssignmentRun.engine == IN_APP_ENGINE,
-                PeakAssignmentRun.decoy.is_(None),
-            )
-            .order_by(
-                PeakAssignmentRun.sample_item_id,
-                PeakAssignmentRun.peak_assignment_run_utc_created.desc(),
-            )
-            .distinct(PeakAssignmentRun.sample_item_id)
-        )
-    ).all()
-    return {
-        sample_item_id: EnvironmentReading.from_record(
-            snapshot.get("environments") if isinstance(snapshot, dict) else None
-        )
-        for sample_item_id, snapshot in rows
-    }
-
-
 async def environment_preview(
-    session, batch: BatchEnvironments, sample_item_ids: list[str]
+    session,
+    batch: BatchEnvironments,
+    sample_item_ids: list[str],
+    polarities: set[str | None],
 ) -> dict:
     """What the batch's environments make of the reference lists, and whether
     the samples read stale.
 
-    The environments, the regimes and the lists are the batch's whatever the
-    scope, as a sample is read under its batch's lists; the stale count is of
-    the samples previewed.
+    The environments and the regimes are the batch's whatever the scope, as a
+    sample is read under its batch's lists; the lists are those a previewed
+    sample's polarity reads, and the stale count is of the samples previewed.
 
     :param session: An open session.
     :param batch: The environments of the samples' batch, read now.
     :param sample_item_ids: The samples previewed: the batch's, or one.
+    :param polarities: Their polarities.
     :return: The record the preview carries beside its resolutions.
     """
     reading = batch.reading(None)
     labels = dict(reading.labels)
-    stale = stale_samples(batch, await recorded_environments(session, sample_item_ids))
+    stale = await stale_environments(session, batch, sample_item_ids)
     return {
         "environments": [
             {"key": key, "label": labels.get(key, key), "samples": count}
@@ -193,10 +152,11 @@ async def environment_preview(
         "regimes": None if reading.regimes is None else list(reading.regimes),
         "lists": [
             {**source.record(), "read": source.read}
-            for source in await sources_read(session, reading.regime_set)
+            for source in await lists_read(session, reading.regime_set, polarities)
         ],
         "stale": bool(stale),
         "stale_samples": len(stale),
+        "stale_runs": len(stale.runs),
     }
 
 
@@ -271,7 +231,10 @@ async def preview_profiles(
         named_context = await named_context_for(sample_batch_id, session)
         batch = await read_batch_environments(session, sample_batch_id)
         environments = await environment_preview(
-            session, batch, [row.sample_item_id for row in samples]
+            session,
+            batch,
+            [row.sample_item_id for row in samples],
+            {row.polarity for row in samples},
         )
     # Samples that resolve alike are one group: the same mode, polarity and
     # instrument class, and the same environments of their own.

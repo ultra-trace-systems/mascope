@@ -462,8 +462,9 @@ class AssignBatchBody(RequestBodyModel):
             "Whether the pass folds every sample first, as a rebuild does: "
             "``always``, or ``auto`` where the ledger cannot be a starting "
             "point - no batch peaks, an import current, a target collection "
-            "or reference list changed since the last pass, or the last pass "
-            "ran under another engine version (``batch_stages.needs_fold``)."
+            "or reference list changed since the last pass, the last pass "
+            "ran under another engine version, or the environments that select "
+            "the lists changed (``batch_stages.needs_fold``)."
         ),
     )
     config: PeakAssignmentConfig | None = Field(
@@ -1573,7 +1574,8 @@ async def get_batch_assignment_status_route(
     samples it covered, ``resampled`` (a sample re-run since it started
     whose newest in-app run read older batch decisions than the current
     ones, or recorded none), ``library_changed`` (a target collection or reference
-    list since), ``engine_changed`` and ``stages_stale`` (a stage stale for
+    list since), ``engine_changed``, ``environments_changed`` (samples folded
+    under other environments than select the lists now) and ``stages_stale`` (a stage stale for
     any other reason, ``read_again`` among them: a sample it skipped reads
     again). A curation, a verdict or an import is none, and so are the
     samples a stage could not read: it is current with them, and each of

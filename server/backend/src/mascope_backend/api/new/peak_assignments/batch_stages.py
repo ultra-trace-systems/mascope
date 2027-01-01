@@ -40,7 +40,8 @@ too, and no stage runs on what an earlier one has not settled.
 end. Each stage's steps write into the pass's run instead of opening their
 own (``batch_runs.in_batch_run``), and the run's ``summary`` holds every
 stage under ``stages`` with its status, start, end and outcome, beside what
-the pass read: the samples it covered and the library (:func:`library_read`).
+the pass read: the samples it covered, the library (:func:`library_read`) and
+the environments (``environment_records.environments_read``).
 A pass started as one is action ``assign``; one a step's own route starts
 keeps that step's action. A pass folds every sample first, today's rebuild,
 when asked to (``fold="always"``) or when the ledger cannot be a starting
@@ -215,6 +216,10 @@ from mascope_backend.api.new.peak_assignments.config import (
 )
 from mascope_backend.api.new.peak_assignments.continuity import (
     recompute_batch_continuity,
+)
+from mascope_backend.api.new.peak_assignments.environment_records import (
+    environments_read,
+    stale_folds,
 )
 from mascope_backend.api.new.peak_assignments.kept_measurement import KeptMeasurement
 from mascope_backend.db import (
@@ -1108,6 +1113,7 @@ FOLD_NO_BATCH_PEAKS = "no_batch_peaks"
 FOLD_IMPORTED = "import"
 FOLD_LIBRARY_CHANGED = "library_changed"
 FOLD_ENGINE_CHANGED = "engine_changed"
+FOLD_ENVIRONMENTS_CHANGED = "environments_changed"
 #: ``fold="always"``: the person asked for it.
 FOLD_ASKED = "asked"
 
@@ -1118,6 +1124,7 @@ def fold_reasons(
     current_action: Optional[str],
     last_pass: Optional[dict],
     library: dict,
+    stale_environments: bool,
     engine_version: str = PEAK_ASSIGNMENT_ENGINE_VERSION,
 ) -> list[str]:
     """Why the ledger cannot be a starting point for a pass, which then folds
@@ -1129,11 +1136,17 @@ def fold_reasons(
       only a fold reads them. Not the batch's ``rematch`` status, which
       belongs to the targeted matcher and which a rematch clears, not a fold.
     - The last pass ran under another engine version.
+    - The environments of a sample with no run of its own, or the regimes of
+      its batch, changed since it was folded: they select the lists, which
+      only a fold reads. Each sample keeps what its fold read, so this holds
+      before the first pass too.
 
     :param last_pass: The batch's last completed pass (:func:`last_pass`):
         its ``library`` and ``engine_version``; None where no pass completed,
         and the ledger is what the folds at ingest built.
     :param library: The library as it reads now (:func:`library_read`).
+    :param stale_environments: Whether a sample's fold read other environments
+        than it would now (``environment_records.stale_folds``).
     """
     reasons = []
     if not n_batch_peaks:
@@ -1146,6 +1159,8 @@ def fold_reasons(
             reasons.append(FOLD_LIBRARY_CHANGED)
         if last_pass.get("engine_version") not in (None, engine_version):
             reasons.append(FOLD_ENGINE_CHANGED)
+    if stale_environments:
+        reasons.append(FOLD_ENVIRONMENTS_CHANGED)
     return reasons
 
 
@@ -1201,11 +1216,13 @@ async def needs_fold(sample_batch_id: str) -> list[str]:
         current = await current_run(session, sample_batch_id)
         last = await last_pass(session, sample_batch_id)
         library = await library_read(session, sample_batch_id)
+        stale = await stale_folds(session, sample_batch_id)
     return fold_reasons(
         n_batch_peaks=n_batch_peaks,
         current_action=current.action if current is not None else None,
         last_pass=last,
         library=library,
+        stale_environments=bool(stale),
     )
 
 
@@ -1257,6 +1274,7 @@ class PassRecord:
         self.fold: dict = {"ran": False, "reasons": []}
         self.samples: list[str] = []
         self.library: Optional[dict] = None
+        self.environments: Optional[dict] = None
         self.settings_hash = settings_hash
         self.entries: dict[str, dict] = {}
         for name, label, phase in [(FOLD_STAGE, FOLD_LABEL, PHASE_GATHER)] + [
@@ -1272,6 +1290,13 @@ class PassRecord:
             }
         self.planned: list[str] = []
         self.running: Optional[str] = None
+
+    async def read(self, sample_batch_id: str) -> None:
+        """What the pass reads: its samples, the library, the environments."""
+        async with async_session() as session:
+            self.samples = await batch_samples(session, sample_batch_id)
+            self.library = await library_read(session, sample_batch_id)
+            self.environments = await environments_read(session, sample_batch_id)
 
     def plan(self, stages: Iterable[str]) -> None:
         """The stages the pass runs, in order, the fold first where it folds."""
@@ -1318,6 +1343,7 @@ class PassRecord:
             "fold": self.fold,
             "samples": self.samples,
             "library": self.library,
+            "environments": self.environments,
             "settings_hash": self.settings_hash,
             "stages": list(self.entries.values()),
         }
@@ -1628,9 +1654,7 @@ async def assign_batch(
         # Read again under the run, which no second pass, rebuild or import
         # gets past: what the pass does is what it records.
         reasons, stages = await plan_pass(sample_batch_id, from_stage, fold, config)
-        async with async_session() as session:
-            record.samples = await batch_samples(session, sample_batch_id)
-            record.library = await library_read(session, sample_batch_id)
+        await record.read(sample_batch_id)
         record.fold = {"ran": bool(reasons), "reasons": reasons}
         record.plan(([FOLD_STAGE] if reasons else []) + [s.value for s in stages])
         n_stages = len(record.planned)
@@ -1766,6 +1790,7 @@ __all__ = [
     "FOLD_ASKED",
     "FOLD_AUTO",
     "FOLD_ENGINE_CHANGED",
+    "FOLD_ENVIRONMENTS_CHANGED",
     "FOLD_IMPORTED",
     "FOLD_LABEL",
     "FOLD_LIBRARY_CHANGED",

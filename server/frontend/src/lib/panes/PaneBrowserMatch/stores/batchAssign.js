@@ -106,6 +106,8 @@ export function behindWords(reason, status) {
       return `${plural(count, 'sample')} assigned again on their own since the last assignment`
     case 'library_changed':
       return 'Target collections or reference lists changed since the last assignment'
+    case 'environments_changed':
+      return "The batch's environments changed since the last assignment"
     case 'settings_changed':
       return 'Assignment settings changed since the last assignment'
     case 'engine_changed': {
