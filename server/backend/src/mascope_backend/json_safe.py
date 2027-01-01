@@ -22,6 +22,8 @@ choose the format itself.
 """
 
 import math
+import re
+from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -33,6 +35,12 @@ import numpy as np
 # its ``.item()`` an integer of nanoseconds or a ``timedelta``: it is not one.
 NUMPY_JSON_SCALARS = (np.number, np.bool_)
 _NOT_NUMBERS = (np.timedelta64,)
+
+# A dict key that reads as a field name: lower-case snake_case, as the API's
+# fields are. Any other key (a formula, an id, a file name, a number) is taken
+# for data, which a log line should not carry. Data that happens to be a
+# lower-case word cannot be told from a field, and is shown.
+_FIELD_NAME = re.compile(r"[a-z_][a-z0-9_]{0,63}")
 
 
 def is_numpy_json_scalar(value: Any) -> bool:
@@ -71,6 +79,50 @@ def non_finite_to_none(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [non_finite_to_none(item) for item in value]
     return value
+
+
+def non_finite_paths(value: Any) -> Counter[str]:
+    """
+    Where a JSON-shaped payload holds non-finite floats, and how many.
+
+    Finds the floats :func:`non_finite_to_none` replaces. A path joins dict
+    keys with dots and writes every list position as ``[]``, so one column of
+    a table is one path: ``data[].height``. A key that is not
+    lower-case snake_case, as the API's field names are, is written ``*``,
+    which keeps data used as a key, such as a formula or an id, out of the
+    log. A payload that is itself a non-finite float has the path
+    ``(top level)``.
+
+    A walk of its own, for a caller that already knows the payload holds such
+    a float: the Socket.IO codec and the strict render do not pay for it.
+
+    :param value: A payload of dicts, lists, tuples and scalars
+    :type value: Any
+    :return: The number of non-finite floats at each path
+    :rtype: Counter[str]
+    """
+    counts: Counter[str] = Counter()
+    # The steps down to the value being looked at, joined only at a find.
+    steps: list[str] = []
+
+    def walk(item: Any) -> None:
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                counts["".join(steps).removeprefix(".") or "(top level)"] += 1
+        elif isinstance(item, dict):
+            for key, inner in item.items():
+                named = isinstance(key, str) and _FIELD_NAME.fullmatch(key)
+                steps.append(f".{key}" if named else ".*")
+                walk(inner)
+                steps.pop()
+        elif isinstance(item, (list, tuple)):
+            steps.append("[]")
+            for inner in item:
+                walk(inner)
+            steps.pop()
+
+    walk(value)
+    return counts
 
 
 def numpy_scalars_to_python(value: Any) -> tuple[Any, bool]:

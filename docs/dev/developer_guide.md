@@ -1437,8 +1437,9 @@ Endpoints return responses in a unified structure to simplify client-side parsin
 Numbers in a response must be finite: JSON has no NaN or Infinity, so return
 `None` for a missing value. `@api_route` renders with `NanSafeJSONResponse`
 (`api/lib/api_features.py`): a non-finite float that slips through is sent as
-`null`, and a WARNING naming the route is logged, which reaches error
-monitoring so that the route gets fixed. Only floats are mapped, so text such
+`null`, and a WARNING is logged, which reaches error monitoring so that the
+route gets fixed. It names the route and where the values were, with a count
+for each place (`data[].height (3)`). Only floats are mapped, so text such
 as a formula `"NaN"` is sent as it is.
 
 ### Error handling

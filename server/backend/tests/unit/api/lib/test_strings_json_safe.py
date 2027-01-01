@@ -14,7 +14,11 @@ import pandas as pd
 import pytest
 
 from mascope_backend.api.lib.utils import strings_json_safe
-from mascope_backend.json_safe import non_finite_to_none, numpy_scalars_to_python
+from mascope_backend.json_safe import (
+    non_finite_paths,
+    non_finite_to_none,
+    numpy_scalars_to_python,
+)
 
 
 def test_missing_string_becomes_none():
@@ -210,3 +214,49 @@ def test_a_numpy_key_that_is_no_number_is_left_as_it_is(scalar):
 
     assert next(iter(result["m"])) is scalar
     assert converted is False
+
+
+# Where the non-finite floats are, for the WARNING of a response that held some.
+
+NAN = float("nan")
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        pytest.param(
+            {"data": [{"height": NAN, "mz": 1.0}, {"height": np.float64("inf")}]},
+            {"data[].height": 2},
+            id="list-positions-collapse",
+        ),
+        pytest.param(
+            {"fit": {"error": NAN}, "rows": [(1.0, NAN), [-float("inf")]]},
+            {"fit.error": 1, "rows[][]": 2},
+            id="nested-dict-tuple-list",
+        ),
+        pytest.param(
+            {"_x": NAN, "mz_2": NAN, "a" * 64: NAN},
+            {"_x": 1, "mz_2": 1, "a" * 64: 1},
+            id="field-names",
+        ),
+        pytest.param([{"a": NAN}], {"[].a": 1}, id="list-at-the-top"),
+        pytest.param(NAN, {"(top level)": 1}, id="bare-float"),
+        pytest.param(
+            {
+                "by": {
+                    "C6H6+": NAN,
+                    "C6H12O6": NAN,
+                    "aB3dE6gH9jK2mN5p": NAN,
+                    "some file.raw": NAN,
+                    7: NAN,
+                    "a" * 65: NAN,
+                }
+            },
+            {"by.*": 6},
+            id="keys-that-are-data",
+        ),
+        pytest.param({"a": 1.5, "b": ["NaN", None, True, 3]}, {}, id="nothing"),
+    ],
+)
+def test_non_finite_paths_counts_each_place(payload, expected):
+    assert non_finite_paths(payload) == expected
