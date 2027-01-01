@@ -296,22 +296,24 @@ up to date.
 
 !!! note "Matching and peak assignment coexist"
 
-    [Peak assignment](../how-it-works/peak-assignment.md) is off by default;
-    switched on, it adds its views to the Sample tab, but it takes nothing
-    away here. The
-    Match tab, the *Open match* action, the batch chart's
-    click-through, the match-parameter drawer and *Rate Match* all work the
-    same whether assignment is on or off. The two answer different questions:
-    Match reads one *target* ion, in one sample or across the batch on the
-    Batch tab; the Sample tab reads every *peak* of one sample.
+    [Peak assignment](../how-it-works/peak-assignment.md) is off by default.
+    Switched on, the assignment ledger takes the main area in place of the
+    collection and ion tables and the chart tabs, and the collections are
+    matched and scored as before. A target's match is one click away: **Open
+    match**, on the right-click menu of a ledger row a target compound names or
+    on that row's card, shows the Match view described here in the detail
+    column, with the match-parameter drawer and *Rate Match*. **Back to the
+    assignment** closes it. The two answer different questions: Match reads one
+    *target* ion in one sample, the ledger reads every *peak*.
 
 ### Tune the match parameters
 
-In the **Match** tab, the sliders button (top-left, *Match parameters*) opens
-the parameter drawer for the visualized ion. **Isotope settings** (**m/z
+In the **Match** tab, or in the Match view that **Open match** shows with peak
+assignment on, the sliders button (top-left, *Match parameters*) opens the
+parameter drawer for the visualized ion. **Isotope settings** (**m/z
 tolerance [ppm]**, **Min. isotope abundance [%]**, **Isotope ratio
 tolerance**) and **Peak settings** (**Min. peak intensity**) change what
-counts as a match. The Match tab redraws as you change one of them, except
+counts as a match. The match redraws as you change one of them, except
 **Min. isotope abundance [%]**, which takes effect when matches are next
 computed. The **Match score thresholds** (**Possible match [%]**, **Probable
 match [%]**) only re-categorise the scores you already have. **Save

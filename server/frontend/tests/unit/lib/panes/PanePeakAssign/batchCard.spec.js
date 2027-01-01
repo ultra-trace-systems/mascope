@@ -545,6 +545,22 @@ describe('the batch card: the other cases', () => {
     expect(byId(wrapper, 'target-as').text()).toContain('The target')
   })
 
+  // Open match (MAS-713, decided in MAS-1772) sits under the answer of a
+  // target's card: the batch card offers it where its consensus names one.
+  it('offers Open match where the consensus names a target, and none where it does not', async () => {
+    app = makeApp({ ...ROW, reference_listing: { name: 'Lactic acid', total: 1 } })
+    let wrapper = await mountCard()
+    expect(wrapper.find('[data-testid="card-open-match-wrap"]').exists()).toBe(false)
+    wrapper.unmount()
+
+    app = makeApp({
+      ...ROW,
+      reference_listing: { total: 0, target: { name: 'The target', inchikey: 'K', listed: true } }
+    })
+    wrapper = await mountCard()
+    expect(wrapper.find('[data-testid="card-open-match-wrap"]').exists()).toBe(true)
+  })
+
   it('offers the one sample of a batch peak in one alone', async () => {
     app = makeApp({ ...ROW, n_present: 1, n_assigned: 1, n_winner: 1 })
     series = {

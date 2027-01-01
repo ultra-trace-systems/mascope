@@ -83,17 +83,43 @@ async function hasFolded(api, batchId, sampleId) {
 }
 
 /**
+ * A target collection of the scratch workspace that holds the compounds of the
+ * first of `sourceBatchId`'s collections that has any, attached to `batchId`.
+ * A copy's run then names targets, and a target row's Open match has a
+ * collection to open in (MAS-713). The copy takes the default collection type,
+ * so a calibrant list does not recalibrate the copies. None where the source
+ * batch has no collection with compounds.
+ */
+async function copyTargets(api, scratch, sourceBatchId, batchId) {
+  const collections =
+    (await api.get(`/match/records/collection?sample_batch_id=${sourceBatchId}`)).data ?? []
+  for (const { target_collection_id: id } of collections) {
+    const detail = (await api.get(`/target/collections/${id}`)).data
+    const compounds = (detail?.target_compounds ?? []).map((c) => c.target_compound_id)
+    if (!compounds.length) continue
+    await api.post('/target/collections', {
+      target_collection_name: `e2e-targets-${scratch.id}`,
+      workspace_id: scratch.workspace.workspace_id,
+      target_compound_ids: compounds,
+      sample_batch_ids: [batchId]
+    })
+    return
+  }
+}
+
+/**
  * Copies of demo samples in a batch of the scratch workspace, assigned: each
  * copy's run launched and waited for until it completed. `source` is a place
  * from findDemoSample: its `samples` are copied where it has them, else its
  * one `sample`. With `folded`, it waits on until every copy's run has also
  * folded into the batch's batch peaks, which a run reads completed before.
- * Skips where the backend refuses to assign (403): a stack whose frontend
- * shows the views while its backend has assignment off.
+ * With `targets`, the batch gets a copy of the source batch's target compounds
+ * first (copyTargets). Skips where the backend refuses to assign (403): a
+ * stack whose frontend shows the views while its backend has assignment off.
  *
  * Returns the place of the first copy, with every copy under `samples`.
  */
-export async function assignedCopy(api, scratch, source, { folded = false } = {}) {
+export async function assignedCopy(api, scratch, source, { folded = false, targets = false } = {}) {
   const sources = source.samples ?? [source.sample]
   const batch = await scratch.createBatch(`e2e-assigned-${scratch.id}`)
   await api.post('/sample/items/copy', {
@@ -111,6 +137,7 @@ export async function assignedCopy(api, scratch, source, { folded = false } = {}
       { timeout: 60_000 }
     )
     .toBe(sources.length)
+  if (targets) await copyTargets(api, scratch, source.batch.sample_batch_id, batch.sample_batch_id)
 
   const runIds = {}
   for (const sample of samples) {

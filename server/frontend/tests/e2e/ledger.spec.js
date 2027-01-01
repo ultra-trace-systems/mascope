@@ -21,7 +21,9 @@ import {
  * (fixtures/assignment.js): two samples of one demo batch copied into a batch
  * of a scratch workspace, each assigned, and waited for until both runs have
  * folded into the batch's batch peaks; then the batch's pass, for the stages a
- * sample's run never runs (the series). Two samples, since the batch ledger
+ * sample's run never runs (the series). The batch gets a copy of the demo
+ * batch's target compounds before the runs, so its rows name targets (Open
+ * match). Two samples, since the batch ledger
  * keeps by default the batch peaks seen in two. The workspace is deleted
  * after the file, so the demo data stays as shipped. On a local instance the
  * whole file took about 100 s, the runs and the pass about half of it.
@@ -119,7 +121,7 @@ test.beforeAll(async ({ browser, playwright }) => {
       return
     }
     made = await newScratch(api)
-    target = await assignedCopy(api, made.scratch, source, { folded: true })
+    target = await assignedCopy(api, made.scratch, source, { folded: true, targets: true })
     await assignBatch(api, target.batch.sample_batch_id)
   } finally {
     await dispose()
@@ -619,6 +621,46 @@ test.describe('the chemistry-first main area', () => {
     await expect.poll(() => ticks(spectrum), { timeout: 30_000 }).not.toEqual(before)
     const series = page.locator('#ChartAssignmentTimeseries')
     await expect(series.locator('.legendtext').first()).toBeVisible({ timeout: 30_000 })
+  })
+
+  // Open match on a target row (MAS-1772): the one way into the Match view,
+  // and with it the match-parameter drawer, in this layout.
+  test("opens a target row's match from its menu, the match parameters there, and back", async ({
+    page
+  }) => {
+    test.setTimeout(90_000)
+    await openLedger(page, target, { sample: true })
+    await expect(page.getByTestId('ledger-count')).toHaveText(/^[\d,]+ peaks?$/, {
+      timeout: 30_000
+    })
+    // The chip is drawn once the rows are in, a moment after the count. The
+    // batch made here gets a copy of the demo batch's target compounds
+    // (assignedCopy), so where the views are required a missing chip fails.
+    const chip = page.getByTestId('targets-chip')
+    const targets = await chip.waitFor({ timeout: 15_000 }).then(
+      () => true,
+      () => false
+    )
+    skipUnlessRequired(!targets, "No row of this sample's ledger names a target")
+    await chip.click()
+    await expect(chip).toHaveAttribute('aria-pressed', 'true')
+
+    await page.locator('.ledger tbody tr').first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Open match' }).click()
+
+    const match = page.getByTestId('detail-match')
+    await expect(match).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('#detail-heading')).toHaveText('Match')
+    // The match loads after the view shows: its isotopes first, then its
+    // parameters.
+    await expect(match.locator('.p-datatable tbody tr').first()).toBeVisible({ timeout: 30_000 })
+    await match.locator('button:has(.pi-sliders-h)').click()
+    await expect(page.locator('.p-drawer').filter({ hasText: 'Match parameters' })).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    await page.getByTestId('match-back').click()
+    await expect(match).toHaveCount(0)
+    await expect(page.getByTestId('detail-card')).toBeVisible()
   })
 
   test('draws the batch chart under the spectrum once a row of Whole batch is plotted', async ({

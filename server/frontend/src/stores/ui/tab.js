@@ -1,6 +1,8 @@
 import { ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
+import { peakAssignmentEnabled } from '@/lib/features'
+
 import { useData } from '../data'
 
 // The tab the others fall back to once what they show is gone, and the one a
@@ -50,16 +52,18 @@ export const useTab = defineStore('app.ui.tab', () => {
     active.value = fallback(active.value)
   }
 
-  // When visualized ion unfocused, leave the Match tab (see fallback()).
-  // Runs whatever the peak_assignment flag says: the Match tab is always
-  // rendered, so visualizing an ion always has somewhere to go.
+  // When visualized ion unfocused, leave the Match tab (see fallback()). A
+  // newly visualized ion brings the Match tab forward in the layout without
+  // peak assignment. With it on there is no Match tab: *Open match* shows the
+  // match in the detail column in place of the card (MAS-713, MAS-1772), and
+  // `active` stays the ledger's scope.
   watch(
     () => data.match.visualized.ion,
     (visualized) => {
       if (hydrating.value) return
       if (!visualized && active.value === 'match') {
         leaveStale()
-      } else if (visualized && active.value !== 'sample') {
+      } else if (visualized && active.value !== 'sample' && !peakAssignmentEnabled) {
         active.value = 'match'
       }
     }

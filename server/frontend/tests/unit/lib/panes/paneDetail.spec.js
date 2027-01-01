@@ -6,7 +6,8 @@ import { createPinia, setActivePinia } from 'pinia'
 // The detail column of the chemistry-first main area (MAS-713): no tabs, three
 // rows - the inspector card, the spectrum, the time series - in a vertical
 // splitter. The scope (the tab store's `active`) picks the card, and on Whole
-// batch with batch peaks plotted the time series is the batch chart.
+// batch with batch peaks plotted the time series is the batch chart. A match
+// opened from a target row (Open match, MAS-1772) takes the three rows' place.
 
 vi.mock('@/lib/charts', () => ({
   ChartSampleSpectrum: { template: '<div class="spectrum" />' },
@@ -33,6 +34,9 @@ vi.mock('@/lib/panes/PanePeakAssign/PanePeakSearch.vue', () => ({
 vi.mock('@/lib/panes/PanePeakAssign/PaneBatchPeak.vue', () => ({
   default: { template: '<div class="batch-card" />' }
 }))
+vi.mock('@/lib/panes/PaneTabMatch', () => ({
+  PaneTabMatch: { template: '<div class="match-pane" />' }
+}))
 
 let app
 vi.mock('@/stores', () => ({ useApp: () => app }))
@@ -40,6 +44,7 @@ vi.mock('@/stores', () => ({ useApp: () => app }))
 const { default: PaneDetail } = await import('@/lib/panes/PaneDetail.vue')
 const { useBatchPeakCard } = await import('@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js')
 const { usePeakSearch } = await import('@/lib/panes/PanePeakAssign/stores/peakSearch.js')
+const { useOpenMatch } = await import('@/lib/panes/PaneBrowserMatch/stores/openMatch.js')
 
 const SplitterStub = {
   name: 'SplitterStub',
@@ -63,7 +68,15 @@ function makeApp({ tab = 'sample', selected = [], sample = { sample_item_id: 's-
     data: {
       batch: { focusedId: 'b-1' },
       sample: { focusedId: sample?.sample_item_id ?? null, focused: sample },
-      batchPeak: { list: [], selected }
+      batchPeak: { list: [], selected },
+      match: {
+        collection: { list: [], focusedId: null, pending: false },
+        visualized: {
+          ion: null,
+          isotopes: null,
+          clear: vi.fn(() => (app.data.match.visualized.ion = null))
+        }
+      }
     },
     ui: { tab: { active: tab }, help: { docUrl: (path = '') => `/docs/${path}` } }
   })
@@ -233,6 +246,78 @@ describe('PaneDetail on Whole batch', () => {
     card.registerLedger(() => true)
     await close()
     expect(document.activeElement).not.toBe(heading)
+    wrapper.unmount()
+    wrapper = null
+    host.remove()
+  })
+})
+
+describe('PaneDetail with a match open', () => {
+  const ION = { target_ion_id: 'ti-1', target_ion_formula: 'NO3-' }
+
+  it.each(['sample', 'batch'])(
+    'shows the Match view in place of the three rows on %s, and Back closes it',
+    async (tab) => {
+      mountDetail({ tab })
+      app.data.match.visualized.ion = ION
+      await wrapper.vm.$nextTick()
+
+      expect(wrapper.find('[data-testid="detail-match"] .match-pane').exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'SplitterStub' }).exists()).toBe(false)
+      expect(wrapper.find('#detail-heading').text()).toBe('Match')
+
+      await wrapper.find('[data-testid="match-back"]').trigger('click')
+      expect(app.data.match.visualized.clear).toHaveBeenCalledOnce()
+      expect(rows()[1]).toBe('spectrum')
+      expect(wrapper.find('[data-testid="match-back"]').exists()).toBe(false)
+    }
+  )
+
+  // `set` is debounced and the match loads after it: the view shows from the
+  // click, saying it is opening, and mounts the match once it arrives (its
+  // parts read the ion).
+  it('says the match is opening from the click on, and shows it once it arrives', async () => {
+    mountDetail()
+    useOpenMatch().requested = true
+    await wrapper.vm.$nextTick()
+    const view = wrapper.find('[data-testid="detail-match"]')
+    expect(view.exists()).toBe(true)
+    expect(view.find('.match-pane').exists()).toBe(false)
+    expect(view.find('.empty').text()).toBe('Opening the match')
+
+    app.data.match.visualized.ion = ION
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="detail-match"] .match-pane').exists()).toBe(true)
+  })
+
+  it('says so where the match could not be read', async () => {
+    mountDetail()
+    useOpenMatch().requested = true
+    app.data.match.visualized.isotopes = []
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="detail-match"] .empty').text()).toBe('No match to show')
+    expect(wrapper.find('[data-testid="match-back"]').exists()).toBe(true)
+  })
+
+  it("puts the batch peak's close away while the match shows", async () => {
+    mountDetail({ tab: 'batch' })
+    useBatchPeakCard().open('bp-1')
+    app.data.match.visualized.ion = ION
+    await flushPromises()
+    expect(wrapper.find('[data-testid="batch-card-close"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="match-back"]').exists()).toBe(true)
+  })
+
+  it('moves the focus to its heading as Back closes the match', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    mountDetail({}, { attachTo: host })
+    app.data.match.visualized.ion = ION
+    await wrapper.vm.$nextTick()
+    const back = wrapper.find('[data-testid="match-back"]')
+    back.element.focus()
+    await back.trigger('click')
+    expect(document.activeElement).toBe(wrapper.find('#detail-heading').element)
     wrapper.unmount()
     wrapper = null
     host.remove()
