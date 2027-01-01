@@ -2319,7 +2319,7 @@ describe('PaneBrowserAssignment the lens', () => {
     useLedgerLensStore().open('sample', SERVED, withRows())
     await wrapper.vm.$nextTick()
     expect(wrapper.vm.rows[1].lensDiffers.tooltip).toContain(
-      "This sample's row reads it as the [13C] line of C8H17NO2 through [M+NH4]+"
+      "This sample's row reads it as the [13C] isotope peak of C8H17NO2 through [M+NH4]+"
     )
   })
 
@@ -2346,10 +2346,177 @@ describe('PaneBrowserAssignment the lens', () => {
     useLedgerLensStore().open('sample', lock, withRows())
     await wrapper.vm.$nextTick()
     expect(wrapper.vm.rows[1].lensDiffers).toEqual({
-      note: 'differs: batch reads the [81Br] line of C6H5BrO',
+      note: 'differs: batch reads the [81Br] isotope peak of C6H5BrO',
       tooltip:
-        'The batch reads this peak as the [81Br] line of C6H5BrO through [M-H]-, ' +
+        'The batch reads this peak as the [81Br] isotope peak of C6H5BrO through [M-H]-, ' +
         "so the group lists it. This sample's row reads it as C10H16O through [M+NH4]+"
+    })
+  })
+
+  // A member whose peak the sample reads as a line of another row's isotope
+  // pattern (MAS-1497): no row of the sample's own stands on it, yet the
+  // sample holds the peak.
+  describe('a member the sample reads as an isotope peak', () => {
+    // C10H16 through [M+H]+, with a 13C line the batch reads as C10H16O
+    // through [M+NH4]+; C10H16O through [M+H]+, with two 13C lines, the first
+    // of which the batch reads as C10H16O itself.
+    const ISO_PEAKS = () => {
+      const peaks = PEAKS()
+      const [h, , o] = peaks
+      o.kids = [
+        {
+          peak_assignment_id: 'o-c0',
+          sample_peak_id: 'p-o-c0',
+          sample_peak_mz: 138.135,
+          owner_peak_assignment_id: 'o',
+          role: 'iso_child',
+          tier: 'assigned',
+          assigned_formula: 'C10H16',
+          ionization_mechanism_id: 'm-h',
+          isotope_label: '13C'
+        }
+      ]
+      h.kids = ['c0', 'c1'].map((key, index) => ({
+        peak_assignment_id: `h-${key}`,
+        sample_peak_id: `p-h-${key}`,
+        sample_peak_mz: 154.13 + index,
+        owner_peak_assignment_id: 'h',
+        role: 'iso_child',
+        // A line's own tier: the ledger sorts it by its M0's.
+        tier: 'candidate',
+        assigned_formula: 'C10H16O',
+        ionization_mechanism_id: 'm-h',
+        isotope_label: index ? '13C2' : '13C'
+      }))
+      return peaks
+    }
+    const GROUP = {
+      ...SERVED,
+      members: [
+        SERVED.members[0],
+        // (a) an isotope peak of another formula
+        {
+          batch_peak_id: 'bp-other',
+          formula: 'C10H16O',
+          mechanism: '[M+NH4]+',
+          mz: 138.135,
+          sample_peak_id: 'p-o-c0'
+        },
+        // (b) an isotope peak of the member's own formula
+        {
+          batch_peak_id: 'bp-own',
+          formula: 'C10H16O',
+          mechanism: '[M+H]+',
+          mz: 154.13,
+          sample_peak_id: 'p-h-c0'
+        },
+        // (c) no peak, or a peak the sample has no row on
+        SERVED.members[2],
+        {
+          batch_peak_id: 'bp-none',
+          formula: 'C10H16O',
+          mechanism: '[M+K]+',
+          mz: 191.08,
+          sample_peak_id: 'p-none'
+        }
+      ]
+    }
+    const tableRows = ref([])
+    async function lensed() {
+      const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+      seed(...ISO_PEAKS())
+      const wrapper = mount(PaneBrowserAssignment, {
+        global: {
+          directives: { tooltip: {}, help: {} },
+          stubs: {
+            ...GLOBAL_STUBS,
+            DataTable: {
+              ...GLOBAL_STUBS.DataTable,
+              watch: {
+                value: { handler: (value) => (tableRows.value = value), immediate: true }
+              }
+            },
+            Column: {
+              setup: () => ({ rows: tableRows }),
+              template:
+                '<div class="col"><template v-for="(row, i) in rows" :key="i">' +
+                '<slot name="body" :data="row" /></template></div>'
+            }
+          }
+        }
+      })
+      useLedgerLensStore().open('sample', GROUP, withRows())
+      await wrapper.vm.$nextTick()
+      return wrapper
+    }
+    const listed = (wrapper) =>
+      wrapper.vm.rows.map((row) => [
+        row.ledgerKind ?? row.peak_assignment_id,
+        row.lensDiffers?.note ?? row.pseudoNote ?? null
+      ])
+
+    it('lists it as the line it is, says it differs, and greys only a peak it lacks', async () => {
+      const wrapper = await lensed()
+      expect(listed(wrapper)).toEqual([
+        ['h', null],
+        ['o-c0', 'differs: batch reads C10H16O'],
+        ['h-c0', 'differs: batch reads C10H16O, not an isotope peak'],
+        ['absent', 'not in this sample'],
+        ['absent', 'not in this sample']
+      ])
+      const [, other, own] = wrapper.vm.rows
+      expect(other).toMatchObject({ isChild: true, lineOf: 'C10H16', lensLabel: '[M+NH4]+' })
+      expect(own).toMatchObject({ isChild: true, lineOf: 'C10H16O', lensLabel: '[M+H]+' })
+      // Decorated as under its M0: it sorts with its family, by the M0's tier.
+      expect(own.tierRank).toBe(wrapper.vm.rows[0].tierRank)
+      expect(other.lensDiffers.tooltip).toBe(
+        'The batch reads this peak as C10H16O through [M+NH4]+, so the group lists it. ' +
+          "This sample's row reads it as the [13C] isotope peak of C10H16 through [M+H]+"
+      )
+      expect(own.lensDiffers.tooltip).toContain(
+        "This sample's row reads it as the [13C] isotope peak of C10H16O through [M+H]+"
+      )
+      expect(ledgerOf(wrapper).props('lens').title).toBe(
+        'C10H16O through five channels, 5 batch peaks, 2 differ in this sample, ' +
+          '2 not in this sample'
+      )
+    })
+
+    it("names the line by its isotope and its M0's formula", async () => {
+      const wrapper = await lensed()
+      const texts = (selector) => wrapper.findAll(selector).map((cell) => cell.text())
+      expect(texts('.child-label')).toEqual(['[13C]', '[13C]'])
+      expect(texts('[data-testid="line-of"]')).toEqual(['of C10H16', 'of C10H16O'])
+    })
+
+    it('lists a line whose M0 the rows no longer hold, with no M0 named', async () => {
+      const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+      const peaks = ISO_PEAKS()
+      peaks[2].kids[0].owner_peak_assignment_id = 'gone'
+      seed(...peaks)
+      const wrapper = await mountPane()
+      useLedgerLensStore().open('sample', GROUP, withRows())
+      await wrapper.vm.$nextTick()
+      const line = wrapper.vm.rows[1]
+      expect(line).toMatchObject({ peak_assignment_id: 'o-c0', isChild: true, lineOf: null })
+      expect(line.tierRank).toEqual(expect.any(Number))
+    })
+
+    it('lists the line once where its family is unfolded under the lens', async () => {
+      const wrapper = await lensed()
+      wrapper.vm.showIsotopologues = true
+      await wrapper.vm.$nextTick()
+      expect(listed(wrapper).map(([id]) => id)).toEqual([
+        'h',
+        'h-c1',
+        'o-c0',
+        'h-c0',
+        'absent',
+        'absent'
+      ])
+      // The line unfolded under its M0 is the family's, not the lens's: it
+      // names no M0 beside it.
+      expect(wrapper.vm.rows[1].lineOf).toBeUndefined()
     })
   })
 

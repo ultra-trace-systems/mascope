@@ -230,30 +230,6 @@ function ionKey(ion) {
 }
 
 /**
- * Whether a ledger row reads its peak otherwise than the group lists the
- * member: as another formula, as another ion of the same formula, or as
- * nothing. The ions are told apart by their mechanisms where both sides name
- * one, as the Channel and Ion columns show them, else by their formulas. What
- * one side does not name is no difference, and a member with no reading has
- * nothing to differ from.
- *
- * @param {object} member - one of a group's `members`
- * @param {{formula?: string|null, ion_formula?: string|null,
- *   mechanism?: string|null}} reading - the row's
- * @returns {boolean}
- */
-export function readsOtherwise(member, reading) {
-  if (!member?.formula && !member?.ion_formula) return false
-  if (!reading.formula && !reading.ion_formula) return true
-  if (member.formula && neutralKey(member.formula) !== neutralKey(reading.formula)) return true
-  if (member.mechanism && reading.mechanism) return member.mechanism !== reading.mechanism
-  if (member.ion_formula && reading.ion_formula) {
-    return ionKey(member.ion_formula) !== ionKey(reading.ion_formula)
-  }
-  return false
-}
-
-/**
  * The isotope of a member that is an isotope line, as its ion formula shows it
  * (`[81Br]` of `C6H4[81Br]O-`), or null where it shows none: the member has no
  * field for it. An atom its formula or its mechanism labels is no isotope of
@@ -266,12 +242,73 @@ function memberIsotope({ formula, ion_formula: ion, mechanism }) {
   return isotope === 'M0' ? null : isotope
 }
 
-/** A text of an isotope line's peak, which its formula alone does not name. */
-const lineOf = (isotope, text) => (text && isotope ? `the ${isotope} line of ${text}` : text)
+/**
+ * The kinds of group that hold no isotope line: the batch leaves lines out of
+ * a compound's channels and out of a series (`batch_groups._is_line`). A
+ * halogen lock pairs a peak with its line, and a co-variation may hold one.
+ */
+const LINELESS_KINDS = new Set([GROUP_CHANNELS, GROUP_SERIES])
+
+/**
+ * Whether a member is an isotope line, where that is known: true where its
+ * ion formula shows the isotope, false in a group that holds no line, else
+ * undefined. A line's ion formula often is its M0's, with no bracket
+ * (`C7H8BrO4-` for an 81Br line), and the member serves no other sign of it.
+ */
+function memberIsLine(member, group) {
+  if (memberIsotope(member)) return true
+  return LINELESS_KINDS.has(group?.kind) ? false : undefined
+}
+
+/**
+ * Whether one side reads the peak as an isotope peak and the other does not.
+ * Only what both sides say is compared: a reading that says which it is
+ * (`isotope`: the isotope, or null for none; the batch ledger's rows are the
+ * members' own batch peaks and say nothing of it), and a member whose side is
+ * known (`memberIsLine`).
+ */
+function isotopeDiffers(member, reading, group) {
+  if (reading.isotope === undefined) return false
+  const line = memberIsLine(member, group)
+  return line !== undefined && line !== Boolean(reading.isotope)
+}
+
+/**
+ * Whether a ledger row reads its peak otherwise than the group lists the
+ * member: as another formula, as an isotope peak where the member is none or
+ * the other way round (the same formula included), as another ion of the same
+ * formula, or as nothing. The ions are told apart by their mechanisms where both sides name
+ * one, as the Channel and Ion columns show them, else by their formulas. What
+ * one side does not name is no difference, and a member with no reading has
+ * nothing to differ from.
+ *
+ * @param {object} member - one of a group's `members`
+ * @param {{formula?: string|null, ion_formula?: string|null,
+ *   mechanism?: string|null, isotope?: string|null}} reading - the row's;
+ *   `isotope` left out where the row does not say (`isotopeDiffers`)
+ * @param {object} [group] - the member's group, whose kind may say that the
+ *   member is no isotope line (`memberIsLine`)
+ * @returns {boolean}
+ */
+export function readsOtherwise(member, reading, group = null) {
+  if (!member?.formula && !member?.ion_formula) return false
+  if (!reading.formula && !reading.ion_formula) return true
+  if (member.formula && neutralKey(member.formula) !== neutralKey(reading.formula)) return true
+  if (isotopeDiffers(member, reading, group)) return true
+  if (member.mechanism && reading.mechanism) return member.mechanism !== reading.mechanism
+  if (member.ion_formula && reading.ion_formula) {
+    return ionKey(member.ion_formula) !== ionKey(reading.ion_formula)
+  }
+  return false
+}
+
+/** A text of an isotope peak, which its formula alone does not name. */
+const lineOf = (isotope, text) =>
+  text && isotope ? `the ${isotope} isotope peak of ${text}` : text
 
 /**
  * A reading in words: `C6H10O4 through [M-H]-`, a bare ion, or null for none.
- * An isotope line names its isotope: `the [13C] line of C6H10O4 ...`.
+ * An isotope peak names its isotope: `the [13C] isotope peak of C6H10O4 ...`.
  */
 function readingText({ formula, ion_formula: ion, mechanism, isotope }) {
   const through = mechanism ? ` through ${mechanism}` : ion ? `, as the ion ${ion}` : ''
@@ -289,9 +326,9 @@ const isBatchReading = (group, { scope, current }) =>
 /**
  * What a lens line says of a row that differs from its member (`readsOtherwise`):
  * a note under the label, and the whole sentence for its hover. The note names
- * what tells the two apart: the formula, or the channel where the formula is
- * the same. A member that is an isotope line is named as one in both
- * (`memberIsotope`).
+ * what tells the two apart: the formula; where the formula is the same, that
+ * one side is an isotope peak (`isotopeDiffers`), else the channel. A member
+ * that is an isotope line is named as one in both (`memberIsotope`).
  *
  * In a sample, a group read with the rows shown is what the batch reads
  * (`isBatchReading`). Any other is the group as it was last read: the batch
@@ -308,7 +345,13 @@ const isBatchReading = (group, { scope, current }) =>
 function differenceOf(member, reading, group, options) {
   const isotope = memberIsotope(member)
   const sameFormula = neutralKey(member.formula) === neutralKey(reading.formula)
+  const isotopeApart = sameFormula && member.formula && isotopeDiffers(member, reading, group)
   const apart =
+    (isotopeApart
+      ? isotope
+        ? lineOf(isotope, member.formula)
+        : `${member.formula}, not an isotope peak`
+      : null) ||
     (sameFormula || !member.formula ? member.mechanism || member.ion_formula : null) ||
     lineOf(isotope, member.formula)
   const listed = readingText({ ...member, isotope })
@@ -371,7 +414,7 @@ export function lensEntries(
       step: Number.isInteger(member.step) ? member.step : null,
       formula: member.formula ?? null,
       differs:
-        reading && readsOtherwise(member, reading)
+        reading && readsOtherwise(member, reading, group)
           ? differenceOf(member, reading, group, { scope, current })
           : null
     }
