@@ -184,11 +184,11 @@ run is one paged read. A run older than a record reads `-` on its metric (G13
 before tiering rule set 11, G14 before 13), not 0.
 
 The identification level (step 5.8) is read off the ledger's `level` column:
-the share of the first engine's committed monoisotopic rows at 4a, 4b, 5a and
-5b, of those that state a level; the 5b rows split by what put them there,
-read off the records G13 and G14 read (an absent line, an unseparated peak,
-or neither of them, which leaves the plausibility floor; a row can carry
-both of the first two); where the tier and the level cross, the
+the share of the first engine's committed monoisotopic rows at each level it
+states (2c, 3c, 4a, 4b, 4c, 5a and 5b), of those that state a level (a bucket
+is none); the 5b rows split by the rule that put them there, one rule a row
+(`level_5b_veto`, `_chemistry_rule`, `_own_lines`, `_untestable`, `_other`;
+the holds, below); where the tier and the level cross, the
 share of the assigned rows at level 5 and of the rows under assigned at 4 or
 above; and on each decoy arm, the share of its committed rows at 4 or above.
 They are readings, gated by no target, except the decoy arms' share on an
@@ -208,6 +208,7 @@ tier's with `_level`, and it follows the tier's row on the card:
 | `G1_level_conditioned` | the same over the rows on which the reference commits an M0 |
 | `G2_level_formula`, `G2_level_ion` | of the reference's M0 rows at its own 4 or above, the share the first engine commits the same formula on, and the same ion |
 | `G2_level_formula_at_4` | of the same rows, the share the first engine commits the same formula on and states at 4 or above |
+| `G2_level_held`, `G2_level_held_<hold>` | of the same rows, how many the first engine commits the same formula on and holds below 4 (5a, 5b, a bucket or no level), and how many of those each rule holds (the holds, below): counts, which add up to `G2_level_held` |
 | `G6_level`, `G7_level`, `G9_level`, `G11_level` | G6, G7, G9 and G11 at 4 or above where they read at assigned |
 | `G5_level` | the reference's M0 rows at its own 4 or above that the first engine never searched |
 | `G12_level` | the first engine's M0 rows from the formula search at 4 or above that nothing saw twice, with G12's four escapes (below) |
@@ -230,6 +231,28 @@ Beside them the level against the reference's:
   the share at the same level, at the same number with another letter, where
   the first engine's number is lower (the stronger claim), and where the
   reference's is.
+
+**The holds** (MAS-1634). The daily card cannot fail a step that states fewer
+formulas at 4 or above, so the card says why the first engine holds a row
+below 4 where the reference states it at 4 or above: by the rule that held
+it, read off the head of the row's level line (the ledger's `level_evidence`,
+the contract's evidence string), where the level's rules write the rule that
+decided first, in peaky's order (`metrics.level_hold`):
+
+| hold | the row |
+|---|---|
+| `competitors` | 5a: a competitor left in its calibrated window |
+| `lowconf`, `fluorine`, `tof_ceiling` | 5a: a ceiling, the evidence under 0.45 in every sample, unconfirmed fluorine or its incomplete CF2 ladder, and on a TOF the reading off its window or unresolved silicon |
+| `not_enumerated` | 5a: a record-made row whose competitors no run enumerated |
+| `veto`, `chemistry_rule`, `own_lines` | 5b: rejected, by a veto of the batch, a rule of implausible chemistry (a 5b setter) or its own isotope lines, the first of them in peaky's order |
+| `untestable` | 5b: nothing could be enumerated or tested, the neutral outside the enumerable space among it |
+| `reagent`, `not_assessed` | a bucket: the reagent's own molecules, or not assessed on the instrument class |
+| `no_level` | no level: the sample has no calibrated window |
+| `other` | a line the card does not know: a count here is a line the rules write anew, which the card has to learn |
+
+The backend's `test_level_rules.py` pins that the rules write every head the
+card reads, so a rewording there fails a test rather than moving rows to
+`other`.
 
 **The reference's level.** The card reads it off the ledger's `engine_level`,
 the level an importing engine stated itself. A run published before the

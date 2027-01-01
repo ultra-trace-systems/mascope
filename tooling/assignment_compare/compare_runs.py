@@ -400,8 +400,10 @@ def prepare(ledger: pd.DataFrame, prefix: str, notation_by_id: dict) -> pd.DataF
             f"{prefix}_channels": ledger.get("corroboration_channels"),
             f"{prefix}_listing": ledger.get("reference_listing"),
             # The identification level the run stated (step 5.8); absent from
-            # a server or a run from before it.
+            # a server or a run from before it. Its line names the rule that
+            # holds a row below 4 first (MAS-1634, ``metrics.level_hold``).
             f"{prefix}_level": ledger.get("level"),
+            f"{prefix}_level_evidence": ledger.get("level_evidence"),
             # The level an importing engine stated itself, on its own scale
             # (MAS-1631): the reference's, which the card reads on the level,
             # and whether reading it from the row's provenance failed

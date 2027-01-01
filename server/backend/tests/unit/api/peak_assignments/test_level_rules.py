@@ -9,13 +9,16 @@ one rule reads and nothing else.
 
 from __future__ import annotations
 
+import importlib.util
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_backend.api.new.peak_assignments.identification_level import (
     engine_stated,
+    hand_level,
 )
 from mascope_backend.api.new.peak_assignments.level_rules import (
     FINAL_RUN,
@@ -834,3 +837,71 @@ def test_the_ledgers_level_filter_takes_every_code_and_bucket():
     assert set(get_args(IdentificationLevel)) == set(scale.LEVEL_ORDER) | set(
         scale.BUCKETS
     )
+
+
+# --- what the gate card reads of a level's line -------------------------------------
+
+
+def _card_metrics():
+    """The gate card's metrics module (``tooling/assignment_compare``), loaded
+    from the checkout: it is a script folder, not a package."""
+    root = next(
+        parent
+        for parent in Path(__file__).resolve().parents
+        if (parent / "tooling" / "assignment_compare" / "metrics.py").is_file()
+    )
+    path = root / "tooling" / "assignment_compare" / "metrics.py"
+    spec = importlib.util.spec_from_file_location("card_metrics", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+#: One pair for each rule that holds a level below 4, and the hold the card
+#: must read off the line the rules write for it.
+CARD_HOLDS = [
+    (pair(competitors=(Competitor("C9H12O5 [M+NO3]-"),)), "competitors"),
+    (pair(lowconf=True), "lowconf"),
+    (pair(fluorine_unconfirmed=True), "fluorine"),
+    (pair(f_ladder_lift=True), "fluorine"),
+    (pair(instrument="tof", tof_off_window=True), "tof_ceiling"),
+    (pair(instrument="tof", tof_silicon=True), "tof_ceiling"),
+    (pair(vetoes=(Veto("REQ", "the 81Br line is absent"),)), "veto"),
+    (pair(vetoes=(Veto("K", "its labelled twin"),)), "veto"),
+    (pair(plausibility=0.05), "chemistry_rule"),
+    (pair(mass_z=9.0), "chemistry_rule"),
+    (pair(contradicted=(("a", "its 13C line absent"),)), "own_lines"),
+    (pair(untestable="outside_enumerable_space"), "untestable"),
+    (pair(untestable="nothing_enumerable"), "untestable"),
+    (pair(untestable="no_counts"), "untestable"),
+    (pair(neutral="HNO3", adduct="[M+NO3]-"), "reagent"),
+    (pair(not_assessed="a TOF file"), "not_assessed"),
+    (pair(no_window="the sample is not calibrated"), "no_level"),
+    # Two rules: the one the rules decide on first names the hold.
+    (
+        pair(plausibility=0.05, contradicted=(("a", "its 13C line absent"),)),
+        "chemistry_rule",
+    ),
+    (pair(lowconf=True, competitors=(Competitor("a rival"),)), "competitors"),
+    (pair(lowconf=True, fluorine_unconfirmed=True), "fluorine"),
+]
+
+
+@pytest.mark.parametrize("facts, hold", CARD_HOLDS)
+def test_the_card_reads_the_rule_off_the_line_the_rules_write(facts, hold):
+    # The gate card counts the reference's rows at 4 or above that this
+    # engine holds below 4 by the rule that holds each, read off the head of
+    # the row's level line (``metrics.level_hold``, MAS-1634): the rules
+    # write that head, and a rewording here would move its rows to "other".
+    level = decide(facts)
+    assert _card_metrics().level_hold(level.level, level.evidence) == hold
+
+
+def test_the_card_reads_a_record_made_row_whose_competitors_no_run_enumerated():
+    hand = {"role": "M0", "assigned_formula": "C10H16O4", "provenance": {}}
+    record = hand_level(hand)
+    card = _card_metrics()
+    assert card.level_hold(record["level"], record["evidence"]) == "not_enumerated"
+    # Every head the card reads has its line written by the rules here.
+    tested = {hold for _, hold in CARD_HOLDS} | {"not_enumerated"}
+    assert {hold for _, hold in card.LEVEL_LINE_HEADS} <= tested
