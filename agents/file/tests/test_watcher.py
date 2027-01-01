@@ -81,7 +81,7 @@ def test_a_file_renamed_to_a_watched_name_is_taken(make_agent, tmp_path):
 
     agent.watcher.handler.dispatch(_moved(tmp_path / "x.tmp", tmp_path / "x.raw"))
 
-    assert agent.watcher._seen.get(timeout=5) == str(tmp_path / "x.raw")
+    assert agent.watcher._seen.get(timeout=5) == (str(tmp_path / "x.raw"), None)
 
 
 def test_a_file_renamed_away_from_the_mask_is_left_alone(make_agent, tmp_path):
@@ -109,7 +109,7 @@ def test_a_move_is_judged_by_its_new_name_alone(make_agent, tmp_path):
         _moved(tmp_path / "x.raw.mascope.json", tmp_path / "x.raw")
     )
 
-    assert agent.watcher._seen.get(timeout=5) == str(tmp_path / "x.raw")
+    assert agent.watcher._seen.get(timeout=5) == (str(tmp_path / "x.raw"), None)
 
 
 def test_a_file_in_a_subfolder_is_taken_when_subfolders_are_watched(
@@ -121,7 +121,7 @@ def test_a_file_in_a_subfolder_is_taken_when_subfolders_are_watched(
 
     agent.watcher.handler.dispatch(FileCreatedEvent(str(deeper)))
 
-    assert agent.watcher._seen.get(timeout=5) == str(deeper)
+    assert agent.watcher._seen.get(timeout=5) == (str(deeper), None)
 
 
 def test_a_file_gone_before_it_is_complete_is_a_line_not_a_traceback(

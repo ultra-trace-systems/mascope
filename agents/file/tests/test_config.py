@@ -161,6 +161,40 @@ def test_write_and_load_user_config_roundtrip(tmp_path):
     assert config.load_user_config(config_path) == settings
 
 
+def test_catch_up_bounds_left_at_their_defaults_are_written_as_comments(tmp_path):
+    """So that a later default reaches every install that never chose one."""
+    config_path = os.path.join(tmp_path, config.CONFIG_FILENAME)
+    settings = config.merge_settings(
+        {"host": "h", "access_token": "t", "source": str(tmp_path)}
+    )
+
+    config.write_user_config(config_path, settings)
+
+    with open(config_path, encoding="utf-8") as file:
+        lines = file.read().splitlines()
+    assert "# catch_up_days = 7" in lines
+    assert "# catch_up_files = 1000" in lines
+    assert config.load_user_config(config_path) == settings
+
+
+@pytest.mark.parametrize(
+    "bounds", [{"catch_up_days": 0, "catch_up_files": 50}, {"catch_up_days": 1.5}]
+)
+def test_catch_up_bounds_set_by_hand_survive_a_rewrite(tmp_path, bounds):
+    """A token renewal rewrites config.toml, and must keep what the user set."""
+    config_path = os.path.join(tmp_path, config.CONFIG_FILENAME)
+    settings = config.merge_settings(
+        {"host": "h", "access_token": "t", "source": str(tmp_path), **bounds}
+    )
+
+    config.write_user_config(config_path, settings)
+
+    loaded = config.load_user_config(config_path)
+    assert loaded == settings
+    for key, value in bounds.items():
+        assert loaded[key] == value
+
+
 def test_the_service_a_credential_was_paired_as_is_kept_beside_it(tmp_path):
     config_path = os.path.join(tmp_path, config.CONFIG_FILENAME)
     settings = config.merge_settings(
@@ -303,6 +337,31 @@ def test_runtime_config_carries_every_user_settable_key(tmp_path):
 
     assert generated["timezone"] == "Europe/Helsinki"
     assert generated["instrument"] == "Orbi-Lab2"
+
+
+def test_the_runtime_reads_the_catch_up_bounds_it_is_given(tmp_path):
+    """The runtime's model has the keys, or it would drop them in silence."""
+    from mascope_runtime.config import FileAgentConfig
+
+    settings = config.merge_settings(
+        {
+            "host": "h",
+            "access_token": "t",
+            "source": str(tmp_path),
+            "catch_up_days": 0.5,
+            "catch_up_files": 0,
+        }
+    )
+    env_path = tmp_path / "env"
+    env_path.mkdir()
+
+    config.write_runtime_config(str(env_path), settings, str(tmp_path))
+
+    with open(env_path / "prod.mascope.toml", "rb") as handle:
+        generated = tomllib.load(handle)["file-agent"]
+    loaded = FileAgentConfig(name="file-agent", **generated)
+    assert loaded.catch_up_days == 0.5
+    assert loaded.catch_up_files == 0
 
 
 def test_write_user_config_retries_a_locked_replace(tmp_path, monkeypatch):

@@ -77,6 +77,12 @@ def resolve_settings(mascope_path: str, env_path: str) -> dict:
             f"Update 'source' in {config_path}, or restart the agent "
             "with --setup to run the guided setup again."
         )
+    # Before the runtime config is written from them: a bound that is no
+    # number would not be valid TOML there.
+    try:
+        agent_config.validate_catch_up(settings)
+    except ConfigError as e:
+        raise ConfigError(f"{e}\nUpdate it in {config_path}.") from e
     return settings
 
 
@@ -188,6 +194,10 @@ def build_agent(
         }
     )
     persist_token = None
+    # Beside config.toml, so the record goes where the settings go. A
+    # development run, whose settings the CLI owns, keeps none and catches
+    # nothing up.
+    state_path = AgentSettings.state_path(config_path) if config_path else None
     if config_path and user_settings is not None:
         # From the settings as the file holds them, not as the runtime loaded
         # them: a rotated token must not rewrite the rest of the user's file.
@@ -200,6 +210,7 @@ def build_agent(
         logger=runtime.logger,
         repair=ConsoleRepair(),
         persist_token=persist_token,
+        state_path=state_path,
     )
 
 

@@ -19,8 +19,10 @@ from mascope_file_agent.config import (
     is_valid_instrument,
     load_user_config,
     merge_settings,
+    validate_catch_up,
     write_user_config,
 )
+from mascope_file_agent.state import STATE_FILENAME
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,12 @@ class AgentSettings:
     #: The service ``access_token`` was paired as, saved with every token;
     #: empty for a token saved before it was recorded. See :meth:`service_name`.
     paired_as: str = DEFAULT_SETTINGS["paired_as"]
+    #: Days back the catch-up at start looks for files that arrived while the
+    #: agent was stopped; 0 turns it off.
+    catch_up_days: float = DEFAULT_SETTINGS["catch_up_days"]
+    #: The most files the catch-up at start uploads, the newest first; 0
+    #: turns it off.
+    catch_up_files: int = DEFAULT_SETTINGS["catch_up_files"]
 
     @classmethod
     def from_mapping(cls, settings: Mapping) -> "AgentSettings":
@@ -111,11 +119,30 @@ class AgentSettings:
         """Refuse settings an agent cannot run on.
 
         :raises ConfigError: When the instrument name is missing or not valid,
-            or the watched folder does not exist
+            the watched folder does not exist, or a catch-up bound is not a
+            number of zero or more
         """
         validate_instrument(self.instrument)
         if not os.path.isdir(self.source):
             raise ConfigError(f"The watched folder does not exist: {self.source}")
+        validate_catch_up(asdict(self))
+
+    @staticmethod
+    def state_path(config_path: str) -> str:
+        """Where the agent keeps its record of uploads, for a ``config.toml``.
+
+        The state file beside it (:mod:`mascope_file_agent.state`). Pass it
+        to :class:`mascope_file_agent.Agent` as ``state_path``, so that the
+        agent uploads at start what arrived while it was stopped.
+
+        :param config_path: Full path of ``config.toml``
+        :type config_path: str
+        :return: Full path of the state file
+        :rtype: str
+        """
+        return os.path.join(
+            os.path.dirname(os.path.abspath(config_path)), STATE_FILENAME
+        )
 
     def token_writer(self, config_path: str) -> Callable[[str], None]:
         """A function that saves a new access token to ``config.toml``.

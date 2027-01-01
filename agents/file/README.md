@@ -97,6 +97,15 @@ agent.stop(timeout=30)
 - `persist_token=` is called with each renewed access token.
   `settings.token_writer(path)` rewrites that `config.toml`, which suits a
   file holding nothing but the `[file-agent]` section.
+- `state_path=` is where the agent keeps its record of what it uploaded and
+  what it still had to upload, as JSON (`mascope_file_agent.state` documents
+  the layout). `AgentSettings.state_path(config_path)` puts it beside that
+  `config.toml`, where the program keeps it. With one, the agent uploads at
+  start the files that arrived while it was stopped, and the ones it had not
+  finished with when it stopped: see `mascope_file_agent.catch_up`, and the
+  `catch_up_days` and `catch_up_files` settings. Those files are not handed
+  to the `on_ready` steps. Without one, the agent uploads only the files it
+  sees arrive.
 
 Only one agent may watch a folder: two would upload every file twice.
 

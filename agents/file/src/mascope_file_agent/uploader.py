@@ -16,6 +16,7 @@ from queue import Empty, Queue
 from threading import Event, Lock
 
 from mascope_file_agent._threads import Task, interrupts
+from mascope_file_agent.state import UploadRecord
 from mascope_sdk import api_post_file_tus
 from mascope_sdk.acquisition import sidecar_path
 from mascope_sdk.exceptions import (
@@ -178,6 +179,9 @@ class FileUploader:
     :param provenance: Asked for what goes with each upload to say where the
         file came from - its acquisition record and its hash; None to send
         neither.
+    :param record: Told of each file taken, uploaded, set aside or gone, and
+        written about once a second by the loop; None for a record of its own,
+        kept in memory.
     """
 
     def __init__(
@@ -191,6 +195,7 @@ class FileUploader:
         instrument: str | None = None,
         status_follower=None,
         provenance=None,
+        record: UploadRecord | None = None,
     ):
         self.settings = settings
         self.url = url
@@ -201,6 +206,7 @@ class FileUploader:
         self.instrument = instrument
         self.status_follower = status_follower
         self.provenance = provenance
+        self.record = record if record is not None else UploadRecord(logger=self.logger)
         #: Complete files waiting to have been left alone for long enough.
         self.jobs = Queue()
         # Files handed to the workers. Daemon threads rather than an executor:
@@ -249,6 +255,9 @@ class FileUploader:
         :param fname: File path
         :type fname: str
         """
+        # Noted here too, not only where the file was found: a file handed
+        # straight to the uploader is one it has to finish with all the same.
+        self.record.add_pending(fname)
         self._put(self.jobs, fname)
 
     def _put(self, queue: Queue, fname: str) -> None:
@@ -326,6 +335,9 @@ class FileUploader:
         """
         while not self.shutdown_event.wait(POLL_INTERVAL):
             interrupts.raise_pending()
+            # What changed since the last time round, so that a crash loses at
+            # most a second of the record.
+            self.record.flush()
             fname = None
             try:
                 fname = self.jobs.get_nowait()
@@ -337,6 +349,7 @@ class FileUploader:
                     # software does as a matter of course. One file less to
                     # upload, not a reason to stop uploading the others.
                     self._unreadable.discard(fname)
+                    self.record.discard(fname)
                     self.logger.warning(
                         f"{os.path.basename(fname)}: not uploaded, as it was "
                         f"gone when its turn came ({e}). A file renamed to a "
@@ -438,6 +451,14 @@ class FileUploader:
         :param fname: File path
         :type fname: str
         """
+        if self.record.kept:
+            # Still in the record's pending list, which the next start queues.
+            self.logger.warning(
+                f"{os.path.basename(fname)}: not uploaded, as the agent is "
+                "stopping. It stays in the watched folder, and the agent "
+                "uploads it when it starts again."
+            )
+            return
         self.logger.warning(
             f"{os.path.basename(fname)}: not uploaded, as the agent is stopping. "
             "It stays in the watched folder; to upload it, move it out of the "
@@ -554,9 +575,16 @@ class FileUploader:
         # began to wait for the server, None while it has not.
         outages = 0
         waiting_since = None
+        sent = None
         while True:
             attempt += 1
             token_used = self.credentials.current_access_token()
+            # The file as this attempt sends it, which is what the record
+            # keeps: one written again during the upload is sent again.
+            try:
+                sent = os.stat(filepath)
+            except OSError:
+                sent = None
             try:
                 self.upload_sample_file(filepath)
             except ValueError as ve:
@@ -626,6 +654,7 @@ class FileUploader:
                     f"{_minutes(time.monotonic() - waiting_since)} and "
                     f"{attempt} attempts."
                 )
+            self.record.uploaded(filepath, sent)
             return
         # Out of attempts, or refused outright: set the file aside where the
         # operator can find it, and say how to make it try again.
@@ -638,7 +667,11 @@ class FileUploader:
             # instrument rewriting it). Nothing left to preserve, and this runs in
             # a worker thread, so say it and stop.
             self.logger.error(f"Gave up on {name}, and could not keep a copy: {e}")
+            self.record.discard(filepath)
             return
+        # Not tried again at the next start: the copy is where the operator
+        # puts it back from once the cause is fixed.
+        self.record.set_aside(filepath, sent)
         self.logger.error(
             f"Gave up on {name} after {attempt} "
             f"attempt{'s' if attempt != 1 else ''}. A copy is in {failed_dir} - "

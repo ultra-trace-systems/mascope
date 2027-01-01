@@ -405,7 +405,7 @@ def test_the_mask_still_takes_what_it_took(tmp_path):
 
     watcher.handler.dispatch(FileCreatedEvent(str(tmp_path / "x.raw")))
 
-    assert watcher._seen.get_nowait() == str(tmp_path / "x.raw")
+    assert watcher._seen.get_nowait() == (str(tmp_path / "x.raw"), None)
 
 
 def test_an_uploader_built_without_it_sends_neither(

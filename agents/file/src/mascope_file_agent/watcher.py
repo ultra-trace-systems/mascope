@@ -13,6 +13,7 @@ from watchdog.observers import Observer
 from watchdog.utils.patterns import match_any_paths
 
 from mascope_file_agent._threads import Task
+from mascope_file_agent.state import UploadRecord
 from mascope_sdk.acquisition import SIDECAR_SUFFIX
 
 
@@ -56,6 +57,9 @@ class FileSystemWatcher:
         :meth:`stop` sets it.
     :param ignored_folders: Names of folders whose files are never reported,
         wherever under ``path`` they are.
+    :param record: Holds the files being handled, so that a file seen twice
+        is handled once; each is noted in it when seen, and let go of when it
+        turns out to be no file to upload. None for a record of its own.
     """
 
     class FileSystemEventHandler(PatternMatchingEventHandler):
@@ -116,6 +120,7 @@ class FileSystemWatcher:
         logger=None,
         shutdown_event=None,
         ignored_folders: Iterable[str] = (),
+        record: UploadRecord | None = None,
     ):
         self.path = path
         self.mask = mask
@@ -126,6 +131,7 @@ class FileSystemWatcher:
         self.logger = logger or logging.getLogger(__name__)
         self.shutdown_event = shutdown_event or Event()
         self.ignored_folders = tuple(ignored_folders)
+        self.record = record if record is not None else UploadRecord(logger=self.logger)
         self.observer = Observer()
         self.handler = self.FileSystemEventHandler(self, patterns=[self.mask])
         # The files the observer saw, in the order it saw them. They are
@@ -141,19 +147,61 @@ class FileSystemWatcher:
     def seen(self, fname: str) -> None:
         """Take a new file from the observer, to handle in its turn.
 
+        A file already being handled is not taken again: a file written under
+        one name and renamed to another can be reported twice, and the server
+        refuses the second upload of a file it holds.
+
         :param fname: File path
         :type fname: str
         """
-        self._seen.put(fname)
+        if self._ignored(fname) is None and not self.record.add_pending(fname):
+            self.logger.debug(f"Already handling {fname}")
+            return
+        self._seen.put((fname, None))
+
+    def check(self, fname: str, hand_to: Callable[[str], None]) -> None:
+        """Take a file found other than by the observer, to handle in its turn.
+
+        It is waited on to be complete as a new file is, and then handed to
+        ``hand_to`` alone, not to the ``on_ready`` callbacks: it is a file
+        that was there before the watcher was, and what they write beside a
+        new file may not hold for it. Note it in the record as being handled
+        before handing it here.
+
+        :param fname: File path
+        :type fname: str
+        :param hand_to: Called with the path once the file is complete
+        :type hand_to: Callable[[str], None]
+        """
+        self._seen.put((fname, (hand_to,)))
+
+    def matches(self, fname: str) -> bool:
+        """Whether a file is one the watcher reports.
+
+        It matches the mask, is no acquisition record, and is in no ignored
+        folder: the test an event's path passes.
+
+        :param fname: File path, under the watched folder
+        :type fname: str
+        :return: True for a file the watcher would report
+        :rtype: bool
+        """
+        return self._ignored(fname) is None and match_any_paths(
+            [fname],
+            included_patterns=self.handler.patterns,
+            excluded_patterns=self.handler.ignore_patterns,
+            case_sensitive=self.handler.case_sensitive,
+        )
 
     def _handle_seen(self) -> None:
         """Handle the files the observer saw, one at a time, until stopped."""
         while True:
-            fname = self._seen.get()
-            if fname is None:
+            item = self._seen.get()
+            if item is None:
                 return
+            fname, callbacks = item
             try:
-                self.on_filesystem_object_created(fname)
+                self.on_filesystem_object_created(fname, callbacks)
             except Exception:
                 self.logger.exception("Unexpected error handling filesystem event")
 
@@ -165,7 +213,9 @@ class FileSystemWatcher:
                 return ignored
         return None
 
-    def on_filesystem_object_created(self, fname: str) -> None:
+    def on_filesystem_object_created(
+        self, fname: str, callbacks: Iterable[Callable[[str], None]] | None = None
+    ) -> None:
         """Callback on file created.
 
         First wait while filesize is changing. Then check file access
@@ -173,14 +223,18 @@ class FileSystemWatcher:
 
         :param fname: File path
         :type fname: str
+        :param callbacks: What to hand the file to; None for ``on_ready``
+        :type callbacks: Iterable[Callable[[str], None]] | None
         """
         ignored = self._ignored(fname)
         if ignored is not None:
             # failed_uploads holds copies of files that already failed; watching
             # it recursively would re-upload (and re-fail) them in a loop
             self.logger.debug(f"Ignoring file in {ignored}: {fname}")
+            self.record.discard(fname)
             return
-        self.logger.info(f"File created: {fname}")
+        if callbacks is None:
+            self.logger.info(f"File created: {fname}")
         try:
             complete = self._wait_until_complete(fname)
         except FileNotFoundError as e:
@@ -192,12 +246,13 @@ class FileSystemWatcher:
                 f"before it was complete ({e}). A file renamed to a name the "
                 "agent watches for is uploaded under that name."
             )
+            self.record.discard(fname)
             return
         if not complete:
             if self.on_dropped is not None:
                 self.on_dropped(fname)
             return
-        for callback in tuple(self.on_ready):
+        for callback in tuple(self.on_ready if callbacks is None else callbacks):
             try:
                 callback(fname)
             except Exception:
