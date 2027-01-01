@@ -25,6 +25,7 @@ import pytest_asyncio
 from sqlalchemy import select
 
 from mascope_backend.api.new.peak_assignments import (
+    batch_known_species,
     batch_peaks_controller,
     batch_shared_readings,
 )
@@ -275,6 +276,8 @@ async def test_the_recompute_marks_each_pairs_second_with_its_principal(
     assert marks["blind_b"]["principal"] == ids["blind_a"]
     assert marks["blind_b"]["kind"] == "unknown_width"
     assert marks["blind_b"]["gap_half_fwhm"] is None
+    # Its one sample is not the principal's.
+    assert marks["blind_b"]["shared_samples"] == 0
 
 
 async def test_a_known_species_keeps_its_twin_record_and_no_second_mark(
@@ -286,6 +289,21 @@ async def test_a_known_species_keeps_its_twin_record_and_no_second_mark(
     assert twin["held"] == "twin"
     assert twin["twin_of"] == marked.ids["known_a"]
     assert batch_shared_readings.shared_reading_of(anchors["known_b"]) is None
+
+
+async def test_a_twin_whose_record_the_stage_clears_is_marked(
+    async_session_factory, marked
+):
+    """The known-species stage decides nothing in this batch, so it takes
+    both records off (``_clear_stale_records``), with no consensus recompute:
+    the mark pass after it marks the twin it freed."""
+    summary = await batch_known_species.run_batch_known_species(marked.batch_id)
+
+    assert summary["records_cleared"] == 2
+    anchors = await _anchors(async_session_factory, marked)
+    assert KNOWN_SPECIES_KEY not in anchors["known_b"].provenance
+    mark = batch_shared_readings.shared_reading_of(anchors["known_b"])
+    assert mark["principal"] == marked.ids["known_a"]
 
 
 async def test_an_isotope_line_shares_no_reading(async_session_factory, marked):
