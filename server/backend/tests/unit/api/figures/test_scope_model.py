@@ -102,6 +102,9 @@ def test_the_kinds_no_route_serves_yet_are_still_valid_scopes(range_):
         {"instruments": ["i1", "i2"]},
         {"polarity": "positive"},
         {"tz": "Mars/Olympus"},
+        # A zone area is a directory of zones, and a long name no file
+        {"tz": "Europe"},
+        {"tz": "x" * 300},
         {"colour": "red"},
     ],
 )
