@@ -114,6 +114,11 @@ OUTAGES = [
         ServerError(f"status {status}", status_code=status)
         for status in (502, 503, 504, 507)
     ),
+    # A CDN or tunnel in front of the server, whose host is down.
+    *(
+        ServerError(f"status {status}", status_code=status)
+        for status in (520, 521, 522, 523, 524, 530)
+    ),
 ]
 
 
