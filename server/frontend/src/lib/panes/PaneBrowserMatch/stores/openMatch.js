@@ -25,7 +25,8 @@ import { useApp } from '@/stores'
  *
  * The Match view shows while a match is open (`app.data.match.visualized`
  * holds an ion: this entry's, or a shared link's), and from the click until
- * that match arrives. *Back to the assignment* closes it.
+ * that match arrives. *Back to the assignment* closes it, and so does the
+ * ledger's m/z, which opens a card in the view's place.
  */
 export const useOpenMatch = defineStore('openMatch', () => {
   const app = useApp()
@@ -144,6 +145,22 @@ export const useOpenMatch = defineStore('openMatch', () => {
     return resolve(sampleId, ionId)
   }
 
+  /**
+   * The look up `row`'s entry waits for and that nobody has started, as a key
+   * that changes with it, or null. A view that keeps the entry on screen
+   * follows it and calls `request` when it turns up. It turns up after the
+   * request that showed the entry, too: on Whole batch once the focused
+   * sample's rows arrive, which name the ion, and in either scope once the
+   * batch's collections read again, which forgets what they held.
+   */
+  function lookupDue(row, scope, target) {
+    if (!target) return null
+    const { sampleId, ionId } = targetOf(row, scope)
+    if (!sampleId || !ionId) return null
+    const key = keyOf(sampleId, ionId)
+    return held.value.has(key) ? null : key
+  }
+
   // From the click until the match arrives: `set` is debounced, and the
   // match loads after it.
   const requested = ref(false)
@@ -180,13 +197,18 @@ export const useOpenMatch = defineStore('openMatch', () => {
     })
   }
 
-  /** *Back to the assignment*: close the match, and the Match view with it. */
+  const viewOpen = computed(() => requested.value || Boolean(app.data.match?.visualized?.ion))
+
+  /**
+   * *Back to the assignment*, or an m/z the ledger opens: close the match, and
+   * the Match view with it. The m/z asks on every click, and with no view open
+   * there is nothing to close.
+   */
   function close() {
+    if (!viewOpen.value) return
     requested.value = false
     app.data.match.visualized.clear()
   }
 
-  const viewOpen = computed(() => requested.value || Boolean(app.data.match?.visualized?.ion))
-
-  return { held, resolve, entryFor, request, open, close, requested, viewOpen }
+  return { held, resolve, entryFor, request, lookupDue, open, close, requested, viewOpen }
 })

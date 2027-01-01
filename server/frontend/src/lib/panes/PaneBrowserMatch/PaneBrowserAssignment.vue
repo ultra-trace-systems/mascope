@@ -84,6 +84,7 @@ import { useApp } from '@/stores'
 
 import { assignHoldReason, assignRefusalReason, useAssignmentLauncher } from './stores'
 import { useBatchChartSelection } from './stores/batchChartSelection.js'
+import { useOpenMatch } from './stores/openMatch.js'
 
 /**
  * The sample scope of the assignment ledger (lib/ledger/AssignmentLedger.vue):
@@ -467,6 +468,15 @@ const pendingFocus = usePendingRowFocus({
 })
 function focusPeak(assignment, then = null) {
   return pendingFocus.request(assignment.sample_peak_id, then)
+}
+
+// The m/z opens its peak's card in the detail column. An Open match showed the
+// Match view there in the card's place: the click closes it, or the card would
+// open unseen behind it.
+const openMatch = useOpenMatch()
+function openMz(row) {
+  openMatch.close()
+  return focusPeak(row)
 }
 
 // The row's action: curate it, in the formula search for its peak, where a
@@ -1355,7 +1365,7 @@ const HEADERS = {
     @toggle-tier="toggleTier"
     @toggle-targets="toggleTargets"
     @open-verdict="openVerdict"
-    @open-mz="focusPeak"
+    @open-mz="openMz"
     @toggle-family="toggleFamily"
     @toggle-group="toggleGroupLine"
     @close-lens="closeLens"

@@ -38,6 +38,7 @@ import { useApp } from '@/stores'
 // three rows, with *Back to the assignment* in the header: the isotopes, the
 // match-parameter drawer and *Rate Match*, as the Match tab had them (MAS-1772,
 // until MAS-1114 gives those two a home here and MAS-1115 removes the view).
+// An m/z click in the ledger closes it as well, since it opens a card here.
 //
 // Every row fills its share: the charts follow their containers by themselves
 // (BaseChartPlotly), and the card scrolls in its own row.
@@ -113,7 +114,8 @@ function closeMatch() {
           <p>
           <b>Open match</b>, on a target row's menu or its card, shows the
           target's match here instead: its isotopes, the match parameters and
-          <b>Rate Match</b>. <b>Back to the assignment</b> returns to the card.
+          <b>Rate Match</b>. <b>Back to the assignment</b> returns to the card,
+          and so does a click on an m/z in the ledger.
           </p>`,
         doc: app.ui.help.docUrl('how-it-works/peak-assignment/')
       }"

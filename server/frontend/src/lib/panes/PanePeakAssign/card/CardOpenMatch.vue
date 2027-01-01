@@ -31,10 +31,19 @@ const target = computed(() =>
   batch.value ? targetAs.value != null : row.value?.target_compound_id != null
 )
 
-// Look up what the entry needs once the card is on a target row, and again
-// on another sample: the collections are per sample.
+// Look up what the entry needs once the card is on a target row, and again on
+// another row or sample (the collections are per sample), which also asks
+// again after a look up that failed. And whenever the entry waits for a look
+// up nobody started (the store's `lookupDue`): on Whole batch the focused
+// sample's rows, which name the ion, arrive after the focus, and in either
+// scope the batch's collections read again and forget what they held. The
+// card stays open through both, and its entry would wait for good.
 watch(
-  [row, target, () => app.data.sample.focusedId],
+  [
+    row,
+    () => app.data.sample.focusedId,
+    () => (row.value ? openMatch.lookupDue(row.value, props.scope, target.value) : null)
+  ],
   () => {
     if (row.value) openMatch.request(row.value, props.scope, target.value)
   },

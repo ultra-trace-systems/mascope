@@ -4529,6 +4529,20 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     expect(jump).not.toHaveBeenCalled()
   })
 
+  // The card opens in the detail column, where an Open match shows the Match
+  // view in its place: the m/z closes that view.
+  it('closes the Match view from the m/z', async () => {
+    const { useBatchPeakCard } =
+      await import('@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js')
+    const { useOpenMatch } = await import('@/lib/panes/PaneBrowserMatch/stores/openMatch.js')
+    await cellsOf('', PEAKS())
+    const open = vi.spyOn(useBatchPeakCard(), 'open').mockReturnValue(undefined)
+    const close = vi.spyOn(useOpenMatch(), 'close').mockReturnValue(undefined)
+    ledgerOf().vm.$emit('open-mz', wrapper.vm.rows[0])
+    expect(close).toHaveBeenCalledOnce()
+    expect(open).toHaveBeenCalledWith('bp-bright')
+  })
+
   // Back from the card: the focus on its row's m/z, a folded line's on its
   // family's, once the scroller has drawn it.
   it("puts the focus back on the card's row", async () => {

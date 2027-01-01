@@ -131,6 +131,37 @@ describe("the card's Open match on This sample", () => {
     expect(button().exists()).toBe(false)
   })
 
+  // A match or calibration job on a sample of the batch, or a collection added
+  // or removed, reads the batch's collections again, and the store forgets
+  // what they held. The card stays open through it.
+  it("looks up again once the batch's collections read again", async () => {
+    mountEntry()
+    await flushPromises()
+    expect(app.data.match.ion.ionIdsIn).toHaveBeenCalledTimes(2)
+
+    app.data.match.collection.list = [...app.data.match.collection.list]
+    await flushPromises()
+    expect(app.data.match.ion.ionIdsIn).toHaveBeenCalledTimes(4)
+    expect(button().attributes('disabled')).toBeUndefined()
+    expect(button().attributes('data-icon')).not.toContain('pi-spinner')
+  })
+
+  // The entry says to try again; moving the card away and back does.
+  it('looks up again after a failure once the card comes back to the row', async () => {
+    holding['ti-2'] = ['tc-1']
+    mountEntry()
+    app.data.match.ion.ionIdsIn.mockRejectedValueOnce(new Error('down'))
+    await flushPromises()
+    expect(tip()).toContain('Could not look up')
+
+    focusedAssignment.value = { ...TARGET, sample_peak_id: 'p-3', target_ion_id: 'ti-2' }
+    await flushPromises()
+    focusedAssignment.value = TARGET
+    await flushPromises()
+    expect(button().attributes('disabled')).toBeUndefined()
+    expect(tip()).toContain("'Nitrates'")
+  })
+
   it('follows the card to another row', async () => {
     holding['ti-2'] = ['tc-1']
     mountEntry()
@@ -181,6 +212,45 @@ describe("the card's Open match on Whole batch", () => {
       expect.objectContaining({ sampleId: 's-2' })
     )
     expect(button().attributes('disabled')).toBeUndefined()
+  })
+
+  // The sample's rows, which name the ion, arrive after the focus: the
+  // peak assignment store reads the new sample's run only once the run store
+  // has focused it, and until then its list is empty.
+  it("looks up once the focused sample's rows arrive after the focus", async () => {
+    mountEntry({ scope: 'batch', sampleId: null })
+    await flushPromises()
+    const rows = app.data.peakAssignment.peak.list
+    app.data.peakAssignment.peak.list = []
+    app.data.sample.focusedId = 's-2'
+    await flushPromises()
+    expect(app.data.match.ion.ionIdsIn).not.toHaveBeenCalled()
+    expect(tip()).toContain('The focused sample has no row of this target')
+
+    app.data.peakAssignment.peak.list = rows
+    await flushPromises()
+    expect(app.data.match.ion.ionIdsIn).toHaveBeenCalledWith(
+      expect.objectContaining({ sampleId: 's-2' })
+    )
+    expect(button().attributes('disabled')).toBeUndefined()
+    expect(button().attributes('data-icon')).not.toContain('pi-spinner')
+  })
+
+  it('looks up again after a failure once its sample is focused again', async () => {
+    mountEntry({ scope: 'batch' })
+    app.data.match.ion.ionIdsIn.mockRejectedValueOnce(new Error('down'))
+    await flushPromises()
+    expect(tip()).toContain('Could not look up')
+
+    app.data.sample.focusedId = 's-2'
+    await flushPromises()
+    app.data.sample.focusedId = 's-1'
+    await flushPromises()
+    expect(button().attributes('disabled')).toBeUndefined()
+    await button().trigger('click')
+    expect(app.data.match.visualized.set).toHaveBeenCalledWith(
+      expect.objectContaining({ sampleId: 's-1', collectionId: 'tc-2' })
+    )
   })
 
   it('is absent on a batch peak no target names', async () => {
