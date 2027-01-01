@@ -12,8 +12,8 @@ A spectrum is one gzip chunk, and a file can hold a gigabyte of them, so they
 are read one cycle at a time and never all at once.
 
 IoniTOF calibrates again while it acquires (:mod:`mascope_ionicon.calibration`).
-The functions here put every cycle on one axis, the file-level calibration's,
-without moving the bins of a cycle that was calibrated differently.
+The functions here put every cycle on one axis, the file-level calibration's, and
+move the counts of the cycles whose peaks moved (:mod:`mascope_ionicon.align`).
 
 The format is the one ``docs/dev/ptr_tof_support.md`` records in section 2.
 """
@@ -22,6 +22,8 @@ import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
+from functools import lru_cache
+from itertools import groupby
 from pathlib import Path
 
 import dask
@@ -30,6 +32,7 @@ import h5py
 import numpy as np
 import xarray as xr
 
+from mascope_ionicon.align import STILL, Movement, Resampling, measure_movements
 from mascope_ionicon.calibration import (
     CALIBRATION_SOURCES,
     STRING_ENCODING,
@@ -385,28 +388,79 @@ def _cycles_between(
     return slice(first, last + 1)
 
 
-def _spectra_per_second(
-    h5_file, acquisition: Acquisition, cycles, first_bin: int = 0
-) -> Iterator[np.ndarray]:
-    """The spectra of the given cycles [ions/s per bin], read one at a time.
+def _movements(datafile_path: str, acquisition: Acquisition) -> tuple[Movement, ...]:
+    """How far each recorded cycle's spectrum moved from the reference period's."""
+    if len(acquisition.calibration.periods) == 1:
+        return (STILL,) * acquisition.rows.size
+    path = Path(datafile_path)
+    stat = path.stat()
+    return _measured_movements(str(path), stat.st_mtime_ns, stat.st_size)
 
-    :param cycles: Which recorded cycles, as an index into them.
-    :param first_bin: The first time bin to return.
+
+@lru_cache(maxsize=16)
+def _measured_movements(path: str, mtime_ns: int, size: int) -> tuple[Movement, ...]:
     """
-    spectra = h5_file[INTENSITIES]
-    for row in acquisition.rows[cycles]:
-        yield spectra[row, first_bin:] / acquisition.cycle_s
+    The movements of the cycles of a file, measured once.
+
+    They are always measured on the whole file, so that a cycle is put in the
+    same place whichever range of it is asked for.
+
+    :param mtime_ns: The file's modification time: with its size, what tells a
+        file that was written again from the one that was measured.
+    """
+    # Opened as _read_bins does, for its reason.
+    with h5py.File(path, "r") as h5_file:
+        acquisition = read_acquisition(h5_file)
+        spectra = h5_file[INTENSITIES]
+        movements = measure_movements(
+            lambda cycle: spectra[acquisition.rows[cycle]],
+            acquisition.calibration,
+            acquisition.mz_axis()[0],
+        )
+    _log.info(
+        "%s: the peaks moved in %d of %d cycles, over %d calibration periods",
+        Path(path).name,
+        sum(movement != STILL for movement in movements),
+        len(movements),
+        len(acquisition.calibration.periods),
+    )
+    return tuple(movements)
 
 
-def _read_bins(path: str, row: int, bins: slice, cycle_s: float) -> np.ndarray:
-    """One cycle's spectrum [ions/s per bin], for a lazy signal.
+def _resampled_together(
+    datafile_path: str, acquisition: Acquisition, cycles: np.ndarray, bins: slice
+) -> Iterator[tuple[Resampling, list[int]]]:
+    """
+    The given cycles in runs that moved alike, each with what puts its spectra
+    on the file's axis.
+
+    :param cycles: The recorded cycles, as indices.
+    :param bins: The time bins to return of each.
+    """
+    movements = _movements(datafile_path, acquisition)
+    for movement, run in groupby(cycles.tolist(), key=movements.__getitem__):
+        yield Resampling(movement, bins, acquisition.n_bins), list(run)
+
+
+def _read_bins(
+    path: str,
+    row: int,
+    bins: slice,
+    n_bins: int,
+    cycle_s: float,
+    movement: Movement,
+) -> np.ndarray:
+    """One cycle's spectrum on the file's axis [ions/s per bin], for a lazy
+    signal.
 
     Opened without the walk for references to other files that
     ``open_h5_file`` makes: :func:`get_signal` made it of this file, and it
     takes longer than reading a spectrum does.
     """
+    resample = Resampling(movement, bins, n_bins)
     with h5py.File(path, "r") as h5_file:
-        return (h5_file[INTENSITIES][row, bins] / cycle_s).astype(np.float32)
+        counts = h5_file[INTENSITIES][row, resample.source]
+    return (resample(counts) / cycle_s).astype(np.float32)
 
 
 def get_polarity_options(datafile_path: str) -> str:
@@ -432,7 +486,8 @@ def get_signal(
     The ranges go from the cycle and the bin nearest their start to those
     nearest their end. The spectra are not read here: the dataset is backed by
     a dask array of one chunk per cycle, which reads the file when it is
-    computed, so the file has to be there then.
+    computed, so the file has to be there then. How far the cycles moved is
+    measured then too, once for all of them.
 
     :param datafile_path: Path to the IoniTOF file.
     :param t_min: Start time [s], the first cycle's when None.
@@ -458,15 +513,21 @@ def get_signal(
     start, stop = int(_nearest(mz, mz_min)), int(_nearest(mz, mz_max)) + 1
     cycles = _cycles_between(acquisition.times, t_min, t_max)
     bins = slice(first_bin + start, first_bin + stop)
+    movements = dask.delayed(_movements)(str(datafile_path), acquisition)
     spectra = [
         da.from_delayed(
             dask.delayed(_read_bins)(
-                str(datafile_path), int(row), bins, acquisition.cycle_s
+                str(datafile_path),
+                int(acquisition.rows[cycle]),
+                bins,
+                acquisition.n_bins,
+                acquisition.cycle_s,
+                movements[cycle],
             ),
             shape=(stop - start,),
             dtype=np.float32,
         )
-        for row in acquisition.rows[cycles]
+        for cycle in range(cycles.start, cycles.stop)
     ]
     return xr.Dataset(
         {"signal": (("mz", "time"), da.stack(spectra, axis=1))},
@@ -492,9 +553,19 @@ def compute_sum_signal(
         acquisition = read_acquisition(h5_file)
         first_bin, mz = acquisition.mz_axis()
         cycles = _cycles_between(acquisition.times, t_min, t_max)
+        spectra = h5_file[INTENSITIES]
         total = np.zeros(mz.size)
-        for spectrum in _spectra_per_second(h5_file, acquisition, cycles, first_bin):
-            total += spectrum
+        for resample, run in _resampled_together(
+            datafile_path,
+            acquisition,
+            np.arange(cycles.start, cycles.stop),
+            slice(first_bin, acquisition.n_bins),
+        ):
+            counts = np.zeros(resample.source.stop - resample.source.start)
+            for row in acquisition.rows[run]:
+                counts += spectra[row, resample.source]
+            total += resample(counts)
+    total /= acquisition.cycle_s
     sum_signal = xr.DataArray(total, dims=["mz"], coords={"mz": mz}, name="sum_signal")
     return sum_signal, cycles.stop - cycles.start
 
@@ -518,13 +589,11 @@ def get_tic_per_scan(
         else:
             wanted = _nearest(times, np.asarray(timestamps, dtype=np.float64))
         read, place = np.unique(wanted, return_inverse=True)
-        tic = np.array(
-            [
-                spectrum.sum(dtype=np.float64)
-                for spectrum in _spectra_per_second(h5_file, acquisition, read)
-            ]
+        spectra = h5_file[INTENSITIES]
+        counts = np.array(
+            [spectra[row].sum(dtype=np.float64) for row in acquisition.rows[read]]
         )
-    return times[wanted], tic[place]
+    return times[wanted], counts[place] / acquisition.cycle_s
 
 
 def get_scan_timestamps(
@@ -583,11 +652,18 @@ def get_peak_timeseries(
             & (times <= (times[-1] if t_max is None else t_max))
         )
         timeseries = np.zeros((mzs.size, cycles.size))
-        spectra = _spectra_per_second(h5_file, acquisition, cycles, first_bin)
-        for i, spectrum in enumerate(spectra):
-            timeseries[:, i] = np.interp(
-                mzs, true_mz_axis, spectrum, left=0.0, right=0.0
-            )
+        spectra = h5_file[INTENSITIES]
+        i = 0
+        for resample, run in _resampled_together(
+            datafile_path, acquisition, cycles, slice(first_bin, acquisition.n_bins)
+        ):
+            for row in acquisition.rows[run]:
+                spectrum = resample(spectra[row, resample.source])
+                timeseries[:, i] = np.interp(
+                    mzs, true_mz_axis, spectrum, left=0.0, right=0.0
+                )
+                i += 1
+    timeseries /= acquisition.cycle_s
     return xr.DataArray(
         da.from_array(timeseries, chunks=("auto", "auto")),
         dims=("mz", "time"),
