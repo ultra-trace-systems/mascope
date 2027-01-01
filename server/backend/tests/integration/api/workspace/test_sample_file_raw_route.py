@@ -328,7 +328,13 @@ async def test_a_name_whose_instrument_part_leaves_the_filestore_is_not_served(
     (planted / "data.raw").write_bytes(RAW_BYTES)
     monkeypatch.setattr(mascope_name.runtime.meta, "filestore", str(store))
     monkeypatch.setattr(mascope_name, "get_sample_file_type", lambda _f: "orbi_raw")
-    assert os.path.isfile(mascope_name.filename_to_datafile_path(steered))
+    # A plain join of the layout would reach the planted file; the path helper
+    # itself refuses the name now, and the route must not serve it either.
+    assert os.path.isfile(
+        os.path.join(str(store), "..", "2024.01.01", steered, "data.raw")
+    )
+    with pytest.raises(mascope_name.FilestorePathError):
+        mascope_name.filename_to_datafile_path(steered)
 
     async with _renamed(async_session_factory, sample_file, steered):
         resp = await guest_client.get(f"/api/sample/files/{sample_file}/raw")
@@ -358,7 +364,13 @@ async def test_a_name_that_leads_into_another_samples_directory_is_not_served(
     monkeypatch.setattr(mascope_name.runtime.meta, "filestore", str(store))
     monkeypatch.setattr(mascope_name, "get_sample_file_type", lambda _f: "orbi_raw")
     steered = f"./{other}"
-    assert os.path.isfile(mascope_name.filename_to_datafile_path(steered))
+    # A plain join of the layout would reach the other sample's file; the path
+    # helper itself refuses the name now, and the route must not serve it.
+    assert os.path.isfile(
+        os.path.join(str(store), "./instB", "2024.01.01", steered, "data.raw")
+    )
+    with pytest.raises(mascope_name.FilestorePathError):
+        mascope_name.filename_to_datafile_path(steered)
 
     async with _renamed(async_session_factory, sample_file, steered):
         resp = await guest_client.get(f"/api/sample/files/{sample_file}/raw")

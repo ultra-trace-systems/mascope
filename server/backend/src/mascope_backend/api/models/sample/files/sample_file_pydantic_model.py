@@ -12,7 +12,7 @@ from mascope_backend.api.models.base_pydantic_model import (
     RequestBodyModel,
 )
 from mascope_backend.api.models.sample.files.config import ProcessingStatus
-from mascope_file.name import resolve_instrument_type
+from mascope_file.name import resolve_instrument_type, validate_item_filename
 
 
 # TODO_configuration Default sample file upload params
@@ -120,6 +120,18 @@ class SampleFileCreate(SampleFileBase):
             "own row."
         ),
     )
+
+    @model_validator(mode="after")
+    def check_filename_names_instrument(self):
+        """The name and the instrument are read apart, so they must agree.
+
+        Access checks read ``instrument``; every data path is built from
+        ``filename``. A name that is not one segment starting with
+        ``<instrument>_`` would file the row under one instrument and point
+        its data at another's folder.
+        """
+        validate_item_filename(self.filename, self.instrument)
+        return self
 
     @model_validator(mode="after")
     def settle_instrument_type(self):
@@ -506,6 +518,19 @@ class DeleteSampleFilesBody(RequestBodyModel):
         """Validate that filenames are unique."""
         if v is not None and len(set(v)) != len(v):
             raise ValueError("Filenames must be unique")
+        return v
+
+    @field_validator("filenames")
+    @classmethod
+    def validate_stored_names(cls, v: list[str] | None) -> list[str] | None:
+        """Each name is a stored name: one segment starting with an instrument.
+
+        The route authorises on the instrument a name starts with and deletes
+        that very name, so a name carrying a path could be authorised as one
+        file and delete another.
+        """
+        for filename in v or []:
+            validate_item_filename(filename)
         return v
 
     @model_validator(mode="after")
