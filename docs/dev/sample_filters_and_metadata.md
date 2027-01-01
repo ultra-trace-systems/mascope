@@ -47,7 +47,7 @@ Stage A.
 
 | Phase | Content | State |
 |---|---|---|
-| 1 | Finder on built-in fields, batch from a selection, origin key, refresh | open |
+| 1 | Finder on built-in fields, batch from a selection, origin key, refresh | server and pane built (MAS-338); the user guide open (MAS-348) |
 | 2 | Metadata field registry, acquisition metadata, per-sample stamping, metadata in the filter | open |
 | 3 | Environments select reference lists and the chemistry context | open |
 | 4 | Deployments | open |
@@ -325,12 +325,30 @@ actions: **Create batch from this filter** and **Add to the open batch**.
 Checking individual rows and copying them is today's copy path and stays.
 
 The pane is a destination in the navigation sidebar, *Find samples*, beside
-*Raw files* (decision 11): a facet column with counts on the left (instrument,
-chemistry, polarity, status; the metadata and environment facets of phases 2
+*Raw files* (decision 11): a facet column with counts on the left (one list
+for each clause of the grammar; the metadata and environment facets of phases 2
 and 3 join it) and the chips, the histogram, the count, the result table and
-the two actions on the right. The finder's filter can ride in the
-shareable location later; the batch it produces is an ordinary batch, so the
-location chain itself does not change.
+the two actions on the right.
+
+**Built (MAS-338)**, in `lib/panes/PaneFindSamples/`, with the filter's reading
+and its words in `lib/finder/` and the state in `stores/data/modules/finder.js`:
+
+- The filter is the one piece of state. It rides in the location as `f`, the
+  filter's own JSON, beside `to=find-samples`, and in no other location. A
+  change of the filter rewrites the history entry it is on, so *Back* leaves the
+  finder in one step.
+- The histogram is the scope strip's `CoverageStrip` over the month counts of
+  the `datetime_utc` facet (decision 13 of `time_scopes.md`). A brush takes
+  whole UTC days, and a click the month.
+- There is no status facet, which the sketch of this section named. The
+  grammar has no clause for one: a processing status is the file's, and a file
+  that waits for its chemistry or failed has not made the sample there would be
+  to find. *Raw files* filters by it.
+- *Add to the open batch* gives the batch the filter as its recipe and
+  refreshes it, since a refresh is the one way the server appends by filter.
+  Where the batch has another recipe the dialog says that it is replaced.
+- The result rows count the samples made from their file, and the count is the
+  link to them (`raw_file_sample_links.md`).
 
 ### 4.3 A batch from a selection
 

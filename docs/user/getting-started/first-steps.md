@@ -51,17 +51,18 @@ After signing in you land on the dashboard. Everything happens on this one
 screen:
 
 - **Navigation sidebar** — down the left edge. At its top the workspace you
-  are in: click it to switch workspace. Under it **Raw files** and **Recent**,
-  which open in the main area. Then the outline of the workspace: its
+  are in: click it to switch workspace. Under it **Raw files**,
+  [**Find samples**](#find-samples) and **Recent**, which open in the main
+  area. Then the outline of the workspace: its
   **Datasets**, and under each dataset its batches. At the foot
   **Notifications**, **Help**, **Settings**, and your account: your name and
   role, which opens **Settings**, **About** and **Log out**.
 - **Top bar** — a breadcrumb showing where you are, from the workspace down
   to the deepest thing you have open: workspace › dataset › batch › sample,
   then the target collection and the ion whose match is open, or with peak
-  assignment on the ledger row you picked. While **Raw files** or
-  **Recent** is open it shows that page's name, then your batch dimmed. On the
-  right are chips for the active filters of the open batch that the
+  assignment on the ledger row you picked. While **Raw files**, **Find
+  samples** or **Recent** is open it shows that page's name, then your batch
+  dimmed. On the right are chips for the active filters of the open batch that the
   breadcrumb does not name, such as the target ions selected for the Batch
   chart; **clear all** clears them and the samples you opened.
 - **Main area** — the open batch: across its top the *scope strip* (see
@@ -71,19 +72,20 @@ screen:
   ions; on the right the working views, as tabs: **Batch**, **Sample** and
   **Match**. Tabs enable as their subject exists — **Batch** needs a batch with
   samples, **Sample** a selected sample, **Match** a visualized ion match.
-  **Raw files** and **Recent** take the whole main area while they are open.
+  **Raw files**, **Find samples** and **Recent** take the whole main area while
+  they are open.
 - **Bottom edge** — a thin progress strip; each running server task (upload,
   processing, matching) shows as a colored bar with a tooltip.
 
 ```mermaid
 flowchart LR
   S["Sidebar:<br/>workspace, destinations,<br/>outline"] --> B["Batch clicked:<br/>samples and charts"]
-  S --> R["Raw files or Recent:<br/>the whole main area"]
+  S --> R["Raw files, Find samples<br/>or Recent: the whole main area"]
   R -- "a batch clicked" --> B
   R -- "Esc, the destination again,<br/>or the dimmed batch" --> B
 ```
 
-To go back from **Raw files** or **Recent** to the batch you had open, click
+To go back from one of them to the batch you had open, click
 the destination again, press `Esc`, or click your batch in the breadcrumb,
 where it shows dimmed after the destination's name. The filter chips of the
 batch step aside while a destination is open, and come back with the batch.
@@ -183,7 +185,7 @@ Mascope remembers where you were: reloading the page restores your selection.
 The browser's address bar follows where you are, so you can bookmark a place,
 and two browser tabs on different batches each keep their own. The browser's
 **Back** and **Forward** buttons step between the places you went: **Raw
-files** or **Recent** opened, another workspace, dataset, batch or target
+files**, **Find samples** or **Recent** opened, another workspace, dataset, batch or target
 collection, a sample opened and closed again, another peak picked in the
 same sample, or another batch peak opened from the **Batch peaks** ledger in
 place of the one open, is a step; clicking from one sample to the next is not,
@@ -194,7 +196,8 @@ card in its place, the address leaves it out. After browsing many peaks, the
 breadcrumb still goes up a level in one click. To show a colleague exactly what
 you see, use **Copy link to this view** in the top bar and send them the link,
 or copy the address. A link taken while **Raw files** is open opens on **Raw
-files**, and one taken with a window set opens on the same window.
+files**, one taken in **Find samples** opens on the same filter, and one taken
+with a window set opens on the same window.
 
 ### A window inside the batch
 
@@ -251,6 +254,67 @@ flowchart LR
   W --> G["Batch ledger:<br/>peaks seen in it"]
   W --> C["Batch chart:<br/>zoomed to it"]
   W -- "Clear or Batch" --> B["The whole batch"]
+```
+
+### Find samples
+
+**Find samples** in the sidebar searches the samples of every instrument you
+can see, whatever day or batch they were acquired in. It finds them by what was
+recorded at acquisition, and makes a batch of what it finds.
+
+- **The values** are listed on the left: instrument, chemistry, polarity,
+  instrument type, m/z range, method, and whether the sample has MS2. The
+  number beside each is how many samples have it, with the rest of your filter
+  applied. Click a value to keep only its samples; click it again to take it
+  out. Two values of one list mean either of them. Values of different lists
+  must all hold.
+- **The dates** are at the top of the same column, **First day** and **Last
+  day**. You can also drag across the strip above the samples, which shows how
+  many samples each month has, or click a month. Days are in UTC.
+- **The filter** is written out above the strip, one chip for each value. Click
+  the cross on a chip to drop it, or **Clear the filter** to start again.
+- **The samples** are listed under their count. Sort them by a column header.
+  The **Samples** column counts the samples made from the same file, as in
+  **Raw files**; click the number to open them.
+
+What you find are the original samples the instruments recorded, not the copies
+in your own batches.
+
+Two buttons turn the filter into a batch:
+
+- **Create batch from this filter** copies the samples into a new batch. Choose
+  the workspace, the dataset, a name and the target collections. When the
+  filter finds more than 100 samples, Mascope asks you to confirm the number
+  first.
+- **Add to the open batch** copies them into the batch you had open. Samples it
+  already has are not added twice. The batch takes the filter as its own, in
+  place of one it had.
+
+Both run in the background, with a notification when the samples are in. A
+button that is greyed out says why in its tooltip. To take only some of the
+samples, tick them and click **Copy selected**, then paste them into a batch
+from its right-click menu.
+
+**Refreshing the batch.** A batch made this way keeps its filter. When new
+samples have come in, right-click the batch in the sidebar and choose **Refresh
+from its filter**. Mascope shows what it would add before it adds anything:
+
+- new samples the filter finds now;
+- samples you deleted from the batch. They stay out unless you tick them;
+- samples whose chemistry was corrected after they were copied. They stay as
+  they are. To replace one, delete it from the batch, then refresh and tick it.
+
+A refresh only adds samples. **Open in Find samples** in the same dialog opens
+the batch's filter, to see everything it finds or to change it. Give the changed
+filter to the batch with **Add to the open batch**.
+
+```mermaid
+flowchart LR
+  F["Filter in<br/>Find samples"] -- "Create batch" --> B["Batch that keeps<br/>the filter"]
+  F -- "Add to the open batch" --> B
+  N["New samples<br/>acquired"] --> R["Refresh from<br/>its filter"]
+  B --> R
+  R -- "what you confirm" --> B
 ```
 
 ## Pick or create a workspace

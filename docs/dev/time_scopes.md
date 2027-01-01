@@ -159,7 +159,7 @@ section 9.
 | 10 | **The scope routes are the only cross-batch read.** `GET /api/samples` keeps its contract and gains no time-range form; the finder's search route is the sample-level query over a range (decided 2026-11-22, MAS-1021). |
 | 11 | **A dashboard is shared as a target collection is.** Any editor of the workspace shares; the owner edits; anyone else copies it to change it, so a shared view never changes under its readers (decided 2026-11-22, MAS-1022). |
 | 12 | **A dashboard follows the batches' current runs.** The run is named on each chart, and a marker on the axis shows where it changes; a report pins by being a snapshot (decided 2026-11-22, MAS-1023). |
-| 13 | **The finder's time histogram and the scope strip's coverage strip are one component** with two data sources. Whichever of the two lands first builds it; the other adopts it (decided 2026-11-22, MAS-1024). |
+| 13 | **The finder's time histogram and the scope strip's coverage strip are one component** with two data sources. Whichever of the two lands first builds it; the other adopts it (decided 2026-11-22, MAS-1024). The scope strip built it (MAS-1025); the finder gives it `bars`, its counts per month, in place of `samples` (MAS-338). |
 
 Not chosen, and why:
 

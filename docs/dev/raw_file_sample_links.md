@@ -354,7 +354,8 @@ carries its own `changelog.d/` fragment.
 
 - **Sample finder** (`sample_filters_and_metadata.md`): the finder's result
   rows are items with a chain; `open()` and `locationFor` are what its "go to
-  this sample" uses. Its decision on where the finder lives (Linear MAS-105,
+  this sample" uses. Built with MAS-338: the rows carry `sample_item_count`
+  and the same *Samples* column. Its decision on where the finder lives (Linear MAS-105,
   "a pane beside Raw files") is unaffected.
 - **Dashboard UX review** (`ux_review_2026_10.md`): M1 (one breadcrumb owns
   the chain, MAS-155) shows where a jump landed; not needed first. Finding F5
