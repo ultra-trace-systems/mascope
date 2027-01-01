@@ -1977,6 +1977,70 @@ part of a view shows, as the guides do. Draw a diagram as a `mermaid` fence:
 it is written as text, so a diff shows what changed, and it follows the
 page's theme.
 
+#### Writing for the reader
+
+The user docs, the help popovers (`docs/user/_help/`) and the tooltips in the
+app are read by a scientist who uses Mascope, an operator who sets up an
+instrument, or someone who drives it from a notebook. They know mass
+spectrometry. They have not read the code, the design notes or the pull
+request, and they are in the middle of their own work. Write what that reader
+needs in order to do the task or judge the result, and leave out the rest.
+
+Each kind of text has one job:
+
+| Where | Its job | Shape |
+|---|---|---|
+| Getting started, Guides | Get a task done | Numbered steps that name each control in bold, how to confirm the result in the app, a troubleshooting table (what you see, likely cause, what to do) |
+| Concepts, Glossary | Say what a term means | One definition per term; every other page links to it |
+| How it works | Explain the method as a paper's methods section would | What is computed and why, the equations and thresholds a reader can check, the literature it rests on |
+| Reference | Look something up | Tables |
+| SDK & API | Work from a notebook | Code, field names and endpoints belong here and nowhere else |
+| Help popover | Say what this part of the screen is and how to read it | One short paragraph, about 80 words, 120 at most; the **Learn more** link carries the rest |
+| Tooltip | Say what a control does or what a value means | One sentence; a disabled control says why |
+
+What does not belong in any of them:
+
+- **History.** "No longer", "previously", "as before", "until version 3",
+  "made before Mascope recorded this". Describe what the app does today; the
+  changelog records what changed. The one exception is data a user still
+  meets in an old state, said once and with what to do about it.
+- **Implementation.** Function, table, route and internal field names, status
+  codes, log messages and internal guards. A page outside **SDK & API** names
+  a field only when the user sees that name in the app or in an export.
+- **Operator tasks.** Config keys, restarts and scripts go in
+  `docs/maintaining.md`. The user page says "ask your administrator" and, at
+  most, links there.
+- **Development evidence.** The instrument, site, test mixture or bug that
+  led to a rule. A how-it-works page may justify a threshold with what was
+  measured, in general terms; the case itself stays in the design note.
+- **Plans.** "Not part of Mascope yet" and TODO comments. Document it when it
+  ships.
+- **Every edge case.** State the rule and the exception a user will meet. The
+  rest lives in the code and its tests.
+
+How to write it:
+
+- Say the thing plainly, one idea to a sentence. If a sentence has to be read
+  twice, it is two sentences or it is missing a word.
+- One name for one thing, defined where it first appears on the page or
+  linked to the glossary. Words from the code ("fold", "stamp", "gate",
+  "anchor", "route", "deployment") need the same treatment as any jargon:
+  use the word the app shows, and say what it means.
+- No filler: "robust", "seamless", "leverages", "multi-layered", "it is worth
+  noting", "as mentioned above".
+- Sentence-case headings. Address the reader as "you" in a task.
+- A table for parallel facts, a numbered list for steps, prose for reasoning.
+- A page that passes about 3,000 words is two pages, or has text that belongs
+  somewhere else.
+
+"Docs are part of done" asks for the sentence or table row a change makes
+wrong to be corrected, and for new text only where a user would now do or
+read something differently. Rewrite the passage so it is true; do not append
+a paragraph beside it that describes the change. A change no user can see
+(an internal rule, a guard, a refactor) needs no user-docs text, and the PR's
+`## Docs` line says so. As-built detail that only a developer needs goes in
+the design note or beside the code.
+
 ### Frontend Tech
 
 The Mascope frontend is build with the following technologies:

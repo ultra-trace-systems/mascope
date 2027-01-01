@@ -206,7 +206,14 @@ Feature) carries the kind. Milestones are not used.
   README. A design note in `docs/dev` does not count: it records the plan, not
   what shipped. A how-it-works page carries the literature references the
   method rests on, mirrored from the design note and the code comments, so a
-  reader can check the method without reading either. The PR's `## Docs`
+  reader can check the method without reading either. Write it for its
+  reader, a scientist using the app who has not read the PR: correct the
+  passage the change makes wrong rather than appending a paragraph that
+  describes the change, and leave out history, implementation detail and
+  edge cases no user meets. A change no user can see needs no user-docs
+  text, and the Docs line says so. "Writing for the reader" in
+  `docs/dev/developer_guide.md` has the rules, which cover the help popovers
+  and the tooltips too. The PR's `## Docs`
   section names the page it updated, or says why none is needed, or links the
   follow-up issue filed for it; a user- or operator-facing change with no
   Docs line is a review finding.

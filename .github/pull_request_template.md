@@ -33,7 +33,7 @@ not apply.
 
 ## Docs
 
-<!-- The page you updated (`docs/user/...`, `docs/maintaining.md`, a library README), or 'none needed because ...', or the follow-up issue filed for it. A change a user or an operator meets with no docs line is a review finding. -->
+<!-- The page you updated (`docs/user/...`, `docs/maintaining.md`, a library README), or 'none needed because ...', or the follow-up issue filed for it. A change a user or an operator meets with no docs line is a review finding. User text (docs, help popovers, tooltips) is written for a scientist using the app, not as a record of this change: "Writing for the reader" in docs/dev/developer_guide.md. -->
 
 ## Not verified
 
