@@ -11,7 +11,9 @@ re-scored rows into the readings. Here:
 - on rows sampled from a bench run (``data/fit_rows_sample.json``), the
   reader's shipped score of the lines the run's chain read is the fit the run
   stored;
-- the report's separation, band and crossing readings.
+- the reader takes a card's own runs, and each control's own decoy arms;
+- the report's separation, band and crossing readings, and its count of the
+  rows that were not read again as the run read them.
 
 Hermetic: no database, no filestore.
 """
@@ -19,12 +21,16 @@ Hermetic: no database, no filestore.
 import importlib.util
 import json
 import sys
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
+from sqlalchemy import String
+from sqlalchemy.orm import DeclarativeBase, mapped_column
 
 from mascope_backend.api.controllers.match.lib.match_score_v2 import ion_scores_v2
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
@@ -209,6 +215,9 @@ def _rows():
             "as_shipped": [0.9, 0.8, 0.5, 0.3, 0.9, 0.2],
             "summed": [0.7, 0.8, 0.4, 0.5, 0.1, 0.1],
             "censored": [0.9, 0.8, 0.5, 0.3, 0.9, 0.2],
+            "stored": [0.9, 0.8, 0.5, 0.3, 0.9, 0.2],
+            "rescored": [0.9, 0.8, 0.5, 0.3, 0.9, 0.2],
+            "read": True,
             "confirmed": [True, False, True, False, False, False],
             "confirmed_by": ["reference", "", "reference", "", "", ""],
         }
@@ -257,6 +266,9 @@ def test_the_report_lists_crossing_formulas_of_every_set(tmp_path):
             "as_shipped": 0.9,
             "summed": 0.5,
             "censored": 0.9,
+            "stored": 0.9,
+            "rescored": 0.9,
+            "read": True,
             "confirmed": False,
             "confirmed_by": "",
         }
@@ -271,12 +283,190 @@ def test_the_report_lists_crossing_formulas_of_every_set(tmp_path):
             [c.strip() for c in line.split("|")[1:-1]]
             for line in out.read_text(encoding="utf-8").splitlines()
         ]
-        return [(c[0], c[3]) for c in cells if len(c) == 8 and c[2] == "down"]
+        return [(c[0], c[3]) for c in cells if len(c) == 9 and c[2] == "down"]
 
     short = listed()
     assert short[:2] == [("A", "C99"), ("Z", "C12")]
     assert len(short) == 11
     assert set(listed("--all-crossings")) == {("A", "C99"), *(("Z", f) for f in big)}
+
+
+def test_a_crossing_formula_names_what_confirms_any_of_its_rows():
+    """An unconfirmed row ahead of a confirmed one does not hide it."""
+    rows = pd.concat([_rows()] * 3, ignore_index=True)
+    rows = rows[rows["formula"] == "C1"].assign(
+        confirmed=[False, True, True],
+        confirmed_by=["", "reference", "authors' list"],
+    )
+    cells = [
+        [c.strip() for c in line.split("|")[1:-1]]
+        for line in fit_report.report(rows).splitlines()
+    ]
+    (listed,) = [c for c in cells if len(c) == 9 and c[3] == "C1"]
+    assert listed[4:6] == ["3", "2"]
+    assert listed[8] == "authors' list, reference"
+
+
+def test_the_report_counts_rows_not_read_as_stored_and_leaves_out_the_unread():
+    rows = _rows()
+    unread = rows.iloc[[0, 4]].assign(
+        as_shipped=0.0, summed=0.0, censored=0.0, rescored=np.nan, read=False
+    )
+    off = [0.9, 0.8 + 5e-5, 0.5 + 2e-4, 0.3, 0.9, 0.2]
+    table = pd.concat([rows.assign(rescored=off), unread], ignore_index=True)
+    again = fit_report.reread(table).set_index("arm")
+    assert list(again.loc["control", ["rows", "differ", "not_read"]]) == [5, 1, 1]
+    assert list(again.loc["swap_adducts", ["rows", "differ", "not_read"]]) == [3, 0, 1]
+
+    def readings(frame):
+        head, _, rest = fit_report.report(frame).partition("## Separation")
+        return head, rest
+
+    head, rest = readings(table)
+    assert "5 of 8 rows (62.500%) give the stored fit; 1 differ; 2 could not" in head
+    assert rest == readings(rows)[1]
+
+
+def _at(hour):
+    return datetime(2027, 1, 1, hour, tzinfo=timezone.utc)
+
+
+def _run(name, hour, *, engine="mascope", control=None):
+    return SimpleNamespace(
+        peak_assignment_run_id=name,
+        engine=engine,
+        decoy="swap_adducts" if control else None,
+        config={"decoy_arm": {"control_run_id": control}} if control else {},
+        peak_assignment_run_utc_created=_at(hour),
+    )
+
+
+#: One sample's runs, oldest first. In the card's window, 2 to 6, the newest
+#: arm is of a control made before it.
+RUNS = [
+    _run("before", 1),
+    _run("control", 3),
+    _run("arm", 4, control="control"),
+    _run("arm of another control", 5, control="before"),
+    _run("after", 7),
+    _run("arm of after", 8, control="after"),
+    _run("arm of control, later", 9, control="control"),
+    _run("reference", 10, engine="peaky"),
+]
+
+
+@pytest.fixture
+def read_runs(tmp_path, monkeypatch):
+    """The reader's ``main`` on one sample that holds ``RUNS``: the exit code
+    and, per arm, the run each written row came from.
+
+    Stand-ins for the backend's modules that open its database on import."""
+    import mascope_backend.runtime as backend_runtime
+
+    class Base(DeclarativeBase):
+        pass
+
+    class PeakAssignmentRun(Base):
+        __tablename__ = "runs"
+        peak_assignment_run_id = mapped_column(String, primary_key=True)
+        sample_item_id = mapped_column(String)
+        status = mapped_column(String)
+        peak_assignment_run_utc_created = mapped_column(String)
+
+    class PeakAssignment(Base):
+        __tablename__ = "rows"
+        peak_assignment_id = mapped_column(String, primary_key=True)
+        peak_assignment_run_id = mapped_column(String)
+        role = mapped_column(String)
+        assigned_formula = mapped_column(String)
+
+    class Session:
+        async def execute(self, statement):
+            entity = getattr(statement, "column_descriptions", [{}])[0].get("name")
+            found = RUNS if entity == "PeakAssignmentRun" else []
+            return SimpleNamespace(
+                scalars=lambda: SimpleNamespace(all=lambda: list(found))
+            )
+
+    @asynccontextmanager
+    async def session():
+        yield Session()
+
+    async def nothing(*_args):
+        return None
+
+    async def scored(_sample, _params, run, _rows):
+        return [{"formula": run.peak_assignment_run_id, "peak": "p"}]
+
+    monkeypatch.setattr(
+        backend_runtime,
+        "runtime",
+        SimpleNamespace(env=SimpleNamespace(name="bench"), mode="dev"),
+    )
+    backend = "mascope_backend"
+    for name, held in {
+        f"{backend}.db": {
+            "async_session": session,
+            "configure_database_engine": nothing,
+        },
+        f"{backend}.db.models": {
+            "PeakAssignmentRun": PeakAssignmentRun,
+            "PeakAssignment": PeakAssignment,
+        },
+        f"{backend}.api.controllers.samples.lib.samples_fetch": {
+            "fetch_sample": nothing
+        },
+        f"{backend}.api.new.match.params.lib": {"default_match_params": nothing},
+    }.items():
+        module = ModuleType(name)
+        vars(module).update(held)
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(fit_rows, "_score_run", scored)
+    block = {
+        "instrument_class": "tof",
+        "samples": {"s": {"items": [{"sample_item_id": "i"}]}},
+    }
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"env": "bench", "sets": {"A": block}}))
+    out = tmp_path / "rows.parquet"
+
+    def read(card=None):
+        args = ["--state", str(state), "--out", str(out)]
+        if card is not None:
+            (tmp_path / "run.json").write_text(json.dumps(card))
+            args += ["--card", str(tmp_path)]
+        code = fit_rows.main(args)
+        if not out.exists():
+            return code, None
+        rows = pd.read_parquet(out)
+        return code, dict(zip(rows["arm"], rows["formula"]))
+
+    return read
+
+
+def _card(start, end, **more):
+    return {"started": _at(start).isoformat(), "finished": _at(end).isoformat(), **more}
+
+
+def test_a_cards_rows_are_of_the_runs_made_while_it_ran(read_runs):
+    assert read_runs(_card(2, 6)) == (0, {"control": "control", "swap_adducts": "arm"})
+
+
+def test_without_a_card_the_newest_control_is_read_with_its_own_arm(read_runs):
+    assert read_runs() == (0, {"control": "after", "swap_adducts": "arm of after"})
+
+
+def test_a_card_no_run_was_made_in_is_said_and_writes_nothing(read_runs, capsys):
+    assert read_runs(_card(11, 12)) == (2, None)
+    assert "no committed row of a completed control run made while the card ran" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_reused_card_is_refused_with_the_card_it_reuses(read_runs, capsys):
+    card = _card(3, 3, reused={"path": "develop/20270101"})
+    assert read_runs(card) == (2, None)
+    assert "develop/20270101" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

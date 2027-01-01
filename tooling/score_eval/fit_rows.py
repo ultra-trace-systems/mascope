@@ -21,7 +21,9 @@ that frame is compared with the stored fit (``stored``, ``rescored``): they
 agree to :data:`STORED_ROUNDING`, the four decimals a control run's re-score
 stores, where the row was scored on the frame read here. A row whose two
 differ further was scored on another frame in its run (a list ion read
-without the lines on claimed peaks, say), and the report counts those apart.
+without the lines on claimed peaks, say). A row whose lines could not be read
+again (``read`` false) scores 0 in every column. ``fit_report.py`` counts both
+apart, and leaves the unread rows out of its readings.
 
 **Confirmation.** A row is confirmed where the reference engine's newest
 published run of the sample holds a monoisotopic row on the same peak with
@@ -37,7 +39,9 @@ runtime home that holds the bench::
         [--card <bench home>/cards/<ref>/<stamp>]
 
 ``--card`` takes the runs a card made (those made between its ``started``
-and ``finished``); without it each sample's newest runs are read.
+and ``finished``); without it each sample's newest runs are read. A card that
+reused another's made no run: give the folder of the card it reuses. Where no
+run is found the reader says so, writes nothing and exits 2.
 
 The table holds formulas, set letters, arms and numbers: no sample, file or
 run names. ``fit_report.py`` turns it into the report.
@@ -229,8 +233,14 @@ def card_window(folder: str) -> tuple[datetime, datetime]:
     """The times a bench card ran from and to, from its ``run.json``.
 
     :param folder: The card's folder (``<bench home>/cards/<ref>/<stamp>``).
+    :raises ValueError: For a card that reused another's: it made no run.
     """
     record = json.loads((Path(folder) / "run.json").read_text(encoding="utf-8"))
+    if reused := record.get("reused"):
+        raise ValueError(
+            f"this card made no run, it reuses the card {reused['path']}: "
+            "give that card's folder"
+        )
     return (
         datetime.fromisoformat(record["started"]),
         datetime.fromisoformat(record["finished"]),
@@ -557,16 +567,25 @@ def main(argv=None) -> int:
         truth[name] = {
             _formula_key(f) for f in json.loads(Path(path).read_text(encoding="utf-8"))
         }
+    try:
+        window = card_window(args.card) if args.card else None
+    except ValueError as error:
+        print(f"fit_rows: {error}")
+        return 2
     rows = asyncio.run(
         collect(
             state,
             sets=set(args.sets.split(",")) if args.sets else None,
             limit=args.limit,
             truth=truth,
-            window=card_window(args.card) if args.card else None,
+            window=window,
             progress=lambda line: print(line, flush=True),
         )
     )
+    if rows.empty:
+        made = " made while the card ran" if window else ""
+        print(f"fit_rows: no committed row of a completed control run{made}")
+        return 2
     rows.to_parquet(args.out, index=False)
     if args.sample_out:
         write_sample(rows, args.sample_out, per_group=args.sample_size)

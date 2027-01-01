@@ -18,6 +18,10 @@ asks for, per set and instrument class and per scorer:
 * the control rows that change side of a band against the shipped score,
   with their formulas and what confirms them.
 
+First it says how well the lines were read again, per set and arm: the rows
+whose re-read lines do not give the fit the run stored, and the rows whose
+lines could not be read. An unread row has no score, so no reading counts it.
+
     uv run python tooling/score_eval/fit_report.py <rows.parquet> [--out report.md] [--all-crossings]
 
 The table holds formulas and numbers only: no sample, file or run names.
@@ -26,10 +30,17 @@ The table holds formulas and numbers only: no sample, file or run names.
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from fit_rows import STORED_ROUNDING  # noqa: E402
 
 
 #: The bands the tier and the level read on the evidence scale, whose fit
@@ -75,6 +86,34 @@ def share_under(scores: Sequence[float], band: float) -> float:
     """
     values = np.asarray(scores, float)
     return float((values < band).mean()) if values.size else float("nan")
+
+
+def reread(rows: pd.DataFrame) -> pd.DataFrame:
+    """Per set, class and arm: how many rows were read again as the run read
+    them.
+
+    :param rows: The re-scored table, unread rows included.
+    :return: Columns ``set``, ``instrument_class``, ``arm``, ``rows``,
+        ``differ`` (read, but the lines' shipped score is not the stored fit to
+        ``STORED_ROUNDING``) and ``not_read``.
+    """
+    read = rows["read"].astype(bool)
+    same = (rows["stored"] - rows["rescored"]).abs() <= STORED_ROUNDING
+    return (
+        rows.assign(differ=read & ~same, not_read=~read)
+        .groupby(["set", "instrument_class", "arm"])
+        .agg(
+            rows=("formula", "size"),
+            differ=("differ", "sum"),
+            not_read=("not_read", "sum"),
+        )
+        .reset_index()
+    )
+
+
+def _confirmations(values: pd.Series) -> str:
+    """What confirms a formula's rows: an unconfirmed row holds ``""``."""
+    return ", ".join(sorted({v for v in values if v}))
 
 
 def crossings(
@@ -186,7 +225,22 @@ def report(rows: pd.DataFrame, *, crossing_limit: int | None = 10) -> str:
         direction, those with the most rows first; None lists them all. The
         counts always cover every row.
     """
-    parts = ["## Separation of control and decoy rows\n", _markdown(separation(rows))]
+    again = reread(rows)
+    total, differ, unread = (
+        int(again[c].sum()) for c in ("rows", "differ", "not_read")
+    )
+    parts = [
+        "## Rows read again\n",
+        f"{total - differ - unread} of {total} rows "
+        f"({(total - differ - unread) / total:.3%}) give the stored fit; "
+        f"{differ} differ; {unread} could not be read and are left out below.\n\n",
+        _markdown(again),
+    ]
+    rows = rows[rows["read"].astype(bool)]
+    parts += [
+        "\n## Separation of control and decoy rows\n",
+        _markdown(separation(rows)),
+    ]
     parts += ["\n## Control rows under the bands\n", _markdown(bands(rows))]
     control = rows[rows["arm"] == CONTROL]
     for scorer in SCORERS[1:]:
@@ -205,9 +259,10 @@ def report(rows: pd.DataFrame, *, crossing_limit: int | None = 10) -> str:
             moved.groupby(["set", "band", "direction", "formula"])
             .agg(
                 rows=("as_shipped", "size"),
+                confirmed=("confirmed", "sum"),
                 as_shipped=("as_shipped", "median"),
                 score=(scorer, "median"),
-                confirmed_by=("confirmed_by", "first"),
+                confirmed_by=("confirmed_by", _confirmations),
             )
             .reset_index()
             .sort_values(
@@ -217,7 +272,9 @@ def report(rows: pd.DataFrame, *, crossing_limit: int | None = 10) -> str:
         )
         if crossing_limit is not None:
             listed = listed.groupby(["set", "band", "direction"]).head(crossing_limit)
-        parts.append("\nBy formula (median scores):\n\n")
+        parts.append(
+            "\nBy formula (median scores, and how many rows are confirmed):\n\n"
+        )
         parts.append(_markdown(listed))
     return "".join(parts)
 
