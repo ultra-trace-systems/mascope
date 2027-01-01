@@ -152,6 +152,16 @@ _ASSIGNMENT_SETTINGS = (
 )
 
 
+_SOURCE_FILTER = (
+    "The recipe of a batch built from a filter: 'filter', the sample filter "
+    "a refresh runs again; 'built_by' and 'built_utc'; 'edited_by' and "
+    "'edited_utc', the filter's last edit; 'refreshed_utc', the last "
+    "refresh; and 'excluded', the origin keys of the copies deleted from the "
+    "batch, which a refresh does not bring back. Null for a batch built by "
+    "hand."
+)
+
+
 class SampleBatchCreate(SampleBatchValidator, SampleBatchBase):
     """Model used for sample batch creation requests."""
 
@@ -187,6 +197,7 @@ class SampleBatchRead(SampleBatchBase):
     )
     seed_batch_peaks: bool = Field(False, description=_SEED_BATCH_PEAKS)
     assignment_settings: dict | None = Field(None, description=_ASSIGNMENT_SETTINGS)
+    source_filter: dict | None = Field(None, description=_SOURCE_FILTER)
 
 
 class SampleBatchListed(SampleBatchRead):

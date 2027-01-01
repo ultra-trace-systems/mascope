@@ -357,6 +357,7 @@ async def _insert_sample_batch(
     independent_transaction: bool = False,
     assignment_settings: dict | None = None,
     collections_mode_id: str | None = None,
+    source_filter: dict | None = None,
 ) -> dict:
     """Validate and insert one sample batch, letting ``IntegrityError`` through.
 
@@ -380,6 +381,9 @@ async def _insert_sample_batch(
         acquisition batch is made with (``SampleBatch.collections_mode_id``);
         None for a batch made for no mode.
     :type collections_mode_id: str | None, optional
+    :param source_filter: The recipe of a batch built from a filter
+        (``SampleBatch.source_filter``); None for a batch built by hand.
+    :type source_filter: dict | None, optional
     :raises IntegrityError: When the insert violates a constraint - notably
         ``uq_sample_batch_acquisition_natural_key`` on a concurrent create.
     :return: The created sample batch data.
@@ -425,6 +429,7 @@ async def _insert_sample_batch(
             # A copy of its own, so the new row never shares the caller's dict.
             assignment_settings=copy.deepcopy(assignment_settings),
             collections_mode_id=collections_mode_id,
+            source_filter=source_filter,
         )
 
         session.add(new_sample_batch)
@@ -463,6 +468,7 @@ async def create_sample_batch(
     sample_batch: SampleBatchCreate,
     independent_transaction: bool = False,
     assignment_settings: dict | None = None,
+    source_filter: dict | None = None,
 ) -> dict:
     """
     Creates a new sample batch with the specified details.
@@ -486,6 +492,9 @@ async def create_sample_batch(
         (:func:`stored_batch_settings`), for a copy that keeps its original's;
         None, the defaults, for a batch made through the create route.
     :type assignment_settings: dict | None, optional
+    :param source_filter: The recipe of a batch built from a filter; None for
+        a batch built by hand.
+    :type source_filter: dict | None, optional
     :return: The created sample batch data.
     :rtype: dict
     """
@@ -493,6 +502,7 @@ async def create_sample_batch(
         sample_batch=sample_batch,
         independent_transaction=independent_transaction,
         assignment_settings=assignment_settings,
+        source_filter=source_filter,
     )
 
 
