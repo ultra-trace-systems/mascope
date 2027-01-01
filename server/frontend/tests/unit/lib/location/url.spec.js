@@ -87,6 +87,19 @@ describe('location URL codec', () => {
     expect(loc.tab).toBeNull()
   })
 
+  it("round-trips the open batch peak's card", () => {
+    const query = locationToQuery({ workspace: 'w1', batch: 'b1', batchPeak: 'bp1' })
+    expect(query.get('bp')).toBe('bp1')
+    expect(locationFromQuery(query.toString())).toMatchObject({ batch: 'b1', batchPeak: 'bp1' })
+    expect(hasLocationQuery('bp=bp1')).toBe(true)
+  })
+
+  it('reads a location without a card as no card open', () => {
+    expect(locationFromQuery('w=w1&b=b1&v=1').batchPeak).toBeNull()
+    expect(locationFromQuery('w=w1&b=b1&bp=&v=1').batchPeak).toBeNull()
+    expect(locationToQuery({ workspace: 'w1', batch: 'b1' }).has('bp')).toBe(false)
+  })
+
   it('drops malformed / unknown query params via normalization', () => {
     const loc = locationFromQuery('w=w1&s=,,s2,&tab=bogus')
     expect(loc.workspace).toBe('w1')

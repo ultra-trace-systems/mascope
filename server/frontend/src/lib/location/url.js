@@ -22,6 +22,7 @@ const QUERY_KEYS = {
   // The window inside the batch: its two instants, `t0/t1`, as ISO 8601
   // writes an interval.
   window: 'win',
+  batchPeak: 'bp',
   tab: 'tab',
   destination: 'to'
 }
@@ -59,6 +60,7 @@ export const locationToQuery = (loc) => {
   setId('visualizedIon', n.visualizedIon)
   setId('isotope', n.isotope)
   setId('window', windowParam(n.window))
+  setId('batchPeak', n.batchPeak)
   if (n.tab) params.set(QUERY_KEYS.tab, n.tab)
   if (n.destination) params.set(QUERY_KEYS.destination, n.destination)
   params.set(QUERY_KEYS.v, String(LOCATION_VERSION))
@@ -80,6 +82,7 @@ export const locationFromQuery = (params) => {
     visualizedIon: p.get(QUERY_KEYS.visualizedIon),
     isotope: p.get(QUERY_KEYS.isotope),
     window: parseWindow(p.get(QUERY_KEYS.window)),
+    batchPeak: p.get(QUERY_KEYS.batchPeak),
     tab: p.get(QUERY_KEYS.tab),
     destination: p.get(QUERY_KEYS.destination)
   })
