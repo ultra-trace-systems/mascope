@@ -22,6 +22,7 @@ from mascope_cli.cmd.prod.db.backup import backup_app
 from mascope_cli.cmd.prod.db.scripts import prod_db_scripts_app
 from mascope_cli.pg import (
     READONLY_ROLE,
+    check_app_stopped,
     check_prerequisites,
     check_restore,
     dirs,
@@ -457,6 +458,7 @@ def restore(
     2. The backend and the file converter are not running on the target
        database. Stop them with
        'mascope prod docker stop backend file_converter', or pass --live.
+       This is checked again right before the drop.
     3. A safety dump of the target is taken into the backup directory.
        --skip-backup skips it.
 
@@ -528,6 +530,9 @@ def restore(
     try:
         if not skip_backup:
             take_safety_dump(_MODE, target_env, resolved, transfer=transfer)
+        if not live:
+            # Again: the prompt and the dump may have taken hours.
+            check_app_stopped(_MODE, target_env, resolved, transfer=transfer)
 
         runtime.logger.info(f"Terminating connections and dropping '{database}'...")
         drop_database(container, db_cfg.user, database)

@@ -7,5 +7,5 @@
   replace, which needs free disk; `--skip-backup` leaves it out. A
   `mascope env sync` into a production environment gets the same checks and
   safety dump, so stop the app on the target first. `mascope dev db restore`
-  checks the dump only. A failed `pg_dump` no longer leaves its partial file in
-  the backup directory.
+  checks the dump only. A `pg_dump` that fails, runs out of time or is stopped
+  with Ctrl-C no longer leaves a partial file in the backup directory.
