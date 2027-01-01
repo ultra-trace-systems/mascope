@@ -103,11 +103,17 @@ def period_spectrum(
             "and is marked as only in the other."
         )
         notes += _drift_notes(attrs, zone)
-    notes += common.run_notes(attrs, zone) + common.normalise_notes(attrs)
-    empty = [period_name] if not (frame["n"] > 0).any() else []
-    if compare and not (frame["other_n"] > 0).any():
-        empty.append(other_name)
-    notes = common.empty_notes(store, empty) + notes
+    # Each window by the attr that says whether its normaliser has a value
+    windows = {"period_normalise_present": attrs["period"]}
+    if compare:
+        windows["other_normalise_present"] = attrs["other"]
+    notes += common.run_notes(attrs, zone) + common.normalise_notes(attrs, windows)
+    empty = {
+        attr: window
+        for (attr, window), drawn in zip(windows.items(), ("n", "other_n"))
+        if not (frame[drawn] > 0).any()
+    }
+    notes = common.lead_with(common.empty_notes(store, attrs, empty), notes)
     context = Context.from_attrs(
         dict(attrs, stat="mean", start=attrs["period"][0], end=attrs["period"][1])
     )

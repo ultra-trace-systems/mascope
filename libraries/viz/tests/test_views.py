@@ -794,6 +794,107 @@ def test_a_sample_with_no_member_is_nan_and_a_batch_reading_none_is_not_counted(
     assert summed["n_samples"].sum() == reading
 
 
+#: Two hours of the month's second day, before the run change: a formula it
+#: renames has no value there under its new key.
+BEFORE_THE_CHANGE = (
+    pd.Timestamp("2026-06-02T10:00", tz=ZONE),
+    pd.Timestamp("2026-06-02T12:00", tz=ZONE),
+)
+
+
+def test_normalise_present_is_the_share_of_the_samples_the_divisor_has_a_value_in(
+    clusters,
+):
+    """Every view that takes a normaliser says in what share of the
+    window's samples it had a value: 0 for a formula with no value there,
+    while ``normalise_complete``, a share of no sample, stays None; the
+    share the cluster divides on the day it is lost for six hours; 1 for the
+    bare ion, read in every sample; None for ``none`` and for a window
+    without a sample."""
+    campaign, store = clusters
+    _, renamed = campaign.truth.run_change.readings[0]
+    bare, cluster = campaign.truth.shares.series_keys
+    lo, _ = campaign.truth.shares.lost
+    key = _flat(campaign)[0]
+    day = pd.Timedelta(days=1)
+    lost_day = (lo.floor("D"), lo.floor("D") + day)
+    calls = {
+        "series": lambda n, s, e: views.series(
+            store, key, cadence="1h", normalise=n, start=s, end=e
+        ),
+        "raw series": lambda n, s, e: views.series(
+            store, key, cadence="raw", normalise=n, start=s, end=e
+        ),
+        "diurnal": lambda n, s, e: views.diurnal(
+            store, key, normalise=n, start=s, end=e
+        ),
+        "periods": lambda n, s, e: views.periods(
+            store, key, "day", normalise=n, start=s, end=e
+        ),
+        "composition": lambda n, s, e: views.composition(
+            store, "day", normalise=n, start=s, end=e
+        ),
+        "spectrogram": lambda n, s, e: (
+            views.spectrogram(store, normalise=n, start=s, end=e).cells
+        ),
+        "top": lambda n, s, e: views.top(
+            store, 3, "median", normalise=n, start=s, end=e
+        ),
+        "amplitude": lambda n, s, e: views.amplitude(
+            store, [key], normalise=n, start=s, end=e
+        ),
+    }
+
+    for name, call in calls.items():
+        absent = call(renamed, *BEFORE_THE_CHANGE).attrs
+        assert absent["normalise_present"] == 0.0, name
+        assert absent["normalise_complete"] is None, name
+        lost = call(cluster, *lost_day).attrs
+        assert lost["normalise_present"] == pytest.approx(1 - 360 / 1440), name
+        assert call(bare, *lost_day).attrs["normalise_present"] == 1.0, name
+        assert call("none", *lost_day).attrs["normalise_present"] is None, name
+    assert calls["series"]("tic", *lost_day).attrs["normalise_present"] == 1.0
+    empty = views.series(
+        store, key, normalise=bare, start="2026-05-01", end="2026-05-02"
+    )
+    assert empty.attrs["normalise_present"] is None
+
+
+def test_a_spectrum_says_in_which_window_its_normaliser_has_a_value(clusters):
+    """Each of a spectrum's two windows has its own share, as a normaliser
+    can be missing from one of them; the view's own is over both."""
+    campaign, store = clusters
+    bare, cluster = campaign.truth.shares.series_keys
+    lo, hi = campaign.truth.shares.lost
+    day = pd.Timedelta(days=1)
+    before = (lo.floor("D") - day, lo.floor("D"))
+
+    lost = views.spectrum(store, (lo, hi), before, normalise=cluster).attrs
+    swapped = views.spectrum(store, before, (lo, hi), normalise=cluster).attrs
+    whole = views.spectrum(store, (lo, hi), before, normalise=bare).attrs
+    raw = views.spectrum(store, (lo, hi), before).attrs
+    alone = views.spectrum(store, (lo, hi), normalise=cluster).attrs
+
+    assert lost["period_normalise_present"] == 0.0
+    assert lost["other_normalise_present"] == 1.0
+    assert (
+        swapped["period_normalise_present"],
+        swapped["other_normalise_present"],
+    ) == (
+        1.0,
+        0.0,
+    )
+    assert lost["normalise_present"] == pytest.approx(1440 / (1440 + 360))
+    assert swapped["normalise_present"] == lost["normalise_present"]
+    assert whole["period_normalise_present"] == whole["other_normalise_present"] == 1.0
+    assert whole["normalise_present"] == 1.0
+    for name in ("normalise_present", "period_normalise_present"):
+        assert raw[name] is None
+        assert alone[name] == 0.0
+    assert raw["other_normalise_present"] is None
+    assert alone["other_normalise_present"] is None
+
+
 def test_a_sequence_of_one_key_is_that_key(clusters):
     campaign, store = clusters
     bare = campaign.truth.shares.series_keys[0]
@@ -1140,6 +1241,8 @@ def test_series_from_the_rollups_is_the_series_from_the_rows(month, kwargs):
 
     frame = _as_from_rows(store, keys, "rollups", **kwargs)
 
+    # The rollups divide nothing, and say so as the rows do
+    assert frame.attrs["normalise_present"] is None
     assert frame["n"].sum() > 0
     assert (frame["n_samples"] > 0).any()
 

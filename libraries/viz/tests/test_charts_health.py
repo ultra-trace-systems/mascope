@@ -378,6 +378,30 @@ def test_two_reagent_ions_draw_their_sum_and_their_shares(clusters):
     assert fig.panels[2].axes.y.range == (0.0, 1.0)
 
 
+def test_top_species_says_when_its_normaliser_has_no_value_in_the_window(clusters):
+    """Divided by a formula with no value in the window, nothing is ranked,
+    and a note names the normaliser and the window."""
+    campaign, store = clusters
+    _, renamed = campaign.truth.run_change.readings[0]
+    window = {
+        "start": pd.Timestamp("2026-06-02T10:00", tz=ZONE),
+        "end": pd.Timestamp("2026-06-02T12:00", tz=ZONE),
+    }
+
+    fig = top_species(store, normalise=renamed, **window)
+    raw = top_species(store, **window)
+
+    name = fig.context.normalise_name
+    assert name and name in renamed
+    assert (
+        f"{name} has no value in 2026-06-02 10:00 to 2026-06-02 12:00: nothing "
+        "is divided, so nothing is drawn."
+    ) in fig.notes
+    assert fig.data.empty
+    assert not raw.data.empty
+    assert not any("nothing is divided" in note for note in raw.notes)
+
+
 def test_instrument_signal_says_where_its_normaliser_was_a_partial_sum(clusters):
     campaign, store = clusters
     keys = list(campaign.truth.shares.series_keys)

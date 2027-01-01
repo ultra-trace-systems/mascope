@@ -908,6 +908,9 @@ def test_each_chart_says_where_its_normaliser_was_not_whole(clusters, chart):
         "so those samples have none either."
     ) in alone.notes
     assert not any("partial sum" in note for note in alone.notes)
+    # Missing from part of the window, the cluster divides the rest
+    assert 0 < alone.summary["normalise_present"] < 1
+    assert not any("nothing is divided" in note for note in alone.notes)
 
 
 def _summary_species(fig) -> list[dict]:
@@ -1086,6 +1089,251 @@ def test_a_period_spectrum_names_the_one_period_without_an_assigned_peak(month):
         ]
         assert names["episode"] not in _empty(drawn)[0]
         _drawn(drawn)
+
+
+#: Two hours of the month's second day, before the run change: a formula it
+#: renames has no value there under its new key.
+BEFORE_THE_CHANGE = (
+    pd.Timestamp("2026-06-02T10:00", tz=ZONE),
+    pd.Timestamp("2026-06-02T12:00", tz=ZONE),
+)
+
+
+def _absent(name: str, where: str) -> str:
+    """The note of a normaliser with no value in a window."""
+    return f"{name} has no value {where}: nothing is divided, so nothing is drawn."
+
+
+def _cells(fig: Figure) -> int:
+    """What *fig* draws from: its points, sticks or cells with a value."""
+    if fig.id == "spectrogram":
+        return fig.summary["n_cells"]
+    return len(fig.data)
+
+
+@pytest.mark.parametrize("chart", IDS)
+def test_each_chart_whose_normaliser_has_no_value_in_the_window_names_it(
+    clusters, chart
+):
+    """Divided by a formula with no value in the window, a chart draws
+    nothing: its first note names the normaliser and the window, and none
+    blames the window. Raw, the window draws its peaks with no such note;
+    divided by an ion read in every sample, it draws with none either."""
+    campaign, store = clusters
+    _, renamed = campaign.truth.run_change.readings[0]
+    bare = campaign.truth.shares.series_keys[0]
+    kind = registry.get(chart)
+    window = {"start": BEFORE_THE_CHANGE[0], "end": BEFORE_THE_CHANGE[1]}
+
+    fig = kind.build(store, normalise=renamed, **window)
+    raw = kind.build(store, **window)
+    whole = kind.build(store, normalise=bare, **window)
+
+    name = fig.summary["normalise_name"]
+    assert name and name in renamed
+    note = _absent(name, "in 2026-06-02 10:00 to 2026-06-02 12:00")
+    assert fig.notes[0] == note
+    assert fig.notes.count(note) == 1
+    assert not _empty(fig)
+    assert _cells(fig) == 0
+    assert fig.summary["normalise_present"] == 0.0
+    assert fig.summary["normalise_complete"] is None
+    _drawn(fig)
+    for drawn in (raw, whole):
+        assert _cells(drawn) > 0
+        assert not _empty(drawn)
+        assert not any("nothing is divided" in n for n in drawn.notes)
+    assert raw.summary["normalise_present"] is None
+    assert whole.summary["normalise_present"] == 1.0
+
+
+def test_a_period_spectrum_names_the_one_period_its_normaliser_is_missing_from(
+    clusters,
+):
+    """The reagent's cluster is lost for six hours: against the day before,
+    only those six hours draw nothing, and the note names them alone;
+    either way round."""
+    campaign, store = clusters
+    lo, hi = campaign.truth.shares.lost
+    cluster = campaign.truth.shares.series_keys[1]
+    day = lo.floor("D")
+    lost = {"start": lo, "end": hi}
+    before = {"start": day - DAY, "end": day}
+    note = _absent(
+        "reagent water cluster", f"in {chart_common.window_name([lo, hi], ZONE)}"
+    )
+
+    fig = period_spectrum(
+        store,
+        **before,
+        other_start=lost["start"],
+        other_end=lost["end"],
+        normalise=cluster,
+    )
+    swapped = period_spectrum(
+        store,
+        **lost,
+        other_start=before["start"],
+        other_end=before["end"],
+        normalise=cluster,
+    )
+
+    alone = period_spectrum(store, **lost, normalise=cluster)
+
+    for drawn, side in ((fig, "other"), (swapped, "period")):
+        assert [n for n in drawn.notes if "nothing is divided" in n] == [note]
+        assert drawn.notes[0] == note
+        assert not _empty(drawn)
+        mirror = drawn.data[drawn.data["part"] == "mirror"]
+        assert set(mirror["side"]) == {"period", "other"} - {side}
+        assert drawn.summary["normalise_present"] == pytest.approx(1440 / 1800)
+        _drawn(drawn)
+    # Lost from the whole of the one window, the cluster has no share of
+    # its samples to note beside
+    assert alone.notes[0] == note
+    assert alone.summary["normalise_complete"] == 0.0
+    assert not any("had no value" in n for n in alone.notes)
+
+
+def test_a_period_spectrum_names_each_period_its_normaliser_is_missing_from(clusters):
+    """Missing from both periods, the normaliser is named once for each,
+    and for neither window as a whole."""
+    campaign, store = clusters
+    _, renamed = campaign.truth.run_change.readings[0]
+    start, end = BEFORE_THE_CHANGE
+
+    fig = period_spectrum(
+        store,
+        start=start,
+        end=end,
+        other_start=start - DAY,
+        other_end=end - DAY,
+        normalise=renamed,
+    )
+
+    name = fig.summary["normalise_name"]
+    assert fig.summary["normalise_present"] == 0.0
+    assert [n for n in fig.notes if "nothing is divided" in n] == [
+        _absent(name, "in 2026-06-02 10:00 to 2026-06-02 12:00"),
+        _absent(name, "in 2026-06-01 10:00 to 2026-06-01 12:00"),
+    ]
+    assert not _empty(fig)
+
+
+def test_a_normaliser_note_names_a_window_as_a_reader_would():
+    """In a window, from or until a time, in any sample of a window open at
+    both ends; and the notes of two windows, each by its own attr."""
+    attrs = {
+        "normalise": "tic",
+        "normalise_present": 0.0,
+        "tz": ZONE,
+        "start": None,
+        "end": None,
+    }
+    at = "2026-06-02T07:00:00+00:00"
+
+    assert chart_common.absent_notes(attrs) == [_absent("TIC", "in any sample")]
+    assert chart_common.absent_notes(dict(attrs, start=at)) == [
+        _absent("TIC", "from 2026-06-02 10:00")
+    ]
+    assert chart_common.absent_notes(dict(attrs, normalise_present=0.5)) == []
+    assert chart_common.absent_notes(dict(attrs, normalise_present=None)) == []
+    two = dict(attrs, period_normalise_present=1.0, other_normalise_present=0.0)
+    windows = {
+        "period_normalise_present": [None, at],
+        "other_normalise_present": [at, None],
+    }
+    assert chart_common.absent_notes(two, windows) == [
+        _absent("TIC", "from 2026-06-02 10:00")
+    ]
+    # Missing from one window of two, the note stands beside what the other
+    # says of a partial normaliser
+    partial = dict(two, normalise="ion:x", normalise_name="X", normalise_complete=0.5)
+    partial["normalise_members"] = ["ion:x"]
+    assert chart_common.normalise_notes(partial, windows) == [
+        _absent("X", "from 2026-06-02 10:00"),
+        "In 50.0% of the samples X had no value, so those samples have none either.",
+    ]
+    assert chart_common.window_phrase([None, None], ZONE) == "in every sample"
+    assert chart_common.window_phrase([None, at], ZONE) == "until 2026-06-02 10:00"
+
+
+@pytest.mark.parametrize("campaign", ["halide_negative"], indirect=True)
+@pytest.mark.parametrize("chart", IDS)
+def test_a_window_open_at_one_end_is_named_from_or_until(month, clusters, chart):
+    """A window with one bound reads "from" or "until" its time, never "in
+    from"; so does a normaliser's note of one."""
+    campaign, store = month
+    kind = registry.get(chart)
+    after = campaign.truth.start + campaign.params.days * DAY + DAY
+
+    since = kind.build(store, start=after)
+    until = kind.build(store, end=BEFORE[1])
+
+    assert _empty(since) == [
+        f"No assigned peak has a value from {chart_common.wall(after, ZONE)}: "
+        "the store holds some outside it."
+    ]
+    assert _empty(until) == [
+        "No assigned peak has a value until 2026-05-02 00:00: the store holds "
+        "some outside it."
+    ]
+    cluster_campaign, cluster_store = clusters
+    _, renamed = cluster_campaign.truth.run_change.readings[0]
+    divided = kind.build(cluster_store, normalise=renamed, end=BEFORE_THE_CHANGE[1])
+    name = divided.summary["normalise_name"]
+    assert divided.notes[0] == _absent(name, "until 2026-06-02 12:00")
+    assert not any(" in from " in n or " in until " in n for n in divided.notes)
+
+
+@pytest.mark.parametrize("chart", IDS)
+def test_a_store_of_mixed_ledgers_with_no_assigned_peak_says_the_runs_left_none(
+    chart,
+    short_campaign,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    """Some batches have a ledger and some not, and none holds an assigned
+    peak: the runs that did run left none, which is not that no pass ran."""
+    client = FakeClient(short_campaign)
+    for batch, points in client.points.items():
+        client.points[batch] = points.iloc[:0]
+    store = _sync(client, tmp_path)
+    status = store.status
+
+    def mixed():
+        found = status()
+        batches = found.batches.copy()
+        batches.loc[batches.index[0], "reading"] = None
+        return dataclasses.replace(found, batches=batches)
+
+    monkeypatch.setattr(store, "status", mixed)
+    readings = store.status().batches["reading"]
+    assert readings.isna().any() and readings.notna().any()
+
+    for build in _builds(chart):
+        fig = build(store)
+
+        assert fig.data.empty
+        assert _empty(fig) == [chart_common.NO_ASSIGNED_PEAK]
+
+
+def test_a_van_krevelen_of_no_tier_drawn_says_what_it_left_out_and_no_more(month):
+    """A window whose formulas are all of a tier not drawn draws nothing,
+    and says which it left out; it holds formulas, so no note calls the
+    window empty."""
+    campaign, store = month
+
+    fig = van_krevelen(
+        store,
+        tiers=["unassigned"],
+        start=campaign.truth.start,
+        end=campaign.truth.start + DAY,
+    )
+
+    assert fig.data.empty
+    assert any(n.startswith("Not drawn: ") for n in fig.notes)
+    assert not _empty(fig)
 
 
 def test_unnamed_reagent_ions_are_named_by_their_formulas(tmp_path):

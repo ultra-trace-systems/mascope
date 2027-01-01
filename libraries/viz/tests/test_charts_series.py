@@ -1265,6 +1265,49 @@ def test_species_series_under_a_reagent_sum(clusters):
     # One ion alone is no sum, and has no partial sums to note
     one = species_series(store, key, cadence="1h", normalise=shares.series_keys[0])
     assert not any("partial sum" in note for note in one.notes)
+    # A normaliser missing from part of the window draws as it did
+    assert not any("nothing is divided" in note for note in fig.notes)
+    assert fig.summary["normalise_present"] == 1.0
+
+
+#: Two hours of the month's second day, before the run change: a formula it
+#: renames has no value there under its new key.
+BEFORE_THE_CHANGE = {
+    "start": pd.Timestamp("2026-06-02T10:00", tz=ZONE),
+    "end": pd.Timestamp("2026-06-02T12:00", tz=ZONE),
+}
+
+
+@pytest.mark.parametrize("build", [species_series, diurnal, period_boxes])
+def test_a_species_chart_whose_normaliser_has_no_value_in_the_window_says_so(
+    clusters, build
+):
+    """Divided by a formula with no value in the window, a species chart
+    has nothing to draw: its refusal names the normaliser and the window,
+    not the species, whether they are named or ranked. Raw, or divided by
+    an ion read in every sample, it draws, with no such note."""
+    campaign, store = clusters
+    _, renamed = campaign.truth.run_change.readings[0]
+    bare = campaign.truth.shares.series_keys[0]
+    key = _cycles(campaign, "flat")[0]
+    note = (
+        f"{views._normaliser_name(store, renamed)} has no value in 2026-06-02 "
+        "10:00 to 2026-06-02 12:00: nothing is divided, so nothing is drawn."
+    )
+
+    with pytest.raises(InvalidChart) as named:
+        build(store, key, normalise=renamed, **BEFORE_THE_CHANGE)
+    with pytest.raises(InvalidChart) as ranked:
+        build(store, "top:3", normalise=renamed, **BEFORE_THE_CHANGE)
+    raw = build(store, key, **BEFORE_THE_CHANGE)
+    whole = build(store, key, normalise=bare, **BEFORE_THE_CHANGE)
+
+    assert str(named.value) == f"No values to draw. {note}"
+    assert str(ranked.value) == f"top:3: nothing to rank. {note}"
+    for fig in (raw, whole):
+        assert not any("nothing is divided" in n for n in fig.notes)
+    assert raw.summary["normalise_present"] is None
+    assert whole.summary["normalise_present"] == 1.0
 
 
 #: The short campaign's ions the server gives no compound name: its own
