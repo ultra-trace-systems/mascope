@@ -10,6 +10,7 @@ import InputText from 'primevue/inputtext'
 
 import { BaseTabbedPanel, BaseCopyableField, BaseEmptyState } from '@/lib/base'
 import { useApp } from '@/stores'
+import { escapeHtml } from '@/lib/utils'
 
 import { useDatasetContextMenu, useDatasetTableConfig } from './stores'
 
@@ -58,7 +59,7 @@ const hasDatasets = computed(() => (app.data.dataset.list?.length ?? 0) > 0)
         <h1>Sample Browser: Datasets</h1>
 
         <p>Shows all datasets in the currently selected workspace
-        (${app.data.workspace.focused?.workspace_name}).
+        (${escapeHtml(app.data.workspace.focused?.workspace_name)}).
         </p>
 
         <p>Click on a dataset to open it and see the batches within.</p>

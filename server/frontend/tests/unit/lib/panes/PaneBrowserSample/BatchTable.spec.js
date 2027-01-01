@@ -39,6 +39,7 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
 }))
 
 import BatchTable from '@/lib/panes/PaneBrowserSample/BatchTable.vue'
+import { MARKUP_NAME, renderedHelp } from './helpCard.js'
 
 const BATCH = { sample_batch_id: 'sb-1', sample_batch_name: 'Batch 1', status: null }
 
@@ -184,5 +185,18 @@ describe('the table height', () => {
     const table = mountTable().findComponent({ name: 'DataTableStub' })
 
     expect(table.vm.$attrs.scrollHeight).toBe('flex')
+  })
+})
+
+describe('the help card', () => {
+  it('shows the name of the dataset as text, not as markup', () => {
+    mocks.app = makeApp([])
+    mocks.app.data.dataset.focused.dataset_name = MARKUP_NAME
+    const right = vi.fn(() => ({}))
+    mocks.app.ui.help.right = right
+    mountTable()
+    const card = renderedHelp(right)
+    expect(card.textContent).toContain(`(${MARKUP_NAME})`)
+    expect(card.querySelector('b, img')).toBeNull()
   })
 })

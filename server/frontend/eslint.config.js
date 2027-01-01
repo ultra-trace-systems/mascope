@@ -40,7 +40,12 @@ export default [
         }
       ],
       // Route-level views are addressed by path, not tag name.
-      'vue/multi-word-component-names': ['error', { ignores: ['Dashboard'] }]
+      'vue/multi-word-component-names': ['error', { ignores: ['Dashboard'] }],
+      // v-html renders a string as markup, so a user-written value in it is
+      // markup injection. The one use is the help popover, whose messages are
+      // the app's own text plus the docs snippets; a name in one is escaped
+      // (escapeHtml in src/lib/utils.js). Any new use needs the same review.
+      'vue/no-v-html': 'error'
     }
   }
 ]

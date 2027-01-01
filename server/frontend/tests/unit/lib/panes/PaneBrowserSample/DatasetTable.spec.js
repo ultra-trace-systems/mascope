@@ -31,6 +31,7 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
 }))
 
 import DatasetTable from '@/lib/panes/PaneBrowserSample/DatasetTable.vue'
+import { MARKUP_NAME, renderedHelp } from './helpCard.js'
 
 const DATASET = { dataset_id: 'ds-1', dataset_name: 'Dataset 1' }
 
@@ -190,5 +191,18 @@ describe('the table height', () => {
     const table = mountTable().findComponent({ name: 'DataTableStub' })
 
     expect(table.vm.$attrs.scrollHeight).toBe('flex')
+  })
+})
+
+describe('the help card', () => {
+  it('shows the name of the workspace as text, not as markup', () => {
+    mocks.app = makeApp([])
+    mocks.app.data.workspace.focused.workspace_name = MARKUP_NAME
+    const right = vi.fn(() => ({}))
+    mocks.app.ui.help.right = right
+    mountTable()
+    const card = renderedHelp(right)
+    expect(card.textContent).toContain(`(${MARKUP_NAME})`)
+    expect(card.querySelector('b, img')).toBeNull()
   })
 })

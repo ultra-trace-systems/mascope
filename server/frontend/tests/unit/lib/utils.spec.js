@@ -5,6 +5,7 @@ import {
   strToSnakeCase,
   capitalizeFirstLetter,
   beautifyConstant,
+  escapeHtml,
   norm,
   prettyTrim,
   genId,
@@ -179,5 +180,24 @@ describe('misc helpers', () => {
     expect(sampleInstrumentType({ instrument: 'KORBI2' })).toBe('orbi')
     expect(sampleInstrumentType({ instrument: 'Test' })).toBe(null)
     expect(sampleInstrumentType(null)).toBe(null)
+  })
+})
+
+describe('escapeHtml', () => {
+  it('escapes the five characters that can open markup or leave an attribute', () => {
+    expect(escapeHtml(`<a href="x" title='y'>&</a>`)).toBe(
+      '&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;'
+    )
+  })
+
+  it('escapes an ampersand once, before the others', () => {
+    expect(escapeHtml('&lt;')).toBe('&amp;lt;')
+  })
+
+  it('leaves plain text alone and reads a missing value as empty', () => {
+    expect(escapeHtml('Batch 1 (2027)')).toBe('Batch 1 (2027)')
+    expect(escapeHtml(undefined)).toBe('')
+    expect(escapeHtml(null)).toBe('')
+    expect(escapeHtml(42)).toBe('42')
   })
 })

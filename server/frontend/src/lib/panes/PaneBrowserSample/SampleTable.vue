@@ -16,6 +16,7 @@ import { calibrationStatus } from '@/lib/calibrationStatus'
 import { peakAssignmentEnabled } from '@/lib/features'
 import { num } from '@/lib/formatters'
 import { useApp } from '@/stores'
+import { escapeHtml } from '@/lib/utils'
 
 import SampleTableCustomizer from './SampleTableCustomizer.vue'
 import SampleContextMenu from './SampleContextMenu.vue'
@@ -165,7 +166,7 @@ const openCalibration = (sample) => {
         `
         <h1>Sample Browser: Samples</h1>
 
-        <p>Shows all samples in the currently opened batch (${app.data.batch.focused.sample_batch_name}).</p>
+        <p>Shows all samples in the currently opened batch (${escapeHtml(app.data.batch.focused.sample_batch_name)}).</p>
 
         <p>Click on a sample to select it. Hold Shift or Ctrl to select multiple samples.</p>
 
