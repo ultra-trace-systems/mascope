@@ -77,6 +77,18 @@ describe('locationCrumbs', () => {
     expect(crumbs.filter((crumb) => crumb.current)).toHaveLength(1)
   })
 
+  it('steps into the outline from a batch it does not hold yet', () => {
+    // The list is still the previous dataset's while the next one loads.
+    const crumb = locationCrumbs({
+      workspace: WORKSPACE,
+      dataset: DATASET,
+      batch: { sample_batch_id: 'b9', sample_batch_name: 'Batch 9' },
+      batchOrder: BATCHES
+    })[2]
+
+    expect(crumb).toMatchObject({ previous: null, next: BATCHES[0], outside: true })
+  })
+
   it('names no sample without its batch', () => {
     expect(levels(locationCrumbs({ ...toSample, batch: null, collection: COLLECTION }))).toEqual([
       'workspace',
@@ -136,12 +148,25 @@ describe('locationCrumbs', () => {
       expect(crumb.next).toBe(next)
     })
 
-    it('has no step either way for a sample the list does not show', () => {
-      // A filter hides it, or the list is the last batch's while it loads.
+    it('steps into the list from a sample the list does not show', () => {
+      // A search hides it, or the list is the last batch's while it loads.
       const crumb = locationCrumbs({ ...toSample, samples: [sample('s9', 'Sample 9')] })[3]
 
       expect(crumb.previous).toBeNull()
-      expect(crumb.next).toBeNull()
+      expect(crumb.next).toBe(SAMPLES[0])
+      expect(crumb.outside).toBe(true)
+    })
+
+    it('has no step at all when the list shows no sample', () => {
+      // The sample table's search matches nothing.
+      const crumb = locationCrumbs({ ...toSample, sampleOrder: [] })[3]
+
+      expect([crumb.previous, crumb.next]).toEqual([null, null])
+      expect(crumb.outside).toBe(true)
+    })
+
+    it('is not outside the list it is in', () => {
+      expect(locationCrumbs(toSample)[3].outside).toBeUndefined()
     })
 
     it("has no step either way for the list's only sample", () => {
