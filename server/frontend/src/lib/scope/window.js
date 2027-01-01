@@ -175,6 +175,18 @@ export const coverage = (samples) => {
   return { start, end, marks }
 }
 
+/**
+ * What the coverage strip draws for counts: from the first bar's start to the
+ * last one's end, and what the two are called.
+ *
+ * @param {{id: string, start: number, end: number}[]} bars - in time order
+ * @returns {{start: number, end: number, first: string, last: string} | null}
+ */
+export const barsExtent = (bars) =>
+  bars?.length
+    ? { start: bars[0].start, end: bars.at(-1).end, first: bars[0].id, last: bars.at(-1).id }
+    : null
+
 const pad = (n, width = 2) => String(n).padStart(width, '0')
 
 /**
