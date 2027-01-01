@@ -55,10 +55,12 @@ ion-only channel, open; the 15N label, pinned (no label veto, the twin not
 alien, a neutral that carries no label itself), or open where the ion carries
 the label on an unlabelled channel; the amine gate on a positive run with
 ``[M+NH4]+`` in the grid (§6.5); one plausible decomposition, the committed
-one, pinned; else open. A plausible reading outside only the context's
-windows stays live where it is the X + reagent isobar of a reagent cluster
-(the split open) and is out otherwise, which the split's text discloses
-(§6.3).
+one, pinned; else open. Plausible is asked in the level's space
+(``level_inputs.split_space``), the one the competitors are counted in and
+not the search grid: on a bromide run X through ``[M+Br]-`` is X + HBr
+through ``[M-H]-`` as well, and the split is open. A reading outside only the
+context's windows is out, which the split's text discloses, but for the X +
+reagent isobar of a reagent cluster, which opens it (§6.3).
 """
 
 from __future__ import annotations
@@ -70,7 +72,7 @@ from typing import Any, Optional
 from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_backend.api.new.peak_assignments.fluorine_facts import LOWCONF_EVIDENCE
 from mascope_tools.composition import formula_shape
-from mascope_tools.composition.decompositions import same_channel
+from mascope_tools.composition.decompositions import VALENCE_TESTS, same_channel
 from mascope_tools.composition.heuristic_filter import (
     formula_plausibility,
     oxygen_free_cluster,
@@ -86,7 +88,8 @@ from mascope_tools.composition.utils import parse_composition
 #: The rules' version, recorded beside every level it stated. 9 (MAS-1634):
 #: peaky's scale and rules (scale 0.13.0), read from the facts a run records.
 #: 10 (MAS-1937): the lowconf bar (``fluorine_facts.LOWCONF_EVIDENCE``) at
-#: peaky's Low/Good boundary, 0.80, where 9 read Mascope's candidate band.
+#: peaky's Low/Good boundary, 0.80, where 9 read Mascope's candidate band; and
+#: the split asked in the level's space, where 9 asked it in the search grid.
 #: Up to 8 the level was Mascope's own derivation (rivals on the measured
 #: shortlist, the split from the cross-channel pass), on letters that are not
 #: the same letters for the same evidence: such a level is re-derived from its
@@ -176,10 +179,10 @@ class Reading:
     :ivar adduct: The channel.
     :ivar committed: Whether it is the committed reading.
     :ivar plausible: Whether it passes the tests of a plausible decomposition
-        (§6.2), the context's windows apart.
+        in the level's space (§6.2), the context's windows apart.
     :ivar outside: The context windows it lies outside (§6.3).
     :ivar isobar: Its reagent molecule where it is the X + reagent isobar of
-        the committed cluster (``window_isobar``).
+        the committed cluster, whatever keeps it out.
     :ivar fails: The first test it fails, where it is not plausible.
     """
 
@@ -282,6 +285,8 @@ class PairFacts:
     :ivar readings: The decompositions of the ion; None where none was
         recorded.
     :ivar locked: The plausible readings only a locked side channel gives.
+    :ivar own_line: What its own 37Cl or 81Br line did to open its halogen for
+        it alone (§7.0), or empty.
     :ivar label_ion: The ion carries the reagent's labelled atom.
     :ivar label_channel: The committed channel carries it.
     :ivar label_neutral: The committed neutral carries it itself.
@@ -291,8 +296,7 @@ class PairFacts:
     :ivar lines: The elements of the neutral an own in-band isotope line
         gives (C by the series line test or the 13C gate).
     :ivar line_texts: The lines that gave each element, for the record.
-    :ivar c13_range: The carbon counts the 13C fact admits, where it reads
-        one: ``exact`` where it admits the formula's count alone.
+    :ivar c13_exact: Whether the 13C fact admits the formula's count alone.
     :ivar rule_c: Rule C's batch 13C fact, where it holds: its text.
     :ivar rule_c_exact: Whether rule C's range admits the count alone.
     :ivar route: The route fact, where it holds: its text.
@@ -329,6 +333,7 @@ class PairFacts:
     ion_only: str = ""
     readings: Optional[tuple[Reading, ...]] = None
     locked: tuple[Reading, ...] = ()
+    own_line: str = ""
     label_ion: bool = False
     label_channel: bool = False
     label_neutral: bool = False
@@ -689,15 +694,15 @@ def _dtext(readings: Sequence[Reading], k: int = 5) -> str:
     return shown + (f" (+{more} more)" if more > 0 else "")
 
 
-def _admitted(reading: Reading, own: Optional[Reading]) -> bool:
-    """Whether a plausible reading is in the space its committed reading is
-    levelled in: inside the context's windows, or outside only windows of the
-    kinds the committed reading itself fails, which the widened space admits
-    (``Space.relaxed``, §5.2)."""
-    if not reading.outside:
-        return True
-    widened = set(own.outside) if own is not None else set()
-    return bool(widened) and set(reading.outside) <= widened
+def _isobar_stays(reading: Reading, *, tof: bool) -> bool:
+    """Whether an X + reagent isobar stays a reading of the split though the
+    space keeps it out: over the context's windows (§6.3), and on a TOF over
+    any rule but a valence test (§1.3)."""
+    if not reading.isobar:
+        return False
+    if reading.plausible:
+        return bool(reading.outside)
+    return tof and reading.fails not in VALENCE_TESTS
 
 
 def pin(facts: PairFacts) -> Split:
@@ -711,9 +716,11 @@ def pin(facts: PairFacts) -> Split:
     if readings is None:
         return Split(False, "the decompositions of the ion were not recorded")
     own = next((reading for reading in readings if reading.committed), None)
-    plausible = [
-        reading for reading in readings if reading.plausible and reading.neutral
-    ]
+    plausible = [r for r in readings if r.plausible and r.neutral]
+    # The space's own readings. One outside the context's windows is none of
+    # them, the committed one no more than another (§6.2).
+    live = [r for r in plausible if not r.outside]
+    outside = [r for r in plausible if r.outside]
     # The 15N label (rule 2): the ion carries the reagent's labelled atom on a
     # labelled channel, no label veto, the twin not alien, and a committed
     # neutral that carries no label itself.
@@ -723,32 +730,29 @@ def pin(facts: PairFacts) -> Split:
                 True, "label (the ion carries the reagent's 15N)", label_pin=True
             )
         if not facts.label_channel:
-            on_label = [r for r in plausible if "^" in r.adduct or "15N" in r.adduct]
+            on_label = [r for r in live if "^" in r.adduct or "15N" in r.adduct]
             return Split(
                 False,
                 "label points to the cluster reading: " + _dtext(on_label, 3)
                 if on_label
                 else "the ion carries the label but no plausible cluster reading",
             )
-    live = list(plausible)
     amine_tag = ""
     note = ""
     if facts.amine is not None:
-        decided = _amine(facts, live, own)
+        decided = _amine(facts, live)
         if decided is not None:
             return decided
         live, note, amine_tag = _amine_filter(facts, live)
-    # The context window (§6.3): a reading outside only the windows is out,
-    # but the X + reagent isobar of a reagent cluster stays live.
-    in_space = [r for r in live if r.committed or _admitted(r, own)]
-    outside = [r for r in live if not (r.committed or _admitted(r, own))]
-    isobars = tuple(r for r in outside if r.isobar)
-    window_only = tuple(r for r in outside if not r.isobar)
-    live = in_space + list(isobars)
-    suffix = f" [{note}]" if note else ""
+        outside = _amine_filter(facts, outside)[0]
+    isobars = tuple(r for r in readings if _isobar_stays(r, tof=facts.tof))
+    window_only = tuple(r for r in outside if r not in isobars)
+    live = live + list(isobars)
+    suffix = "".join(f" [{said}]" for said in (facts.own_line, note) if said)
     if isobars:
+        over = "context window" if all(r.plausible for r in isobars) else "space"
         suffix += (
-            " [X+reagent isobar admitted over the context window: "
+            f" [X+reagent isobar admitted over the {over}: "
             + "; ".join(f"{r.text} (X+{r.isobar})" for r in isobars)
             + "]"
         )
@@ -770,11 +774,13 @@ def pin(facts: PairFacts) -> Split:
             amine_tag=amine_tag,
         )
     if not committed_live:
-        why = own.fails if own is not None and own.fails else "not plausible"
+        why = "not plausible"
+        if own is not None and (own.fails or own.outside):
+            why = own.fails or f"outside the context's {', '.join(own.outside)}"
         return Split(
             False,
-            f"committed neutral not plausible ({why}); {len(live)} plausible: "
-            + _dtext(live, 4)
+            f"committed neutral not plausible ({why}); {len(live)} plausible"
+            + (f": {_dtext(live, 4)}" if live else "")
             + suffix,
             live=tuple(live),
             amine_tag=amine_tag,
@@ -797,9 +803,7 @@ def _is_mh(adduct: str) -> bool:
     return same_channel(adduct, "[M+H]+")
 
 
-def _amine(
-    facts: PairFacts, live: list[Reading], own: Optional[Reading]
-) -> Optional[Split]:
+def _amine(facts: PairFacts, live: list[Reading]) -> Optional[Split]:
     """The amine gate's decision where it decides the split alone (§6.5): a
     committed ``[M+NH4]+``, and a committed ``[M+H]+`` with an admissible NH4
     reading; None where the usual rules decide."""

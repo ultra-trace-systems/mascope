@@ -20,10 +20,15 @@ apart. This module records them, with no verdict on the split:
   the decompositions of its consensus ion over the batch's grid: every
   channel its members' runs read in, pooled, in the space their records name.
 
-The identification level reads them. The cross-channel pass's own record of a same-ion
-family (``cross_channel``, ``ambiguous_nitrogen``, ``same_ion_settled``) stays
-as it is: the tier reads it. The batch's label vetoes and the twins' alien set
-are the batch checks' facts (MAS-1701), on the batch peak.
+The space they are judged in here is the run's search grid. The identification
+level reads them in its own space, where the competitors are counted: a family
+the run opened on evidence and a formula its lists name are in that one and
+not in the grid, so it asks each reading's elements and windows again
+(``level_inputs.split_space``). The cross-channel pass's own record of a
+same-ion family (``cross_channel``, ``ambiguous_nitrogen``,
+``same_ion_settled``) stays as it is: the tier reads it. The batch's label
+vetoes and the twins' alien set are the batch checks' facts (MAS-1701), on the
+batch peak.
 """
 
 from __future__ import annotations

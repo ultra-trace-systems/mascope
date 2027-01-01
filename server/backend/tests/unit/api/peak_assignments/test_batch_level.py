@@ -17,6 +17,7 @@ from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_backend.api.new.peak_assignments.batch_level import (
     BatchContext,
     MemberLevel,
+    batch_context,
     batch_level_fields,
     batch_level_record_of,
     batch_pair,
@@ -338,6 +339,160 @@ def test_a_tof_acid_cluster_reads_the_ion_formula_only():
     result = level(anchor(tof={"acid_cluster": True}), record(), ctx)
     assert result.level == scale.LEVEL_4C
     assert result.ion_only_why.startswith("acid cluster")
+
+
+# --- the split, in the ionization mode's level space ----------------------------------
+
+#: A mode's level space as the pass's window step records it
+#: (``level_competitors.batch_level_spaces``): a chamber nitrate batch's, no
+#: family open.
+SPACE = {
+    "ionization_mode_id": "mode-neg",
+    "base": "C0-40 H0-60 N0-3 O0-25 S0-2",
+    "context": "chamber",
+    "open": [],
+    "shadow": [],
+    "nox_skeleton": False,
+    "positive": False,
+    "curated_formulas": [],
+}
+
+
+def ctx_of(instrument="orbitrap", **space) -> BatchContext:
+    """A batch's context with its one mode's level space."""
+    return batch_context(
+        {"class": instrument, "assessed": True}, (), {}, [{**SPACE, **space}]
+    )
+
+
+def test_a_batch_peaks_split_is_judged_in_its_own_modes_space():
+    # X as its bromide cluster, and X + HBr deprotonated, which the search
+    # grid refused: the mode's level space holds its reagent's bromine.
+    rec = record(
+        "[M+Br]-",
+        [
+            reading_entry("C10H16O4", "[M+Br]-", committed=True),
+            reading_entry(
+                "C10H17BrO4", "[M-H]-", plausible=False, fails="element_space"
+            ),
+        ],
+    )
+    bromine = {"open": ["Br"], "shadow": ["Br"]}
+    result = level(anchor(), rec, ctx_of(**bromine))
+    assert result.level == scale.LEVEL_4C
+    assert "C10H17BrO4 [M-H]-" in result.ion_only_why
+    # Another mode's space is not its own.
+    other = ctx_of(ionization_mode_id="mode-pos", **bromine)
+    assert level(anchor(), rec, other).level == scale.LEVEL_4B
+    assert level(anchor(), rec, ctx_of()).level == scale.LEVEL_4B
+
+
+def test_a_batch_neutral_outside_its_windows_leaves_its_split_open():
+    rec = record(readings=[reading_entry("C8H6O4", "[M+NO3]-", committed=True)])
+    result = level(anchor(formula="C8H6O4", ion="C8H6NO7-"), rec, ctx_of())
+    assert result.level == scale.LEVEL_4C
+    assert "outside the context's H/C, DBE/C" in result.ion_only_why
+
+
+NITRATE = {"formula": "C10H17NO7", "ion": "C10H17N2O10-"}
+
+
+def test_a_tofs_split_holds_its_hno3_twins():
+    # C10H16O4 clustered with HNO3 and nitrate is C10H17NO7's nitrate
+    # cluster: the TOF test set lists it, and the split reads it.
+    own = reading_entry("C10H17NO7", "[M+NO3]-", committed=True)
+    twins = {
+        "channels": ["[M+HNO3+NO3]-"],
+        "readings": [reading_entry("C10H16O4", "[M+HNO3+NO3]-")],
+    }
+    ctx = ctx_of("tof")
+    result = level(anchor(**NITRATE, tof={"twins": twins}), record(readings=[own]), ctx)
+    assert result.level == scale.LEVEL_4C
+    assert "C10H16O4 [M+HNO3+NO3]-" in result.ion_only_why
+    alone = level(anchor(**NITRATE, tof={}), record(readings=[own]), ctx)
+    assert alone.level == scale.LEVEL_4B
+
+
+def test_a_tof_keeps_x_plus_hno3_though_its_space_refuses_it():
+    # Four nitrogens, past the grid's three: no reading on an Orbitrap, and
+    # on a TOF the isobar of the cluster all the same.
+    rec = record(
+        readings=[
+            reading_entry("C10H15N3O4", "[M+NO3]-", committed=True),
+            reading_entry(
+                "C10H16N4O7", "[M-H]-", plausible=False, fails="element_space"
+            ),
+        ]
+    )
+    peak = anchor(formula="C10H15N3O4", ion="C10H15N4O7-")
+    result = level(peak, rec, ctx_of("tof"))
+    assert result.level == scale.LEVEL_4C
+    assert "X+reagent isobar admitted over the space" in result.ion_only_why
+    assert level(peak, rec, ctx_of()).level == scale.LEVEL_4B
+
+
+CHLORO = ("C10H15ClO4", "C10H16ClO4+")
+
+
+def chloro(lines=(), matched=(), profile="UR", formula=CHLORO[0], **changes) -> dict:
+    """A chlorinated neutral protonated on a uronium batch whose space holds
+    no chlorine, with its isotope lines over the batch's files."""
+    rec = record(
+        "[M+H]+",
+        [
+            reading_entry(
+                formula,
+                "[M+H]+",
+                committed=True,
+                plausible=False,
+                fails="element_space",
+            )
+        ],
+        isotope_lines={
+            "nmin": 3,
+            "lines": [{"label": k, "tested_at_gate": n} for k, n in lines],
+            "matched": {
+                "neutral": ["Cl"] if matched else [],
+                "adduct": [],
+                "lines": list(matched),
+            },
+            "excluded": [],
+            "contradicted": False,
+        },
+    )
+    rec["split_facts"]["space"] = {"profile": profile}
+    return rec
+
+
+def test_a_batch_peaks_own_line_over_its_files_opens_its_halogen():
+    peak = anchor(formula=CHLORO[0], ion=CHLORO[1])
+    opened = level(peak, chloro([("37Cl", 5)], ["37Cl"]), ctx_of(context="uronium"))
+    assert opened.level == scale.LEVEL_4A
+    assert opened.split.how == (
+        "only decomposition [element opened by its own line: Cl1 (own 37Cl line "
+        "in band)]"
+    )
+
+
+def test_a_line_out_of_band_or_untested_keeps_the_halogen_shut():
+    peak = anchor(formula=CHLORO[0], ion=CHLORO[1])
+    ctx = ctx_of(context="uronium")
+    # Enough files could show the line and it does not match.
+    out = level(peak, chloro([("37Cl", 3)]), ctx)
+    assert out.level == scale.LEVEL_4C
+    assert "[own line: Cl: own 37Cl line not in band]" in out.ion_only_why
+    # Two files could, of the three a pooled pair needs.
+    few = level(peak, chloro([("37Cl", 2)]), ctx)
+    assert "[own line: Cl: own 37Cl line not testable]" in few.ion_only_why
+
+
+def test_no_own_line_is_asked_off_a_urea_or_charge_transfer_orbitrap():
+    peak = anchor(formula=CHLORO[0], ion=CHLORO[1])
+    seen = [("37Cl", 5)], ["37Cl"]
+    nitrate = level(peak, chloro(*seen, profile="NO3"), ctx_of(context="uronium"))
+    assert nitrate.level == scale.LEVEL_4C and "own line" not in nitrate.ion_only_why
+    on_tof = level(peak, chloro(*seen), ctx_of("tof", context="uronium"))
+    assert on_tof.level == scale.LEVEL_4C and "own line" not in on_tof.ion_only_why
 
 
 # --- the series exclusion ------------------------------------------------------------

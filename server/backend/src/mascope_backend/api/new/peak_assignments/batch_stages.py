@@ -220,6 +220,7 @@ from mascope_backend.api.new.peak_assignments.continuity import (
     recompute_batch_continuity,
 )
 from mascope_backend.api.new.peak_assignments.kept_measurement import KeptMeasurement
+from mascope_backend.api.new.peak_assignments.row_terms import LEVEL_SPACE_KEY
 from mascope_backend.api.new.peak_assignments.tof_facts import record_tof_test_set
 from mascope_backend.db import (
     BatchPeak,
@@ -423,16 +424,20 @@ async def _run_level(call: StageCall) -> list[dict]:
     tof = await record_tof_test_set(
         call.sample_batch_id, batch_peak_run_id=call.batch_peak_run_id
     )
-    # The level reads the batch's instrument class and the ionization modes
-    # with no run window, which the two records just written say: the windows
-    # are stated per mode, one set each (MAS-1736).
-    sets = ((windows or {}).get("data") or {}).get(BATCH_WINDOWS) or []
+    # The level reads the batch's instrument class, the ionization modes with
+    # no run window and each mode's level space, which the two records just
+    # written say: windows and spaces are stated per mode, one set each
+    # (MAS-1736).
+    recorded = (windows or {}).get("data") or {}
     levels = await read_batch_levels(
         **_dependent(call),
         instrument=((tof or {}).get("data") or {}).get("instrument"),
         no_window_modes=[
-            found.get("ionization_mode_id") for found in sets if found.get("no_window")
+            found.get("ionization_mode_id")
+            for found in recorded.get(BATCH_WINDOWS) or []
+            if found.get("no_window")
         ],
+        level_spaces=recorded.get(LEVEL_SPACE_KEY),
     )
     return [windows, tof, levels]
 

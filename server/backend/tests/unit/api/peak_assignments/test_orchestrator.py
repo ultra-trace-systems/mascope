@@ -1142,9 +1142,10 @@ class TestTheJudgedLedger:
         await _run(PeakAssignmentConfig(profile="NO3"))
 
         assert handed["nox_skeleton"] is True
-        # The level reads the skeleton too, off the run's level space: a
-        # 5b setter is asked as the run's space asks it (MAS-1634).
-        assert levelled["nox_skeleton"] is True
+        # The level is handed the run's level space, which reads the skeleton
+        # too: a 5b setter and the split are asked as it asks them (MAS-1634).
+        assert levelled["level_space"]["nox_skeleton"] is True
+        assert levelled["level_space"]["base"]
         assert mocks["compositions"].call_args.args[2].context_nox_skeleton is True
         config = recorder.recorded_configs()[-1]
         assert config["resolved_profile"]["nox_skeleton"] is True

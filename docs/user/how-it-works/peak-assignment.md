@@ -1877,9 +1877,17 @@ flowchart TD
   still read 5a by it.
 - **The split (4c).** The ion's decompositions over the run's channels, each plausible or
   not. The split is pinned where the 15N label pins it, or where one plausible
-  decomposition is left: the committed one. A reading outside only the context's windows
-  is out, and the split says *pinned only by the context window*; the X + reagent isobar
-  of a reagent cluster stays live. On a uronium run the amine gate decides a reading on
+  decomposition is left: the committed one. Plausible is asked in the space the
+  competitors are counted in: the search's elements, the families the run's own peaks
+  evidence, and every formula its lists name. A bromide source's own bromine is always
+  in it. So a compound seen only as its bromide cluster reads 4c wherever the molecule
+  with one more HBr exists, since that molecule deprotonated is the same ion; a
+  saturated compound has no such twin and is pinned. On a urea or charge-transfer
+  Orbitrap run, a formula's own 37Cl or 81Br line in band opens that halogen for it
+  alone. A reading outside only the context's windows is out, and the split says *pinned
+  only by the context window*; the X + reagent isobar of a reagent cluster stays live. A
+  committed neutral outside that space or its windows leaves its own split open. On a
+  uronium run the amine gate decides a reading on
   `[M+NH4]+`: an NH4 reading it keeps leaves the split open, tracking its parent being a
   tag, not a fact. An open split, an ion-only channel, an acid cluster and a row no
   stage elected read 4c, and the level's **why** says which (`ion_only_why` on the

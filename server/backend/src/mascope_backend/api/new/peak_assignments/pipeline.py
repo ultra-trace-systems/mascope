@@ -592,7 +592,7 @@ async def level(ctx: RunContext) -> None:
             "calibrated_window": ctx.window,
         },
         profile_name=getattr(ctx.resolved_profile.profile, "name", None),
-        nox_skeleton=bool((ctx.level_space or {}).get("nox_skeleton")),
+        level_space=ctx.level_space,
     )
     levels = ctx.levels
     runtime.logger.info(

@@ -40,7 +40,13 @@ from mascope_backend.api.new.peak_assignments.level_inputs import (
 )
 
 
-NOTATIONS = {"im-no3": "[M+NO3]-", "im-h": "[M-H]-", "im-mh": "[M+H]+"}
+NOTATIONS = {
+    "im-no3": "[M+NO3]-",
+    "im-br": "[M+Br]-",
+    "im-h": "[M-H]-",
+    "im-mh": "[M+H]+",
+    "im-ur": "[M+CH4N2O+H]+",
+}
 
 ORBITRAP = {
     "instrument_class": {
@@ -53,6 +59,24 @@ ORBITRAP = {
     },
     "calibrated_window": {"calibrated_alone": True, "mu_ppm": 0.1, "sigma_ppm": 0.4},
 }
+
+
+#: The run's level space as its run recorded it: a chamber nitrate run's, no
+#: family open.
+LEVEL_SPACE = {
+    "profile": "NO3",
+    "context": "chamber",
+    "base": "C0-40 H0-60 N0-3 O0-25 S0-2",
+    "open": [],
+    "shadow": [],
+    "nox_skeleton": False,
+    "positive": False,
+    "curated_formulas": [],
+}
+
+
+def level_space(**changes) -> dict:
+    return {**LEVEL_SPACE, **changes}
 
 
 def model(**changes) -> dict:
@@ -152,12 +176,13 @@ def row(
     }
 
 
-def level_of(one: dict, *, measurement=None, profile="NO3") -> dict:
+def level_of(one: dict, *, measurement=None, profile="NO3", space=LEVEL_SPACE) -> dict:
     apply_levels(
         [one],
         notation_by_id=NOTATIONS,
         measurement_model=ORBITRAP if measurement is None else measurement,
         profile_name=profile,
+        level_space=space,
     )
     return one["provenance"][IDENTIFICATION_LEVEL]
 
@@ -179,7 +204,11 @@ def test_a_row_with_its_facts_reads_by_peakys_rules():
 def test_the_run_records_the_rules_version_and_the_count_per_level():
     rows = [row("r1"), row("r2", formula="C9H14O4", ion="C9H14NO7-")]
     summary = apply_levels(
-        rows, notation_by_id=NOTATIONS, measurement_model=ORBITRAP, profile_name="NO3"
+        rows,
+        notation_by_id=NOTATIONS,
+        measurement_model=ORBITRAP,
+        level_space=LEVEL_SPACE,
+        profile_name="NO3",
     )
     assert summary["level_rules_version"] == LEVEL_RULES_VERSION
     assert summary["levels"] == {"4b": 2}
@@ -226,7 +255,11 @@ def test_a_sample_that_did_not_calibrate_alone_states_no_level():
 def test_a_run_whose_rows_lack_a_fact_the_rules_read_is_marked_for_a_rerun():
     one = row(peak_facts={k: v for k, v in facts().items() if k != "split"})
     summary = apply_levels(
-        [one], notation_by_id=NOTATIONS, measurement_model=ORBITRAP, profile_name="NO3"
+        [one],
+        notation_by_id=NOTATIONS,
+        measurement_model=ORBITRAP,
+        level_space=LEVEL_SPACE,
+        profile_name="NO3",
     )
     assert summary["needs_rerun"] is True
     assert summary["missing_facts"] == {"split": 1}
@@ -239,6 +272,31 @@ def test_a_run_from_before_the_instrument_class_is_marked_for_a_rerun():
         [row()], notation_by_id=NOTATIONS, measurement_model={}, profile_name="NO3"
     )
     assert summary["missing_facts"] == {"measurement_model.instrument_class": 1}
+
+
+def test_a_run_that_recorded_no_level_space_is_marked_for_a_rerun():
+    # Its splits have no space to be judged in.
+    for space in (None, {}, {"nox_skeleton": False}):
+        one = row()
+        summary = apply_levels(
+            [one],
+            notation_by_id=NOTATIONS,
+            measurement_model=ORBITRAP,
+            level_space=space,
+            profile_name="NO3",
+        )
+        assert summary["needs_rerun"] is True
+        assert summary["missing_facts"] == {"level_space": 1}
+        assert one[LEVEL_COLUMN] is None
+    # A run from before both says so of both.
+    summary = apply_levels(
+        [row(peak_facts={})],
+        notation_by_id=NOTATIONS,
+        measurement_model=ORBITRAP,
+        level_space=None,
+        profile_name="NO3",
+    )
+    assert summary["missing_facts"] == {"level_space": 1, "peak_facts": 1}
 
 
 def test_an_isotopologue_shows_its_owners_level():
@@ -254,6 +312,7 @@ def test_an_isotopologue_shows_its_owners_level():
         [owner, child],
         notation_by_id=NOTATIONS,
         measurement_model=ORBITRAP,
+        level_space=LEVEL_SPACE,
         profile_name="NO3",
     )
     record = child["provenance"][IDENTIFICATION_LEVEL]
@@ -420,22 +479,264 @@ def test_an_open_split_reads_4c_with_its_why():
     assert record["claim"] == scale.CLAIM_ION
 
 
+def split_of(*readings, own="[M+NO3]-", **more) -> dict:
+    """A row's split record, its readings as ``split_facts`` writes them."""
+    return {
+        "channel": own,
+        "grid": [one["mechanism"] for one in readings],
+        "readings": list(readings),
+        "locked": [],
+        "space": {"profile": "NO3", "context": "chamber"},
+        **more,
+    }
+
+
 def test_a_window_isobar_keeps_the_split_open():
-    split = copy.deepcopy(facts()["split"])
-    split["readings"][1] = reading(
-        "C10H17NO7", "[M-H]-", outside=["N/C"], window="window_isobar", reagent="HNO3"
+    # Malonic acid's nitrate cluster, and C3H5NO7 deprotonated: the same ion,
+    # which the chamber's O/C window keeps out of the space.
+    split = split_of(
+        reading("C3H4O4", "[M+NO3]-", committed=True),
+        reading(
+            "C3H5NO7",
+            "[M-H]-",
+            outside=["O/C"],
+            window="window_isobar",
+            reagent="HNO3",
+        ),
     )
-    assert level_of(row(peak_facts=facts(split=split)))["level"] == scale.LEVEL_4C
+    record = level_of(
+        row(formula="C3H4O4", ion="C3H4NO7-", peak_facts=facts(split=split))
+    )
+    assert record["level"] == scale.LEVEL_4C
+    assert "X+reagent isobar admitted over the context window" in record["split"]["how"]
 
 
 def test_a_window_only_reading_is_out():
     split = copy.deepcopy(facts()["split"])
     split["readings"][1] = reading(
-        "C10H17NO7", "[M-H]-", outside=["O/C"], window="window_only"
+        "C10H2O4", "[M+Cl]-", outside=["H/C", "DBE/C"], window="window_only"
     )
     record = level_of(row(peak_facts=facts(split=split)))
     assert record["level"] == scale.LEVEL_4B
     assert "pinned only by the context window" in record["split"]["how"]
+
+
+#: A bromide run's level space: its reagent's own halogen is always open.
+BROMIDE_SPACE = level_space(profile="BR", open=["Br"], shadow=["Br"])
+
+
+def bromide(formula, covalent, *, fails="element_space") -> dict:
+    """X seen as its bromide cluster, with X + HBr deprotonated, the same ion,
+    as the split recorded it: the search grid holds no bromine."""
+    split = split_of(
+        reading(formula, "[M+Br]-", committed=True),
+        reading(covalent, "[M-H]-", plausible=False, fails=fails),
+        own="[M+Br]-",
+    )
+    return row(formula=formula, mechanism="im-br", peak_facts=facts(split=split))
+
+
+def test_a_bromide_cluster_is_open_where_x_plus_hbr_is_a_molecule():
+    # The split is asked in the level's space, where the reagent's bromine is
+    # open, not in the search grid that recorded it.
+    one = bromide("C10H16O4", "C10H17BrO4")
+    record = level_of(one, profile="BR", space=BROMIDE_SPACE)
+    assert record["level"] == scale.LEVEL_4C
+    assert record["ion_only_why"] == (
+        "split open: 2 decompositions: C10H16O4 [M+Br]-; C10H17BrO4 [M-H]-"
+    )
+    # A saturated X has no X + HBr: two hydrogens too many.
+    one = bromide("C10H22O4", "C10H23BrO4", fails="dbe_negative")
+    record = level_of(one, profile="BR", space=BROMIDE_SPACE)
+    assert record["level"] == scale.LEVEL_4B
+    # With bromine shut, as on a nitrate run, the covalent reading is none.
+    record = level_of(bromide("C10H16O4", "C10H17BrO4"))
+    assert record["level"] == scale.LEVEL_4B
+
+
+def alone(formula, ion, **entry) -> dict:
+    """A nitrate cluster with no other decomposition, its neutral refused by
+    the search grid's elements."""
+    split = split_of(
+        reading(
+            formula,
+            "[M+NO3]-",
+            committed=True,
+            plausible=False,
+            fails="element_space",
+            **entry,
+        )
+    )
+    return row(formula=formula, ion=ion, peak_facts=facts(split=split))
+
+
+def test_a_neutral_of_an_open_family_or_of_a_list_can_be_pinned():
+    chloro = ("C10H15ClO4", "C10H15ClNO7-")
+    record = level_of(alone(*chloro))
+    assert record["level"] == scale.LEVEL_4C
+    assert record["split"]["how"].startswith(
+        "committed neutral not plausible (element_space)"
+    )
+    opened = level_space(open=["Cl"], shadow=["Cl"])
+    assert level_of(alone(*chloro), space=opened)["level"] == scale.LEVEL_4B
+    # A listed formula is in the space whatever it carries.
+    listed = level_space(curated_formulas=["C10H15ClO4"])
+    assert level_of(alone(*chloro), space=listed)["level"] == scale.LEVEL_4B
+
+
+def test_a_neutral_only_the_shadow_admits_is_judged_in_the_shadow():
+    # Enough files opened chlorine and none proved it: the level space does
+    # not hold it, the shadow does, and there the covalent reading counts.
+    shadow = level_space(shadow=["Cl"])
+    record = level_of(alone("C10H15ClO4", "C10H15ClNO7-"), space=shadow)
+    assert record["level"] == scale.LEVEL_4B
+    split = split_of(
+        reading(
+            "C10H15ClO4",
+            "[M+NO3]-",
+            committed=True,
+            plausible=False,
+            fails="element_space",
+        ),
+        reading("C10H16ClNO7", "[M-H]-", plausible=False, fails="element_space"),
+    )
+    two = row(formula="C10H15ClO4", ion="C10H15ClNO7-", peak_facts=facts(split=split))
+    assert level_of(two, space=shadow)["level"] == scale.LEVEL_4C
+
+
+def test_a_committed_neutral_outside_the_windows_leaves_its_split_open():
+    # Phthalic acid, too unsaturated for the chamber's windows: no space
+    # admits it, and the one widened to count its competitors is not the one
+    # its split is asked in.
+    split = split_of(reading("C8H6O4", "[M+NO3]-", committed=True))
+    one = row(formula="C8H6O4", ion="C8H6NO7-", peak_facts=facts(split=split))
+    record = level_of(one)
+    assert record["level"] == scale.LEVEL_4C
+    assert record["split"]["how"] == (
+        "committed neutral not plausible (outside the context's H/C, DBE/C); "
+        "0 plausible"
+    )
+    # Its other readings are asked in the widest space the run has open.
+    split["readings"].append(
+        reading("C10H16ClNO7", "[M+Cl]-", plausible=False, fails="element_space")
+    )
+    one = row(formula="C8H6O4", ion="C8H6NO7-", peak_facts=facts(split=split))
+    how = level_of(one, space=level_space(shadow=["Cl"]))["split"]["how"]
+    assert how.endswith("1 plausible: C10H16ClNO7 [M+Cl]-")
+
+
+def test_a_count_tests_failure_stands_in_every_space():
+    # A Senior cap is the neutral's own: the level's space does not ask again.
+    one = alone("C10H15ClO4", "C10H15ClNO7-")
+    entry = one["provenance"]["peak_facts"]["split"]["readings"][0]
+    entry["fails"] = "senior_cap"
+    opened = level_space(open=["Cl"], shadow=["Cl"])
+    record = level_of(one, space=opened)
+    assert record["level"] == scale.LEVEL_4C
+    assert "(senior_cap)" in record["split"]["how"]
+
+
+def own_line(**changes) -> dict:
+    return {
+        "elements": {"Cl": 1},
+        "option": "own_line_open",
+        "opened": True,
+        "lines": {"Cl": {"line": "37Cl", "count": 1, "verified_to": 1}},
+        **changes,
+    }
+
+
+def protonated_chloro(opening: dict) -> dict:
+    """A chlorinated neutral protonated on a run whose space holds no
+    chlorine, with what its own 37Cl line said (``own_line_open``)."""
+    split = split_of(
+        reading(
+            "C10H15ClO4",
+            "[M+H]+",
+            committed=True,
+            plausible=False,
+            fails="element_space",
+        ),
+        own="[M+H]+",
+    )
+    return row(
+        formula="C10H15ClO4",
+        ion="C10H16ClO4+",
+        mechanism="im-mh",
+        peak_facts=facts(split=split, own_line_open=opening),
+    )
+
+
+def test_a_halogen_its_own_line_opens_is_in_its_splits_space():
+    record = level_of(protonated_chloro(own_line()), profile="UR")
+    assert record["level"] == scale.LEVEL_4B
+    assert record["split"]["how"] == (
+        "only decomposition [element opened by its own line: Cl1 (own 37Cl line "
+        "in band)]"
+    )
+    unverified = own_line(
+        elements={"Cl": 2},
+        lines={"Cl": {"line": "37Cl", "unverified": "37Cl2 not testable"}},
+    )
+    record = level_of(protonated_chloro(unverified), profile="UR")
+    assert "Cl2 (own 37Cl line in band, 37Cl2 not testable)" in record["split"]["how"]
+    shut = {
+        "elements": {"Cl": 1},
+        "option": "own_line_open",
+        "opened": False,
+        "closed": "Cl: own 37Cl line not in band",
+    }
+    record = level_of(protonated_chloro(shut), profile="UR")
+    assert record["level"] == scale.LEVEL_4C
+    assert record["split"]["how"].endswith("[own line: Cl: own 37Cl line not in band]")
+
+
+def test_a_locked_side_channel_that_would_open_the_split_is_disclosed():
+    split = copy.deepcopy(facts()["split"])
+    split["locked"] = [
+        reading("C9H15NO5", "[M+HCOO]-"),
+        # Outside the level's windows: it would open nothing.
+        reading("C8H6O4", "[M+HCO3]-", outside=["H/C", "DBE/C"]),
+    ]
+    how = level_of(row(peak_facts=facts(split=split)))["split"]["how"]
+    assert how == (
+        "only decomposition; side channels locked (they would open it: "
+        "C9H15NO5 [M+HCOO]-)"
+    )
+
+
+def test_a_urea_cluster_is_open_to_x_plus_urea_outside_the_windows():
+    # Oxalic acid's urea cluster, and C3H6N2O5 protonated, past uronium's O/C
+    # and N/C windows: the isobar rule of a positive run.
+    split = split_of(
+        reading("C2H2O4", "[M+CH4N2O+H]+", committed=True),
+        reading("C3H6N2O5", "[M+H]+", outside=["O/C", "N/C"]),
+        own="[M+CH4N2O+H]+",
+    )
+    one = row(
+        formula="C2H2O4",
+        ion="C3H7N2O5+",
+        mechanism="im-ur",
+        peak_facts=facts(split=split),
+    )
+    record = level_of(
+        one, profile="UR", space=level_space(context="uronium", positive=True)
+    )
+    assert record["level"] == scale.LEVEL_4C
+    assert "C3H6N2O5 [M+H]+ (X+urea)" in record["split"]["how"]
+
+
+def test_the_runs_skeleton_reading_spares_an_organonitrate():
+    # Nitroglycerin's oxygen is its three nitrates': three to a carbon, and
+    # one on the skeleton the run's level space reads.
+    split = split_of(reading("C3H5N3O9", "[M+NO3]-", committed=True))
+
+    def nitrate() -> dict:
+        return row(formula="C3H5N3O9", ion="C3H5N4O12-", peak_facts=facts(split=split))
+
+    assert level_of(nitrate())["level"] == scale.LEVEL_5B
+    read = level_of(nitrate(), space=level_space(nox_skeleton=True))
+    assert read["level"] == scale.LEVEL_4B
 
 
 def test_an_ion_only_channel_reads_4c():
@@ -447,6 +748,7 @@ def test_an_ion_only_channel_reads_4c():
         [one],
         notation_by_id={**NOTATIONS, "im-e": "[M]-."},
         measurement_model=ORBITRAP,
+        level_space=LEVEL_SPACE,
         profile_name="NO3",
     )
     record = one["provenance"][IDENTIFICATION_LEVEL]
@@ -468,6 +770,7 @@ def test_the_15n_label_pins_and_alone_reads_4b():
         [one],
         notation_by_id={**NOTATIONS, "im-15": "[M+^NO3]-"},
         measurement_model=ORBITRAP,
+        level_space=LEVEL_SPACE,
         profile_name="NO3_15N",
     )
     record = one["provenance"][IDENTIFICATION_LEVEL]
@@ -557,7 +860,11 @@ def test_with_a_required_universe_source_missing_no_row_reads_3c():
         for n in range(5, 12)
     ]
     apply_levels(
-        rows, notation_by_id=NOTATIONS, measurement_model=ORBITRAP, profile_name="NO3"
+        rows,
+        notation_by_id=NOTATIONS,
+        measurement_model=ORBITRAP,
+        level_space=LEVEL_SPACE,
+        profile_name="NO3",
     )
     for one in rows:
         record = one["provenance"][IDENTIFICATION_LEVEL]
@@ -664,6 +971,7 @@ def test_a_uronium_amine_reading_with_an_admissible_nh4_reading_reads_4c():
         [one],
         notation_by_id={**NOTATIONS, "im-mh": "[M+H]+"},
         measurement_model=ORBITRAP,
+        level_space=LEVEL_SPACE,
         profile_name="UR",
     )
     record = one["provenance"][IDENTIFICATION_LEVEL]
@@ -676,6 +984,7 @@ def test_a_uronium_amine_reading_with_an_admissible_nh4_reading_reads_4c():
         [one, parent],
         notation_by_id={**NOTATIONS, "im-mh": "[M+H]+"},
         measurement_model=ORBITRAP,
+        level_space=LEVEL_SPACE,
         profile_name="UR",
     )
     record = one["provenance"][IDENTIFICATION_LEVEL]
@@ -757,6 +1066,7 @@ def test_missing_facts_reads_nothing_off_a_sample_not_assessed():
         notation_by_id=NOTATIONS,
         measurement_model=model(instrument_class={"class": "tof", "assessed": False}),
         profile_name="NO3",
+        level_space=None,
     )
     assert missing_facts({"provenance": {}}, run) == []
     pair = sample_pair(row(), run)

@@ -34,7 +34,9 @@ identification level reads it (``level_inputs``); it moves no row or tier.
   :func:`own_line_open`): on a urea or charge-transfer Orbitrap run, a
   chlorine or bromine reading the space refuses, asked whether its own in-band
   37Cl or 81Br line opens the element for it alone, by the count rule and the
-  anchor-shift guard of the contract's §7.0.
+  anchor-shift guard of the contract's §7.0. A batch peak is asked the same of
+  its lines over the batch's files (:func:`pooled_own_line_open`), where its
+  level is read.
 - **A batch peak's competitors** (:func:`batch_level_spaces`,
   :func:`batch_peak_competitors`), recorded by the batch's level stage beside
   its window (``batch_window``): per ionization mode of the batch, the
@@ -50,7 +52,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -658,8 +660,12 @@ def _band(line: dict | None) -> str | None:
 
 
 def _own_line_need(row: dict, space: LevelSpace) -> dict[str, int]:
-    """The chlorine and bromine a reading carries past its space's caps."""
-    counts = counts_of(row.get("assigned_formula")) or {}
+    """The chlorine and bromine a reading carries past its space's caps; none
+    where the space admits it as it is, as it does a listed formula."""
+    formula = row.get("assigned_formula")
+    counts = counts_of(formula) or {}
+    if space.admits(counts, formula):
+        return {}
     caps: dict[str, int] = {}
     for ranges in space.profiles:
         for element, (_low, high) in ranges.items():
@@ -697,31 +703,27 @@ def _own_line_gate(
 
 
 def _own_lines(
-    row: dict, need: Mapping[str, int]
+    band_of: Callable[[str], str | None], need: Mapping[str, int]
 ) -> tuple[dict[str, dict], str | None]:
     """Each element's own line in band and the count its lines verify, by the
-    count rule; or why the lines keep it shut."""
-    envelope = (row.get("provenance") or {}).get(PREDICTED_ENVELOPE) or {}
-    lines = {
-        str(line.get("line")): line
-        for line in envelope.get("lines") or []
-        if isinstance(line, dict)
-    }
+    count rule; or why the lines keep it shut.
+
+    :param band_of: Where a line stands, by its name (:func:`_band`)."""
     verified: dict[str, dict] = {}
     for element, count in need.items():
         own = OWN_LINE[element][0]
-        band = _band(lines.get(own))
+        band = band_of(own)
         if band != "in":
             said = "not in band" if band == "out" else "not testable"
             return verified, f"{element}: own {own} line {said}"
         for atoms in range(2, count + 1):
-            if _band(lines.get(f"{own}{atoms}")) == "out":
+            if band_of(f"{own}{atoms}") == "out":
                 return verified, (
                     f"{element}{count}: own {own}{atoms} line testable but not in band"
                 )
         upto = 1
         for atoms in range(2, count + 1):
-            if _band(lines.get(f"{own}{atoms}")) != "in":
+            if band_of(f"{own}{atoms}") != "in":
                 break
             upto = atoms
         entry = {"line": own, "count": count, "verified_to": upto}
@@ -780,6 +782,65 @@ def own_line_open(
         (instrument_type or "").strip().lower() not in OWN_LINE_INSTRUMENTS
     ):
         return None
+    envelope = (row.get("provenance") or {}).get(PREDICTED_ENVELOPE) or {}
+    lines = {
+        str(line.get("line")): line
+        for line in envelope.get("lines") or []
+        if isinstance(line, dict)
+    }
+    return _own_line_record(row, space, channel, lambda label: _band(lines.get(label)))
+
+
+def pooled_own_line_open(
+    formula: str,
+    space: LevelSpace,
+    channel: str | None,
+    tests: Mapping[str, Any],
+    *,
+    profile: str | None,
+) -> dict | None:
+    """Whether a batch peak's own line opens its chlorine or bromine for it
+    alone: :func:`own_line_open`'s rule over the batch's files.
+
+    A line is in band where the line tests match it over the peak's files,
+    and testable where enough of them could show it (``isotope_line_facts.
+    pooled_tests``: ``matched`` and each line's ``tested_at_gate``), as the
+    contract reads a pooled pair's. A batch peak reads its monoisotopic line,
+    so no anchor shift is asked.
+
+    :param formula: The consensus neutral.
+    :param tests: The batch peak's line tests.
+    :param profile: The reagent profile its members' runs read.
+    :return: The record, as a row's; None where the run is out of scope (an
+        Orbitrap batch is the caller's to ask) or the space holds the
+        elements.
+    """
+    if profile not in OWN_LINE_PROFILES:
+        return None
+    matched = set((tests.get("matched") or {}).get("lines") or [])
+    enough = tests.get("nmin") or 1
+    tested = {
+        line.get("label")
+        for line in tests.get("lines") or []
+        if (line.get("tested_at_gate") or 0) >= enough
+    }
+
+    def band_of(label: str) -> str:
+        if label in matched:
+            return "in"
+        return "out" if label in tested else "untestable"
+
+    return _own_line_record({"assigned_formula": formula}, space, channel, band_of)
+
+
+def _own_line_record(
+    row: dict,
+    space: LevelSpace,
+    channel: str | None,
+    band_of: Callable[[str], str | None],
+) -> dict | None:
+    """A reading in scope's own-line opening (:func:`own_line_open`), its
+    lines read by ``band_of``."""
     need = _own_line_need(row, space)
     if not need:
         return None
@@ -790,7 +851,7 @@ def own_line_open(
     shut = _own_line_gate(row, need, channel, record)
     verified: dict[str, dict] = {}
     if shut is None:
-        verified, shut = _own_lines(row, need)
+        verified, shut = _own_lines(band_of, need)
     if shut is None:
         formula = row.get("assigned_formula")
         status, detail = opened_space(space, need).verdict(
@@ -1123,7 +1184,8 @@ def batch_level_spaces(
 
 
 def batch_spaces(record: dict) -> tuple[LevelSpace, LevelSpace | None]:
-    """The batch's level space and shadow (:func:`batch_level_space`)."""
+    """The level space and the shadow a record names: a batch mode's
+    (:func:`batch_level_space`), or a sample's (:func:`record_level_space`)."""
     try:
         windows = get_chemistry_context(str(record.get("context"))).ratio_windows()
     except (KeyError, ValueError):

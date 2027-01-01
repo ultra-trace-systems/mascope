@@ -21,8 +21,9 @@ at ``v0.11.0b1``, sections 1.2 and 1.3; ``docs/dev/assignment_levels.md``,
   members, its window and its mono ion's z in it, ``tof_off_window``,
   ``tof_below_span``, ``tof_above_span`` and ``tof_extrapolated``; its
   nominal lines as a TOF reads them; for an Si reading, the chain it sits
-  on; the HNO3 twins among its decompositions; and whether it was read
-  through an acid-cluster channel (ion-only). The consensus keeps the record
+  on; the HNO3 twins among its decompositions, which its split holds beside
+  the members' own; and whether it was read through an acid-cluster channel
+  (ion-only). The consensus keeps the record
   while it names that reading (``batch_peaks.compute_consensus``).
 
 "Assigned" on the silicon chain is decision MAS-1710's 1C: a member
