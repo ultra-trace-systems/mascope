@@ -27,6 +27,8 @@ instrument is ``test-orbion``, the instrument ``acquisitions_workspace`` covers.
 
 import pytest
 
+from mascope_backend.api.routes.calibration import calibration_routes
+
 
 def _params():
     """A body that passes schema validation.
@@ -320,3 +322,69 @@ async def test_mz_fit_as_outsider_forbidden(outsider_client, alpha_item):
         f"/api/calibration/mz_fit?sample_item_id={alpha_item}", json=_params()
     )
     assert resp.status_code == 403
+
+
+# ============= reads of one sample: for a guest of its workspace =============
+
+
+@pytest.fixture
+def calibration_reads(monkeypatch):
+    """The two reads' controllers, stubbed: the ids each was let through for."""
+    reached = []
+
+    def _stub(name):
+        async def _read(**kwargs):
+            reached.append((name, kwargs["sample_item_id"]))
+            return {"message": "read", "data": {}}
+
+        return _read
+
+    for name in ("get_mz_calibration", "get_default_calibration_params"):
+        monkeypatch.setattr(calibration_routes, name, _stub(name))
+    return reached
+
+
+_SAMPLE_READS = [
+    pytest.param("mz_calibration", "get_mz_calibration", id="mz_calibration"),
+    pytest.param(
+        "default_params", "get_default_calibration_params", id="default_params"
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("route", "controller"), _SAMPLE_READS)
+async def test_sample_calibration_read_as_member(
+    guest_client, alpha_item, calibration_reads, route, controller
+):
+    """A guest of the sample's workspace reads it."""
+    resp = await guest_client.get(
+        f"/api/calibration/{route}", params={"sample_item_id": alpha_item}
+    )
+    assert resp.status_code == 200, resp.text
+    assert calibration_reads == [(controller, alpha_item)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("route", "controller"), _SAMPLE_READS)
+async def test_sample_calibration_read_as_outsider_forbidden(
+    outsider_client, alpha_item, calibration_reads, route, controller
+):
+    """An account outside the sample's workspace is refused, before the read."""
+    resp = await outsider_client.get(
+        f"/api/calibration/{route}", params={"sample_item_id": alpha_item}
+    )
+    assert resp.status_code == 403
+    assert calibration_reads == []
+
+
+@pytest.mark.asyncio
+async def test_instrument_calibration_read_takes_no_sample_check(
+    guest_client, calibration_reads
+):
+    """The instrument form names no sample, so the sample check leaves it be."""
+    resp = await guest_client.get(
+        "/api/calibration/mz_calibration", params={"instrument": "test-orbion"}
+    )
+    assert resp.status_code == 200, resp.text
+    assert calibration_reads == [("get_mz_calibration", None)]

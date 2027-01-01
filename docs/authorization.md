@@ -26,7 +26,7 @@ Every user account has a single global role (guest, editor, admin, or owner) set
 - **Shared reference data** — instrument configurations, ionization modes, target compounds, the metadata field registry, the environment registry, and other system-wide resources. Guests can read; editors and above can create and modify. A registry field in use (an attribute template selects it, or acquisition metadata is written under it) is retired rather than deleted, and the field Mascope ships (`environment`) is neither. An environment Mascope ships is retired rather than deleted. Note that editing shared reference data is retroactive and instance-wide: changing an ionization mode changes how samples already processed under it are calibrated and matched, and flags every affected batch for recalibration or rematching — in every workspace, not only the editor's own.
 
   Because a mode is read instance-wide, the calibration and diagnostic collections it names must be readable by the editor setting them, and a collection an ionization mode uses cannot afterwards be narrowed into a single workspace. Otherwise one workspace's private collection would end up governing how every other workspace's samples are matched.
-- **Calibration** — all users can view calibration state. Running one is governed by the instrument workspace, not the global role; see below.
+- **Calibration** — all users can view calibration state, except that a sample's own calibration, and the parameters its calibration would start from, need at least **guest** in the workspace holding the sample. Running one is governed by the instrument workspace, not the global role; see below.
 
 Global admins and owners also receive automatic membership in all instrument workspaces (see below).
 

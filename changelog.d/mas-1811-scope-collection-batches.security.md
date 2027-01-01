@@ -4,3 +4,7 @@
   Before, any signed-in account could read the names and ids of every batch
   using the collection. Saving the list changes only the batches you see: the
   others stay attached, and naming one is refused.
+- **A sample's calibration is read only by those who can read the sample.**
+  Reading the m/z calibration stored for a sample, or the parameters its
+  calibration would start from, now needs at least guest in the sample's
+  workspace.
