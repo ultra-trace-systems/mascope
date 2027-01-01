@@ -1,6 +1,6 @@
 # Export files
 
-What leaves Mascope as a file, and what each file carries. Every export names
+This page lists the files Mascope exports and what each one holds. Every export names
 the records it was built from by their ids and says which build of Mascope
 wrote it, so a spreadsheet that ends up beside a paper can be traced back to
 the dataset, the batch and the server it came from.
@@ -11,15 +11,14 @@ Four exports are made from the app:
 |---|---|---|
 | **Batch data** | Right-click a batch, *Download > Batch data* | A spreadsheet (`.xlsx`) of up to six sheets, below |
 | **Peak data** | Right-click a batch, *Download > Peak data*; or a sample's own *Download > Peak data* | A CSV, semicolon-separated |
-| **Batch ledger** | The batch peaks view's **...** menu, at the end of its filter bar, *Export ledger (CSV)* | A CSV: one row per member peak, described under [Batch peaks](../how-it-works/peak-assignment.md#batch-peaks). Its `p_correct` column is empty while the curve the sample's run read it at is provisional, as every curve that ships is today ([Calibrated confidence](../how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct)) |
+| **Batch ledger** | The batch peaks view's **...** menu, at the end of its filter bar, *Export ledger (CSV)* | A CSV, semicolon-separated: one row per member peak, described under [Batch peaks](../how-it-works/peak-assignment.md#batch-peaks). Its `p_correct` column is empty while the calibration curve of the sample's run is provisional, as every curve Mascope ships is today ([Calibrated confidence](../how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct)) |
 | **Deposit package** | Right-click a dataset, *Prepare for publication* | A zip archive of the whole dataset, to upload to a data repository such as Zenodo, [below](#the-deposit-package) |
 
 Each export made from the app is written in the background, and the browser
 downloads the file when it is ready. The server keeps the file for 24 hours,
 so a notification's download works for a day; after that, export it again.
-The same data is one call away in the
-[Python SDK](../sdk/index.md), whose frames carry the same
-[provenance](#provenance) on `df.attrs["provenance"]`.
+The [Python SDK](../sdk/index.md) reads the same data, and its frames carry
+the same [provenance](#provenance) on `df.attrs["provenance"]`.
 
 **Raw files are downloaded as they are.** Right-click a batch and choose
 *Download > Raw files* for the raw file of every sample in the batch, or
@@ -34,7 +33,8 @@ administrator.
 
 **Typed text stays text.** A CSV export writes a text cell that a
 spreadsheet would run as a formula (one beginning with `=`, `+`, `-` or `@`)
-behind one apostrophe, and the spreadsheet stores such a name as text.
+behind one apostrophe, and the batch data spreadsheet stores such a cell as
+text.
 [Text in a CSV export](../concepts/tables.md#text-in-a-csv-export) says how
 to read the apostrophe off again.
 
@@ -74,8 +74,8 @@ One row per sample.
 | m/z calibration | The calibration record's status: `ok` or `poor` (a fit was applied), `failed` (given up on), `unfitted` (the acquisition's own axis), or `none` (no record) |
 | m/z calibration verified, m/z calibration error (ppm) | Whether the fit cleared the [quality bar](../how-it-works/calibration.md#verification), and its mean post-fit m/z error |
 | Acquisition ID, Step ID, Sequence run ID, Agent ID | The identifiers of the file's [acquisition record](../instruments/acquisition-records.md), empty for a file that came with none |
-| File SHA-256 | The raw file's hash as it was uploaded, where the agent reported one and the bytes received had it |
-| Instrument model, Ion source, Mass analyser, Detector, Scan polarity, each followed by its *accession* column | The same acquisition context as [PSI-MS](https://github.com/HUPO-PSI/psi-ms-CV) controlled-vocabulary terms, each by its name and its accession (`MS:1000484`, ...), so another tool can read them without knowing Mascope's own names. The model is the one the sample's own file reported when it was uploaded, else the one its kept raw file names, so two samples of one instrument name keep their own models when the hardware behind the name changed. Only a sample whose file names none falls back to the model last recorded on its instrument, so a sample whose raw file is no longer kept still has one. A value the vocabulary has no term for, such as a TOF instrument's model or a family name, leaves both cells empty; a polarity-switching sample lists its two polarity terms joined by `; ` |
+| File SHA-256 | The raw file's hash as it was uploaded, where the File Agent reported one and the file the server received matched it |
+| Instrument model, Ion source, Mass analyser, Detector, Scan polarity, each followed by its *accession* column | The same acquisition context as [PSI-MS](https://github.com/HUPO-PSI/psi-ms-CV) controlled-vocabulary terms, each by its name and its accession (`MS:1000484`, ...), so another tool can read them without knowing Mascope's own names. The model is the one the sample's own raw file names, so two samples of one instrument name keep their own models when the hardware behind the name changed. A sample whose file names none gets the model last recorded on its instrument. A value the vocabulary has no term for, such as a TOF instrument's model or a family name, leaves both cells empty; a polarity-switching sample lists its two polarity terms joined by `; ` |
 
 ### Match compounds
 
@@ -88,6 +88,7 @@ match data.
 | Compound name, Compound formula | The target compound |
 | Total peak intensity (cps), Match score | The compound's match in that sample |
 | Sample item ID, Target compound ID | The records behind the row |
+| CAS number, InChIKey | The compound's identifiers, where recorded |
 
 ### Match ions
 
@@ -108,18 +109,18 @@ target ion), not the ids of the match rows, which a rematch replaces.
 
 The batch's current [verification verdicts](../how-it-works/peak-assignment.md#verifying-assignments),
 one row per judged peak, as each sample's assignment ledger shows them.
-Written only when something in the batch was judged. The sheet is the table
-`GET /api/peak-assignments/batch/{sample_batch_id}/verifications` answers and
-the SDK's `peak_assignments.verifications_for_batch` reads, row for row and
-under the same column names, so a script reads the sheet and the frame alike. A
+Written only when something in the batch was judged. The sheet has the same
+rows and column names as the frame the SDK's
+`peak_assignments.verifications_for_batch` returns, so a script reads the
+sheet and the frame alike. A
 [deposit package](#the-deposit-package) writes the sheet without `note` and
 `verified_by`.
 
 A row is either the sample's own verdict, or a batch-level verdict that
 reaches the sample, with `borrowed` true. A batch-level verdict reaches a
-sample when the sample's peak folded into the judged batch peak and claims
-the formula and mechanism judged, and the sample has no current verdict of
-its own on it. A verdict a later one replaced is not listed.
+sample when the sample's peak is a member of the judged batch peak and is
+assigned the formula and mechanism judged, and the sample has no current
+verdict of its own on it. A verdict a later one replaced is not listed.
 
 | Column | Content |
 |---|---|
@@ -128,14 +129,14 @@ its own on it. A verdict a later one replaced is not listed.
 | `assigned_formula`, `ionization_mechanism_id` | The claim judged |
 | `verdict`, `evidence_level`, `note`, `verified_by`, `verified_utc` | The verdict, the evidence it rests on, the note, the user's id and when it was recorded |
 | `superseded_utc` | Empty: only current verdicts are listed |
-| `context` | On a batch-level verdict, the batch peak's consensus as the user saw it; on a verdict recorded since verdicts state a level, the version of the evidence-to-level mapping (`level_mapping_version`); since version 2, the statement the level was fixed from (`claim`: what the evidence showed, the independent line, the evidence line and the lift), and on a rejection on a reference standard the confirmation it refuted (`refutes`). As JSON |
-| `fit_score`, `evidence`, `p_correct` | The assignment's score when the sample's own verdict was recorded; empty on a borrowed one. `p_correct` is also empty unless the curve of the run the verdict was recorded on is one that serves it: empty while that curve is provisional, as every curve that ships is today, when the run is gone, and on a verdict recorded on a row of the batch ledger ([Calibrated confidence](../how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct)) |
+| `context` | JSON. On a batch-level verdict, the batch peak's consensus as the user saw it. The version of the evidence-to-level mapping the verdict was recorded under (`level_mapping_version`); a verdict without it was recorded before verdicts stated a level. Under version 2, also the statement the level was fixed from (`claim`: what the evidence showed, the independent line, the evidence line and the lift), and on a rejection on a reference standard the confirmation it refuted (`refutes`) |
+| `fit_score`, `evidence`, `p_correct` | The assignment's score when the sample's own verdict was recorded; empty on a borrowed one. `p_correct` is also empty while the calibration curve of the run the verdict was recorded on is provisional, as every curve Mascope ships is today; when that run has been deleted; and on a verdict recorded on a row of the batch ledger ([Calibrated confidence](../how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct)) |
 | `borrowed` | Whether the verdict is a batch-level one reaching the sample |
 | `assignment_verification_id`, `peak_assignment_id`, `peak_assignment_run_id` | The records behind the sample's own verdict |
 | `batch_peak_verification_id`, `batch_peak_id`, `stale` | The records behind a borrowed verdict; `stale` when the batch peak's consensus has since left the formula judged |
 | `claimed_inchikey`, `claimed_name` | The structure a confirmation names, its [identification claim](../how-it-works/peak-assignment.md#naming-the-structure), or a class claim's class, by name alone; empty where it names none, and on a borrowed level-1 verdict for a sample acquired outside its window |
-| `level`, `level_letter` | The identification level the verdict states, fixed when it was recorded: its number, 1 to 4, and the scale's letter beside it (`2` and `b` for 2b). The letter is empty at level 1 and on a claim made before the letters. Empty where the verdict states none, and on a borrowed level-1 verdict for a sample acquired outside its window |
-| `window_start_utc`, `window_end_utc`, `outside_window` | On a borrowed level-1 verdict: the first and last acquisition time it covers, and whether this sample was acquired outside them, where the row names no structure and reads the engine's level |
+| `level`, `level_letter` | The identification level the verdict states, fixed when it was recorded: its number, 1 to 4, and the scale's letter beside it (`2` and `b` for 2b). The letter is empty at level 1 and on a verdict recorded under mapping version 1. Empty where the verdict states none, and on a borrowed level-1 verdict for a sample acquired outside its window |
+| `window_start_utc`, `window_end_utc`, `outside_window` | On a borrowed level-1 verdict: the first and last acquisition time it covers, and whether this sample was acquired outside them, where the row names no structure and states no level |
 
 Times are in UTC and written without a zone, which is all Excel stores.
 
@@ -161,8 +162,8 @@ window, so a sample file of many scans gives many rows per peak.
 | `sample_file_id`, `sample_item_id`, `sample_batch_id`, `dataset_id` | The records behind the row |
 
 The CSVs carry no provenance block: a constant column on every row would
-multiply the size of a per-scan export for a value the spreadsheet and the API
-already give.
+multiply the size of a per-scan export for a value the batch data spreadsheet
+and the SDK already give.
 
 ## The deposit package
 
@@ -193,8 +194,6 @@ takes the editor role in its workspace.
 
 Whoever operates the server can write the same archive with one command
 ([Packaging a dataset for deposit](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#packaging-a-dataset-for-deposit)).
-The app and the command run the same builder, so for the same dataset they
-write the same archive.
 
 Unzipped, it is one folder, `mascope-package_<dataset id>_<dataset name>`:
 
@@ -211,22 +210,24 @@ Unzipped, it is one folder, `mascope-package_<dataset id>_<dataset name>`:
 | `ro-crate-metadata.json` | The same as an [RO-Crate](#the-ro-crate), the format data repositories and RO-Crate viewers read |
 | `SHA256SUMS` | The SHA-256 of every other file. In the folder, `sha256sum -c SHA256SUMS` checks them all |
 
-`manifest.json` is laid out as the demo dataset's manifest is. Its `schema`
-is `mascope-package/1`, and its keys are a contract in the way the
-[provenance](#provenance) block's are:
+The `schema` of `manifest.json` is `mascope-package/1`, and its keys are a
+contract in the way the [provenance](#provenance) block's are:
 
 | Key | Content |
 |---|---|
+| `schema`, `created` | The format's name, and when the package was written, in UTC |
 | `dataset` | The dataset's metadata record, under the names the API gives the fields |
 | `measurement` | The instruments, instrument types and models, and the first and last acquisition time, in UTC |
 | `produced_with` | The provenance block's versions, and the raw file reader's |
+| `vocabulary` | The PSI-MS release the terms were checked against |
 | `provenance` | The [provenance](#provenance) block, its `inputs` naming the dataset and its batches |
 | `raw` | One entry per sample file: `name`, `sha256` and `bytes` of its raw file; its acquisition context, m/z calibration verdict and PSI-MS terms; the SHA-256 recorded when it was uploaded; and its acquisition record's identifiers |
 | `batches` | One entry per batch: its samples, with their time windows and ionization modes, its target collections and its spreadsheet |
 | `target_collections` | One entry per collection: what it was used as (`matched`, `calibration`, `diagnostic`), its counts and its file |
-| `ionization_modes` | The modes the samples were processed under, with their ionization mechanisms and collections. Each entry is one version of a setup: its `version`, the id of the version it replaced (`supersedes_id`, `null` on a first version) and the labelled reagent's isotopic purity it ran at (`label_purity`). Samples on two versions of one mode give two entries. `supersedes_id` links them, not the name: a rename changes the current version's name only. The version it names is listed only when one of the dataset's samples sits on it |
+| `ionization_modes` | The modes the samples were processed under, with their ionization mechanisms and collections. Each entry is one version of a setup: its `version`, the id of the version it replaced (`supersedes_id`, `null` on a first version) and the labelled reagent's isotopic purity it ran at (`label_purity`). Samples on two versions of one mode give two entries. `supersedes_id` links them, not the name: a rename changes the current version's name only. The version it names is listed only when one of the dataset's samples was processed under it |
+| `instrument_functions` | The path, SHA-256 and size of `instrument_functions.json` |
 
-Every record carries its id. On a deployment with an id, the dataset, its
+Every record carries its id. On a server with a deployment id, the dataset, its
 batches, samples and sample files, and the collections with their compounds
 and ions carry their global id too. Ionization modes, their mechanisms and the
 instrument functions have none. In `provenance`, `inputs` gives the dataset's
@@ -267,7 +268,7 @@ no checksum, since it holds the crate's own.
 ## Provenance
 
 Every spreadsheet, and every frame the SDK's loaders return, carries the same
-block, which says which software on which deployment produced the result and
+block, which says which software on which server produced the result and
 from which records:
 
 ```json
@@ -291,8 +292,8 @@ from which records:
 ```
 
 - `deployment_id` names the server. Record ids are unique within one
-  deployment only, so this is what tells two deployments' exports apart. A
-  deployment without an id reports `null`; whoever operates the server sets or
+  server only, so this is what tells two servers' exports apart. A
+  server without an id reports `null`; whoever operates the server sets or
   reads it ([Deployment identity](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#deployment-identity)).
 - `produced_with` describes the server as it runs when the file is written:
   the Mascope version, the match-score version in force, and the peak
@@ -301,13 +302,12 @@ from which records:
   carries provenance of its own, as an assignment run does, that record is the
   authority.
 - `inputs` names the records the export was built from. Beside each id, a
-  deployment with an id writes the **global id**
+  server with an id writes the **global id**
   `<deployment_id>:<entity>:<local_id>`, which is unambiguous across
-  deployments.
+  servers.
 - The keys are a contract: a key that has shipped is never renamed or given a
   new meaning. A key may be added without changing `provenance_version`,
   which moves only when the meaning of an existing key does.
 
-The same block, without `inputs`, is `GET /api/provenance`, which the SDK
-reads and stamps onto the frames it returns
+The SDK attaches the same block, without `inputs`, to the frames it returns
 ([SDK readme, Provenance](https://github.com/ultra-trace-systems/mascope/blob/master/libraries/sdk/README.md#provenance)).

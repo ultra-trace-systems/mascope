@@ -43,6 +43,8 @@ Everything below assumes an Ubuntu host provisioned with
 | Fill the model of instruments registered before it was read (once, after the upgrade) | `DRY_RUN=1 mascope prod db script run backfill_instrument_model`, then without `DRY_RUN` |
 | Recompute every sample's TIC as the mean per scan (after the upgrade that brings it, and again after the one that reads a stitched sample's TIC off its spectrum) | `DRY_RUN=1 mascope prod db script run fix_sample_item_tic`, then without `DRY_RUN` |
 | Give the copies made before origin keys one, where their window was not edited (count first) | `DRY_RUN=1 mascope prod db script run backfill_origin_keys`, then without `DRY_RUN` |
+| Widen the samples made before v1.8.0 whose window ends before their file's MS2 scans, so their MS2 data shows (dry run first) | `DRY_RUN=1 mascope prod db script run fix_acquisition_window`, then without `DRY_RUN` |
+| Compute the axis fingerprint of the Orbitrap files that have none (dry run first; again until nothing is left) | `DRY_RUN=1 mascope prod db script run backfill_axis_fingerprint`, then without `DRY_RUN` |
 | **Disk monitor status / run now** | `systemctl list-timers mascope-disk-check.timer` / `sudo systemctl start mascope-disk-check.service` |
 | Disk monitor history | `journalctl -u mascope-disk-check.service` (fill rate and projection on each line) |
 | Assignment-run retention status / run now | `systemctl list-timers mascope-assignment-prune.timer` / `sudo systemctl start mascope-assignment-prune.service` |
@@ -2729,6 +2731,19 @@ nothing in Mascope's own processing reads it and no m/z is altered by it, so
 switching it off changes no result. It takes effect on a restart of the file
 converter, for the files converted from then on. Switching it back on does not
 compute it for the files converted while it was off.
+
+A file converted before fingerprints existed, or while the setting was
+`"off"`, has none, and the API answers `missing` for it: the server never
+computes one on request. Compute them from the raw files the server keeps:
+
+```sh
+DRY_RUN=1 mascope prod db script run backfill_axis_fingerprint   # what it would do
+mascope prod db script run backfill_axis_fingerprint             # again, until nothing is left
+```
+
+Nothing is converted again and no sample changes.
+`AXF_LIMIT=<n>` caps how many files one run reads, and `AXF_RETRY=1` tries
+again the files an earlier run could not read.
 
 ### The MS2 store
 

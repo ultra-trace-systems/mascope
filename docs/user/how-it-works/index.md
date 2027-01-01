@@ -2,14 +2,11 @@
 
 When you [process a sample file](../guides/import-files.md) into a
 [sample](../concepts/index.md#sample-files-vs-samples), Mascope runs it through a
-fixed sequence of stages that turn raw spectra into scored assignments. This page
+fixed sequence of stages that turn raw spectra into matched targets. This page
 is an overview of that pipeline; each stage links to a page with the detail.
 
-The pipeline is instrument-agnostic in shape but branches where the physics
-differs, so Orbitrap and Tofwerk TOF data each get the treatment suited to their
-detector. This separation of raw signal handling from compound identification is
-what lets Mascope support new instrument types without changing the matching
-logic.
+The stages are the same for every instrument. What a stage computes differs
+between Orbitrap and Tofwerk TOF files, and each stage's page says how.
 
 ```mermaid
 graph LR
@@ -20,32 +17,45 @@ graph LR
     E --> F["Match<br/>to targets"]
 ```
 
-## Processing Stages and Data Flow
+## Sum the scans
 
-### Signal Aggregation and Summation
-The processing begins by loading the continuous profile spectra from vendor files (such as Orbitrap RAW or Tofwerk H5 formats).
-To maximize the signal-to-noise ratio for peak detection, the scans are aggregated by summing the spectra across all temporal scans to construct a single sum signal.
+Mascope reads the spectra of a vendor file (Orbitrap RAW or Tofwerk H5) and sums
+them over all scans into one spectrum. Summing raises the signal-to-noise ratio
+for the stages that follow.
 
-### Empirical Instrument Function Estimation
-To account for instrument characteristics, empirical peak shapes and resolution profiles are extracted directly from the experimental spectrum rather than relying on idealized mathematical assumptions.
-Detailed methodologies for these calculations are provided in [instrument function documentation](instrument-functions.md).
+## Instrument function
 
-### Peak Detection
-Following instrument characterization, the pipeline executes specialized peak detection routines to extract discrete ion signals (peaks) from the sum signal.
-The mathematical implementation of these routines is documented in [peak detection documentation](peak-detection.md).
+From the summed spectrum, Mascope estimates the file's peak shape and its
+resolution as a function of m/z. Both are measured on the peaks of the spectrum
+itself rather than assumed. See [Instrument functions](instrument-functions.md).
 
-### Quality Control and Artifact Filtering
-To safeguard downstream calibration steps against false or distorted signals, the resolved peak candidates undergo multi-layered quality control filtering.
-The exact filters are described in [quality control documentation](peak-detection.md#quality-control-filtering).
+## Peak detection
 
-### Mass Calibration
-The mass calibration corrects systematic mass errors by using known peaks as anchor points to adjust the mass axis.
-The calibration process is detailed in [calibration documentation](calibration.md).
+Peak detection turns the spectrum into a peak list: the m/z, height, area and
+signal-to-noise ratio of each ion signal. See [Peak detection](peak-detection.md).
 
-### Isotopic Matching
-Detected peaks are matched to candidate elemental compositions by comparing measured m/z values and observed isotopic distributions with theoretical patterns.
-The foundational matching rules and assignment criteria are expanded in [matching documentation](matching.md).
+## Quality control
 
-### Peak Assignment & Confidence
-Taking the peak-first view, every detected peak is assigned its most likely composition — from the known target library first, then via untargeted composition search — each with a reproducible **fit score**, a graded **chemical plausibility**, and a **confidence tier**.
-The scoring, the Seven Golden Rules plausibility, candidate arbitration and the confidence tiers (with literature references) are described in [peak assignment documentation](peak-assignment.md).
+Peaks that do not stand clear of the noise are flagged as weak, and artifacts
+beside a strong Orbitrap peak are flagged as satellites. Flagged peaks are left
+out of the peak list, of calibration and of matching. See
+[Quality control filtering](peak-detection.md#quality-control-filtering).
+
+## Calibration
+
+Calibration corrects the m/z axis of the file, using the peaks of known
+compounds such as reagent ions. See [Calibration](calibration.md).
+
+## Matching
+
+Matching looks for the compounds of your target collections in the calibrated
+peak list. Each target ion's predicted isotope lines are paired with peaks and
+scored by m/z error and isotope abundance error. See [Matching](matching.md).
+
+## Peak assignment
+
+Peak assignment starts from the peaks instead of the targets: every detected
+peak is given its most likely composition, from the target library first and
+then from an untargeted composition search, each with a fit score, a chemical
+plausibility and a confidence tier. It is off by default; see
+[Peak assignment](peak-assignment.md).

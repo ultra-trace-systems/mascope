@@ -1,7 +1,114 @@
 # Reference compound lists
 
-Mascope annotates assigned formulas with **known compounds** that share the same
-formula, pulled from mirrored reference databases. The public sources (PubChem,
+A reference list is a list of known compounds with their neutral formulas: a
+peak list published with a paper, a set of tracers, a laboratory's own
+standards, or a public database such as PubChem, EPA CompTox or ChEBI.
+[Peak assignment](../how-it-works/peak-assignment.md) names the formulas it
+assigns after the lists loaded on your server
+([The two stages](../how-it-works/peak-assignment.md#the-two-stages)). Where
+it matched a row's formula to a compound of a list, the ledger's **Compound**
+column shows the compound's name under the formula; hover the name for its
+list.
+
+**A name from a list is a candidate for the formula, not an identification.**
+Every isomer has the same formula, and a list says only that a compound of
+that formula is known. The name does not raise the row's
+[identification level](../how-it-works/peak-assignment.md#identification-level),
+unless the list marks the formula as having one plausible structure
+([below](#the-lists-that-ship-with-mascope)).
+
+To see which lists your server has loaded, open the **Reference lists** dialog
+([See the loaded lists in the app](#see-the-loaded-lists-in-the-app)). The
+next section describes the lists Mascope ships. The rest of this guide is for
+whoever authors a list or loads one. Loading needs access to the server that
+runs Mascope: if you have none, send the list to your administrator.
+
+## The lists that ship with Mascope
+
+Mascope ships a small set of curated lists for atmospheric CIMS. None of them
+is loaded until your administrator loads it, so the **Reference lists** dialog
+says which of them your server has.
+
+| List | Source name | Polarity | Declares |
+| --- | --- | --- | --- |
+| Monoterpene OH-oxidation HOM, closed-shell | `monoterpene-hom-kang2021` | Both | Regimes `monoterpene_ox`, `limonene_ox`, `ap_ox`, `biogenic_soa` |
+| Monoterpene OH-oxidation radicals, RO and RO2 | `monoterpene-ro2-kang2021` | Negative | The same regimes. Radicals; opt-in |
+| Isoprene gas-phase oxidation products | `isoprene-oxidation-wennberg2018` | Negative | Regimes `isoprene_ox`, `biogenic_soa` |
+| Atmospheric organic tracers | `atmospheric-organics` | Both | |
+| Atmospheric inorganics measured by CIMS | `atmospheric-inorganics` | Both | Radicals |
+| Nitrated phenols, brown-carbon tracers | `nitroaromatics` | Negative | |
+| Reactive iodine species | `reactive-iodine` | Negative | Radicals |
+| Perfluorocarboxylic acids, C2 to C12 | `perfluorocarboxylic-acids` | Negative | |
+| Organophosphate flame retardants and plasticizers | `organophosphate-esters` | Positive | |
+| Organophosphorus insecticides observed in air | `organophosphorus-insecticides` | Positive | |
+| Linear volatile methylsiloxanes, L3 to L5 | `linear-siloxanes` | Positive | |
+| Cyclic volatile methylsiloxanes, D3 to D8 | `cyclic-siloxanes` | Positive | Always active; `background` |
+| Caprolactam, the nylon-6 monomer | `caprolactam` | Positive | Always active; `background` |
+| Mass spectrometry background contaminants (Keller 2008) | `contaminants-keller2008` | Both | Always active |
+
+What a list declares:
+
+- **Polarity.** A list is matched only against samples measured in the
+  polarity its compounds are detected in. *Both* matches either.
+- **Regimes** are the kinds of chemistry a list's species come from, from a
+  fixed vocabulary:
+
+    | Regime | What it names |
+    |---|---|
+    | `biogenic_soa` | Secondary organic aerosol from biogenic precursors |
+    | `monoterpene_ox` | Oxidation of monoterpenes |
+    | `ap_ox` | Oxidation of alpha-pinene |
+    | `limonene_ox` | Oxidation of limonene |
+    | `isoprene_ox` | Oxidation of isoprene |
+
+    A sample is tagged with environments, and an environment names regimes
+    from the same vocabulary
+    ([Environments](../concepts/index.md#environments)).
+
+- **Always active** marks a list that applies to every sample: the
+  contaminant list, the cyclic siloxanes and caprolactam, which are a
+  background of every inlet. Peak assignment does not select lists by regime
+  or by this mark: every loaded list is matched against every sample of its
+  polarity.
+- **Radicals.** A radical is matched only from a list that allows radicals.
+  The monoterpene RO2 list is opt-in, loaded only when it is asked for,
+  because a radical competes with the closed-shell molecule for the same
+  peak.
+- **The `background` tag** says how to take a list's compounds. The cyclic
+  siloxanes and caprolactam carry it, because they are a background of most
+  inlets and an analyte of indoor air. A row they name shows the tag beside
+  the list's name. The tag does not change the row's tier, and whether the
+  compounds are background in a dataset is for the batch and its blanks to
+  say. The same two lists supply the background calibrants of the shipped
+  Uronium, positive chemistry
+  ([What the shipped chemistries calibrate on](import-files.md#what-the-shipped-chemistries-calibrate-on)).
+- **A one-structure mark** says a formula has one plausible structure in the
+  chemistry the list covers, as the formulas of trifluoroacetic acid and
+  sulfuric acid have, and cites the work that says so. A row assigned a
+  marked formula at
+  [identification level](../how-it-works/peak-assignment.md#identification-level)
+  4a states the structure at 2b, naming the list and the work. No shipped
+  list marks a formula today.
+
+The lists are files in
+[`libraries/reference/src/mascope_reference/lists/`](https://github.com/ultra-trace-systems/mascope/tree/master/libraries/reference/src/mascope_reference/lists),
+one list per file, in [the list file format](#the-list-file-format). From a
+monorepo checkout:
+
+```sh
+mascope reference seed --list                      # what ships, and what loads by default
+mascope reference seed                             # load the default lists
+mascope reference seed monoterpene-ro2-kang2021    # load an opt-in list by its id
+```
+
+Each list becomes its own source, named by its id and versioned by its
+`data_version`, and seeding again loads only the lists whose version changed.
+On a server, your administrator runs the seeding inside the backend container
+([Loading reference chemistry data](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#loading-reference-chemistry-data)).
+
+## Author a list of your own
+
+The public sources (PubChem,
 EPA CompTox, ChEBI, ...) cover a lot, but not everything: in atmospheric science
 in particular, whole families of compounds have been characterized in the
 literature - published as **peak lists** in papers and supplements - long before
@@ -9,23 +116,11 @@ they land in a public database. HOMs (highly oxygenated organic molecules),
 specific oxidation schemes, tracer lists, and in-house standards are common
 examples.
 
-This guide shows how to turn such a list into Mascope reference data, so those
-compounds light up in [peak assignment](../how-it-works/peak-assignment.md) just
-like public-database entries. How a loaded list is used is described under
-[The two stages](../how-it-works/peak-assignment.md#the-two-stages); the
-architecture behind the mirror (tables, query path, the public-database
-adapters) is in the design note
-[`public_database_integration.md`](https://github.com/ultra-trace-systems/mascope/blob/master/docs/dev/public_database_integration.md).
-
-Loading a list needs access to the server that runs Mascope - either a monorepo
-checkout with the developer CLI, or a shell on the server itself. Authoring the
-list needs nothing but a spreadsheet.
-
-## What you need
-
-A table of compounds with, at minimum, a **neutral molecular formula** per row.
+To load such a list, you need a table of compounds with, at minimum, a
+**neutral molecular formula** per row.
 Anything else - name, structure, identifiers, the citation - is optional and
-carried through to the annotation if present.
+carried through to the annotation if present. Authoring the list needs
+nothing but a spreadsheet.
 
 Mascope reads it through the built-in **`custom`** adapter, which takes a flat
 CSV or TSV with this column schema (headers are case-insensitive; common aliases
@@ -38,8 +133,8 @@ are accepted):
 | `inchikey` | no | InChIKey. Enables cross-source de-duplication. |
 | `smiles` | no | SMILES structure. |
 | `inchi` | no | InChI structure. |
-| `cas` | no | CAS number. Stored under `xrefs.cas`. Aliases: `cas_number`, `casrn`. |
-| `reference` | no | Citation / DOI of the source list. Stored under `xrefs.reference`. Aliases: `citation`, `doi`. |
+| `cas` | no | CAS number. Aliases: `cas_number`, `casrn`. |
+| `reference` | no | Citation / DOI of the source list. Aliases: `citation`, `doi`. |
 | `id` | no | Your identifier for the row. Falls back to `name`, then a row number. Aliases: `identifier`, `compound_id`. |
 | `license` | no | Per-record license (defaults to `custom`). |
 
@@ -48,13 +143,11 @@ Only `formula` is needed. Rows without a formula are skipped.
 ### Formula notes
 
 - **Neutral formula**, not the detected ion. Mascope compares against the neutral
-  formula the composition engine assigns, so give `C10H16O3`, not `C10H15O3-`
+  formula peak assignment assigns, so give `C10H16O3`, not `C10H15O3-`
   or the reagent adduct `C10H16O3.NO3`.
 - **Any element order** works - formulas are canonicalized to Hill order on
-  ingest (`C10H16O3`, `O3C10H16`, and `H16C10O3` all become `C10H16O3`), the same
-  canonicalization the assignment engine uses, so keys always match.
-- **Isotopes** are collapsed to the base element (`[13C]` -> `C`), matching how
-  assigned neutral formulas are stored.
+  ingest (`C10H16O3`, `O3C10H16`, and `H16C10O3` all become `C10H16O3`).
+- **Isotopes** are collapsed to the base element (`[13C]` -> `C`).
 - The **monoisotopic mass** is computed for you on ingest - you do not need a
   mass column.
 
@@ -74,7 +167,7 @@ C10 dimer (C20H32O9),C20H32O9,10.5194/acp-example-2019,
 
 Names are free-form - use the accepted trivial name where one exists, or a
 descriptive label (`C10 HOM (C10H16O5)`) where the exact structure is unresolved.
-Every row still becomes a queryable identity keyed on its formula.
+Every row is still matched by its formula.
 
 !!! tip "A ready-to-load example"
     A larger example ships in the repository as
@@ -82,8 +175,7 @@ Every row still becomes a queryable identity keyed on its formula.
     (79 atmospheric organics - dicarboxylic acids, terpene and isoprene oxidation
     products, biomass-burning tracers) with a
     [README](https://github.com/ultra-trace-systems/mascope/blob/master/libraries/reference/examples/README.md)
-    documenting its provenance. It is a good template and a quick way to see
-    the reference path light up peaks.
+    documenting its provenance. It is a good template to start from.
 
 !!! warning "Watch for commas in names"
     A plain CSV splits on every comma, so a name like
@@ -92,6 +184,9 @@ Every row still becomes a queryable identity keyed on its formula.
 
 ## Load it
 
+Loading a list needs access to the server that runs Mascope - either a monorepo
+checkout with the developer CLI, or a shell on the server itself
+([On a server](#on-a-server)).
 From a monorepo checkout (the `reference` command is a developer command):
 
 ```sh
@@ -111,13 +206,15 @@ Check what is loaded:
 mascope reference status
 ```
 
-That is it. The compounds are now annotated wherever the assignment engine
-produces a matching formula - the **Identity** column in peak assignment, and the
-`known_only` suspect-screening prior on the composition query.
+The list also shows in the app's **Reference lists** dialog
+([See the loaded lists in the app](#see-the-loaded-lists-in-the-app)). A peak
+assignment run made after the load names the formulas it matches from the
+list, in the ledger's **Compound** column. A run made before the load does
+not change: assign the sample again to match it against the new list.
 
 ### How a loaded source may be matched
 
-Every load records three things on its source row about how its compounds may be
+Every load records three things about how its compounds may be
 matched:
 
 - **A window**: the elements a formula may carry, its largest carbon count and
@@ -155,10 +252,25 @@ A list file's header says `allow_radicals` and `polarity` itself, and its
 radicals are held back at ingest unless the header allows them, whatever the
 flag says.
 
+Stage A of peak assignment reads all three for every source:
+
+- **A formula is matched only inside the source's window**, intersected with a
+  ceiling the sample's
+  [chemistry context](../how-it-works/peak-assignment.md#the-chemistry-a-run-searches-under)
+  sets. Every shipped context opens C, H, N, O, S, Si, P, F, Cl, Br and I at
+  40 carbons and 700 Da, so a list brings its siloxanes, organophosphates,
+  perfluorinated acids and iodine species in, while a database mirror stays
+  inside its own window. The context **No context** sets no ceiling.
+- **A radical is matched only from a source that allows radicals.**
+- **A source detected in one polarity is not matched against a sample measured
+  in the other.** A list that says `both`, and a CSV, are matched in either.
+
+A formula is named only from the sources that pass all three.
+
 ### Citing the list's publication
 
-A load also records the publications the source comes from, and
-`GET /api/reference/sources` cites the source by them. A list file's header
+A load also records the publications the source comes from, and the
+**Reference lists** dialog shows them under **References**. A list file's header
 names them in its `references`, and its load records them.
 A CSV names none, so give its publication when you load it: a citation with
 its DOI, or its ISBN for a book.
@@ -173,59 +285,23 @@ The flags take the place of what a list file's header cites. A citation with
 neither a DOI nor an ISBN, or a DOI or ISBN that is not a valid one, is refused
 before anything is loaded.
 
-Stage A of peak assignment reads all three for every source:
-
-- **A formula is matched only inside the source's window**, intersected with a
-  ceiling the sample's
-  [chemistry context](../how-it-works/peak-assignment.md#the-chemistry-a-run-searches-under)
-  sets. Every shipped context opens C, H, N, O, S, Si, P, F, Cl, Br and I at
-  40 carbons and 700 Da, so a list brings its siloxanes, organophosphates,
-  perfluorinated acids and iodine species in, while a database mirror stays
-  inside its own window. The identity context `none` sets no ceiling. The run
-  records the ceiling as `known_window` in its resolved profile.
-- **A radical is matched only from a source whose row allows radicals.**
-- **A source detected in one polarity is not matched against a sample measured
-  in the other.** A list that says `both`, and a CSV, are matched in either.
-
-A formula carries the identities of the sources that admit it and no others.
-
 ### On a server
 
-`mascope reference` is a developer command: it pulls the chemistry dependencies
-that are deliberately kept out of the lightweight operator CLI. Two ways to load
-reference data into a running deployment, depending on how it was installed:
+`mascope reference` is a developer command, and a server installed without a
+monorepo checkout does not have it. There, your administrator runs the same
+ingest inside the backend container, as the operator documentation describes
+([Loading reference chemistry data](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#loading-reference-chemistry-data)).
+It takes the same arguments as `mascope reference sync`, each flag written
+out in full (`--version`, not `-v`). The same page covers seeding the shipped
+lists, deactivating a source, and the licence settings that can keep a source
+out of peak assignment.
 
-- **Deployment from a source checkout** - run the CLI command against the prod
-  env directly (it connects to the deployment's database):
+On a server that runs from a monorepo checkout, the commands of this guide
+work with `--env prod`:
 
-  ```sh
-  mascope --env prod reference sync custom /path/to/list.csv --name my-list -v 2024
-  ```
-
-- **Any deployment (incl. a pip-installed operator CLI with no checkout)** - the
-  backend image already ships the chemistry dependencies, so run the ingest
-  **inside the backend container**. Mount your dump where the container can read
-  it, then:
-
-  ```sh
-  docker compose exec backend \
-      python -m mascope_backend.db.scripts.reference_sync \
-      custom /data/list.csv --name my-list --version 2024
-  ```
-
-  It takes the same arguments as `mascope reference sync` (`source`, `file`,
-  `--version`, `--name`, `--batch-size`, `--prune`, `--stage`, `--elements`,
-  `--max-carbon`, `--max-mass`, `--allow-radicals`, `--polarity`,
-  `--citation`, `--doi`, `--isbn`) and runs the
-  identical versioned ingest - just where the dependencies live. The database
-  is the one the backend is already configured for, so no connection flags are
-  needed.
-
-The operator documentation,
-[Loading reference chemistry data](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#loading-reference-chemistry-data),
-has the server-side counterparts of the other commands in this guide (seeding
-the shipped lists, deactivating a source) and the licence gate a deployment can
-put in front of what assignment matches.
+```sh
+mascope --env prod reference sync custom /path/to/list.csv --name my-list -v 2024
+```
 
 ## Managing lists over time
 
@@ -254,25 +330,14 @@ in later with `mascope reference activate <name> --version <version>`.
 **Take a source out.** `mascope reference deactivate <name>` leaves no version of
 the source active, so annotation and peak assignment stop reading it. Nothing is
 deleted: `mascope reference activate <name> --version <version>` brings the load
-back, and `mascope reference seed` loads a shipped list again. On a server, run
-`python -m mascope_backend.db.scripts.reference_deactivate <name>` inside the
-backend container.
+back, and `mascope reference seed` loads a shipped list again.
 
 **See what is loaded.** `mascope reference status` lists the sources on your
-own machine. On a server, any signed-in user can ask the API:
-`GET /api/reference/sources` returns each active source with its label,
-version, licence, polarity, compound count and load date, the publications it
-comes from (`references`), `admitted`, which says whether the
-deployment's licence gate lets peak assignment match it, and which samples
-read it: `applies_to_contexts`, the regimes its header declares, and
-`always_active`. Both are null for a source loaded from anything but a list
-file.
-`GET /api/reference/sources/<name>/compounds` pages through what one source
-holds (`page`, `limit` up to 1000, and `version` for a load other than the
-active one). Both list compound sources only: a spectral library loaded for
-MS/MS matching holds spectra, not compounds, so it is not listed, and its name
-answers 404 on the compounds route. In the app, the same is under
-[Reference lists](#see-the-loaded-lists-in-the-app).
+own machine. On a server, any signed-in user can see them in the app
+([See the loaded lists in the app](#see-the-loaded-lists-in-the-app)) or read
+them with the Python SDK ([Reference lists](../sdk/index.md#reference-lists)).
+Both list compound sources only: a spectral library loaded for MS/MS matching
+holds spectra, not compounds, so it is not listed.
 
 **License / attribution.** Set a per-record `license` column if the list carries
 one; it is carried through to every annotation, so results stay attributable.
@@ -311,13 +376,13 @@ Each row is one loaded list:
 Open a row with its arrow to page through its species by mass: name, formula,
 monoisotopic mass and the DOI the list cites for it, linked to doi.org.
 
-A list the deployment's licence gate leaves out still shows, with its licence
-and a note that peak assignment does not match against it. The gate is
-described under
-[Loading reference chemistry data](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#loading-reference-chemistry-data).
+A list the server's licence settings leave out still shows, with its licence
+and a note that peak assignment does not match against it. Your administrator
+sets them
+([Reference licence gating](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#reference-licence-gating)).
 
-With no list loaded, the dialog says so and links this guide. An operator
-loads the lists on the server, as described above.
+With no list loaded, the dialog says so and links this guide. Your
+administrator loads the lists on the server, as described above.
 
 ## When to use a public-source adapter instead
 
@@ -337,33 +402,10 @@ InChIKey where available).
 The public sources, their licences and where to obtain their dumps are listed in
 [`public_database_integration.md`](https://github.com/ultra-trace-systems/mascope/blob/master/docs/dev/public_database_integration.md#2-databases).
 
-## The lists that ship with Mascope
+## The list file format
 
-Mascope carries a small curated seed of atmospheric CIMS lists: a monoterpene
-HOM list, isoprene's oxidation products, mass spectrometry background
-contaminants, and families of species no formula grid reaches, such as reactive
-iodine, perfluorocarboxylic acids, cyclic and linear siloxanes and
-organophosphates, and caprolactam, the nylon-6 monomer. They live in
-[`libraries/reference/src/mascope_reference/lists/`](https://github.com/ultra-trace-systems/mascope/tree/master/libraries/reference/src/mascope_reference/lists),
-one list per file, and nothing loads them unasked:
-
-```sh
-mascope reference seed --list                      # what ships, and what loads by default
-mascope reference seed                             # load the default lists
-mascope reference seed monoterpene-ro2-kang2021    # load an opt-in list by its id
-```
-
-On a server, run `python -m mascope_backend.db.scripts.reference_seed` inside
-the backend container instead (see
-[Loading reference chemistry data](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#loading-reference-chemistry-data)).
-Each list becomes its own source, named by its id and versioned by its
-`data_version`, and seeding again loads only the lists whose version changed.
-A list's row is written unbounded, with the radical allowance, the polarity,
-the regimes and the `always_active` its header names, and seeding again brings
-the row of a list that is already loaded up to date with them. A list that says it was measured in `both`
-polarities is recorded as both.
-
-The lists are curated in a JSON format (schema 2). A list's header says what
+The lists Mascope ships are curated in a JSON format (schema 2), and a list of
+your own can use it too. A list's header says what
 belongs to the whole list, and its species are neutral formulas:
 
 ```json
@@ -374,9 +416,9 @@ belongs to the whole list, and its species are neutral formulas:
   "data_version": "2026.09",
   "license": "CC-BY-4.0",
   "references": [{"citation": "S. Kang, ... 2021.", "isbn": "978-3-95806-596-3"}],
-  "polarity": "negative",
+  "polarity": "both",
   "native_detection": "[M+NO3]-",
-  "applies_to_contexts": ["monoterpene_ox", "biogenic_soa"],
+  "applies_to_contexts": ["monoterpene_ox", "limonene_ox", "ap_ox", "biogenic_soa"],
   "species": [
     {"formula": "C10H16O7", "conditions": ["pure", "NOx"], "evidence": "formula"}
   ]
@@ -386,19 +428,18 @@ belongs to the whole list, and its species are neutral formulas:
 - **The header.**
     - `id` is the source name: lower-case words joined by hyphens, and the file's
       name as well.
-    - `license` is one of the licence tags the Stage A gate knows.
+    - `license` is one of the licence tags the server's licence settings know
+      ([Reference licence gating](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#reference-licence-gating)).
     - Every entry in `references` carries a DOI or an ISBN.
 - **A species** may add a `name`, its own `reference`, an `evidence` grade
   (`standard`, `ms2` or `formula`), `conditions`, a `note` and a
   `one_structure` mark.
     - Its own `reference` is a DOI, for a list compiled from several papers.
     - Only the name, that DOI, the `one_structure` mark and the list's `tags`
-      reach the database. Everything else stays in the file, because the
-      identities Stage A matches are copied into the provenance of every row they
-      match.
-- **`one_structure` marks a formula with one plausible structure** in the
-  chemistry the list covers, as trifluoroacetic acid's and sulfuric acid's
-  are. It cites the work that says so, written as a header reference is: a
+      are loaded. Everything else stays in the file.
+- **`one_structure` marks a formula with one plausible structure**
+  ([above](#the-lists-that-ship-with-mascope)). It cites the work that says
+  so, written as a header reference is: a
   `citation` and its `doi` or `isbn`.
 
     ```json
@@ -409,71 +450,39 @@ belongs to the whole list, and its species are neutral formulas:
     }
     ```
 
-    A peak whose formula the run pinned, at
-    [identification level](../how-it-works/peak-assignment.md#identification-level)
-    4a, then reads 2b: the structure named, with the list and the work. A
-    marked species needs a `name`, and its formula is listed once in its list:
-    an isomer beside it would say the formula has two. The checks hold a
-    shipped list to all three. A list you load yourself keeps a mark that
-    cites no DOI or ISBN on its record, as it keeps any reference, but no row
-    reads 2b on it.
+    A marked species needs a `name`, and its formula is listed once in its
+    list: an isomer beside it would say the formula has two. Mascope's own
+    lists are checked for all three. A list you load yourself keeps a mark
+    that cites no DOI or ISBN, but no row states 2b from it.
 
-- **`tags` say how a reader should take the list's compounds**, from a fixed
-  vocabulary the checks hold a list to. The one tag is `background`: the
-  cyclic siloxanes and caprolactam carry it, because they are a background of
-  most inlets and an analyte of indoor air, so a row they name says the list
-  reads them as background. The same two lists anchor the calibrants of the
-  shipped Uronium, positive chemistry behind its urea series
-  ([What the shipped chemistries calibrate on](import-files.md#what-the-shipped-chemistries-calibrate-on)). The row shows the tag beside the list's name; the tier does not
-  weigh it, and whether the compounds are background in a dataset is the
-  batch's question. A tag reaches every record the list loads, so changing it
-  needs a new `data_version`.
+- **`tags`** come from a fixed vocabulary, whose one tag is `background`
+  ([above](#the-lists-that-ship-with-mascope)). A tag is loaded with every
+  compound of the list, so changing it needs a new `data_version`.
 - **Radical status is read from the formula.** A neutral with a half-integer
   DBE has an unpaired electron.
     - Only a list that says `"allow_radicals": true` may hold one. In any other
       list such a formula is held back at ingest.
-    - A `"radical"` field on a species is allowed only as a claim, and the checks
-      hold it to the formula.
+    - A `"radical"` field on a species is only the author's claim: the formula
+      decides.
 - **`"load_by_default": false` makes a list opt-in.** The monoterpene RO2
   radicals are opt-in, because a radical competes with the closed-shell molecule
   for the same peak.
 - **`provenance` says where the list came from:** what it was extracted or
   compiled from, its caveats, and, for a list taken from one work, the licence
-  statement its `license` tag rests on. It stays in the file; the references
-  are the one part of this provenance a load records on the list's source row.
-- **`polarity` is recorded on the list's source row**, and Stage A matches the
-  list only against samples measured in that polarity (`both` matches either).
-- **`applies_to_contexts` names the list's regimes**: the kinds of chemistry
-  its species come from. The key keeps its old name; its values are regimes,
-  from a fixed vocabulary the checks hold a list to:
+  statement its `license` tag rests on. It stays in the file: of a list's
+  origin, a load records only its `references`.
+- **`polarity`** is the polarity the list's compounds are detected in. The
+  list is matched only against samples measured in it, and `both` matches
+  either.
+- **`applies_to_contexts` names the list's regimes**, from the vocabulary
+  [above](#the-lists-that-ship-with-mascope). Despite the key's name, its
+  values are regimes.
+- **`"always_active": true`** says the list applies to every sample.
+- **Regimes and `always_active` are recorded when a list file is loaded**, by
+  `reference seed` or by `reference sync`. A list that declares no regimes,
+  and every database and CSV, records neither.
 
-    | Regime | What it names |
-    |---|---|
-    | `biogenic_soa` | Secondary organic aerosol from biogenic precursors |
-    | `monoterpene_ox` | Oxidation of monoterpenes |
-    | `ap_ox` | Oxidation of alpha-pinene |
-    | `limonene_ox` | Oxidation of limonene |
-    | `isoprene_ox` | Oxidation of isoprene |
-
-    A sample is tagged with environments, and an environment names regimes
-    from the same vocabulary
-    ([Environments](../concepts/index.md#environments)). That is how a list and
-    a sample will meet: the list's curator says where it applies, and nobody
-    picks lists for a batch.
-
-- **`"always_active": true` says a list is read for every sample.** The
-  contaminant list, the cyclic siloxanes and caprolactam say it: they are a
-  background of every inlet.
-- **Both are recorded on the list's source row**, by `reference seed` and by
-  `reference sync` of a list file. A list that declares no regimes, and every
-  database and CSV, records neither. Stage A does not select lists by them
-  yet: it matches every loaded list in every context, under that context's
-  ceiling.
-
-The repository's test suite holds every shipped list to these checks, so a list
-that breaks one fails CI instead of loading.
-
-The same `peaklist` adapter reads a list file of your own, and schema 1 files
+The `peaklist` adapter reads a list file of your own, and schema 1 files
 too, which is the format peaky's lists use:
 
 ```sh

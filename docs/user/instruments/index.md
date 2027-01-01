@@ -1,7 +1,7 @@
 # Instruments & acquisition
 
-Operator-facing: connecting instruments, running acquisitions, and getting data
-into Mascope.
+For the operator of an instrument PC: installing and running the File Agent,
+which gets the instrument's data into Mascope.
 
 ## The File Agent
 
@@ -40,25 +40,20 @@ uploads them to your Mascope server automatically.
    example `Orbi-Lab2` (letters, digits and hyphens). The agent reports it
    when pairing and with every upload, so the server can file uploads under
    it. If the watched folder already holds files, the name the server files
-   them under is offered as the default; setup looks at a sample of the
-   newest files, at most two folders deep, and takes at most a few seconds
-   whatever the size of the folder. The name is required: the server files
-   this machine's uploads under it, and the agent refuses to start without
-   one.
+   them under is offered as the default. The name is required: the agent
+   refuses to start without one.
 
-   A server that files uploads under the reported instrument name (any
-   release from this one on) needs nothing more: the file names can stay
-   exactly as the acquisition software writes them, and setup says so once
-   it has paired. If a `filename_prefix` is configured, setup offers to
-   remove it — that server has no use for it, and a prefix left from an
-   earlier instrument name would have every upload stored under both.
-   Against an older server, which reads the instrument off
-   the start of each file name, setup then checks what those uploads would
-   be filed under as things stand — taking any `filename_prefix` already
-   configured into account — and offers to put `<instrument>_` in front of
-   every uploaded name when the server could not read the current one. If
-   the folder is still empty it asks for one example file name rather than
-   guessing.
+   The file names then need not carry the instrument: they can stay exactly
+   as the acquisition software writes them, and setup says so once it has
+   paired. If a `filename_prefix` is configured, setup offers to remove it:
+   the server does not need it, and a prefix left from an earlier instrument
+   name would have every upload stored under both names.
+
+   An older Mascope server reads the instrument from the start of each file
+   name instead. Against one, setup checks what this folder's uploads would
+   be filed under, and offers to put `<instrument>_` in front of every
+   uploaded name when the server could not read the current one. If the
+   folder is still empty, it asks for one example file name.
 
 5. Finally the setup pairs the agent with your account:
    1. The agent shows a short pairing code, for example `BCD-234`.
@@ -111,10 +106,6 @@ configuration and restarting it updates the list on its next upload. A machine
 whose instrument control program runs the File Agent inside itself is listed
 as an *Instrument Agent* rather than a *File Agent*; it pairs, renews its token
 and uploads in the same way.
-
-Setup also asks whether to **verify the server's TLS certificate**. Leave
-this on for a normal Mascope server; answer No only for a self-signed or
-development server (recorded as `verify_tls` in the configuration).
 
 Leave the console window open while acquiring — closing it stops the agent
 until the next sign-in (or until you start it again from the Start Menu).
@@ -212,13 +203,10 @@ ambient_2026.09.03.raw: processed. Matched 1 sample.
 A file that failed to process is an error line. A file that waits for a
 chemistry, or whose m/z calibration failed, is a warning line that says why.
 The agent follows each file for up to three hours, and says so if the server
-still has no record of it by then: converting it may have failed. If the
-server has not answered for a while by then, the line says for how long, and
-what the server said of the file before that. The agent asks only about its
-own uploads, so another agent's file of the same name is not taken for one
-of them. A server too old to report processing is not asked. Stopping the
-agent says how many files it was still following, and names a file whose
-upload finished as it stopped; their outcome shows in Raw files.
+still has no record of it by then: converting it may have failed. Stopping
+the agent says how many files it was still following; their outcome shows in
+Raw files. Against a Mascope server too old to report processing, the agent
+writes none of these lines.
 
 ### Acquisition records
 
@@ -228,34 +216,38 @@ and under which chemistry it was measured. The record is a small file
 named after the data file, `run_0042.raw.mascope.json` beside
 `run_0042.raw`; what it holds, and the rules a program writing one
 follows, are on [Acquisition records](acquisition-records.md). The agent
-sends it with the file's upload, and never uploads, changes or deletes
-the record itself. Nothing has to be configured: an agent that finds a
-record sends it, and one that finds none uploads the file as before.
+sends it with the file's upload. It never uploads the record as a file of
+its own, and never changes or deletes it. Nothing has to be configured: an
+agent that finds a record sends it, and one that finds none uploads the file
+alone.
 
 ```
 run_0042.raw: its acquisition record went with it.
 ```
 
 The server keeps the record with the file. Where the record names the file's
-chemistry, the file is bound to the ionization mode that has that token,
-before the server looks for a token in the file's name, and Raw files says
-so, while the file is processed and once it is: "Matched 1 sample. Bound to
-'Nitrate' (-) by its acquisition record." The agent's line for the processed
-file says the same. A record that names a
-token no mode has does not hold the file up: it is bound by its name as
-before, or waits for a chemistry. Either way its status in Raw files says
-what the record named, and goes on saying it once the file is processed, so
-a record and a file name that disagree do not go unnoticed. Once an
-ionization mode has the token, select the files that waited in Raw files and
-re-process them: they are bound by their records then. A chemistry somebody
-chose for a file by hand is kept, whatever the file's record and its name
-say, until somebody chooses again. So choosing by hand is how a record that
-names the wrong chemistry is overruled, and Raw files goes on saying that
-somebody chose: "Matched 1 sample. Bound to 'Nitrate' (-) as chosen by
-hand." To have such a file bound by its record after all, choose the
-chemistry its record names. Re-processing takes the *admin* role on the
-instrument. With the *editor* role, right-click a file and choose its
-chemistry instead.
+chemistry, that decides the file's ionization mode:
+
+- **The record names the token of an ionization mode.** The file is bound to
+  that mode, before the server looks for a token in the file's name. Raw
+  files says so, while the file is processed and once it is: "Matched 1
+  sample. Bound to 'Nitrate' (-) by its acquisition record." The agent's line
+  for the processed file says the same.
+- **The record names a token no mode has.** The file is not held up: it is
+  bound by its name, or waits for a chemistry. Either way its status in Raw
+  files says what the record named, so a record and a file name that
+  disagree do not go unnoticed. Once an ionization mode has the token, select
+  the files that waited in Raw files and re-process them: they are then
+  bound by their records.
+- **Somebody chose the file's chemistry by hand.** The choice is kept,
+  whatever the file's record and its name say, until somebody chooses again,
+  and Raw files says so: "Matched 1 sample. Bound to 'Nitrate' (-) as chosen
+  by hand." Choosing by hand is therefore how to overrule a record that names
+  the wrong chemistry. To have such a file bound by its record after all,
+  choose the chemistry its record names.
+
+Re-processing takes the *admin* role on the instrument. With the *editor*
+role, right-click a file and choose its chemistry instead.
 
 A record never keeps a file from being uploaded:
 
@@ -269,7 +261,7 @@ A record never keeps a file from being uploaded:
   Put both back in the watched folder to upload them together.
 
 To a server that keeps records the agent also sends each file's
-SHA-256, so that the copy on the server can be told to be the file the
+SHA-256, so that the copy on the server can be checked against the file the
 instrument wrote.
 
 ### Troubleshooting uploads
@@ -341,16 +333,13 @@ instrument wrote.
   is running, so this only happens after a long offline period or a
   deliberate revocation.)
 - *Uploads fail with HTTP 404*: the configured `host` is answering but is
-  not the Mascope API. In a production deployment, use the normal Mascope
-  web app address. In a development setup, use the backend address (e.g.
-  `http://localhost:8090`) — the frontend dev server (port 5173) cannot
-  receive uploads.
-- The agent uploads files of any size in resumable chunks, so a network
-  drop mid-file costs at most one chunk. Agent versions older than the
-  device-pairing release instead upload each file in a single request
-  capped at 100 MB - larger files
-  are rejected, logged and copied to `failed_uploads`. Download the
-  newest installer to remove the limit.
+  not Mascope. Set `host` to the address you open the Mascope web app at.
+- *A large file is refused*: the server accepts files up to 5 GB each unless
+  your administrator changed the limit, and a larger one is set aside in
+  `failed_uploads`. The agent uploads in resumable chunks, so a network drop
+  mid-file costs at most one chunk. An agent from before device pairing
+  uploads each file in a single request capped at 100 MB instead: download
+  the newest installer to remove that limit.
 
 ## After files arrive
 
@@ -362,8 +351,3 @@ into your own workspace. The
 [Import data files](../guides/import-files.md#build-your-batch-from-the-acquisition-samples)
 guide covers this, and its [prerequisites](../guides/import-files.md#prerequisites)
 (filename rules and ionization modes) apply to File Agent uploads too.
-
-<!-- TODO Phase 3. Outline:
-- Acquisition workflow specifics (Orbitrap, TOF)
-Cross-reference the developer agent docs in docs/dev/.
--->

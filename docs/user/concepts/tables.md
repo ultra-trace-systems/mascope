@@ -4,8 +4,8 @@ The Python SDK and the AI toolkit return Mascope's data as tables: a peak
 list, a time series, a spectrum. This page says what each table holds, one
 row at a time, and what each column in it means. It is for anyone who
 computes from the tables rather than reads them in the app: a scientist in
-a notebook, and an agent working through the toolkit, whose every table
-handle carries these meanings beside the column names.
+a notebook, or an AI agent working through the toolkit, which attaches these
+meanings to every table it returns.
 
 The objects the tables come from (workspace, dataset, batch, sample, target
 collection) are explained in [Concepts](index.md); the processing that
@@ -15,8 +15,8 @@ produces the numbers in [How it works](../how-it-works/index.md).
 
 A [sample](index.md#sample-files-vs-samples) is a time window of one raw
 file. Mascope averages the window's scans into one **averaged spectrum**,
-detects and calibrates **peaks** in it, and keeps for each peak, once
-asked, its value in every scan of the window: the peak's **time series**.
+detects and calibrates **peaks** in it, and computes on request each
+peak's value in every scan of the window: the peak's **time series**.
 Matching adds to each peak the target it was assigned to. Every table below
 is a view of these three things.
 
@@ -40,12 +40,13 @@ graph LR
 The spectrum is the raw signal; the peaks, or centroids, are the features
 Mascope detects in it, and every other table is about them.
 
-An Orbitrap also records centroids of its own in every scan, which
-`samples.get_centroids` reads scan by scan. It returns every scan of the
-sample's window, MS2 scans and every scan stream's included. A sample's
-peak list is built from fewer: the MS1 scans of its own scan stream, or of
-the streams that own some m/z of a stitched sample, each stream's outlier
-first scan left out. `scans="sample"` returns only those.
+An Orbitrap also records centroids of its own in every scan, and
+`samples.get_centroids` returns them scan by scan. By default it returns
+every scan in the sample's window, including MS2 scans and the scans of
+every scan stream. A sample's peak list is built from fewer scans: the MS1
+scans of the sample's own scan stream or, for a stitched sample, of the
+streams that contribute part of its m/z range. A stream's first scan is left
+out when it is an outlier. `scans="sample"` returns only those scans.
 
 A batch's time series, as the app draws it, is **one point per sample**,
 and that point is the ion's **summed matched intensity**: the sum over the
@@ -83,9 +84,8 @@ points are all read off the same averaged spectrum and share its unit,
 which is the instrument's: **counts on an Orbitrap, ions per second on a
 TOF**. The average is over scans, never over time, so an Orbitrap value is
 a count, not a rate, and scaling it by the sample's length would be wrong.
-The spectrum route labels every instrument's values `counts/s` and the
-exports write `cps`; read those as labels, not as the unit. An area is the
-intensity summed over the peak's m/z extent.
+The API labels every instrument's spectrum values `counts/s` and the
+exports write `cps`; read those as labels, not as the unit.
 
 **Which number Mascope calls the peak's intensity.** Where a result speaks
 of a peak's *intensity* rather than its height or area, as the matching
@@ -98,9 +98,9 @@ summed follows this rule.
 A **stage** is a peak list averaged over one time range of the sample
 only; its `height` and `area` are means over that range's scans. Its other
 columns, `signal_to_noise` and `sparsity` among them, are the sample's
-whole-window values. A stage has no `n_scans` and `n_scans_total` for now:
-the whole window's `signal_to_noise` cannot be read against the counts of
-the stage's own scans.
+whole-window values. A stage has no `n_scans` or `n_scans_total`: they
+would count the stage's own scans, while its `signal_to_noise` is the whole
+window's.
 
 | To know | Load | Read |
 | --- | --- | --- |
@@ -148,8 +148,8 @@ acquisition, the clock `t0` and `t1` themselves are on (the toolkit's
 | `height` | See above. |
 | `area` | See above. |
 | `signal_to_noise` | The peak's height over its noise estimate ([Peak detection](../how-it-works/peak-detection.md#quality-control-filtering)). `NaN` where the file stores no estimate: an absent value, never a peak measured to be clean. |
-| `sparsity` | The share of the sample's scans the peak is absent from, known once the peak's time series has been computed. A peak whose series has not been computed yet, typically one no target matched, also reads 0, so a 0 is "seen in every scan" only for a peak with a series. |
-| `n_scans` | On an Orbitrap, how many of the scans averaged into the peak hold it ([scan presence](../how-it-works/peak-detection.md#scan-presence-orbitrap)), known for every peak. A scan keeps a peak only where it clears that scan's noise, so a dim isotope line is missing from part of the scans and its `height` is diluted by the share it missed: `height * n_scans_total / n_scans` is its mean over the scans that hold it, high for a line near the noise, whose kept scans are the ones its noise lifted. `NaN` for a TOF file and for one whose peaks were detected before the count was kept. |
+| `sparsity` | The share of the sample's scans the peak is absent from, known once the peak's time series has been computed. A peak whose series has not been computed yet, typically a peak no target matched, also reads 0, so a 0 is "seen in every scan" only for a peak with a series. |
+| `n_scans` | On an Orbitrap, how many of the scans averaged into the peak hold it ([scan presence](../how-it-works/peak-detection.md#scan-presence-orbitrap)), known for every peak. A scan keeps a peak only where it clears that scan's noise, so a dim isotope line is missing from part of the scans and its `height` is diluted by the share it missed. `height * n_scans_total / n_scans` is its mean over the scans that hold it; for a line near the noise that mean is too high, because the scans that kept the line are the ones where noise raised it. `NaN` for a TOF file, and for an Orbitrap file whose peaks were detected before Mascope kept the count; an administrator can have such a file's peaks detected again. |
 | `n_scans_total` | On an Orbitrap, how many scans the peak is averaged over: the sample's scans of its polarity, or of its stream in a sample detected stream by stream. `NaN` where `n_scans` is. |
 | `segment` | For a sample stitched from several scan streams, the stream the peak came from; intensities are not rescaled between streams. `None` for a sample that is not stitched. |
 | `is_satellite` | Whether the peak is a side-lobe artifact of a stronger peak nearby rather than a compound ([satellite peaks](../how-it-works/peak-detection.md#satellite-peak-identification)). A peak list is read without its satellites, so the column is `False` throughout; a sum of zero means "none shown", not "none detected". |
@@ -188,7 +188,7 @@ before reading it.
 | Column | Meaning |
 | --- | --- |
 | `mz` | The profile point's m/z. |
-| `intensity` | The averaged profile's intensity at that m/z: counts on an Orbitrap, ions per second on a TOF, whatever the route's `counts/s` label says. |
+| `intensity` | The averaged profile's intensity at that m/z: counts on an Orbitrap, ions per second on a TOF, whatever the API's `counts/s` label says. |
 
 ### Stages
 
@@ -198,11 +198,9 @@ before reading it.
 | `stage_name` | The stage's name, when one was given. |
 | `t_min`, `t_max` | The stage's start and end, seconds on the sample file's clock ([Clocks](#clocks-time-and-stage-bounds)); a start before `t0` is moved to `t0`. |
 
-A stage's `height` and `area` are the peak list's, averaged over the
-stage's scans only; its other columns are the sample's whole-window values.
-It has no `n_scans` and `n_scans_total` for now, since a count of the
-stage's own scans would be read against the whole window's
-`signal_to_noise`.
+The rest of a stage table's columns are the peak list's.
+[Height, area and intensity](#height-area-and-intensity) says which of them
+are averaged over the stage and which are the whole window's.
 
 ### Match tree
 
@@ -219,7 +217,7 @@ SDK's roll-ups.
 | `match_score_compound`, `match_score_ion`, `match_score_isotope` | Mascope's score at each level. |
 | `match_category_compound`, `match_category_ion`, `match_category_isotope` | Mascope's category at each level: 2 probable, 1 possible, 0 unmatched. |
 | `match_isotope_id` | The ID of the match record for the line. |
-| `intensity_compound`, `intensity_ion` | Mascope's sum of the peak intensities of the compound's lines (all its ions) and of the ion's lines: heights on an Orbitrap, areas on a TOF. A line outside the m/z tolerance, or off its isotope ratio by 100 % or more, counts 0; a line outside only the isotope ratio tolerance by less, or under the minimum intensity, keeps its intensity in the sum though its score is 0 ([what a line keeps](../how-it-works/matching.md#the-tolerances-what-a-line-keeps)). `intensity_ion` is the point the app's batch chart draws, so that point includes a ratio-gated line and leaves out an m/z-gated one. |
+| `intensity_compound`, `intensity_ion` | Mascope's sum of the peak intensities of the compound's lines (all its ions) and of the ion's lines: heights on an Orbitrap, areas on a TOF. A line outside the m/z tolerance, or off its isotope ratio by 100 % or more, counts 0; a line outside only the isotope ratio tolerance by less, or under the minimum intensity, keeps its intensity in the sum though its score is 0 ([what a line keeps](../how-it-works/matching.md#the-tolerances-what-a-line-keeps)). `intensity_ion` is the point the app's batch chart draws, so that point includes a line that is outside only the isotope ratio tolerance and leaves out one outside the m/z tolerance. |
 | `sample_peak_id`, `sample_peak_mz` | The nearest peak to the line, by ID and measured m/z. The ID is kept even when that peak failed the tolerances, with `match_score_isotope` 0; a line is *found* only with a score above 0. A line with **no peak** holds placeholders: an empty ID and, as `sample_peak_mz`, the theoretical `mz` again. |
 | `sample_peak_intensity` | That peak's intensity, the height on an Orbitrap and the area on a TOF. It is 0 when the line has no peak **and** when its nearest peak is outside the m/z tolerance or off the line's isotope ratio by 100 % or more, in which case the peak's ID and m/z are still there; a line outside only the ratio tolerance, by less, keeps its intensity with a score of 0 ([what a line keeps](../how-it-works/matching.md#the-tolerances-what-a-line-keeps)). |
 | `sample_peak_intensity_relative` | The nearest peak's intensity over the main line's peak's: on an Orbitrap summed over the scans both are in ([how the ratio is read](../how-it-works/matching.md#instrument-specific-intensity-quantification)), on a TOF the ratio of the two means. It is read **before** the m/z tolerance is applied: on a line outside it, it still holds the nearest peak's ratio, often far above 1, though `sample_peak_intensity` reads 0. It is 0 when the line has no peak, when the ion's main line has none, and on an Orbitrap when the two share no scan. |
@@ -258,7 +256,7 @@ A spreadsheet program reads a cell that begins with `=`, `+`, `-` or `@` as
 a formula, and a tab or a carriage return there can start one too. This is
 known as CSV injection
 ([OWASP](https://owasp.org/www-community/attacks/CSV_Injection)). Sample
-names, batch names, collection names and an imported engine's claim are
+names, batch names, collection names and an imported assignment's claim are
 typed by people. So every CSV export (the peak data, the batch ledger, the
 calibration trend) writes a text cell that begins with one of those six
 characters behind one apostrophe: a claim typed as `=1+1` is written
@@ -282,7 +280,7 @@ as it is. A text that really begins with an apostrophe followed by one of
 those six is the one case that does not survive the round trip: it comes
 back without its apostrophe.
 
-The calibration trend's export is sent while it is read. If it fails part
+The calibration trend's export is sent as it is generated. If it fails part
 way, its last line begins `# Mascope: this export stopped part way`, and
 the rows above it are not the whole table. `read_export_csv` refuses such a
 file with a `ValueError`; outside the SDK, check the last line yourself.
@@ -293,16 +291,20 @@ is.
 
 ## For agents
 
-The AI toolkit puts these meanings where the model reads them. Every Frame
+The AI toolkit gives an agent these meanings with every table. Every Frame
 handle an MCP tool returns carries a `meanings` map beside its `columns`,
 one line per column: what the number is, its unit, and what it is not. In
-Python, `frame.column_meanings()` gives the same map. A table a `derive`
-step computed keeps, for each column it carried over, the meaning of the
-table it came from, so a time series filtered by time still says its
-height is one scan's; a column the step computed says so and points to the
-code that made it; and a column two inputs give different meanings, a
-time series joined to its peak list both having a `height`, has none. When
-a handle has no room for every meaning it keeps the numbers' first and
-points to the rest in Python. A column neither the toolkit nor this page
-knows is left out of the map, and is the first thing to document when a
-loader gains one.
+Python, `frame.column_meanings()` gives the same map.
+
+A table that a `derive` step computed takes its meanings from its inputs:
+
+- A column carried over keeps the meaning it had in the table it came from,
+  so a time series filtered by time still says its height is one scan's.
+- A column the step computed says so, and points to the code that made it.
+- A column that two inputs give different meanings has none. A time series
+  joined to its peak list is such a case: both have a `height`.
+
+When a handle has no room for every meaning, it keeps those of the numbers
+an agent computes with (heights, areas, m/z, scores) first and points to the
+rest in Python. A column the toolkit has no meaning for is left out of the
+map.

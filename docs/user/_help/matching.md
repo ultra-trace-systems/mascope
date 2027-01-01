@@ -1,5 +1,6 @@
-Matching links a predefined list of target compositions to detected peaks in a
-sample, using each target's ionization and its isotopic envelope to establish
-high-confidence assignments. Match metrics &mdash; intensity, m/z error and
-isotope abundance error &mdash; score every assignment, and you can tune the
-matching parameters to refine the fit.
+Matching looks for the compounds of your target collections in a sample. It
+pairs each target ion's predicted isotope lines with detected peaks and scores
+each pair by its m/z error and its isotope abundance error. The **Match** tab
+shows one ion: a table of its isotope lines, and the peaks matched to them in
+the spectrum and over time. Open **Match parameters** to change the tolerances
+a match is judged by.

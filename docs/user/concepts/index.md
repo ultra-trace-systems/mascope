@@ -1,7 +1,7 @@
 # Concepts
 
-This page explains the Mascope domain model: how your data is organised, and
-the objects you work with when you import files and run matching.
+This page explains how Mascope organises your data, and the objects you work
+with when you import files and run matching.
 Guides and the rest of the docs link here instead of re-explaining these terms.
 
 For the algorithms that turn raw spectra into assignments (aggregation, peak
@@ -60,8 +60,6 @@ access tokens for the SDK — is documented in
 [Authorization](https://github.com/ultra-trace-systems/mascope/blob/master/docs/authorization.md).
 
 ## Sample files vs. samples
-
-This distinction is central to Mascope, so it is worth stating plainly:
 
 - A **sample file** is the raw, unmodified file an instrument wrote — one Orbitrap
   `.raw` or one Tofwerk `.h5`. It can span minutes or hours of acquisition and is
@@ -134,57 +132,45 @@ Two related concepts describe how neutral molecules become the ions you measure:
   to recognise it in filenames. Each sample records the ionization mode it was
   processed under.
 
-Because an ionization mode names its calibrant and diagnostic collections,
-changing a mode's collections flags the affected batches for **re-calibration**
-or **re-matching**. An analysis batch you put together is flagged only when the
-edit changes what its results are computed from: the mode's mechanisms flag it
-for re-matching, and its calibrant collection for re-calibration. A change of
-the diagnostic collection alone flags only the daily acquisition batches, since
-an analysis batch is matched against the collections you gave it. A batch already flagged for re-calibration keeps that flag
-when a later edit of the mode or of a target collection asks only for a
-re-match: the re-calibration ends in a re-match, so it covers both. Ionization
-modes are shared reference data; editors and above can manage them.
+Ionization modes are shared reference data; editors and above can manage
+them, under **Edit ionizations** on the **Raw files** tab.
 
-An ionization mode is **versioned**. Changing what it computes from - its
-polarity, its mechanisms, either collection, or the isotopic purity of its
-labelled reagent - makes its next version, shown beside its name in the
-ionization settings. Samples already processed keep the version they were
-processed under, so their results still say what produced them; the
-re-calibration or re-match their batch is flagged for moves them onto the new
-version, as does a peak assignment run or reprocessing their file. The
-re-match, and a file reprocessed into its daily batch, also swap the
-collections the earlier version gave the batch for the new version's, so the
-batch is matched against them; a collection you attached to the batch
-yourself stays, and an analysis batch you put together keeps all of its
-collections. Its samples still move onto the new version when you re-match or
-re-calibrate it. A sample you re-match, re-calibrate or assign on its own also
-moves onto the new version, but it is matched against the collections its
-batch still holds: the batch stays flagged, and its re-match brings the
-collections and the rest of its samples current. A sample you give a mode by
-hand takes its current version: an earlier version keeps only the samples
-already on it.
+### Versions of an ionization mode
+
+An ionization mode is **versioned**. Changing what its results are computed
+from - its polarity, its mechanisms, its calibrant or diagnostic collection,
+or the isotopic purity of its labelled reagent - creates its next version,
+shown as a tag such as **v2** beside its name in the ionization settings.
 Renaming a mode, or changing its token or the instrument it belongs to,
-changes no result and makes no version. Each peak assignment run records the
-version it searched under.
+changes no result and creates no version.
 
-A daily batch remembers the version its collections stand at, so the
-re-match also attaches a calibrant or diagnostic collection the mode has
-gained where that version had none. One you took off the batch under
-**Edit batch targets** stays off. In a batch that holds samples of two modes,
-only the mode the batch was made for attaches a collection it gains. Daily
-batches made before Mascope kept this record were given one from their
-samples, where those are all of one mode, which misses two cases:
+Samples already processed keep the version they were processed under, so
+their results still say what produced them. Mascope does not recompute them
+when the mode changes. It flags the batches that contain them instead:
 
-- a batch whose samples had all moved onto a newer version by then
-  (re-matched or re-calibrated, as a batch or one by one) gains nothing that
-  version added: attach the collection under **Edit batch targets**
-  yourself. A batch you re-matched after the edit, when the re-match
-  changed nothing, is one of these;
-- a batch you had given the new collection by hand and taken it off again
-  gets it back at its first re-match: take it off once more.
+- for **recalibration** when the calibrant collection changed;
+- for **re-matching** when the mechanisms changed. A change of the diagnostic
+  collection alone flags only the daily acquisition batches, since an
+  analysis batch is matched against the collections you gave it.
 
-A batch made before the record whose samples are of two modes has none, and
-its re-match only swaps collections.
+A flagged batch shows a status icon in the *Batches* pane: scales for a
+recalibration, circling arrows for a re-match. Click the circling arrows to
+refresh the matches. Click the scales to open the calibration dialog; saving
+the new calibration there needs the admin role in the instrument's
+workspace, and leaves the batch flagged for its re-match.
+[Run matching](../guides/target-collections.md#run-matching) has the steps.
+
+Re-matching or recalibrating a batch moves its samples onto the mode's
+current version. The re-match also gives a daily acquisition batch the
+current version's calibrant and diagnostic collections in place of the
+earlier version's. A collection you attached to the batch yourself stays,
+and an analysis batch keeps all of its collections. If a daily batch still
+lacks a collection its mode names after the re-match, attach it under
+**Edit batch targets**.
+
+Re-matching or recalibrating a single sample, running peak assignment on it,
+or re-processing its raw file moves only the samples concerned. Their batch
+stays flagged until you re-match the batch.
 
 ## Sample metadata: annotations and registry fields
 
@@ -196,82 +182,68 @@ Two kinds of metadata describe a sample:
   template** is a named list of such labels that you pick when you add
   samples.
 - **Registry fields** say what was physically measured: the site, the
-  environment, the inlet, the campaign. Each is a typed field with a stable
-  key, a label, a type (text, number, date and time, one of a list, or tags),
-  a unit for a number, and the values a list or tags field allows. There is
-  one registry for the whole deployment, so "site" means the same field on
-  every instrument. An attribute template can also select registry fields, in
-  the order a form shows them.
+  environment, the inlet, the campaign. Each is a typed field with a key, a
+  label, a type (text, number, date and time, one of a list, or tags), a unit
+  for a number, and the values a list or tags field allows. There is one
+  registry for the whole server, so "site" means the same field on every
+  instrument.
 
-The registry is shared reference data. Anyone signed in can read it; the
-global editor role or higher manages it in **Settings** › **Data** ›
-**Metadata fields**: add a field, edit it, retire it or restore it. A field's
-key never changes once it is made. A field in use, one that an attribute
-template selects, cannot be deleted or change its type: retire it instead. A
-retired field keeps its key and stays where it is used, but no new template
-can select it. Mascope ships one field, **Environment**, a tags field that
-says what was sampled; it cannot be deleted or retired, and its values are
-the keys of the environment registry, below.
+The registry is shared reference data. An account with the global editor role
+or higher manages it in **Settings** › **Data** › **Metadata fields**: add a
+field, edit it, retire it, restore it or delete it. A field's key is set when
+the field is added and never changes. A field marked **In use**, one that an
+attribute template selects, cannot be deleted or change its type: retire it
+instead. A retired field keeps its key, and the list leaves it out unless
+**Show retired** is on. Mascope ships one field, **Environment**, a tags
+field that says what was sampled; it cannot be deleted or retired, and its
+values are the environments described below.
 
-Recording registry values for a sample's raw file is not part of Mascope yet;
-the registry defines the fields that record will use.
+The registry defines the fields only: a sample has no values recorded under
+them.
 
 ### Environments
 
 An **environment** says what a sample was drawn from, such as a boreal forest
-or a chamber experiment. It is a value of the **Environment** field, and one
-row of the environment registry:
+or a chamber experiment. Each environment has:
 
-- a **key**, the value a sample is tagged with, such as `boreal-forest`. It
-  never changes once made;
+- a **key**, such as `boreal-forest`. It is set when the environment is added
+  and never changes;
 - a **label**, such as "Boreal forest";
-- a **chemistry context**, one of the shipped contexts such as `ambient-air`,
-  or **Not named**. Not named is not the shipped context **No context**
-  (`none`), which reads a sample with no chemistry prior;
-- its **regimes**: the kinds of chemistry whose reference lists a sample of it
-  is read against, such as `monoterpene_ox`. A reference list declares its
-  regimes in its header, from the same vocabulary
+- a **chemistry context**: one of the contexts Mascope ships, such as
+  **Ambient air**, or **Not named** when the environment names none. **Not
+  named** is not the context **No context**, which applies no chemistry prior;
+- its **regimes**: the kinds of chemistry whose reference lists apply to its
+  samples, such as `monoterpene_ox`. A reference list declares its regimes in
+  its header, from the same vocabulary
   ([Reference compound lists](../guides/reference-lists.md#the-lists-that-ship-with-mascope)).
 
-Three parties each speak their own part. People tag samples with
-environments, list curators say which regimes a list applies to, and the
-registry joins the two. A new environment is one row; no list is edited.
+Regimes are what link an environment to reference lists: a list's curator
+says which regimes the list applies to, and an environment names the regimes
+of its samples. Adding an environment needs no change to any list.
 
 ```mermaid
 flowchart LR
-  S[Sample] -- tagged with --> E[Environment]
-  E -- names --> R[Regimes]
+  E[Environment] -- names --> R[Regimes]
   L[Reference list] -- declares --> R
 ```
 
-Mascope ships a starting set: **Boreal forest** (ambient air; monoterpene
-oxidation and biogenic SOA), and two chamber experiments, **Chamber:
-monoterpene oxidation** and **Chamber: isoprene oxidation**. Each start adds a
-shipped environment a server lacks and leaves the rest as they are, edits
-included.
+The environments are listed in **Settings** › **Data** › **Environments**,
+for everyone signed in; **Show retired** adds the retired ones. An account
+with the global editor role or higher can add, edit, retire, restore and
+delete them there. A retired environment keeps its key.
 
-The registry is shared reference data, as the fields are. Anyone signed in can
-read it; the global editor role or higher adds, edits, retires and restores an
-environment. A shipped environment can be retired but not deleted. A retired
-environment keeps its key among the field's values, so what was tagged with it
-keeps its meaning.
+Mascope ships three environments, marked **Mascope** in the list: **Boreal
+forest** (ambient air; monoterpene oxidation and biogenic SOA), **Chamber:
+monoterpene oxidation** and **Chamber: isoprene oxidation**. A shipped
+environment can be edited and retired but not deleted, and an upgrade keeps
+the edits made to it.
 
-The registry is in **Settings** › **Data** › **Environments**. Everyone signed
-in sees each environment's label and key, its chemistry context and its
-regimes; a shipped one is marked **Mascope**, and **Show retired** adds the
-retired ones. An editor presses **Add environment**, or a row's edit, retire,
-restore and delete buttons; delete asks for a second click. A key is set when
-the environment is added and is not edited after. The regimes are picked from
-the vocabulary the lists use, each shown with what it names, and the chemistry
-context from the shipped contexts, or **Not named**. When the server refuses a change,
-the pane shows its reason. The same registry is at `/api/environments` for a
-program.
+The **Reference lists** dialog, beside it under **Data**, shows the regimes
+each list declares, and marks a list that applies to every sample **Always
+active**.
 
-The **Reference lists** dialog shows the regimes each list declares, and marks
-a list that is read for every sample **Always active**.
-
-Tagging a sample, and reading its lists by its environments, are not part of
-Mascope yet. Until they are, every sample is read against every loaded list.
+Environments are reference data only: a sample cannot be tagged with one, and
+peak assignment does not choose reference lists by environment.
 
 ## Matching and match scores
 
@@ -305,9 +277,11 @@ instrument-specific — a single-point scaling for Orbitrap, a multi-point
 regression for Tofwerk TOF. Accurate calibration is what makes the *m/z* errors
 in matching meaningful.
 
-Calibration runs automatically when a file is processed into samples — as a
-user you never trigger it. Re-calibration only becomes necessary when a mode's
-calibrant collection changes, and that is an administrative operation.
+Calibration runs automatically when a file is processed into samples. A batch
+needs recalibration when its ionization mode is given another calibrant
+collection, or when the compounds in that collection change. Mascope then
+[flags the batch](#versions-of-an-ionization-mode), and recalibrating it
+needs the admin role in the instrument's workspace.
 
 See [How it works → Calibration](../how-it-works/calibration.md) for the method.
 
