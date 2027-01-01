@@ -394,8 +394,8 @@ async def test_a_set_with_no_isotopes_is_not_fitted(filestore):
 
 @pytest.mark.asyncio
 async def test_a_refit_fits_the_model_it_is_asked_for(filestore):
-    """Mode 0 or mode 2 alone, by its number, or the node's own choice
-    between them; no other mode."""
+    """Mode 0 or mode 2 alone, by its number, or the node's own fit; no
+    other mode."""
     filename = support.write_file(filestore, support.calibrant_peaks())
     isotopes = support.isotopes()
     params = support.params()
@@ -410,12 +410,40 @@ async def test_a_refit_fits_the_model_it_is_asked_for(filestore):
     assert refits[0].fit["mode"] == 0
     assert refits[2].fit["mode"] == 2
     assert len(refits[2].fit["par"]) == 3
-    # The node's own: the peaks sit on a square-root axis, which mode 2
-    # predicts no better, so the node keeps mode 0
+    # The node's own: mode 0, as for every file
     assert refits[None].fit == node.fit_result == refits[0].fit
 
     with pytest.raises(ValueError, match="cannot be fitted"):
         await _audit_fit(filename, isotopes, params, model=1)
+
+
+@pytest.mark.asyncio
+async def test_a_refit_chooses_as_version_3_only_under_the_gain_rule(filestore):
+    """Seven lines on a bent axis, which mode 2 predicts better than mode 0
+    by far more than 0.5 ppm: the node's own fit keeps mode 0, and the refit
+    under the gain rule keeps mode 2, as node versions 2 and 3 did."""
+    formulas = support.CALIBRANTS + support.MORE_CALIBRANTS
+    filename = support.write_file(
+        filestore, support.bent_peaks(formulas, support.bent_axis(0.49997))
+    )
+    isotopes = support.isotopes(formulas)
+    params = support.params()
+    stored = audit.read_stored_peaks(filename)
+
+    node = await _node_fit(filename, isotopes, params)
+    own = await audit.refit(stored, params, isotopes, support.resolution, model=None)
+    version_3 = await audit.refit(
+        stored, params, isotopes, support.resolution, model=None, gain_rule=True
+    )
+
+    assert node.fit_result["mode"] == 0
+    assert own.fit == node.fit_result
+    assert version_3.fit["mode"] == 2
+    assert version_3.retained == own.retained
+    with pytest.raises(ValueError, match="asked for alone"):
+        await audit.refit(
+            stored, params, isotopes, support.resolution, model=0, gain_rule=True
+        )
 
 
 @pytest.mark.asyncio

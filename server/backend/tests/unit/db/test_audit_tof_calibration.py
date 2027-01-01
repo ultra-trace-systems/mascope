@@ -188,7 +188,7 @@ def test_what_cannot_be_read_stops_the_run(no_env, name, value, message):
         script.read_config(today=date(2026, 10, 20))
 
 
-def test_the_models_are_modes_and_the_node_own_choice(no_env):
+def test_the_models_are_modes_and_the_node_own_fit(no_env):
     no_env.setenv("TOF_AUDIT_MODELS", "0,2, node")
 
     config = script.read_config()
@@ -776,6 +776,7 @@ async def test_a_version_3_record_is_reproduced_by_version_3_s_search(filestore)
             support.resolution,
             model=None,
             mark_contradicted=version == 4,
+            gain_rule=version == 3,
         )
         records[version] = {
             **made.fit,
@@ -884,6 +885,7 @@ async def _counted_refits(filestore, peaks, record, mode_audit=None, config=None
                 args[1],
                 kwargs.get("windowed", False),
                 kwargs.get("mark_contradicted", True),
+                kwargs.get("gain_rule", False),
             )
         )
         return await real(*args, **kwargs)
@@ -899,13 +901,13 @@ async def test_a_record_fitted_with_the_mode_settings_is_not_refitted_twice(
 ):
     """A record of the current node fitted with the mode's settings is
     reproduced by the audit's own refit. One of a node that matched within
-    the refine window, or searched without weighing a candidate against its
-    ion's other lines, is refitted that way, whatever its settings."""
+    the refine window, searched without weighing a candidate against its
+    ion's other lines, or chose its model by the gain rule, is refitted that
+    way, whatever its settings."""
     peaks = support.calibrant_peaks()
     record = await _node_record(filestore, peaks)
     record["quality"]["node_version"] = TOF_CALIBRATION_NODE_VERSION
-    # The node's own choice of model, which a record since version 2 is
-    # reproduced in
+    # The node's own fit, which a record since version 2 is reproduced in
     config = _config("AuditTof", models=(None,))
 
     file, calls = await _counted_refits(filestore, peaks, record, config=config)
@@ -916,33 +918,30 @@ async def test_a_record_fitted_with_the_mode_settings_is_not_refitted_twice(
     record["quality"]["refine_window"] = 30.0
     file, calls = await _counted_refits(filestore, peaks, record, config=config)
     assert [(call.refine_window, *how) for call, *how in calls] == [
-        (100, False, True),
-        (30, False, True),
+        (100, False, True, False),
+        (30, False, True, False),
     ]
 
-    record["quality"].update(refine_window=100.0, node_version=3)
-    file, calls = await _counted_refits(filestore, peaks, record, config=config)
-    assert file.reproduction["reproduced"]
-    assert [(call.refine_window, *how) for call, *how in calls] == [
-        (100, False, True),
-        (100, False, False),
-    ]
-
-    record["quality"].update(node_version=2)
-    file, calls = await _counted_refits(filestore, peaks, record, config=config)
-    assert file.reproduction["reproduced"]
-    assert [(call.refine_window, windowed) for call, windowed, _ in calls] == [
-        (100, False),
-        (100, True),
-    ]
+    for version, windowed in ((3, False), (2, True)):
+        record["quality"].update(refine_window=100.0, node_version=version)
+        file, calls = await _counted_refits(filestore, peaks, record, config=config)
+        assert file.reproduction["reproduced"], version
+        assert [(call.refine_window, *how) for call, *how in calls] == [
+            (100, False, True, False),
+            (100, windowed, False, True),
+        ], version
 
 
-#: Seven lines of six ions on a bent axis, which the node fits in mode 2.
+#: Seven lines of six ions on a bent axis, which node versions 2 and 3
+#: fitted in mode 2 and version 4 fits in mode 0.
 SEVEN = support.CALIBRANTS + support.MORE_CALIBRANTS
 
 
-async def _bent_record(filestore, model, node_version) -> tuple[list, dict]:
-    """Peaks on a bent axis, and the record a node fitting ``model`` stores."""
+async def _bent_record(
+    filestore, model, node_version, gain_rule=False
+) -> tuple[list, dict]:
+    """Peaks on a bent axis, and the record a node fitting ``model`` stores,
+    choosing it by the gain rule where asked."""
     peaks = support.bent_peaks(SEVEN, support.bent_axis(0.49997))
     support.write_file(filestore, peaks)
     refit = await audit.refit(
@@ -951,6 +950,7 @@ async def _bent_record(filestore, model, node_version) -> tuple[list, dict]:
         support.isotopes(SEVEN),
         support.resolution,
         model=model,
+        gain_rule=gain_rule,
     )
     quality = {"n_points": len(refit.retained), "refine_window": 100.0}
     if node_version is not None:
@@ -959,30 +959,36 @@ async def _bent_record(filestore, model, node_version) -> tuple[list, dict]:
 
 
 @pytest.mark.parametrize(
-    "model, node_version, refit_model",
+    "model, node_version, gain_rule",
     [
-        pytest.param(None, 2, None, id="the node's choice, mode 2"),
-        pytest.param(0, 1, 0, id="mode 0 alone, version 1"),
-        pytest.param(0, None, 0, id="mode 0 alone, before the version"),
+        pytest.param(None, 2, True, id="version 2's choice, mode 2"),
+        pytest.param(0, 1, False, id="mode 0 alone, version 1"),
+        pytest.param(0, None, False, id="mode 0 alone, before the version"),
     ],
 )
 @pytest.mark.asyncio
 async def test_a_record_is_reproduced_in_the_model_its_node_fitted(
-    filestore, model, node_version, refit_model
+    filestore, model, node_version, gain_rule
 ):
-    """A node since version 2 chooses between mode 0 and mode 2, one before
-    fitted mode 0 alone: the same bent file was fitted in mode 2 by the one
-    and in mode 0 by the other, and each record is reproduced as made, and
-    matched as made: within the refine window, as every node up to version
-    2 matched."""
-    peaks, record = await _bent_record(filestore, model, node_version)
+    """Node version 2 chose between mode 0 and mode 2, one before fitted
+    mode 0 alone: the same bent file was fitted in mode 2 by the one and in
+    mode 0 by the other, and each record is reproduced as made, and matched
+    as made: within the refine window, as every node up to version 2
+    matched."""
+    peaks, record = await _bent_record(filestore, model, node_version, gain_rule)
     assert record["mode"] == (2 if model is None else 0)
     mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
     models = []
     real = audit.refit
 
     async def counted(*args, **kwargs):
-        models.append((kwargs.get("model", 0), kwargs.get("windowed", False)))
+        models.append(
+            (
+                kwargs.get("model", 0),
+                kwargs.get("windowed", False),
+                kwargs.get("gain_rule", False),
+            )
+        )
         return await real(*args, **kwargs)
 
     with patch.object(audit, "refit", counted):
@@ -991,14 +997,14 @@ async def test_a_record_is_reproduced_in_the_model_its_node_fitted(
     assert file.reproduction["reproduced"]
     assert file.reproduction["difference_ppm"] <= script.REPRODUCED_PPM
     # The collection's refit in mode 0, then the reproduction's own, in the
-    # record's model and matched within the window
-    assert models == [(0, False), (refit_model, True)]
+    # record's model, chosen and matched within the window as its node did
+    assert models == [(0, False, False), (model, True, gain_rule)]
 
 
 @pytest.mark.asyncio
 async def test_a_mode_0_record_of_a_choosing_node_is_not_mode_2s(filestore):
-    """A mode-0 fit of the bent file, said to be version 2's: the node's own
-    choice there is mode 2, which lands elsewhere."""
+    """A mode-0 fit of the bent file, said to be version 2's: that node's
+    choice there was mode 2, which lands elsewhere."""
     peaks, record = await _bent_record(filestore, 0, 2)
     mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
 
@@ -1007,28 +1013,60 @@ async def test_a_mode_0_record_of_a_choosing_node_is_not_mode_2s(filestore):
     assert not file.reproduction["reproduced"]
 
 
-@pytest.mark.asyncio
-async def test_a_node_record_is_reproduced_by_the_refit_already_made(filestore):
-    """Asked for the node's own choice, the audit reproduces a record of the
-    current node by that refit instead of fitting the file again."""
-    peaks, record = await _bent_record(filestore, None, TOF_CALIBRATION_NODE_VERSION)
+async def _counted_models(filestore, peaks, record):
+    """Audit the bent file under the models ``0`` and ``node``, each refit's
+    model and gain rule counted."""
     mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
     calls = []
     real = audit.refit
 
     async def counted(*args, **kwargs):
-        calls.append(kwargs.get("model", 0))
+        calls.append((kwargs.get("model", 0), kwargs.get("gain_rule", False)))
         return await real(*args, **kwargs)
 
     with patch.object(audit, "refit", counted):
         file = await _audit(
             filestore, peaks, record, mode_audit, _config("AuditTof", models=(0, None))
         )
+    return file, calls
+
+
+@pytest.mark.asyncio
+async def test_a_node_record_is_reproduced_by_the_refit_already_made(filestore):
+    """Asked for the node's own fit, the audit reproduces a record of this
+    node by that refit instead of fitting the file again: mode 0, on the
+    bent file too."""
+    peaks, record = await _bent_record(filestore, None, TOF_CALIBRATION_NODE_VERSION)
+    assert record["mode"] == 0
+
+    file, calls = await _counted_models(filestore, peaks, record)
 
     assert file.reproduction["reproduced"]
-    assert calls == [0, None]
-    assert file.fits["collection/node"]["mode"] == 2
-    assert file.fits["collection/mode0"]["mode"] == 0
+    assert calls == [(0, False), (None, False)]
+    assert file.fits["collection/node"] == file.fits["collection/mode0"]
+    assert file.fits["collection/node"]["mode"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_version_3_curve_is_reproduced_as_it_was_made(filestore):
+    """A version-3 node fitted the bent file in mode 2, by the gain rule:
+    the audit reproduces that record by the same rule, though the node's own
+    fit in its report is mode 0. Said to be this node's, the same record is
+    not reproduced."""
+    peaks, record = await _bent_record(filestore, None, 3, gain_rule=True)
+    assert record["mode"] == 2
+
+    file, calls = await _counted_models(filestore, peaks, record)
+
+    assert file.reproduction["reproduced"]
+    assert file.reproduction["difference_ppm"] <= script.REPRODUCED_PPM
+    assert calls == [(0, False), (None, False), (None, True)]
+    assert file.fits["collection/node"]["mode"] == 0
+
+    record["quality"]["node_version"] = TOF_CALIBRATION_NODE_VERSION
+    file, calls = await _counted_models(filestore, peaks, record)
+    assert not file.reproduction["reproduced"]
+    assert calls == [(0, False), (None, False)]
 
 
 @pytest.mark.asyncio

@@ -25,8 +25,8 @@ General calibration workflow:
 - Refine the calibration set by removing peaks with unacceptable residual errors;
    for small match sets, evaluate all subsets to find the most self-consistent fit.
 - For a TOF fit on four calibrant ions or more, fit Tofwerk's three-parameter
-   mode 2 to the same calibrants as well, and keep it where it predicts each
-   ion, fitted on the others, clearly better than mode 0.
+   mode 2 to the same calibrants as well and record each model's error at
+   each ion, fitted on the others; the fit stays mode 0.
 - Build calibration statistics, summary metrics, and warnings when calibration is
    missing, underdetermined, or inaccurate.
 - For a TOF fit, say what it was made on: every candidate point with its
@@ -126,17 +126,30 @@ LARGE_SAMPLE_SIZE_THRESHOLD = 5
 #: (``quality.node_version``), so a file one version fitted can be told from
 #: a file another did, and a change to any of the three is a new version.
 #: Version 1 fitted mode 0 alone; version 2 fits mode 2 beside it and keeps
-#: the one that predicts the calibrants better (:data:`TOF_MODE2_MIN_GAIN_PPM`);
-#: version 3 finds the calibrants on the axis most of them agree on rather
-#: than within the refine window of the file's own axis
-#: (``tof_calibrant_search``); version 4 ranks those axes first by the ions
-#: they hold a candidate of that no other line of the ion contradicts
-#: (``tof_calibrant_search.contradicted``), and takes an axis of the wider
-#: search window only when it holds more such ions
-#: (:meth:`TofCalibrationHandler._match_isotopes`), so faint peaks taken for
-#: Br2- and Br3- no longer outnumber Br- and BrH2O- (MAS-1810). A search in
-#: which no candidate is contradicted, as on a set of single-line ions, is
-#: version 3's.
+#: the one that predicts the calibrants better, by their held-out error
+#: (MAS-181); version 3 finds the calibrants on the axis most of them agree
+#: on rather than within the refine window of the file's own axis
+#: (``tof_calibrant_search``). Version 4 changes two things, which no
+#: release carried apart:
+#:
+#: - It ranks those axes first by the ions they hold a candidate of that no
+#:   other line of the ion contradicts (``tof_calibrant_search.contradicted``),
+#:   and takes an axis of the wider search window only when it holds more
+#:   such ions (:meth:`TofCalibrationHandler._match_isotopes`), so faint peaks
+#:   taken for Br2- and Br3- no longer outnumber Br- and BrH2O- (MAS-1810). A
+#:   search in which no candidate is contradicted, as on a set of single-line
+#:   ions, is version 3's.
+#: - It keeps mode 0 for every file again (MAS-1805). Versions 2 and 3 chose
+#:   mode 2 file by file, on calibrants that end at 188 to 240 Th on most
+#:   negative-ion TOFs, and the choice decided the axis far above them: on
+#:   one instrument, files minutes apart took different models and sat 25 to
+#:   76 ppm apart at 300 to 500 Th. Version 4 still fits mode 2 and records
+#:   both models' held-out errors (:meth:`TofCalibrationHandler._choose_model`),
+#:   the evidence a later rule per instrument needs.
+#:
+#: It puts every record of version 3 off the TOF re-calibration's target
+#: (``recalibrate_tof``), so the curves stored are refitted: the sites had
+#: not been re-calibrated yet when it came.
 #:
 #: The automatic calibration's single attempt on a TOF file
 #: (``calibration_attempts``, MAS-1765) made no version of its own, on
@@ -149,18 +162,10 @@ TOF_CALIBRATION_NODE_VERSION = 4
 #: its model (``quality.model``). ``tof_to_mass`` evaluates more of them.
 TOF_MODEL_EQUATIONS = {0: "i = p1*sqrt(m) + p2", 2: "i = p1*m^p3 + p2"}
 
-#: How much better Tofwerk's three-parameter mode 2 has to predict the
-#: calibrants than mode 0 for the node to keep it, in ppm. Each model is
-#: fitted on the calibrants of every ion the fit kept but one, in turn, and
-#: read at the ion left out; mode 2 is kept when its mean error there is
-#: below mode 0's by more than this. Its own residuals cannot judge it: with a parameter
-#: more to follow the calibrants with, they are never larger than mode 0's.
-TOF_MODE2_MIN_GAIN_PPM = 0.5
-
 #: The fewest calibrant ions the two models are compared on. Left one out,
 #: three remain for mode 2's three parameters, at three places on the axis:
 #: what makes a calibrant here is its ion, as the two lines of a bromide ion
-#: read the axis at one place. Fewer, and the node keeps mode 0.
+#: read the axis at one place. Fewer, and the record compares none.
 TOF_MODE2_MIN_IONS = 4
 
 #: Mean retained residuals closer than this rank two subsets of calibrants as
@@ -1143,11 +1148,11 @@ class BaseCalibrationHandler:
 class TofCalibrationHandler(BaseCalibrationHandler):
     """The calibration node for a TOF file.
 
-    :param model: None for the node's own fit: the calibrants selected under
-        mode 0, then fitted in mode 0 or in mode 2, whichever predicts them
-        better (:meth:`_choose_model`). A key of :data:`TOF_MODEL_EQUATIONS`
-        for a fit in that mode alone, the calibrants selected under it too,
-        as the calibration audit refits a file in one model
+    :param model: None for the node's own fit: the calibrants selected and
+        fitted under mode 0, with mode 2 compared beside it for the record
+        (:meth:`_choose_model`). A key of :data:`TOF_MODEL_EQUATIONS` for a
+        fit in that mode alone, the calibrants selected under it too, as the
+        calibration audit refits a file in one model
         (``tof_calibration_audit``).
     """
 
@@ -1496,28 +1501,23 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             return None
         return float(np.mean(errors))
 
-    def _choose_model(
-        self, fit: dict, retained: pd.DataFrame
-    ) -> tuple[dict, pd.DataFrame, list[dict] | None]:
-        """Mode 0's fit to the calibrants kept, or mode 2's if it predicts them better.
+    def _compare_models(self, retained: pd.DataFrame) -> list[dict] | None:
+        """How well each model predicts the calibrants kept, for the record.
 
-        Mode 2 is kept when its error at the calibrants left out of the fit
-        (:meth:`_held_out_error`) is below mode 0's by more than
-        :data:`TOF_MODE2_MIN_GAIN_PPM`. The two are compared only on the
-        lines of :data:`TOF_MODE2_MIN_IONS` ions or more.
+        Each model's error at the calibrants left out of its fit
+        (:meth:`_held_out_error`), compared only on the lines of
+        :data:`TOF_MODE2_MIN_IONS` ions or more. Mode 2 has no error where
+        its fit to them all fails, or does not give every sample of the axis
+        a mass: an offset p2 at or past the first sample leaves the samples
+        before it with none, where mode 0 has one.
 
-        Nor is mode 2 kept when its fit does not give every sample of the
-        axis a mass: an offset p2 at or past the first sample leaves the
-        samples before it with none, where mode 0 has one.
-
-        :param fit: The mode-0 fit to the calibrants kept.
-        :param retained: The calibrants kept, with their residuals under it.
-        :return: The fit kept, the calibrants with their residuals under it,
-            and each model's mode and held-out error in ppm for the record;
-            None for the last when there were too few calibrants to compare.
+        :param retained: The calibrants kept.
+        :return: Each model's mode and held-out error in ppm, mode 0 first,
+            the error None where the model has none; None when there were
+            too few calibrant ions to compare.
         """
         if retained.target_ion_id.nunique() < TOF_MODE2_MIN_IONS:
-            return fit, retained, None
+            return None
         try:
             mode2, _ = self._fit_matches(retained, mode=2)
         except ValueError:
@@ -1525,20 +1525,33 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         held_out = {0: self._held_out_error(retained, 0), 2: None}
         if mode2 is not None and _axis_starts_after_its_offset(mode2):
             held_out[2] = self._held_out_error(retained, 2)
-        comparison = [
+        return [
             {"mode": mode, "held_out_ppm": _finite_or_none(error)}
             for mode, error in held_out.items()
         ]
-        if (
-            held_out[0] is not None
-            and held_out[2] is not None
-            and held_out[0] - held_out[2] > TOF_MODE2_MIN_GAIN_PPM
-        ):
-            evaluated = self._build_calibration_df(
-                retained, self._evaluate_fit(retained, mode2)
-            )
-            return mode2, evaluated, comparison
-        return fit, retained, comparison
+
+    def _choose_model(
+        self, fit: dict, retained: pd.DataFrame
+    ) -> tuple[dict, pd.DataFrame, list[dict] | None]:
+        """The node's model: mode 0's fit to the calibrants kept, for every file.
+
+        Node versions 2 and 3 kept mode 2 where its held-out error was the
+        lower by more than 0.5 ppm (MAS-181). The calibrants end far below
+        the top of most axes, so that choice, made file by file, put files
+        minutes apart on axes tens of ppm apart above them
+        (:data:`TOF_CALIBRATION_NODE_VERSION`). Mode 2 is still compared,
+        and the record keeps both errors (:meth:`_compare_models`): the
+        evidence for a later rule per instrument. The calibration audit
+        reproduces the records of versions 2 and 3 with their rule
+        (``tof_calibration_audit.AuditCalibrationHandler``).
+
+        :param fit: The mode-0 fit to the calibrants kept.
+        :param retained: The calibrants kept, with their residuals under it.
+        :return: The fit kept, the calibrants with their residuals under it,
+            and each model's mode and held-out error in ppm for the record;
+            None for the last when there were too few calibrants to compare.
+        """
+        return fit, retained, self._compare_models(retained)
 
     def _evaluate_fit(self, matches_df: pd.DataFrame, fit_result: dict) -> dict:
         """Evaluate the fit by calculating the calibrated m/z values and errors for each matched peak."""
@@ -1733,11 +1746,11 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         - ``collection``: the calibration collection, and a hash of the
           isotopes it offered (:func:`calibration_isotopes_sha256`), which
           tells one version of it from another.
-        - ``model``: the Tofwerk mode fitted, and its equation; the models
-          compared, each with its error at the calibrants it was not fitted
-          on (:meth:`_choose_model`), None where the fit kept too few
-          calibrants to compare them; and the gain mode 2 needed to be kept,
-          :data:`TOF_MODE2_MIN_GAIN_PPM`.
+        - ``model``: the Tofwerk mode fitted, and its equation; and the
+          models compared, each with its error at the calibrants it was not
+          fitted on (:meth:`_compare_models`), None where the fit kept too
+          few calibrants to compare them. A record of node version 2 or 3
+          also has ``min_gain_ppm``, the gain mode 2 then needed to be kept.
         - ``search``: how the calibrants were found (:meth:`_match_isotopes`):
           the window around where the file's axis put each line that the
           axis the search chose was found in, in ppm (``window_ppm``), and how
@@ -1801,7 +1814,6 @@ class TofCalibrationHandler(BaseCalibrationHandler):
                 "mode": mode,
                 "equation": TOF_MODEL_EQUATIONS.get(mode),
                 "compared": self.model_comparison,
-                "min_gain_ppm": TOF_MODE2_MIN_GAIN_PPM,
             },
             "search": self.search,
             "node_version": TOF_CALIBRATION_NODE_VERSION,
