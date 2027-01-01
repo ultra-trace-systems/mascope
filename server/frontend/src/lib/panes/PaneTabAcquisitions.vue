@@ -12,7 +12,6 @@ import IconField from 'primevue/iconfield'
 import InputIcon from 'primevue/inputicon'
 import InputText from 'primevue/inputtext'
 import FloatLabel from 'primevue/floatlabel'
-import ContextMenu from 'primevue/contextmenu'
 import ProgressSpinner from 'primevue/progressspinner'
 import { useConfirm } from 'primevue/useconfirm'
 
@@ -33,10 +32,12 @@ import {
   DialogOpenSamples
 } from '@/lib/dialogs'
 import { InstrumentSelector } from '@/lib/toolbars'
+import BaseContextMenu from '@/lib/base/BaseContextMenu.vue'
 
 import { api } from '@/api'
 import { ALL_TIME, TIME_MODES, describeTimeMode, widerTimeMode } from '@/lib/acquisitionTime'
 import { browserTimezone } from '@/lib/browserTimezone'
+import { passMenuKey, rowMenuEvent } from '@/lib/menuEvent'
 import { docUrl } from '@/stores/ui/help'
 import {
   PROCESSING_STATUS_FILTERS,
@@ -569,6 +570,7 @@ const currentPageReportTemplate =
               :paginatorTemplate="paginatorTemplate"
               :currentPageReportTemplate="currentPageReportTemplate"
               @page="app.data.acquisition.setPage"
+              @keydown.capture="passMenuKey"
               @rowContextmenu="
                 (event) => {
                   contextMenuRow = event.data
@@ -580,7 +582,7 @@ const currentPageReportTemplate =
                   ) {
                     app.data.acquisition.selected = [contextMenuRow]
                   }
-                  contextMenuRef?.show(event.originalEvent)
+                  contextMenuRef?.show(rowMenuEvent(event.originalEvent))
                 }
               "
             >
@@ -796,7 +798,7 @@ const currentPageReportTemplate =
         :filename="sampleLinks.picker?.file.filename ?? ''"
         @open="sampleLinks.open"
       />
-      <ContextMenu :model="contextMenuItems" ref="contextMenuRef" />
+      <BaseContextMenu :model="contextMenuItems" ref="contextMenuRef" />
     </div>
   </div>
 </template>

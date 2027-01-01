@@ -111,4 +111,24 @@ test.describe('the Samples column of Raw files', () => {
       .poll(() => copyLink(page), { timeout: 20_000 })
       .toMatch(new RegExp(`b=${first.sample_batch_id}.*s=${copied.sample_item_id}`))
   })
+
+  // PrimeVue's table cancels the keys of a focused row, so only a browser shows
+  // that they get through it (MAS-157).
+  test("opens a file's menu with Shift+F10, and gives the focus back", async ({ page }) => {
+    await page.goto('/')
+    await page.locator('#instrument-selector').waitFor({ state: 'attached', timeout: 30_000 })
+    await sidebar(page).getByRole('button', { name: 'Raw files', exact: true }).click()
+    await page.locator('#time').click()
+    await page.getByRole('option', { name: 'All time', exact: true }).click()
+
+    const row = page.locator('#uppy-drop-target tbody tr[data-p-selectable-row="true"]').first()
+    await expect(row).toBeVisible({ timeout: 30_000 })
+    await row.focus()
+    await page.keyboard.press('Shift+F10')
+    await expect(page.getByRole('menuitem', { name: 'Re-process' })).toBeVisible()
+    await expect(page.locator('.p-contextmenu-root-list')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.p-contextmenu')).toHaveCount(0)
+    await expect(row).toBeFocused()
+  })
 })

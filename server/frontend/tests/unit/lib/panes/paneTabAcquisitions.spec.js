@@ -55,6 +55,8 @@ vi.mock('@/lib/toolbars', () => ({
 }))
 
 import PaneTabAcquisitions from '@/lib/panes/PaneTabAcquisitions.vue'
+import BaseContextMenu from '@/lib/base/BaseContextMenu.vue'
+import { keysReachingRow } from '../menuKeys'
 
 const file = (id, instrument, status = 'needs_chemistry') => ({
   sample_file_id: id,
@@ -898,5 +900,35 @@ describe('the row height', () => {
     mocks.sampleLinks = reactive({ picker: null })
     mountPane()
     expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(28)
+  })
+})
+
+describe("a file row's menu from the keyboard", () => {
+  beforeEach(() => {
+    mocks.app = makeApp()
+  })
+
+  it('keeps the menu keys from the row, which would cancel them', () => {
+    const table = mountPane().findComponent({ name: 'DataTable' })
+    expect(keysReachingRow(table.element)).toEqual(['F10', 'ArrowDown'])
+  })
+
+  it('opens under the row, in the menu that gives the focus back to it', async () => {
+    const wrapper = mountPane()
+    const show = vi
+      .spyOn(wrapper.getComponent(BaseContextMenu).vm.$.exposed, 'show')
+      .mockImplementation(() => {})
+    const row = document.createElement('tr')
+    row.getBoundingClientRect = () => ({ left: 10, bottom: 80 })
+    const originalEvent = new MouseEvent('contextmenu', { clientY: 900, cancelable: true })
+    row.dispatchEvent(originalEvent)
+    const [data] = mocks.app.data.acquisition.list
+    await wrapper
+      .findComponent({ name: 'DataTable' })
+      .vm.$emit('rowContextmenu', { data, originalEvent })
+
+    expect(mocks.app.data.acquisition.selected).toEqual([data])
+    expect(show).toHaveBeenCalledOnce()
+    expect(show.mock.calls[0][0].clientY).toBe(80)
   })
 })
