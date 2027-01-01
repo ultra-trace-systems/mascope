@@ -24,11 +24,11 @@ export function useLocationChain() {
   const sampleScroller = useSampleScroller()
 
   // The samples in the order the sample table shows them, sorted and
-  // filtered. The store's own list while the table is not on screen.
-  const sampleOrder = computed(() => {
-    const shown = sampleScroller.sortedSamples
-    return shown?.length ? shown : (app.data.sample?.list ?? [])
-  })
+  // filtered: none when its search matches nothing. The store's own list only
+  // while the table is not on screen.
+  const sampleOrder = computed(() =>
+    sampleScroller.bound ? (sampleScroller.sortedSamples ?? []) : (app.data.sample?.list ?? [])
+  )
 
   const crumbs = computed(() => {
     const peak = app.data.peak?.focused ?? null
