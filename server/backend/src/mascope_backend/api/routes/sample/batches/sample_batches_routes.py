@@ -431,6 +431,10 @@ async def copy_sample_batch_route(
 ):
     """Copy an existing sample batch to a new dataset.
 
+    A copy of a batch built from a filter keeps the filter and the list of
+    samples removed from it, so it refreshes as the original does. Its recipe
+    says it was built now, by the caller.
+
     :param sample_batch_id: The unique identifier of the sample batch to copy.
     :type sample_batch_id: str
     :param body: Data required to copy the sample batch.

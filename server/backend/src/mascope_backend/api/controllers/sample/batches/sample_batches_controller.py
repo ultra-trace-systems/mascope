@@ -25,6 +25,8 @@ from mascope_backend.api.controllers.sample.batches.lib.util import (
     detect_update_batch_changes,
     load_existing_batch_cache,
 )
+from mascope_backend.api.controllers.sample.batches.recipe.claim import recipe_claim
+from mascope_backend.api.controllers.sample.batches.recipe.schema import copied_recipe
 from mascope_backend.api.controllers.sample.batches.status.service import (
     update_sample_batch_status,
 )
@@ -66,6 +68,7 @@ from mascope_backend.api.lib.api_features import (
     api_controller_background_task,
 )
 from mascope_backend.api.lib.exceptions.api_exceptions import (
+    ApiException,
     NotFoundException,
 )
 from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
@@ -1142,6 +1145,10 @@ async def copy_sample_batch(
     4. Create a new sample batch with updated information and copy all other data.
     5. Copy associated sample items from the original to the new sample batch.
 
+    A copy of a batch built from a filter keeps the recipe, its exclusion list
+    included, and is stamped as built by the person copying it
+    (:func:`copied_recipe`).
+
     :param sample_batch_id: ID of the original sample batch to be copied.
     :type sample_batch_id: str
     :param dataset_id: ID of the dataset where the new sample batch will be placed.
@@ -1157,6 +1164,7 @@ async def copy_sample_batch(
     :param process_id: Process identifier for progress tracking
     :type process_id: str | None, optional
     :raises NotFoundException: If the dataset or original sample batch is not found.
+    :raises ApiException: 409 when a refresh is already filling the new batch.
     """
     async with async_session() as session:
         # Step 1: Validate the dataset into which the sample batch is being copied.
@@ -1216,19 +1224,33 @@ async def copy_sample_batch(
             sample_batch=new_sample_batch_body,
             independent_transaction=True,
             assignment_settings=original_sample_batch.assignment_settings,
+            source_filter=copied_recipe(original_sample_batch.source_filter, user_id),
         )
     ).get("data")
 
-    # Step 5: Copy sample items associated with the original sample batch
-    await copy_sample_items(
-        sample_item_ids=[s.sample_item_id for s in original_sample_batch.sample_items],
-        sample_batch_id=new_sample_batch["sample_batch_id"],
-        always_copy_matches=True,
-        independent_transaction=False,
-        user_id=user_id,
-        process_id=gen_id(8),
-        parent_id=process_id,
-    )
+    # Step 5: Copy sample items associated with the original sample batch. The
+    # new batch can be refreshed from its recipe as soon as it exists, and a
+    # refresh before its samples are in would append them a second time, so
+    # the copy holds the claim an append holds.
+    async with recipe_claim(new_sample_batch["sample_batch_id"]) as claimed:
+        if not claimed:
+            raise ApiException(
+                f"Batch '{sample_batch_name}' is already being refreshed from its "
+                "filter, so the samples were not copied into it.",
+                {"sample_batch_id": new_sample_batch["sample_batch_id"]},
+                409,
+            )
+        await copy_sample_items(
+            sample_item_ids=[
+                s.sample_item_id for s in original_sample_batch.sample_items
+            ],
+            sample_batch_id=new_sample_batch["sample_batch_id"],
+            always_copy_matches=True,
+            independent_transaction=False,
+            user_id=user_id,
+            process_id=gen_id(8),
+            parent_id=process_id,
+        )
 
     # Step 6: Return the copied batch and message
     sample_batch_name = new_sample_batch["sample_batch_name"]

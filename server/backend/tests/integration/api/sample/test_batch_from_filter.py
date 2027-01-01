@@ -18,6 +18,7 @@ batch holds is exactly what is seeded. The routes run their background tasks
 before the client's call returns.
 """
 
+from contextlib import AsyncExitStack
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -26,6 +27,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select, text, update
 
+from mascope_backend.api.controllers.sample.batches import sample_batches_controller
 from mascope_backend.api.controllers.sample.batches.recipe import service
 from mascope_backend.api.controllers.sample.batches.recipe.claim import recipe_claim
 from mascope_backend.api.controllers.sample.batches.recipe.schema import (
@@ -1153,3 +1155,187 @@ async def test_exclusions_add_up_over_deletes(person, world):
     assert (await world.batch(batch_id)).source_filter["excluded"] == sorted(
         [world.key("s1"), world.key("s3")]
     )
+
+
+# --- Copying a whole batch ------------------------------------------------------
+
+
+async def _copy_batch(client, world, batch_id) -> str:
+    """Copy the whole batch into the same dataset; the copy's id."""
+    name = f"A copy {gen_id(6)}"
+    response = await client.post(
+        f"/api/sample/batches/{batch_id}/copy",
+        json={
+            "dataset_id": world.datasets["own"],
+            "sample_batch_name": name,
+            "sample_batch_description": "",
+        },
+    )
+    assert response.status_code == 202, response.text
+    async with world.factory() as session:
+        return (
+            await session.scalars(
+                select(SampleBatch.sample_batch_id).where(
+                    SampleBatch.sample_batch_name == name
+                )
+            )
+        ).one()
+
+
+@pytest.mark.asyncio
+async def test_a_copied_batch_refreshes_and_keeps_the_removals(person, world):
+    batch_id = (await _build(person, world))["data"]["sample_batch_id"]
+    await _delete(person, world, batch_id, "s2")
+
+    copy_id = await _copy_batch(person, world, batch_id)
+
+    assert await world.held(copy_id) == ["s1", "s3"]
+    preview = await _preview(person, copy_id)
+    assert preview["new"]["count"] == 0
+    assert [s["origin_key"] for s in preview["excluded"]["samples"]] == [
+        world.key("s2")
+    ]
+
+    # A sample removed from the copy stays out of the copy, and of it alone
+    await _delete(person, world, copy_id, "s1")
+    preview = await _preview(person, copy_id)
+    assert preview["new"]["count"] == 0
+    assert {s["origin_key"] for s in preview["excluded"]["samples"]} == {
+        world.key("s1"),
+        world.key("s2"),
+    }
+    assert (await world.batch(batch_id)).source_filter["excluded"] == [world.key("s2")]
+
+    # What arrives after is all a refresh of the copy adds
+    await world.acquire("s4", minutes=40)
+    assert (await _refresh(person, copy_id)).status_code == 202
+    assert await world.held(copy_id) == ["s3", "s4"]
+    assert await world.held(batch_id) == ["s1", "s3"]
+
+
+@pytest.mark.asyncio
+async def test_a_copied_recipe_is_built_now_by_the_person_copying(
+    person, colleague, world
+):
+    batch_id = (await _build(person, world))["data"]["sample_batch_id"]
+    assert (await _refresh(person, batch_id)).status_code == 202
+    edited = await person.put(
+        f"/api/sample/batches/{batch_id}/recipe", json={"filter": world.filter}
+    )
+    assert edited.status_code == 200, edited.text
+    async with world.factory() as session:
+        await session.execute(
+            update(WorkspaceMember)
+            .where(
+                WorkspaceMember.workspace_id == world.workspaces["own"],
+                WorkspaceMember.user_id == world.users["colleague"].id,
+            )
+            .values(workspace_role="editor")
+        )
+        await session.commit()
+    before = datetime.now(timezone.utc)
+
+    copy_id = await _copy_batch(colleague, world, batch_id)
+
+    original = (await world.batch(batch_id)).source_filter
+    recipe = (await world.batch(copy_id)).source_filter
+    assert original["built_by"] == original["edited_by"] == world.users["person"].id
+    assert original["refreshed_utc"] is not None
+    assert recipe["built_by"] == world.users["colleague"].id
+    assert before <= datetime.fromisoformat(recipe["built_utc"])
+    assert recipe["edited_by"] is None
+    assert recipe["edited_utc"] is None
+    for kept in ("filter", "excluded", "refreshed_utc"):
+        assert recipe[kept] == original[kept]
+
+
+@pytest.mark.asyncio
+async def test_a_copy_of_a_batch_built_by_hand_has_no_recipe(person, world):
+    created = await person.post(
+        "/api/sample/batches",
+        json={
+            "dataset_id": world.datasets["own"],
+            "sample_batch_name": "By hand",
+            "target_collection_ids": [],
+        },
+    )
+    batch_id = created.json()["data"]["sample_batch_id"]
+    copied = await person.post(
+        "/api/sample/items/copy",
+        json={"sample_item_ids": [world.samples["s1"]], "sample_batch_id": batch_id},
+    )
+    assert copied.status_code == 202, copied.text
+
+    copy_id = await _copy_batch(person, world, batch_id)
+
+    assert await world.held(copy_id) == ["s1"]
+    assert (await world.batch(copy_id)).source_filter is None
+
+
+@pytest.mark.asyncio
+async def test_a_recipe_it_cannot_read_is_copied_as_stored(person, world):
+    batch_id = (await _build(person, world))["data"]["sample_batch_id"]
+    async with world.factory() as session:
+        batch = await session.get(SampleBatch, batch_id)
+        batch.source_filter = {**batch.source_filter, "filter": {"v": 2}}
+        await session.commit()
+
+    copy_id = await _copy_batch(person, world, batch_id)
+
+    assert await world.held(copy_id) == ["s1", "s2", "s3"]
+    assert (await world.batch(copy_id)).source_filter["filter"] == {"v": 2}
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_waits_for_the_copy_of_the_batch(person, world, monkeypatch):
+    """The new batch has its recipe before its samples: a refresh in between
+    would append them a second time."""
+    batch_id = (await _build(person, world))["data"]["sample_batch_id"]
+    copy_items = sample_batches_controller.copy_sample_items
+    refused = []
+
+    async def refreshed_meanwhile(**kwargs):
+        refused.append(await _refresh(person, kwargs["sample_batch_id"]))
+        return await copy_items(**kwargs)
+
+    monkeypatch.setattr(
+        sample_batches_controller, "copy_sample_items", refreshed_meanwhile
+    )
+
+    copy_id = await _copy_batch(person, world, batch_id)
+
+    assert [r.status_code for r in refused] == [409]
+    assert refused[0].json()["detail"]["code"] == "append_running"
+    assert await world.held(copy_id) == ["s1", "s2", "s3"]
+
+
+@pytest.mark.asyncio
+async def test_a_copy_adds_nothing_to_a_batch_a_refresh_is_filling(
+    person, world, monkeypatch
+):
+    batch_id = (await _build(person, world))["data"]["sample_batch_id"]
+    create = sample_batches_controller.create_sample_batch
+
+    async with AsyncExitStack() as held:
+
+        async def claimed_at_once(**kwargs):
+            created = await create(**kwargs)
+            assert await held.enter_async_context(
+                recipe_claim(created["data"]["sample_batch_id"])
+            )
+            return created
+
+        monkeypatch.setattr(
+            sample_batches_controller, "create_sample_batch", claimed_at_once
+        )
+        with pytest.raises(ApiException) as refused:
+            await sample_batches_controller.copy_sample_batch.__wrapped__(
+                sample_batch_id=batch_id,
+                dataset_id=world.datasets["own"],
+                sample_batch_name="Claimed",
+                sample_batch_description="",
+                user_id=world.users["person"].id,
+            )
+
+    assert refused.value.status_code == 409
+    assert await world.held(refused.value.tech_message["sample_batch_id"]) == []

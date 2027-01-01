@@ -154,7 +154,8 @@ _ASSIGNMENT_SETTINGS = (
 
 _SOURCE_FILTER = (
     "The recipe of a batch built from a filter: 'filter', the sample filter "
-    "a refresh runs again; 'built_by' and 'built_utc'; 'edited_by' and "
+    "a refresh runs again; 'built_by' and 'built_utc', on a copy of the batch "
+    "the person who copied it and when; 'edited_by' and "
     "'edited_utc', the filter's last edit; 'refreshed_utc', the last "
     "refresh; and 'excluded', the origin keys of the copies deleted from the "
     "batch, which a refresh does not bring back. Null for a batch built by "

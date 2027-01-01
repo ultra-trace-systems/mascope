@@ -3,7 +3,7 @@ A batch's recipe as it is stored, and the bodies of the routes that build a
 batch from a filter, refresh it and edit its recipe.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -41,6 +41,31 @@ class BatchRecipe(BaseModel):
         """The recipe as the column stores it: JSON, the filter canonical."""
         stored = self.model_dump(mode="json", exclude={"filter"})
         return {"filter": self.filter.canonical(), **stored}
+
+
+def copied_recipe(stored: dict | None, user_id: int | None) -> dict | None:
+    """The recipe a copy of a whole batch is made with.
+
+    The copy holds the original's samples, so it keeps what says which those
+    are: the filter, the exclusion list and the last refresh. It is a batch
+    *user_id* builds now, and nobody has edited its filter yet. The stored
+    recipe is carried as stored, not read through its model, so a recipe no
+    longer readable never fails a copy.
+
+    :param stored: The original's ``source_filter``; None for a batch built
+        by hand.
+    :param user_id: The person copying the batch.
+    :return: The copy's ``source_filter``; None for a batch built by hand.
+    """
+    if stored is None:
+        return None
+    return {
+        **stored,
+        "built_by": user_id,
+        "built_utc": datetime.now(timezone.utc).isoformat(),
+        "edited_by": None,
+        "edited_utc": None,
+    }
 
 
 class BatchFromFilterBody(BaseModel):
