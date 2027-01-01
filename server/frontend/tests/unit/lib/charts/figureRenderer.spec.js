@@ -598,6 +598,18 @@ describe('time axes', () => {
     }
   )
 
+  it('ticks the second reading of an hour the range starts inside', () => {
+    // From the first 03:30 on the night the clocks go back, 30 hours on: the
+    // wall clock runs back to before the time the range starts at.
+    const [first] = timeTicks(
+      Date.parse('2026-10-25T00:30:00Z'),
+      Date.parse('2026-10-26T06:30:00Z'),
+      'Europe/Helsinki',
+      1118
+    )
+    expect(first).toEqual({ at: Date.parse('2026-10-25T01:00:00Z'), label: '03:00' })
+  })
+
   it('places two instants of a repeated hour an hour apart, and tells them apart in the hover', () => {
     const drawn = draw('clock_back')
     const [line] = drawn.data
@@ -862,6 +874,20 @@ describe('crowded point labels', () => {
     })
     expect(moved(drawn, 'x')).toEqual(['peak-2', 'peak-3'])
     expect(drawn.layout.yaxis.range).toEqual([-50, 1399.5135419404032])
+  })
+
+  it('draws a label and its hover as written, never as markup', () => {
+    const drawn = changed('crowded', (spec) => {
+      for (const name of ['name', 'hover']) {
+        const column = columnOf(spec, name)
+        column.values = column.values.map((v) => `<b>${v}</b>`)
+      }
+    })
+    const first = drawn.data.find((t) => t.mode === 'text')
+    const moved = drawn.layout.annotations.filter((a) => a.xref === 'x' && a.yshift)
+    expect(moved.length).toBeGreaterThan(0)
+    const said = [...first.text, ...first.hovertext, ...moved.flatMap((a) => [a.text, a.hovertext])]
+    for (const text of said) expect(text).toMatch(/^&lt;b&gt;/)
   })
 
   it('draws labels that do not collide as before', () => {
