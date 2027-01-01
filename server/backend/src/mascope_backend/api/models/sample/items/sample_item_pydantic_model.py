@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from mascope_backend.api.models.base_pydantic_model import (
     CommonValidators,
-    QueryParamsModel,
+    PagedQueryParamsModel,
 )
 from mascope_backend.api.models.sample.items.config import sample_item_config
 from mascope_backend.binding_rungs import BindingRung
@@ -324,7 +324,7 @@ SampleItemSortColumn = Literal[
 ]
 
 
-class GetSampleItemsQueryParams(GetSampleItemsQueryValidator, QueryParamsModel):
+class GetSampleItemsQueryParams(GetSampleItemsQueryValidator, PagedQueryParamsModel):
     """
     This model defines the query parameters that can be passed to the GET /api/sample/items endpoint
     to control filtering, sorting, ordering, and pagination of sample results.
@@ -354,12 +354,6 @@ class GetSampleItemsQueryParams(GetSampleItemsQueryValidator, QueryParamsModel):
     order: str | None = Field(
         "asc",
         description="Sorting order, either 'asc' for ascending or 'desc' for descending. Default is 'asc'",
-    )
-    page: int | None = Field(
-        None, description="Page number for pagination. Default is None (return all)"
-    )
-    limit: int | None = Field(
-        None, description="Number of results per page. Default is None (return all)"
     )
 
 

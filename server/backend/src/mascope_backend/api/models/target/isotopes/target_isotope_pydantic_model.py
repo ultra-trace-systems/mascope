@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import PagedQueryParamsModel
 from mascope_backend.api.models.target.isotopes.config import target_isotope_config
 
 
@@ -24,7 +24,7 @@ TargetIsotopeSortColumn = Literal[
 ]
 
 
-class GetTargetIsotopesQueryParams(QueryParamsModel):
+class GetTargetIsotopesQueryParams(PagedQueryParamsModel):
     """Query parameters for retrieving target isotopes with filtering, sorting, and pagination."""
 
     target_ion_id: str | None = Field(None, description="Filter by target ion ID.")
@@ -66,8 +66,6 @@ class GetTargetIsotopesQueryParams(QueryParamsModel):
     )
     sort: TargetIsotopeSortColumn | None = Field(None, description="Field to sort by.")
     order: str | None = Field(None, description="Order of sorting ('asc' or 'desc').")
-    page: int | None = Field(None, description="Pagination page number.")
-    limit: int | None = Field(None, description="Number of items per page.")
 
     @field_validator("resolution")
     @classmethod

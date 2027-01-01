@@ -3,7 +3,10 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import (
+    PagedQueryParamsModel,
+    QueryParamsModel,
+)
 from mascope_reference.query import STRUCTURE_PAGE_CAP, STRUCTURE_PAGE_SIZE
 from mascope_tools.composition.utils import assert_valid_formula
 
@@ -194,7 +197,7 @@ TargetCompoundSortColumn = Literal[
 ]
 
 
-class GetTargetCompoundsQueryParams(QueryParamsModel):
+class GetTargetCompoundsQueryParams(PagedQueryParamsModel):
     target_compound_name: Optional[str] = Field(
         None, description="The name of the target compound to filter by."
     )
@@ -217,14 +220,6 @@ class GetTargetCompoundsQueryParams(QueryParamsModel):
     order: Optional[str] = Field(
         None,
         description="The sort order, either 'asc' for ascending or 'desc' for descending.",
-    )
-    page: int | None = Field(
-        None,
-        description="The page number for pagination, optional. None for no pagination.",
-    )
-    limit: int | None = Field(
-        None,
-        description="The number of results per page, optional. None for no pagination.",
     )
 
 
@@ -269,7 +264,7 @@ TargetCompoundInTargetCollectionSortColumn = Literal[
 ]
 
 
-class GetTargetCompoundInTargetCollectionQueryParams(QueryParamsModel):
+class GetTargetCompoundInTargetCollectionQueryParams(PagedQueryParamsModel):
     target_compound_id: Optional[str] = Field(
         None,
         description="The target compound ID filter for which you want to fetch the assosiated target collections ids.",
@@ -285,12 +280,4 @@ class GetTargetCompoundInTargetCollectionQueryParams(QueryParamsModel):
     order: Optional[str] = Field(
         None,
         description="Can either be asc for ascending order or desc for descending order.",
-    )
-    page: int | None = Field(
-        None,
-        description="The page number for pagination, optional. None for no pagination.",
-    )
-    limit: int | None = Field(
-        None,
-        description="The number of results per page, optional. None for no pagination.",
     )

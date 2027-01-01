@@ -3,7 +3,7 @@ from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import PagedQueryParamsModel
 
 
 class IsotopeRating(BaseModel):
@@ -63,14 +63,12 @@ MatchRatingSortColumn = Literal[
 ]
 
 
-class GetMatchRatingsQueryParams(QueryParamsModel):
+class GetMatchRatingsQueryParams(PagedQueryParamsModel):
     sample_item_id: Optional[str] = Field(None, description="ID of the sample item")
     target_ion_id: Optional[str] = Field(None, description="ID of the target ion")
     rating: Optional[int] = Field(None, description="Rating value between 0 and 2")
     sort: MatchRatingSortColumn | None = Field(None, description="Field to sort by")
     order: Optional[str] = Field(None, description="Order of sorting ('asc' or 'desc')")
-    page: int | None = Field(None, description="Page number for pagination")
-    limit: int | None = Field(None, description="Number of items per page")
     datetime_min: Optional[dt] = Field(
         None,
         description=(

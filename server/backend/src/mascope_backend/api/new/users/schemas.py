@@ -12,7 +12,7 @@ from pydantic import (
 )
 
 from mascope_backend.accounts import ACCOUNT_TYPE_PERSON
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import PagedQueryParamsModel
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.auth.mfa import policy
 from mascope_backend.api.new.users.exceptions import InvalidFieldsException
@@ -346,7 +346,7 @@ PublicUserSortColumn = Literal[
 ]
 
 
-class GetUsersQueryParams(QueryParamsModel):
+class GetUsersQueryParams(PagedQueryParamsModel):
     """
     Query parameter model for retrieving users with pagination, sorting, and filtering options.
     """
@@ -371,8 +371,6 @@ class GetUsersQueryParams(QueryParamsModel):
         "desc",
         description="Sorting order: 'asc' for ascending or 'desc' for descending.",
     )
-    page: int | None = Field(None, description="Page number for pagination.")
-    limit: int | None = Field(None, description="Number of results per page.")
 
     @model_validator(mode="after")
     def validate_roles(self):

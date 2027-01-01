@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import PagedQueryParamsModel
 from mascope_backend.api.models.ionization_mechanisms.config import (
     ionization_mechanism_config,
 )
@@ -319,7 +319,7 @@ IonizationMechanismSortColumn = Literal[
 ]
 
 
-class GetIonizationMechanismsQueryParams(QueryParamsModel):
+class GetIonizationMechanismsQueryParams(PagedQueryParamsModel):
     """Query parameters for filtering and paginating ionization mechanism listings."""
 
     ionization_mechanism_polarity: str | None = Field(
@@ -338,8 +338,6 @@ class GetIonizationMechanismsQueryParams(QueryParamsModel):
         "asc",
         description="Order of sorting ('asc' for ascending, 'desc' for descending)",
     )
-    page: int | None = Field(None, description="Pagination page number")
-    limit: int | None = Field(None, description="Number of items per page")
 
     @field_validator("ionization_mechanism_polarity")
     @classmethod

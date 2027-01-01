@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import PagedQueryParamsModel
 from mascope_match.params import BaseMatchParams
 
 
@@ -26,7 +26,7 @@ TargetIonSortColumn = Literal[
 ]
 
 
-class GetTargetIonsQueryParams(QueryParamsModel):
+class GetTargetIonsQueryParams(PagedQueryParamsModel):
     target_compound_id: str | None = Field(
         None, description="Filter by target compound ID."
     )
@@ -52,5 +52,3 @@ class GetTargetIonsQueryParams(QueryParamsModel):
     )
     sort: TargetIonSortColumn | None = Field(None, description="Field to sort by.")
     order: str | None = Field(None, description="Order of sorting ('asc' or 'desc').")
-    page: int | None = Field(None, description="Pagination page.")
-    limit: int | None = Field(None, description="Number of items per page.")

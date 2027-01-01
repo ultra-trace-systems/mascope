@@ -3,7 +3,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import (
+    PagedQueryParamsModel,
+    QueryParamsModel,
+)
 
 
 # Columns `sort` accepts (see mascope_backend.api.lib.sorting).
@@ -15,7 +18,7 @@ InstrumentConfigSortColumn = Literal[
 ]
 
 
-class GetInstrumentConfigsQueryParams(QueryParamsModel):
+class GetInstrumentConfigsQueryParams(PagedQueryParamsModel):
     filename: str | None = Field(None, description="Filter by filename")
     instrument: str | None = Field(None, description="Filter by instrument name.")
     method_file: str | None = Field(None, description="Filter by method file name.")
@@ -25,8 +28,6 @@ class GetInstrumentConfigsQueryParams(QueryParamsModel):
     order: str | None = Field(
         None, description="Order of sorting, can be either 'asc' or 'desc'."
     )
-    page: int | None = Field(None, description="Page number for pagination.")
-    limit: int | None = Field(None, description="Number of items per page.")
 
 
 class LenderQueryParams(QueryParamsModel):
