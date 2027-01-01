@@ -258,6 +258,57 @@ target to update. A changed signature shows as a function whose every call
 is one question; `test_assignment_repeats.py` holds the library's
 signatures to the keys.
 
+## The batch steps and their rivals
+
+`steps.py` times the steps that measure a batch decision on a sample
+(MAS-1363): the batch search's propagation, *Detect series*, an import and
+the batch's own judging of a sample again. Each asks the formula grid for
+the rivals of the readings it judges. Per step it records the wall time,
+each sample's propagation or judging, and the rivals' split: the grid read
+and its parts by function, the rivals' seeded pass, the readings' own
+seeded pass, the readings the grid was asked of and the rivals measured.
+
+The steps run in a pass's order, with one store of what the pass measured
+(`KeptMeasurement`): the search, then every sample judged again; *Detect
+series*, then every sample judged again; an import of the batch's own
+consensus readings, which runs in no pass and so with no store; then every
+sample judged with a new store and once more with it. A backend whose
+propagation reads the pass's store (`kept_measurement.PASS_KEPT`) has it
+set around the search and the series, as a pass sets it around a stage; an
+older one runs them without it, and the JSON says which.
+
+The demo env's batch has no ledger. `ingest` folds each of its samples as
+ingest does, earliest first, which records the model each sample is measured
+at; the store keeps nothing of a sample without one. On a batch `perf.py
+limit` cut, it folds the samples the batch kept. Fold one env, then copy
+it for each run: each run writes in its env.
+
+```sh
+export PYTHONUTF8=1 B=<the uronium batch's id>
+MASCOPE_ENV=stepsbase uv run python tooling/assignment_perf/steps.py ingest $B
+# one copy of stepsbase per build (db clone --source stepsbase, filestore copy)
+MASCOPE_ENV=stepsa uv run python tooling/assignment_perf/steps.py run $B a.json --rows a.rows.jsonl
+MASCOPE_ENV=stepsb uv run python tooling/assignment_perf/steps.py run $B b.json --rows b.rows.jsonl
+uv run python tooling/assignment_perf/steps.py table a.json b.json
+uv run python tooling/assignment_perf/steps.py rows a.rows.jsonl b.rows.jsonl
+MASCOPE_ENV=stepsa uv run python tooling/assignment_perf/steps.py state $B a.state.json
+MASCOPE_ENV=stepsb uv run python tooling/assignment_perf/steps.py state $B b.state.json
+uv run python tooling/assignment_perf/steps.py diff a.state.json b.state.json
+```
+
+To run two builds side by side, run each from a `git archive` copy of its
+commit, with `PYTHONPATH` naming the copy's `server/backend/src` and each
+`libraries/*/src`, and this script from either: it finds the backend by
+import. `rows` compares every judged row of the two runs, step by step:
+tier, level, density, rival set and identification level. `diff` compares
+what the batch stores after them: every member's columns, the levels kept on
+members included, every anchor's but its records and times, and
+`perf.py`'s digest of the records. With `--rows`, the files run to a few
+hundred MB each at N = 81.
+
+On the uronium batch at N = 81 a run takes about an hour on the agent box
+under its usual load.
+
 ## Reading it
 
 - A run's wall time depends on the box's load. Each JSON records the load
