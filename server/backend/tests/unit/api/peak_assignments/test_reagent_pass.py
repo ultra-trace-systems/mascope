@@ -139,13 +139,13 @@ class TestTheReagentRow:
 
     def test_an_ion_no_work_names_says_what_shows_it(self):
         """Not a citation that names the reagent's family but not the ion."""
-        rows = _rows("BR", ("Br", -1, 1e6), ("Br2", -1, 3e5), ("Br3", -1, 1e5))
-        tribromide = next(
-            row for row in rows if row["provenance"]["reagent"]["ion"] == "[Br3]-"
+        rows = _rows("BR", ("Br", -1, 1e6), ("Br2", -1, 3e5), ("BrO", -1, 1e5))
+        oxide = next(
+            row for row in rows if row["provenance"]["reagent"]["ion"] == "[BrO]-"
         )
 
-        observed = tribromide["provenance"]["reagent"]["observed"]
-        assert tribromide["provenance"]["reagent"]["references"] == []
+        observed = oxide["provenance"]["reagent"]["observed"]
+        assert oxide["provenance"]["reagent"]["references"] == []
         assert observed.startswith("no work found names it; ")
         assert "test spectra show it" in observed
 
