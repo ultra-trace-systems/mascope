@@ -9,7 +9,8 @@ leaves that curve in force.
 
 The sample's file is read as a made-up instrument class here, so the pool this
 module fits on holds its own labels and nobody else's, and the curve it saves
-is one no other test reads.
+is one no other test reads. The pool is put in evidence order, so the fit holds
+the same labels out on every run.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -91,6 +92,21 @@ async def cal_data(async_session_factory, pa_test_data, monkeypatch):
         "_instrument_class",
         lambda filename: ids["inst"] if filename and marker in filename else None,
     )
+
+    # The pool comes back in no set order, and the fit holds half of it out by
+    # position, so the database's row order would pick the labels its gates are
+    # read on, and some orders lose a refit these tests expect (#3277). Put it
+    # in evidence order, which wins for every one of them; ties are broken by
+    # the rest of what the fit reads of a label.
+    live_label_rows = recalibration._live_label_rows
+
+    async def in_evidence_order(session):
+        return sorted(
+            await live_label_rows(session),
+            key=lambda row: (row.evidence, row.verdict, row.evidence_level or ""),
+        )
+
+    monkeypatch.setattr(recalibration, "_live_label_rows", in_evidence_order)
 
     created_mechanisms = []
     async with async_session_factory() as session:
