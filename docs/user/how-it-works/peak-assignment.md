@@ -1891,9 +1891,12 @@ flowchart TD
   committed neutral outside that space or its windows leaves its own split open, and so
   does a radical, one a list names (HO2) too. On a uronium run the amine gate decides a
   reading on `[M+NH4]+`: an NH4 reading it keeps leaves the split open, tracking its
-  parent being a tag, not a fact. An open split, an ion-only channel, an acid cluster
-  and a row no stage elected read 4c, and the level's **why** says which (`ion_only_why`
-  on the ledger route and in the SDK; a 4a's facts are `fact_kind` and `fact_family`).
+  parent being a tag, not a fact. It pins one only where the compound holds silicon,
+  where the amine of the same ion cannot exist, or where the compound is known without
+  the search: a person set it, or a list names one the search's elements cannot make. An
+  open split, an ion-only channel, an acid cluster and a row no stage elected read 4c,
+  and the level's **why** says which (`ion_only_why` on the ledger route and in the SDK;
+  a 4a's facts are `fact_kind` and `fact_family`).
 - **The rungs above.** A pinned split reads 4a with a positive fact, 4b without one. The
   label alone is no fact (the hand-over's final run sets `label_alone_4b`): such a row
   reads 4b. A 4a whose formula permits one structure reads 2c. A pinned split whose

@@ -496,6 +496,33 @@ def test_no_own_line_is_asked_off_a_urea_or_charge_transfer_orbitrap():
     assert on_tof.level == scale.LEVEL_4C and "own line" not in on_tof.ion_only_why
 
 
+def test_a_batchs_listed_y_is_protected_only_where_the_grid_cannot_make_it():
+    # A list names C6H10O3, read on [M+NH4]+ on a uronium batch: the grid's own
+    # reading of it is open, and one the grid refuses is the list's alone.
+    def nh4(**judged):
+        rec = record(
+            "[M+NH4]+",
+            [reading_entry("C6H10O3", "[M+NH4]+", committed=True, **judged)],
+        )
+        rec["split_facts"]["space"] = {"profile": "UR"}
+        rec["amine_facts"] = {
+            "readings": [
+                {
+                    "formula": "C6H10O3",
+                    "class": "multifunctional",
+                    "amine": {"formula": "C6H13NO3", "possible": True},
+                    "protected": [{"by": "reference_list", "mechanism": "[M+H]+"}],
+                }
+            ]
+        }
+        peak = anchor(formula="C6H10O3", ion="C6H14NO3+")
+        listed = ctx_of(context="uronium", curated_formulas=["C6H10O3"])
+        return level(peak, rec, listed)
+
+    assert nh4().level == scale.LEVEL_4C
+    assert nh4(plausible=False, fails="element_space").level == scale.LEVEL_4B
+
+
 # --- the series exclusion ------------------------------------------------------------
 
 

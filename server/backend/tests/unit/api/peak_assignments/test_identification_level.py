@@ -969,15 +969,42 @@ def test_alone_a_weak_y_whose_parents_are_absent_is_re_read_as_the_amine():
     assert not call.kept
 
 
-def test_silicon_and_protection_keep_and_pin():
+def test_silicon_keeps_and_pins():
     si = copy.deepcopy(AMINE)
     si["readings"][0]["si"] = True
     assert amine_calls(si, frozenset())[0].pins
+
+
+@pytest.mark.parametrize(
+    ("by", "in_grid", "outside_grid"),
+    [
+        ("reference_list", False, True),
+        ("target_library", False, True),
+        ("hand", True, True),
+        (None, False, False),
+    ],
+)
+def test_a_listed_y_is_protected_only_where_the_grid_cannot_make_it(
+    by, in_grid, outside_grid
+):
+    # The contract protects what its list pass alone committed: a listed Y
+    # the search grid makes is the grid's, and its NH4 reading stays open. A
+    # person's row stands wherever it is.
     guarded = copy.deepcopy(AMINE)
-    guarded["readings"][0]["protected"] = [
-        {"by": "reference_list", "mechanism": "[M+H]+"}
-    ]
-    assert amine_calls(guarded, frozenset())[0].pins
+    named = {"by": by, "mechanism": "[M+H]+"}
+    guarded["readings"][0]["protected"] = [named] if by else []
+    present = frozenset({("C6H10O3", "[M+H]+")})
+
+    def call(**entry):
+        y = reading("C6H10O3", "[M+NH4]+", committed=True, **entry)
+        [found] = amine_calls(guarded, present, split={"readings": [y]})
+        assert found.kept
+        return found
+
+    assert call().pins is in_grid
+    assert call(plausible=False, fails="element_space").pins is outside_grid
+    # Another test's failure is no grid's refusal.
+    assert call(plausible=False, fails="senior_cap").pins is in_grid
 
 
 def test_an_impossible_amine_keeps_the_nh4_reading_pinned():
@@ -1038,6 +1065,36 @@ def test_a_uronium_amine_reading_with_an_admissible_nh4_reading_reads_4c():
     record = one["provenance"][IDENTIFICATION_LEVEL]
     assert record["level"] == scale.LEVEL_4C
     assert "contested" in record["ion_only_why"]
+
+
+@pytest.mark.parametrize(
+    ("judged", "level"),
+    [
+        ({}, scale.LEVEL_4C),
+        ({"plausible": False, "fails": "element_space"}, scale.LEVEL_4B),
+    ],
+)
+def test_a_uronium_rows_listed_y_reads_its_own_splits_grid(judged, level):
+    listed = copy.deepcopy(AMINE)
+    listed["readings"][0]["protected"] = [{"by": "reference_list"}]
+    split = split_of(
+        reading("C6H10O3", "[M+NH4]+", committed=True, **judged), own="[M+NH4]+"
+    )
+    one = row(
+        formula="C6H10O3",
+        mechanism="im-nh4",
+        ion="C6H14NO3+",
+        peak_facts=facts(split=split, amine=listed),
+    )
+    parent = row("r2", formula="C6H10O3", mechanism="im-mh", ion="C6H11O3+")
+    apply_levels(
+        [one, parent],
+        notation_by_id={**NOTATIONS, "im-mh": "[M+H]+", "im-nh4": "[M+NH4]+"},
+        measurement_model=ORBITRAP,
+        level_space=level_space(curated_formulas=["C6H10O3"]),
+        profile_name="UR",
+    )
+    assert one["provenance"][IDENTIFICATION_LEVEL]["level"] == level
 
 
 # --- hand rows, the record's reads and the vocabulary --------------------------------

@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from mascope_backend.api.new.peak_assignments import level_scale as scale
+from mascope_backend.api.new.peak_assignments.amine_facts import PROTECTED_HAND
 from mascope_backend.api.new.peak_assignments.level_competitors import (
     batch_spaces,
     opened_space,
@@ -422,18 +423,28 @@ def _ion_only(adduct: str, split: dict, *, record_made: bool) -> str:
 URONIUM_PARENTS = ("[M+H]+", "[M+CH4N2O+H]+")
 
 
+def _protected(entry: dict, in_grid: bool) -> bool:
+    """Whether Y's identity stands whatever the amine gate says (§6.5, step
+    2). The contract protects a neutral its list pass committed on a peak its
+    grid left unread, never one its grid made, whether a list names it or not.
+    So here: a person's row, and a listed neutral (the target library's, a
+    reference list's) the run's search grid does not hold."""
+    by = {kind.get("by") for kind in entry.get("protected") or [] if kind}
+    return PROTECTED_HAND in by or (bool(by) and not in_grid)
+
+
 def amine_calls(
     record: Optional[dict],
     committed: frozenset[tuple[str, str]],
     *,
+    split: Optional[dict] = None,
     tracking: Optional[Mapping[str, dict]] = None,
 ) -> Optional[tuple[AmineCall, ...]]:
     """The amine gate's calls on a row's ``[M+NH4]+`` readings (§6.5), in the
     gate's order, from what the amine facts recorded of each reading Y:
 
     1. Si in Y: kept, and the keep pins the split.
-    2. Y protected (a target library's row, a reference list naming it, a
-       person's row): kept, pinned.
+    2. Y protected (:func:`_protected`): kept, pinned.
     3. The verdict: on a batch, Y's NH4 trace against its parents' (a
        ``tracking`` record; kept as a tag, never a pin); alone, the
        no-time-series path: present where Y is committed under a uronium
@@ -446,10 +457,17 @@ def amine_calls(
     :param record: The row's (or batch peak's) amine facts.
     :param committed: The source's committed readings, ``(formula,
         mechanism)``, which the gate's own parent lookup reads by name.
+    :param split: The row's split record, which says whether the search grid
+        holds Y.
     :param tracking: Per Y, its tracking record on a batch; None alone.
     """
     if not isinstance(record, dict):
         return None
+    outside_grid = {
+        reading.get("formula")
+        for reading in (split or {}).get("readings") or []
+        if reading.get("fails") == TEST_ELEMENT_SPACE
+    }
     calls = []
     for entry in record.get("readings") or []:
         if not isinstance(entry, dict) or not entry.get("formula"):
@@ -465,7 +483,7 @@ def amine_calls(
                 )
             )
             continue
-        if entry.get("protected"):
+        if _protected(entry, in_grid=y not in outside_grid):
             calls.append(AmineCall(y, True, True, "protected identity", admissible))
             continue
         verdict, how = _amine_verdict(
@@ -662,7 +680,9 @@ def sample_pair(row: dict, run: RunFacts, *, record_made: bool = False) -> PairF
         label_ion=bool(label.get("ion")),
         label_channel=bool(label.get("adduct")),
         label_neutral=bool(label.get("neutral")),
-        amine=amine_calls(facts.get(AMINE), run.committed) if run.uronium else None,
+        amine=amine_calls(facts.get(AMINE), run.committed, split=split)
+        if run.uronium
+        else None,
         lines=lines,
         line_texts=texts,
         structures=structures if isinstance(structures, int) else None,

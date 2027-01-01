@@ -834,7 +834,7 @@ def batch_pair(
         label_channel=bool(label.get("adduct")),
         label_neutral=bool(label.get("neutral")),
         label_refused=isinstance(label_line, dict) and bool(label_line.get("alien")),
-        amine=_amine(record),
+        amine=_amine(record, split),
         lines=lines,
         line_texts=texts,
         c13_exact=exact,
@@ -886,7 +886,7 @@ def _ion_only(adduct: str, split: dict, tof_set: dict) -> str:
     return ""
 
 
-def _amine(record: dict) -> Optional[tuple]:
+def _amine(record: dict, split: dict) -> Optional[tuple]:
     """The amine gate's calls on a uronium batch peak's ``[M+NH4]+``
     readings, each Y's tracking read for the gate's verdict."""
     amine = record.get(BATCH_AMINE)
@@ -906,7 +906,7 @@ def _amine(record: dict) -> Optional[tuple]:
         for found in parent.get("present_as") or []
         if isinstance(found, dict)
     )
-    return amine_calls(amine, committed, tracking=tracking)
+    return amine_calls(amine, committed, split=split, tracking=tracking)
 
 
 # --- the series exclusion ---------------------------------------------------------
