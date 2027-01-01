@@ -132,6 +132,30 @@
           The backend on {{ inventory_hostname }} did not reach healthy within
           10 minutes (last state: '{{ backend_health.stdout | trim }}').
 
+    # The doctor below fails a container whose health still reads "starting",
+    # as the frontend's does until its first probe, some 10 s after it starts.
+    # A release from before the frontend had a healthcheck reads "none".
+    - name: Wait for the frontend container to report healthy
+      ansible.builtin.shell:
+        cmd: >-
+          {% raw %}docker inspect --format
+          '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}'
+          mascope_prod_frontend{% endraw %}
+      register: frontend_health
+      changed_when: false
+      failed_when: false
+      retries: 30
+      delay: 10
+      until: frontend_health.stdout | trim in ['healthy', 'none']
+
+    - name: Confirm the frontend is healthy
+      ansible.builtin.assert:
+        that: frontend_health.stdout | trim in ['healthy', 'none']
+        fail_msg: >-
+          The frontend on {{ inventory_hostname }} did not reach healthy within
+          5 minutes (last state: '{{ frontend_health.stdout | trim }}').
+          'mascope prod logs frontend' there says why.
+
     - name: Record the frontend image after the reboot
       ansible.builtin.shell:
         cmd: >-
