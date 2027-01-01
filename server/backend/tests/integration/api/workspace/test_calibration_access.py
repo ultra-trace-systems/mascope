@@ -380,10 +380,10 @@ async def test_sample_calibration_read_as_outsider_forbidden(
 
 @pytest.mark.asyncio
 async def test_instrument_calibration_read_takes_no_sample_check(
-    guest_client, calibration_reads
+    acq_guest_client, calibration_reads
 ):
-    """The instrument form names no sample, so the sample check leaves it be."""
-    resp = await guest_client.get(
+    """The instrument form names no sample: a guest of the instrument reads it."""
+    resp = await acq_guest_client.get(
         "/api/calibration/mz_calibration", params={"instrument": "test-orbion"}
     )
     assert resp.status_code == 200, resp.text

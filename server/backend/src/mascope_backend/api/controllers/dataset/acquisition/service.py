@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     func,
+    or_,
     select,
 )
 from sqlalchemy.exc import IntegrityError
@@ -238,6 +239,37 @@ async def instrument_type_of(instrument: str) -> str | None:
     return recorded or resolve_instrument_type(instrument, throw=False)
 
 
+async def _instrument_reader_rooms(workspace_id: str) -> list[str]:
+    """The rooms of the accounts that may read an instrument's files.
+
+    Those ``check_instrument_workspace_access`` lets through as a guest: the
+    members of the instrument's workspace, and global admins, owners and
+    superusers. Each account's own ``user-<id>`` room, because nobody has
+    joined the room of a workspace that was made a moment ago. An account
+    owing a password change keeps that room and may read nothing, so it is
+    left out, as it is from the signed-in room.
+
+    :param workspace_id: The instrument's system workspace
+    :return: The room names
+    """
+    members = select(WorkspaceMember.user_id).where(
+        WorkspaceMember.workspace_id == workspace_id
+    )
+    async with async_session() as session:
+        user_ids = await session.scalars(
+            select(User.id).where(
+                User.is_active.is_(True),
+                User.must_change_password.is_(False),
+                or_(
+                    User.id.in_(members),
+                    User.is_superuser.is_(True),
+                    User.role_id >= _role_levels["admin"],
+                ),
+            )
+        )
+        return [f"user-{user_id}" for user_id in user_ids]
+
+
 @api_controller()
 async def get_acquisition_dataset(
     instrument: str,
@@ -322,11 +354,10 @@ async def get_acquisition_dataset(
         room=workspace_id,
     )
 
-    instrument_type = await instrument_type_of(instrument)
-    await emit_record_created(
-        record_type="instrument",
-        record_id=instrument,
-        record={"instrument": instrument, "type": instrument_type},
+    # A reload that names no instrument: a socket whose session was ended keeps
+    # the account's own room, and only the list request checks the session.
+    await emit_record_reload(
+        record_type="instrument", room=await _instrument_reader_rooms(workspace_id)
     )
 
     runtime.logger.info(f"Created ACQUISITION dataset '{year_str}' for {instrument}")
