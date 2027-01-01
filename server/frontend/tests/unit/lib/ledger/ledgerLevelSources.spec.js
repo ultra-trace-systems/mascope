@@ -203,6 +203,10 @@ describe('LedgerLevelSources', () => {
 
     expect(own.find('.level-tag').attributes('data-level')).toBe('4b')
     expect(own.text()).toContain('The batch states this level')
+    expect(own.text().replace(/\s+/g, ' ')).toContain(
+      'The level of its samples read together, with the facts only the batch has. ' +
+        'Under it, the level of each sample alone.'
+    )
     expect(own.text()).toContain('Why: the bromine lock puts out C8H9NO4')
     expect(own.text()).toContain('Would lift it: MS/MS')
     const html = wrapper.html()

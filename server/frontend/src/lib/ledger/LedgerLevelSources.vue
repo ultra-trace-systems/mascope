@@ -21,15 +21,14 @@ import {
  * ledger's Level cell; kept apart from the ledger, so a card for a batch row
  * (MAS-1298) can show the same.
  *
- * The ledger shows the batch's own level (step 5.8c): the one most of a batch
- * peak's members hold under the batch's isotope checks, else, where the batch
- * states none, the level stated of most of its members for the consensus
- * formula. Either way "the sample the level comes from" is a set, and the set
- * can hide better ones. This lists the members' own split, the lines of the
- * level most of them state, the best level any member states where it is
- * better, and the members that state none. The batch's own level, where it
- * states one, comes first, and a live batch-level claim, where the row shows
- * one, before it.
+ * The ledger shows the batch's own level: a batch peak's members read together
+ * as one reading. Where the batch states none, it shows the level stated of
+ * most of its members for the consensus formula. Either way "the sample the
+ * level comes from" is a set, and the set can hide better ones. This lists the
+ * members' own split, the lines of the level most of them state, the best
+ * level any member states where it is better, and the members that state none.
+ * The batch's own level, where it states one, comes first, and a live
+ * batch-level claim, where the row shows one, before it.
  *
  * It reads nothing itself: the members are the level-sources read
  * (`GET /batch-peaks/batch/{id}/levels/{batch_peak_id}`), asked by the
@@ -131,7 +130,7 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       </p>
     </section>
 
-    <!-- The batch's own level, read off its members under its isotope checks. -->
+    <!-- The batch's own level, its members read together. -->
     <section v-if="batchLevel" class="claim" data-testid="level-batch">
       <div class="heading">
         <BaseLevelTag
@@ -144,8 +143,8 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       <p v-if="batchLevel.evidence" class="line"><b>Why:</b> {{ batchLevel.evidence }}</p>
       <p v-if="batchLevel.lift" class="line"><b>Would lift it:</b> {{ batchLevel.lift }}</p>
       <p class="note">
-        The level most of its samples' runs give, after the batch's isotope checks. Under it, the
-        level of each sample before those checks.
+        The level of its samples read together, with the facts only the batch has. Under it, the
+        level of each sample alone.
       </p>
     </section>
 
