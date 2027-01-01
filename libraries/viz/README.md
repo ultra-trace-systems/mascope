@@ -1076,11 +1076,18 @@ the zone times are shown in. The same scope finds the same store: give
 `view` takes `--keys` (repeated; `series`, `diurnal` and `periods` need
 them, the other views take every key of the store without), `--cadence`,
 `--normalise` (repeated, the sum of the keys it names), `--stat`, `--by`,
-`--period`, `-n`, `--min-gap`,
+`--period`, `-n`, `--min-present`, `--min-gap`,
 `--window-from` and `--window-to` (the samples it reads; for `spectrum`,
 the period), and `--other-from` and `--other-to` (the period `spectrum`
 compares with). An option the view does not take is refused, not ignored.
-`view top --by median` lists the store's brightest keys.
+`view top --by median` lists the store's brightest keys. `view top` ranks
+only the keys present in at least half the samples compared, as
+`top_species` does; `--min-present` sets that share, from 0 to 1, and
+`--min-present 0` ranks every key. Its summary names the floor it applied,
+and its PRESENT column gives each key's presence with its values over the
+window's samples that could hold one (`33% (1,440/4,320)`). By `ratio` the
+presence is the lower of the first and last periods', by `new` the last
+period's, so it can differ from that count.
 
 `list` and `describe` read the chart registry (`charts/registry.py`):
 they are how a person or a coding agent finds what to draw, and

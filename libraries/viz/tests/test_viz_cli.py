@@ -840,6 +840,10 @@ def test_the_views_options_reach_the_views(synced, short_campaign):
     assert (got["by"], got["period"]) == ("ratio", "day")
     assert len(payload("view", "top", *DATASET)["entries"]) == 10
     assert len(payload("view", "top", *DATASET, "-n", "3")["entries"]) == 3
+    # Not given, the view's own floor applies; given, it reaches the view
+    assert attrs("top")["min_present"] == 0.5
+    assert attrs("top", "--min-present", "0.25")["min_present"] == 0.25
+    assert attrs("top", "--min-present", "0")["min_present"] == 0
     got = attrs(
         "spectrum", "--window-from", "2026-06-01", "--window-to", "2026-06-02",
         "--other-from", "2026-06-04", "--other-to", "2026-06-05",
@@ -1159,9 +1163,66 @@ def test_the_entries_of_top_are_its_ranking(synced):
     )
     assert [e["value"] for e in found["entries"]] == pytest.approx(list(frame["value"]))
     shown = text("view", "top", *DATASET, *ranked)
-    assert shown.count("\n") == 3 + 1 + 4 + 2
-    # None of them is new
-    assert all(line.endswith("  no") for line in shown.splitlines()[4:8])
+    assert shown.count("\n") == 4 + 1 + 4 + 2
+    # None of them is new, and each is present in every sample
+    rows = [line.split() for line in shown.splitlines()[5:9]]
+    assert all(row[-3:-1] == ["no", "100%"] for row in rows)
+
+
+def test_top_lists_a_key_under_the_presence_floor_only_when_lowered(
+    server, short_campaign
+):
+    # Read in one batch of three: present in a third of the samples
+    sparse = _ion(short_campaign)
+    for batch in server.batch_ids[1:]:
+        ions = server.ions[batch]
+        at = ions["target_ion_id"] == sparse.removeprefix("ion:")
+        ions.loc[at, ["intensity", "match_category"]] = 0
+    payload("store", "sync", *DATASET)
+    every = ["-n", "100"]
+
+    found = payload("view", "top", *DATASET, *every)
+    assert sparse not in [entry["key"] for entry in found["entries"]]
+    shown = text("view", "top", *DATASET, *every)
+    assert "  present in at least 50% of the window's samples\n" in shown
+    assert f'"{sparse}"' not in shown
+
+    found = payload("view", "top", *DATASET, *every, "--min-present", "0")
+    (entry,) = [entry for entry in found["entries"] if entry["key"] == sparse]
+    assert entry["n_samples"] == len(short_campaign.tables["samples"])
+    assert entry["n"] == entry["n_samples"] // 3
+    assert entry["presence"] == pytest.approx(1 / 3)
+    shown = text("view", "top", *DATASET, *every, "--min-present", "0")
+    assert "  present in at least 0% of the window's samples\n" in shown
+    lines = shown.splitlines()
+    header = next(line for line in lines if line.lstrip().startswith("RANK"))
+    assert header.split()[-1] == "PRESENT"
+    (row,) = [line for line in lines if f'"{sparse}"' in line]
+    n, n_samples = f"{entry['n']:,}", f"{entry['n_samples']:,}"
+    assert row.endswith(f"  33% ({n}/{n_samples})")
+
+    # The floor named as the ranking compares
+    shown = text("view", "top", *DATASET, "--by", "ratio", "--min-present", "0.25")
+    assert "  present in at least 25% of each of the first and last periods' " in shown
+    shown = text("view", "top", *DATASET, "--by", "new")
+    assert "  present in at least 50% of the last period's samples\n" in shown
+
+
+def test_a_presence_reads_rounded_down():
+    # A key just under a 50% floor never reads as 50%
+    assert [cli._share(v) for v in (0.499, 0.5, 0.29, 1.0, 0)] == [
+        "49%", "50%", "29%", "100%", "0%"
+    ]  # fmt: skip
+    assert cli._share(float("nan")) == "-"
+
+
+def test_the_presence_floor_is_a_share(synced):
+    for floor in ("1.5", "-0.1"):
+        result = run("view", "top", *DATASET, "--min-present", floor)
+        assert result.exit_code == 2, result.stdout
+    failed = payload("view", "series", *DATASET, "-k", "tic", "--min-present", "0.2",
+                     code=1)  # fmt: skip
+    assert "View series takes no --min-present" in failed["message"]
 
 
 def test_a_key_without_a_name_goes_by_its_formula_and_the_tic_by_its_own(server):
