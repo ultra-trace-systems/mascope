@@ -4597,8 +4597,15 @@ the backend starts. Investigate that, and an unhealthy backend, with
 `mascope prod logs backend` (and `mascope prod logs db_init` for a migration):
 a backend that runs but cannot reach Postgres or Redis says which in a
 `Backend not ready - ...` line, and `mascope prod doctor` shows whether
-`postgres` and `redis` themselves are up. To
-roll back manually: if a migration ran, first stop the app
+`postgres` and `redis` themselves are up.
+
+Once the cause is fixed, run the same update again with
+`mascope prod update --version v<new>`, not `mascope prod up`. A checkout moves
+to the new release only when an update succeeds. Until then `mascope prod up`
+and a reboot start the previous release, on a database the new one may already
+have migrated.
+
+To roll back manually: if a migration ran, first stop the app
 (`mascope prod docker stop backend file_converter`) and restore the
 pre-migration dump (`mascope prod db backup list`, then
 `mascope prod db restore <dump> --yes`). The restore is refused while the app
