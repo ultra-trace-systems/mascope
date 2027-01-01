@@ -225,6 +225,12 @@ for (const scheme of ['light', 'dark']) {
       // The legend's TIC glyph is drawn in the TIC's own colour.
       const tic = chart.traces.find((trace) => trace.name === 'TIC')
       expect(hex(tic.glyph)).toBe(hex(tic.colour))
+      // The TIC is the first legend entry, above the fold however many ions
+      // are listed (MAS-1720), though its trace is drawn last.
+      expect(chart.traces.at(-1).name).toBe('TIC')
+      await expect(page.locator('#ChartBatchOverview .legend .legendtext').first()).toHaveText(
+        'TIC'
+      )
 
       await page.mouse.move(0, 0)
       await expect(page.locator('#ChartBatchOverview')).toHaveScreenshot(
