@@ -55,6 +55,7 @@ from mascope_backend.api.new.peak_assignments.row_sources import named_by_a_list
 from mascope_backend.api.new.peak_assignments.row_terms import LEVEL_SPACE_KEY
 from mascope_tools.composition.decompositions import (
     TEST_ELEMENT_SPACE,
+    TEST_OXYGEN_CAP,
     is_ion_only,
     reagent_isobar,
     same_channel,
@@ -343,12 +344,13 @@ def split_space(
 
 def _judged(entry: dict, space: Optional[LevelSpace], own: Optional[str]) -> Reading:
     """One recorded decomposition as the split reads it: a count test's
-    failure stands; the element space and the windows are asked of ``space``
-    (as recorded where there is none)."""
+    failure stands, but for the oxygen cap, which a curated formula passes;
+    the element space and the windows are asked of ``space`` (as recorded
+    where there is none)."""
     neutral = str(entry.get("formula") or "")
     adduct = str(entry.get("mechanism") or "")
     fails, outside = entry.get("fails"), tuple(entry.get("outside") or ())
-    if space is not None and fails in (None, TEST_ELEMENT_SPACE):
+    if space is not None and fails in (None, TEST_ELEMENT_SPACE, TEST_OXYGEN_CAP):
         status, detail = space.verdict(counts_of(neutral) or {}, neutral)
         fails = detail if status == OUT else None
         outside = tuple(detail) if status == WINDOWS else ()

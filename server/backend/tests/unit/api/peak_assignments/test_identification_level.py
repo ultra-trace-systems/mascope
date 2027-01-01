@@ -636,6 +636,54 @@ def test_a_count_tests_failure_stands_in_every_space():
     assert "(senior_cap)" in record["split"]["how"]
 
 
+#: What Stage A writes on a row whose neutral a reference list names, which
+#: the chemistry setters spare.
+LISTED = [{"name": "a listed compound"}]
+
+
+def test_a_listed_radicals_split_is_open():
+    # HO2 on a nitrate source: its list names it, so its ion is counted, and
+    # no closed-shell neutral is left to pin.
+    split = split_of(
+        reading(
+            "HO2", "[M+NO3]-", committed=True, plausible=False, fails="odd_electron"
+        )
+    )
+    radical = row(
+        formula="HO2",
+        ion="HNO5-",
+        peak_facts=facts(split=split),
+        reference_identities=LISTED,
+    )
+    listed = level_space(curated_formulas=["HO2"])
+    record = level_of(radical, space=listed)
+    assert record["level"] == scale.LEVEL_4C
+    assert record["split"]["how"] == (
+        "committed neutral not plausible (odd_electron); 0 plausible"
+    )
+
+
+def test_a_listed_formula_is_not_asked_the_oxygen_cap():
+    # Over 2 O per C, N, S or P and 4: the contract asks a listed one nothing.
+    def over_the_cap() -> dict:
+        split = split_of(
+            reading(
+                "CH2O7", "[M+NO3]-", committed=True, plausible=False, fails="oxygen_cap"
+            )
+        )
+        return row(
+            formula="CH2O7",
+            ion="CH2NO10-",
+            peak_facts=facts(split=split),
+            reference_identities=LISTED,
+        )
+
+    record = level_of(over_the_cap())
+    assert "(oxygen_cap)" in record["split"]["how"]
+    listed = level_of(over_the_cap(), space=level_space(curated_formulas=["CH2O7"]))
+    assert listed["split"]["pinned"] is True
+
+
 def own_line(**changes) -> dict:
     return {
         "elements": {"Cl": 1},

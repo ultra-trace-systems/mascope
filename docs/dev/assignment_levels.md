@@ -190,6 +190,12 @@ Mascope's facts:
   `[M+Br]-` is then open against X + HBr through `[M-H]-`, as in the contract,
   though no grid holds bromine. A run that recorded no level space is marked
   `needs_rerun`.
+- **A listed formula** is in the space whatever it is, as the contract asks a
+  curated one nothing: a radical a list names (HO2) is counted as its ion, and
+  its split stays open, since as a decomposition it is still asked the valence
+  tests. Any other neutral neither space holds is levelled in the shadow where
+  another of the profile's channels reads a plausible neutral off its ion
+  (`LevelSpace.reaches`), else in the widened space, else it is untestable.
 - **What a batch's series reads.** A pair the pass rejects or holds under a
   ceiling is no member of a chain, no second route of another pair and no ion a
   competitor's shift can land on. A pair pinned only by an element its own line
@@ -199,10 +205,10 @@ Mascope's facts:
   unrejected members, itself included, one named compound gives no 3c. A sample
   alone has no chain and no hold.
 - **Left different from the contract's split.** The level space lacks the
-  contract's minimum carbon for a halogen in a neutral (MAS-1698's space), a
-  listed formula is still asked the oxygen cap, and a bromine ion's merged
-  lines are not tested jointly (`br_own_line_open`, below). The locked side
-  channels' readings are those the run recorded, a disclosure and no level.
+  contract's minimum carbon for a halogen in a neutral (MAS-1698's space), and
+  a bromine ion's merged lines are not tested jointly (`br_own_line_open`,
+  below). The locked side channels' readings are those the run recorded, a
+  disclosure and no level.
 - **A row no stage elected** (a person's, a batch's listed species) reads the
   ion formula at best, 4c, where its run's facts reach it, and 5a where no run
   enumerated its competitors.
@@ -683,7 +689,7 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | `label_veto` (rule K): a 14N line in excess, a 14N line without its 15N partner, the 13C shadow, a 15N reading without its 14N twin; the alien set | each 14N nitrate reading of a labelled batch records `label_line`: `excess` (its median 14N/15N over the batch's cluster ratio above 2; the cluster ratio per sample is the median 14N/15N of the CHO neutrals committed on `[M+^NO3]-`, the pair under test and any shadow left out, each reference holding both lines in 3 samples or more where the reference asks 100 spectra, and its impurity twin detectable in as many where the reference asks a 15N line of 1000 counts), `absent` (its partner in at most 0.2 of 10 samples or more), `shadow` (Orbitrap, 50 samples or more) and `alien`; a labelled reading whose twin 4.2g read `absent` records `no_twin`; both listed under `label_veto`. The excess reads over 3 samples holding both, the reference's cluster statistics over 50 spectra | recorded: MAS-1701 |
 | The committed reading contradicted by its own lines, tests (a), (b), (c) (§5.3) | an absent line in one sample (`tier_reasons.REASON_ABSENT_LINE`), 5b today, as before. Beside it, tests (a), (b) and (c) of the committed reading and `contradicted`, over its one sample on each row (`peak_facts.isotope_lines.source`) and over a batch peak's samples in its level record (`pair_facts.isotope_lines`): step 1's rows | recorded: MAS-1699 |
 | A `below_assignability` setter of implausible chemistry; a below flag no setter explains | the plausibility floor (`formula_shape.PLAUSIBILITY_FLOOR`), 5b today; the shape rules cap the tier at candidate (`odd_electron`, `oxygen_free_cluster`, `polyhalide_cluster`, `oxygen_lattice`, `carbon_free`, `nox_skeleton`); `below_assignability` comes from the evidence band and the mass gate past z 6 | decision: MAS-1710 |
-| Nothing enumerable: no ion composition, or a neutral outside the enumerable space | a formula that does not parse; a committed neutral no widening of the level space admits records `widened.admitted: false` in its competitors (`level_competitors.space_of_row`), one that fails a count test (a half-integer DBE, Senior's cap, the oxygen cap) | recorded: MAS-1698 |
+| Nothing enumerable: no ion composition, or a neutral outside the enumerable space | a formula that does not parse; a committed neutral no widening of the level space admits records `widened.admitted: false` in its competitors (`level_competitors.space_of_row`), one that fails a count test (a half-integer DBE, Senior's cap, the oxygen cap), that no list names and whose ion no other channel reads a plausible neutral off | recorded: MAS-1698 |
 | The lowconf ceiling: engine confidence Low or Suspect in every file | MAS-1710 (2A) reads the evidence in its place: a pair under 0.80 in every sample, and the samples at or above it that lift it (`fluorine_facts.lowconf_fact`), pooled per batch peak on its level record (`pair_facts.lowconf`). 0.80 is the score at which peaky's grade turns from Low to Good (`PassConfig.tau_good`), stated once (`fluorine_facts.LOWCONF_EVIDENCE`): the level's own bar, no band of the tier's (MAS-1937; it was 0.45 before). The level reads each sample's evidence against it, never a stored verdict | recorded: MAS-1708; the bar: MAS-1634 |
 | The fluorine ceiling: unconfirmed fluorine, its CF2 ladder, `f_ladder_lift`; a refuted ladder is a setter | each fluorine row's `peak_facts.fluorine` (the count, the 34S, 37Cl or 81Br line of its own that confirms it, `unconfirmed` at F 4 or more without one) and `peak_facts.cf2_ladder` (the members at ±1 to ±3 CF2 and which are committed, what refutes it: its 13C line, gated on an Orbitrap at a predicted S/N of 10, or the 14N twin of its 15N alias; an untested alias; `lifts` and `full`), recorded after the tiering pass (`fluorine_facts`); pooled per batch peak (`pair_facts.fluorine`, with `f_ladder_lift`). Peaky's PFCA exemption is a rule, the level's. On a TOF only a 13C line that reads too few carbons refutes, as no M+1 model is fitted | recorded: MAS-1708 |
 | `ion_only`: an ion-only channel, an acid cluster, a record-made row (§3.2, §8) | the mechanism's notation (an electron transfer adds no reagent unit, `identification_level.reagent_unit`); rows no stage elected (`hand_level`, `known_species.listed_species_row`) | derivable; the acid cluster recorded (MAS-1709) |

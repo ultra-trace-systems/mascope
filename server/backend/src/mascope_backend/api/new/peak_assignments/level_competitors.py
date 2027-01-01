@@ -28,8 +28,9 @@ identification level reads it (``level_inputs``); it moves no row or tier.
   more, or the engine's reading of the peak as another ion's line);
   ``not_counted``, the ions only the shadow space proposes; ``kept_out``,
   those only the context's windows keep out, each with the windows it fails;
-  and the space the row was levelled in: the level space, the shadow, or the
-  space widened to admit it (what was raised, the window kinds admitted).
+  and the space the row was levelled in: the level space; the shadow, also
+  where only another channel reads its ion there; or the space widened to
+  admit it (what was raised, the window kinds admitted).
 - **A row's own-line opening** (:data:`peak_facts.OWN_LINE_OPEN`,
   :func:`own_line_open`): on a urea or charge-transfer Orbitrap run, a
   chlorine or bromine reading the space refuses, asked whether its own in-band
@@ -428,11 +429,16 @@ def space_of_row(
     formula: str | None,
     level: LevelSpace,
     shadow: LevelSpace | None,
+    *,
+    ion: str | None = None,
+    channels: Iterable[str] = (),
 ) -> tuple[str, LevelSpace, dict | None]:
     """The space a committed reading is levelled in: the level space where it
-    admits the reading; else the shadow where that does; else the space
-    widened to admit its class (``LevelSpace.widened``), from the shadow where
-    there is one. A curated formula passes every space, so it is judged by its
+    admits the reading; else the shadow where that does, or where one of the
+    profile's ``channels`` reads a plausible neutral off its ``ion``
+    (``LevelSpace.reaches``); else the space widened to admit its class
+    (``LevelSpace.widened``); the last two from the level space where there is
+    no shadow. A curated formula passes every space, so it is judged by its
     heteroatoms: one no level profile carries together and a shadow profile
     does is levelled in the shadow."""
     if counts is None:
@@ -449,16 +455,14 @@ def space_of_row(
         return SPACE_SHADOW, shadow, None
     if shadow is not None and shadow.admits(counts, formula):
         return SPACE_SHADOW, shadow, None
-    base = shadow if shadow is not None else level
+    name, base = (SPACE_LEVEL, level) if shadow is None else (SPACE_SHADOW, shadow)
+    if base.reaches(ion, channels):
+        return name, base, None
     widened = base.widened(counts, formula)
     if widened is None:
         return SPACE_LEVEL, level, {"admitted": False}
     space, record = widened
-    return (
-        SPACE_WIDENED,
-        space,
-        {"from": SPACE_SHADOW if shadow is not None else SPACE_LEVEL, **record},
-    )
+    return SPACE_WIDENED, space, {"from": name, **record}
 
 
 def _carries(space: LevelSpace, elements: Sequence[str]) -> bool:
@@ -1028,7 +1032,14 @@ def record_level_space(
     spaces = {}
     for row in recording:
         formula = row.get("assigned_formula")
-        spaces[id(row)] = space_of_row(counts_of(formula), formula, level, shadow)
+        spaces[id(row)] = space_of_row(
+            counts_of(formula),
+            formula,
+            level,
+            shadow,
+            ion=row.get("ion_formula"),
+            channels=record["profile_channels"],
+        )
     record["own_line_opened"] = _record_own_lines(
         recording,
         spaces,
@@ -1266,8 +1277,14 @@ def batch_peak_competitors(
             windows.append((float(mz), mu - K_SIGMA * sigma, mu + K_SIGMA * sigma))
         if pooled is None or not windows:
             continue
-        counts = counts_of(peak.get("formula"))
-        space = space_of_row(counts, peak.get("formula"), level, shadow)
+        space = space_of_row(
+            counts_of(peak.get("formula")),
+            peak.get("formula"),
+            level,
+            shadow,
+            ion=peak.get("ion_formula"),
+            channels=own_channels,
+        )
         asked.append((peak, pooled, windows, space))
     found = _grouped_probes(
         [

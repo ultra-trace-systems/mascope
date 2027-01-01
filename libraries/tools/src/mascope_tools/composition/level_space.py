@@ -39,13 +39,17 @@ level (``docs/dev/assignment_levels.md``, "The fact map", step 1):
 - **The shadow space**: every family enough files opened, mixtures kept. An
   ion only it proposes is no competitor; it is listed apart, *not counted*.
 - **A committed reading the space drops** is levelled in the shadow where the
-  shadow admits it, else in the space widened to admit it (:meth:`LevelSpace.
-  widened`): its element caps raised to its counts, and a window failure of
-  the kind its own is admitted, so competitors of its own class still count.
-- **The curated formulas** (the run's reference lists) pass every profile and
-  the windows, and are asked the count tests alone, as the contract asks them
-  (§6.2: no negative count, no labelled atom, an integer DBE of at least 0
-  under Senior's cap, the oxygen cap).
+  shadow admits it, or where another channel reads a plausible neutral off its
+  ion (:meth:`LevelSpace.reaches`): the space then holds the ion, and counts
+  its competitors as it is. Else it is levelled in the space widened to admit
+  it (:meth:`LevelSpace.widened`): its element caps raised to its counts, and
+  a window failure of the kind its own is admitted, so competitors of its own
+  class still count.
+- **The curated formulas** (the run's reference lists) pass every profile, the
+  windows, the valence tests and the oxygen cap, as the contract's space asks
+  a curated formula nothing: a list that names a radical (HO2) names its ion.
+  As a *decomposition* of an ion one is still asked the valence tests (§6.2),
+  so a listed radical's split stays open.
 
 Chlorine and bromine on a positive run open no family space: the contract's
 positive families of them are isotope-gated, and a row opens its halogen for
@@ -72,7 +76,10 @@ import numpy as np
 from mascope_tools.composition.composition_search import find_compositions
 from mascope_tools.composition.decompositions import (
     TEST_ELEMENT_SPACE,
+    TEST_OXYGEN_CAP,
+    VALENCE_TESTS,
     failed_test,
+    is_ion_only,
     windows_outside,
 )
 from mascope_tools.composition.models import CompositionSearchConfig
@@ -86,6 +93,7 @@ from mascope_tools.composition.utils import (
     formula_identity,
     ion_counts,
     ion_identity,
+    neutral_counts,
     parse_composition,
     parse_ionization,
     to_hill_order,
@@ -224,6 +232,10 @@ def channel_adds(notation: str | None) -> dict[str, int]:
         return {}
 
 
+#: The count tests a curated formula is not asked (:meth:`LevelSpace.verdict`).
+_CURATED_PASSES = frozenset({*VALENCE_TESTS, TEST_OXYGEN_CAP})
+
+
 def _count_test(counts: Mapping[str, int]) -> str | None:
     """The first count test of a plausible neutral it fails (§6.2), the
     element space aside: a negative count, empty, a labelled atom, DBE."""
@@ -285,8 +297,8 @@ class LevelSpace:
     :param profiles: Its element spaces (:func:`space_profiles`).
     :param windows: The context's ratio windows, a filter.
     :param nox_skeleton: Whether the windows read an organonitrate's skeleton.
-    :param curated: The curated formulas' identities, which pass every profile
-        and the windows.
+    :param curated: The curated formulas' identities, which pass every
+        profile, the windows, the valence tests and the oxygen cap.
     :param accepts: The window kinds a widened space admits (:meth:`widened`).
     :param families: The open families' elements, for the record.
     """
@@ -311,10 +323,10 @@ class LevelSpace:
         """
         held = {element: count for element, count in counts.items() if count}
         test = _count_test(held)
+        if test in (None, *_CURATED_PASSES) and self._is_curated(formula):
+            return IN, None
         if test is not None:
             return OUT, test
-        if formula and formula_identity(formula) in self.curated:
-            return IN, None
         if not any(_inside(held, profile) for profile in self.profiles):
             return OUT, TEST_ELEMENT_SPACE
         outside = windows_outside(held, self.windows, self.nox_skeleton)
@@ -322,9 +334,34 @@ class LevelSpace:
             return IN, None
         return WINDOWS, outside
 
+    def _is_curated(self, formula: str | None) -> bool:
+        return bool(formula) and formula_identity(formula) in self.curated
+
     def admits(self, counts: Mapping[str, int], formula: str | None = None) -> bool:
         """Whether the space admits a neutral (:meth:`verdict` is ``IN``)."""
         return self.verdict(counts, formula)[0] == IN
+
+    def reaches(self, ion: str | None, channels: Iterable[str]) -> bool:
+        """Whether a channel reads a plausible neutral of the space off an ion:
+        one that passes the count tests, a curated one too (§6.2), and that
+        the space admits. The ion-only channels read none.
+
+        :param ion: The ion's formula, with its charge.
+        :param channels: The channels, as notations.
+        """
+        identity = ion_identity(ion)
+        held = counts_of(identity[0]) if identity else None
+        for notation in channels if held else ():
+            if not notation or is_ion_only(notation):
+                continue
+            try:
+                neutral = neutral_counts(held, parse_ionization(str(notation)))
+            except Exception:  # noqa: BLE001 - an unread channel reads nothing
+                continue
+            if neutral and _count_test(neutral) is None:
+                if self.admits(neutral, to_hill_order(neutral)):
+                    return True
+        return False
 
     def widened(
         self, counts: Mapping[str, int], formula: str | None = None

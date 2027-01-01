@@ -436,6 +436,50 @@ class TestTheWindowsAndTheShadow:
         assert space[0] == "widened"
         assert space[2]["raised"] == {"Cl": [0, 1]}
 
+    def test_a_listed_radical_is_levelled_in_the_space_as_it_is(self):
+        # HO2, an analyte of a bromide source its list names as the radical it
+        # is: no neutral a widening admits, and no untestable row.
+        level, shadow = spaces(curated=["HO2"])
+        space = LC.space_of_row(counts_of("HO2"), "HO2", level, shadow)
+        assert space == ("level", level, None)
+        unlisted, shadow = spaces()
+        space = LC.space_of_row(counts_of("HO2"), "HO2", unlisted, shadow)
+        assert space == ("level", unlisted, {"admitted": False})
+
+    def test_an_ion_another_channel_reaches_is_counted_in_the_space_as_it_is(self):
+        # A superoxide cluster of a radical: no closed-shell neutral, but its
+        # ion is C10H16O7's through [M-H]-, which the space holds.
+        level, shadow = spaces()
+        assert shadow is None
+        asked = (counts_of("C10H15O5"), "C10H15O5", level, None)
+        space = LC.space_of_row(*asked, ion="C10H15O7-", channels=["[M-H]-"])
+        assert space == ("level", level, None)
+        space = LC.space_of_row(*asked, ion="C10H15O7-", channels=["[M+NO3]-"])
+        assert space == ("level", level, {"admitted": False})
+
+    def test_a_rows_ion_is_asked_of_the_profiles_channels(self):
+        # Bromoacetic acid's bromide cluster, committed as the radical the
+        # dibromide channel leaves: the shadow, the widest space, holds it.
+        ion_formula, mz = ion("C2H3O2", "[M+Br2]-")
+        reached = row("C2H2O4", "m-br") | {
+            "assigned_formula": "C2H3O2",
+            "ion_formula": ion_formula,
+            "ionization_mechanism_id": "m-br2",
+            "sample_peak_mz": mz * (1 + 1e-6),
+        }
+        # A radical through the reagent's own channel: each reading is one.
+        radical = row("C10H17O5", "m-br", peak="p2", row_id="r2")
+        LC.record_level_space(
+            [reached, radical],
+            notation_by_id={**NOTATIONS, "m-br2": "[M+Br2]-"},
+            resolved=resolved(P.BR),
+            window=WINDOW,
+        )
+        fact = reached["provenance"][PEAK_FACTS][COMPETITORS]
+        assert fact["space"] == "shadow" and "widened" not in fact
+        fact = radical["provenance"][PEAK_FACTS][COMPETITORS]
+        assert fact["widened"] == {"admitted": False}
+
     def test_a_curated_formula_whose_elements_only_the_shadow_carries(self):
         level, shadow = spaces(opened=["F"], curated=["C8HF15O2", "C2H7O4P"])
         space = LC.space_of_row(counts_of("C8HF15O2"), "C8HF15O2", level, shadow)
@@ -980,6 +1024,32 @@ class TestTheBatch:
         assert channels("C10H16O7", "[M+NO3]-") == {"[M+NO3]-"}
         # ... and the same ion read through [M-H]- keeps that channel's too.
         assert "[M-H]-" in channels("C10H17NO10", "[M-H]-")
+
+    def test_a_batch_peak_another_channel_reaches_is_not_widened(self):
+        sample = LC.record_level_space(
+            [row("C3H4O4", "m-br")],
+            notation_by_id=NOTATIONS,
+            resolved=resolved(P.BR),
+            window=WINDOW,
+        )
+        record = LC.batch_level_space({"a": sample, "b": sample})
+        batch = {"run_window": {"mu_ppm": 0.0, "sigma_ppm": 0.3}, "windows": {}}
+
+        def fact(formula: str, channel: str) -> dict:
+            ion_formula, exact = ion(formula, channel)
+            peak = {
+                "batch_peak_id": "bp",
+                "ion_formula": ion_formula,
+                "formula": formula,
+                "channel": channel,
+                "pooled_mz": exact,
+                "member_mz": {},
+            }
+            return LC.batch_peak_competitors([peak], batch, record)["bp"]
+
+        reached = fact("C2H3O2", "[M+Br2]-")
+        assert reached["space"] == "shadow" and "widened" not in reached
+        assert fact("C10H17O5", "[M+Br]-")["widened"] == {"admitted": False}
 
     def two_modes(self) -> dict[str, dict | None]:
         """A nitrate sample and a uronium one, as their runs record them, each
