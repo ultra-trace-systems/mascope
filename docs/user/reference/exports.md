@@ -165,7 +165,7 @@ window, so a sample file of many scans gives many rows per peak.
 
 | Column | Content |
 |---|---|
-| `mz`, `intensity`, `unit` | The peak. The unit is `counts` for an Orbitrap and `ions` for a TOF; the batch export sums an Orbitrap peak's height and a TOF peak's area |
+| `mz`, `intensity`, `unit` | The peak. The unit is `counts` for an Orbitrap and `ions/s·ns` for a TOF ([the units](../concepts/tables.md#height-area-and-intensity)): both exports give an Orbitrap peak's height and a TOF peak's area, and the batch export sums it over the file's scans |
 | `datetime`, `datetime_utc`, `tic` | In the sample export, the scan's time in the instrument's local zone and in UTC, and the scan's total ion current; in the batch export, the sample's acquisition start and its TIC, the mean per MS1 scan as on the *Samples* sheet |
 | `sample_batch_name`, `sample_item_name`, `filename`, `filter_id`, `sample_item_type`, `instrument` | The sample |
 | `sample_file_id`, `sample_item_id`, `sample_batch_id`, `dataset_id` | The records behind the row |

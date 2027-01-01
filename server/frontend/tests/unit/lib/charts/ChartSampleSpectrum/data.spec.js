@@ -238,3 +238,26 @@ describe('the errors a ledger-served family reads off its measurement', () => {
     expect(await read(null)).toEqual([null, null])
   })
 })
+
+// The axis names the unit the spectrum route served. Moving to another sample
+// forgets it, so the empty chart names no unit while the next spectrum loads,
+// nor after that load fails: a TOF sample's ions/s never stands over an
+// Orbitrap's spectrum.
+describe('the unit of the spectrum', () => {
+  it('is the one the route served', async () => {
+    await open({ ...single, intensity_unit: 'ions/s' })
+
+    expect(chart.unit).toBe('ions/s')
+  })
+
+  it('is forgotten as soon as another sample is focused', async () => {
+    await open({ ...single, intensity_unit: 'ions/s' })
+    get.mockReturnValue(new Promise(() => {}))
+
+    app.current.data.sample.focusedId = 's-2'
+    await nextTick()
+
+    expect(chart.loading).toBe(true)
+    expect(chart.unit).toBe('')
+  })
+})
