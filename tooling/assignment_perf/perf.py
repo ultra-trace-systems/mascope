@@ -365,6 +365,17 @@ async def acquisition_order(session, sample_batch_id: str) -> list[str]:
     return [r[0] for r in rows]
 
 
+async def batch_members(session, sample_batch_id: str) -> set[str]:
+    """The samples in the batch itself, the held ones left out."""
+    from sqlalchemy import text
+
+    rows = await session.execute(
+        text("select sample_item_id from sample_item where sample_batch_id = :b"),
+        {"b": sample_batch_id},
+    )
+    return {r[0] for r in rows}
+
+
 async def holding_batch(session, sample_batch_id: str) -> str:
     """The holding batch of the batch's dataset, made on first use."""
     from sqlalchemy import text
@@ -429,18 +440,7 @@ async def next_arrival(sample_batch_id: str) -> Optional[str]:
 
     async with await _session() as session:
         order = await acquisition_order(session, sample_batch_id)
-        members = set(
-            (
-                await session.execute(
-                    text(
-                        "select sample_item_id from sample_item where sample_batch_id = :b"
-                    ),
-                    {"b": sample_batch_id},
-                )
-            )
-            .scalars()
-            .all()
-        )
+        members = await batch_members(session, sample_batch_id)
         waiting = [s for s in order if s not in members]
         if not waiting:
             return None
