@@ -5,6 +5,7 @@ at a file is patched out. Only the tests of the watcher's start, at the end,
 start an observer, on the test's own folder.
 """
 
+import errno
 import os
 import subprocess
 from queue import Empty
@@ -145,6 +146,211 @@ def test_a_file_gone_before_it_is_complete_is_a_line_not_a_traceback(
     )
     with pytest.raises(Empty):
         agent.uploader.jobs.get(timeout=0.2)
+
+
+# The test a complete file passes, a rename onto its own name, and the two
+# reasons it can be refused for.
+
+
+def _refusal(code, winerror=None):
+    """What os.rename raises: with Windows' own code there, without elsewhere."""
+    error = PermissionError(code, "refused")
+    if winerror is not None:
+        error.winerror = winerror
+    return error
+
+
+class WaitLog(StubLogger):
+    """The errors and debug lines of a wait."""
+
+    def __init__(self):
+        self.errors = []
+        self.debugs = []
+
+    def error(self, message):
+        self.errors.append(message)
+
+    def debug(self, message):
+        self.debugs.append(message)
+
+
+@pytest.fixture
+def waiting(monkeypatch, tmp_path):
+    """A watcher whose renames are refused in turn, then allowed."""
+    monkeypatch.setattr(watcher, "POLL_INTERVAL", 0)
+
+    def make(*refusals):
+        left = list(refusals)
+        rename = os.rename
+
+        def refused(source, target):
+            if left:
+                raise left.pop(0)
+            rename(source, target)
+
+        monkeypatch.setattr(os, "rename", refused)
+        ready = []
+        file_watcher = watcher.FileSystemWatcher(
+            str(tmp_path), "*.raw", on_ready=[ready.append], logger=WaitLog()
+        )
+        return file_watcher, ready, left
+
+    return make
+
+
+@pytest.mark.parametrize(
+    "denied",
+    [
+        # Windows gives a file in use the same errno: its own code decides.
+        pytest.param((errno.EACCES, 5), id="windows"),
+        pytest.param((errno.EACCES,), id="posix-eacces"),
+        pytest.param((errno.EPERM,), id="posix-eperm"),
+    ],
+)
+def test_a_folder_the_agent_may_not_rename_in_is_one_error_and_a_wait(
+    waiting, tmp_path, denied
+):
+    """Said once, naming the folder and the right; a later grant heals it."""
+    file_watcher, ready, left = waiting(*[_refusal(*denied) for _ in range(3)])
+    sample = tmp_path / "day1" / "x.raw"
+    sample.parent.mkdir()
+    sample.write_text("data")
+
+    file_watcher.on_filesystem_object_created(str(sample))
+
+    assert left == []
+    assert ready == [str(sample)]
+    assert len(file_watcher.logger.errors) == 1
+    message = file_watcher.logger.errors[0]
+    assert message.startswith("x.raw: not uploaded yet")
+    assert f"may not rename files in {sample.parent} (" in message
+    assert "Modify right" in message
+
+
+def test_each_file_refused_has_an_error_of_its_own(waiting, tmp_path):
+    file_watcher, _, left = waiting()
+    for name in ("x.raw", "y.raw"):
+        left[:] = [_refusal(errno.EACCES, 5)]
+        (tmp_path / name).write_text("data")
+        file_watcher.on_filesystem_object_created(str(tmp_path / name))
+
+    assert [e.split(":")[0] for e in file_watcher.logger.errors] == ["x.raw", "y.raw"]
+
+
+def test_a_file_in_use_is_waited_for_without_an_error(waiting, tmp_path):
+    file_watcher, ready, left = waiting(*[_refusal(errno.EACCES, 32) for _ in range(3)])
+    sample = tmp_path / "x.raw"
+    sample.write_text("data")
+
+    file_watcher.on_filesystem_object_created(str(sample))
+
+    assert left == []
+    assert ready == [str(sample)]
+    assert file_watcher.logger.errors == []
+    assert file_watcher.logger.debugs == [f"File {sample} is not ready"] * 3
+
+
+def test_a_refusal_after_a_file_in_use_is_still_said(waiting, tmp_path):
+    """The right can go, or show as missing, only once the writer is done."""
+    file_watcher, ready, _ = waiting(
+        _refusal(errno.EACCES, 32), _refusal(errno.EACCES, 5)
+    )
+    sample = tmp_path / "x.raw"
+    sample.write_text("data")
+
+    file_watcher.on_filesystem_object_created(str(sample))
+
+    assert ready == [str(sample)]
+    assert len(file_watcher.logger.errors) == 1
+
+
+def test_a_stop_ends_the_wait_on_a_refused_file(waiting, tmp_path):
+    file_watcher, ready, _ = waiting(*[_refusal(errno.EACCES, 5) for _ in range(3)])
+    dropped = []
+    file_watcher.on_dropped = dropped.append
+    sample = tmp_path / "x.raw"
+    sample.write_text("data")
+    file_watcher.logger.error = lambda message: file_watcher.shutdown_event.set()
+
+    file_watcher.on_filesystem_object_created(str(sample))
+
+    assert ready == []
+    assert dropped == [str(sample)]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="an ACL of Windows' own")
+def test_windows_refuses_a_rename_without_the_right_as_access_denied(waiting, tmp_path):
+    """The real case: a folder the account may read and write but not rename in.
+
+    A deny entry for the test's own account on deleting, which is the right a
+    rename needs, on the folder and what is in it. Taking it away is the grant
+    that heals the wait.
+    """
+    folder = tmp_path / "denied"
+    folder.mkdir()
+    account = os.environ["USERNAME"]
+    subprocess.run(
+        ["icacls", str(folder), "/deny", f"{account}:(OI)(CI)(DE,DC)"],
+        check=True,
+        capture_output=True,
+    )
+
+    def grant():
+        subprocess.run(
+            ["icacls", str(folder), "/remove:d", account, "/T"],
+            check=True,
+            capture_output=True,
+        )
+
+    try:
+        sample = folder / "x.raw"
+        sample.write_text("data")
+        with pytest.raises(PermissionError) as e:
+            os.rename(sample, sample)
+        assert e.value.winerror == watcher.ERROR_ACCESS_DENIED
+        assert sample.read_text() == "data"
+
+        file_watcher, ready, _ = waiting()
+        said = []
+
+        def error(message):
+            said.append(message)
+            grant()
+
+        file_watcher.logger.error = error
+        file_watcher.on_filesystem_object_created(str(sample))
+
+        assert len(said) == 1
+        assert str(folder) in said[0]
+        assert ready == [str(sample)]
+    finally:
+        grant()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses the rename")
+def test_windows_refuses_a_rename_of_an_open_file_as_in_use(waiting, tmp_path):
+    """The real case of a writer: it holds the file open, then closes it."""
+    sample = tmp_path / "x.raw"
+    file_watcher, ready, _ = waiting()
+    with open(sample, "w") as writer:
+        writer.write("data")
+        writer.flush()
+        with pytest.raises(PermissionError) as e:
+            os.rename(sample, sample)
+        assert e.value.winerror == 32
+
+        said = []
+
+        def debug(message):
+            said.append(message)
+            writer.close()
+
+        file_watcher.logger.debug = debug
+        file_watcher.on_filesystem_object_created(str(sample))
+
+    assert said == [f"File {sample} is not ready"]
+    assert file_watcher.logger.errors == []
+    assert ready == [str(sample)]
 
 
 # The tests below start the watcher itself: a real observer, on the test's own

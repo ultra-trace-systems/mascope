@@ -110,6 +110,13 @@ agent.stop(timeout=30)
 
 Only one agent may watch a folder: two would upload every file twice.
 
+The account the agent runs as needs the Modify right in the watched folder,
+not only the right to read it. The agent renames each new file to its own name
+to tell that the program writing it is done, and keeps files it gave up on in
+a `failed_uploads` subfolder. Without the right it uploads nothing: it logs
+an error that names the folder and the file it is waiting on, and keeps trying
+until it has the right. The files after that one wait their turn.
+
 The guided setup the program runs on first start is
 `mascope_file_agent.wizard.run_setup_wizard`, which takes the current settings
 as a dict and returns the completed ones for

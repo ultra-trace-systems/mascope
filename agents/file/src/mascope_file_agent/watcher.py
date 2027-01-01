@@ -1,5 +1,6 @@
 """Watching a folder, and telling when a new file in it is complete."""
 
+import errno
 import logging
 import os
 import time
@@ -24,6 +25,23 @@ POLL_INTERVAL = 1
 #: only ever hands a path over, so it ends at once; the bound is there so that
 #: a stop with no deadline is never a wait an interrupt cannot reach.
 OBSERVER_STOP_TIME = 5
+
+#: Windows' code for a right the account does not have. A file another program
+#: holds open is a sharing violation, 32, and Python raises PermissionError
+#: for both.
+ERROR_ACCESS_DENIED = 5
+
+
+def _access_denied(error: PermissionError) -> bool:
+    """Whether the account lacks a right, rather than the file being in use.
+
+    On Windows only the system's own code tells the two apart: both carry the
+    errno EACCES. Elsewhere there is no such code, and errno says it.
+    """
+    winerror = getattr(error, "winerror", None)
+    if winerror is not None:
+        return winerror == ERROR_ACCESS_DENIED
+    return error.errno in (errno.EACCES, errno.EPERM)
 
 
 def _in_any_folder(pattern: str) -> str:
@@ -263,6 +281,12 @@ class FileSystemWatcher:
     def _wait_until_complete(self, fname: str) -> bool:
         """Wait until nothing is writing the file.
 
+        A rename refused because the account lacks the right to it is logged
+        once as an error and waited on like a file in use. The file is not
+        handed on without the test: a program can hold a file readable and
+        unchanged between two writes, and the server refuses a second upload
+        of a file it holds.
+
         :param fname: File path
         :type fname: str
         :return: Whether the file is complete; False when the wait was given
@@ -270,6 +294,7 @@ class FileSystemWatcher:
         :rtype: bool
         """
         filesize = -1
+        denied = False
         while True:
             while filesize != os.path.getsize(fname):
                 filesize = os.path.getsize(fname)
@@ -278,8 +303,20 @@ class FileSystemWatcher:
             try:
                 os.rename(fname, fname)
                 return True
-            except PermissionError:
-                self.logger.debug(f"File {fname} is not ready")
+            except PermissionError as e:
+                if _access_denied(e) and not denied:
+                    denied = True
+                    self.logger.error(
+                        f"{os.path.basename(fname)}: not uploaded yet, as the "
+                        "account the agent runs as may not rename files in "
+                        f"{os.path.dirname(fname)} ({e}). The agent renames "
+                        "each new file to its own name to tell that it is "
+                        "complete. Give the account the Modify right on the "
+                        "folder and the files in it. The agent keeps trying, "
+                        "and the files after this one wait for it."
+                    )
+                else:
+                    self.logger.debug(f"File {fname} is not ready")
                 if self.shutdown_event.wait(POLL_INTERVAL):
                     return False
 
