@@ -254,3 +254,40 @@ describe('batch context menu: download raw files', () => {
     expect(rawFiles().visible).toBe(true)
   })
 })
+
+// A batch made from a sample filter keeps it, and the menu is where it takes
+// in what the filter finds since (docs/dev/sample_filters_and_metadata.md,
+// section 4.3). The route refuses a locked batch from everyone.
+describe('batch context menu: refresh from the filter', () => {
+  const RECIPE = { ...BATCH, source_filter: { filter: { v: 1 } } }
+  const refresh = () => entry('Refresh from its filter')
+
+  it('is offered on a batch that has one, and opens the preview', async () => {
+    await menu.onClick({ data: RECIPE })
+    expect(refresh().visible).toBe(true)
+    expect(refresh().disabled).toBe(false)
+
+    expect(menu.dialog.refresh).toBe(false)
+    refresh().command()
+    expect(menu.dialog.refresh).toBe(true)
+  })
+
+  it('is not offered on a batch without one, or beside the batches', async () => {
+    await menu.onClick({ data: { ...BATCH, source_filter: null } })
+    expect(refresh().visible).toBe(false)
+    await menu.onClick({ data: null })
+    expect(refresh().visible).toBe(false)
+  })
+
+  it('is off for a guest of the workspace', async () => {
+    app.data.workspace.focused.my_role = 'guest'
+    await menu.onClick({ data: RECIPE })
+    expect(refresh().disabled).toBe(true)
+  })
+
+  it('is off on a locked batch, for an admin too', async () => {
+    app.auth.user = ADMIN
+    await menu.onClick({ data: { ...RECIPE, locked: 1 } })
+    expect(refresh().disabled).toBe(true)
+  })
+})
