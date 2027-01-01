@@ -84,6 +84,11 @@ HEATMAP_TIME_HOVER = {
 #: Where the figure's layout names its time axes and their zones, for
 #: :func:`post_script`: ``{"xaxis": "Europe/Helsinki", ...}``.
 TIME_AXES = "mascope_time_axes"
+#: Where it gives the instants (milliseconds since 1970 UTC) the marks on
+#: each time axis reach, ``{"xaxis": [low, high], ...}``: plotly pads an
+#: axis' autorange beyond them, and a page names only the days the marks
+#: in view reach (:func:`.common.time_context`).
+TIME_REACH = "mascope_time_reach"
 
 
 def post_script(plot: str = "{plot_id}") -> str:
@@ -191,7 +196,8 @@ class _Drawing:
     def _time_ticks(self) -> None:
         """Each time axis' ticks over its full range, the range every panel
         sharing it reaches; the axes and their zones in the layout's
-        ``meta`` (:data:`TIME_AXES`)."""
+        ``meta`` (:data:`TIME_AXES`), and the instants each reaches
+        (:data:`TIME_REACH`)."""
         if not self.times:
             return
         shared = [
@@ -199,12 +205,14 @@ class _Drawing:
             for name, (_, _, reach) in self.times.items()
             if self.fig.share_x and name.startswith("x")
         ]
+        reaches: dict[str, list[int]] = {}
         for name, (zone, length, reach) in self.times.items():
             if shared and name.startswith("x"):
                 reach = [ms for each in shared for ms in each]
             if not reach:
                 continue
             low, high = min(reach), max(reach)
+            reaches[name] = [int(low), int(high)]
             ticks = common.time_ticks_ms(low, high, zone, length)
             self.drawn.layout[name].update(
                 tickmode="array",
@@ -212,7 +220,8 @@ class _Drawing:
                 ticktext=_tick_texts(ticks, common.time_context_ms(low, high, zone)),
             )
         self.drawn.layout.meta = {
-            TIME_AXES: {name: zone for name, (zone, _, _) in self.times.items()}
+            TIME_AXES: {name: zone for name, (zone, _, _) in self.times.items()},
+            TIME_REACH: reaches,
         }
 
     def _reach(self, panel: Panel, row: int, column: int, axis: str, times) -> None:

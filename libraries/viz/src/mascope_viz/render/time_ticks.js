@@ -13,7 +13,8 @@
  * an axis' first tick.
  * MascopeTimeTicks.follow(plot) ticks a drawn figure's time axes, named
  * with their zones in layout.meta.mascope_time_axes, and again whenever
- * their range changes.
+ * their range changes; it names the days of the part of the range the
+ * marks reach, layout.meta.mascope_time_reach ({axis: [low, high]}).
  */
 var MascopeTimeTicks = (function () {
   "use strict";
@@ -212,6 +213,7 @@ var MascopeTimeTicks = (function () {
   function follow(plot) {
     var meta = plot.layout && plot.layout.meta;
     var axes = meta && meta.mascope_time_axes;
+    var reaches = meta && meta.mascope_time_reach;
     if (!axes || typeof Plotly === "undefined") { return; }
     function update() {
       var full = plot._fullLayout;
@@ -228,8 +230,15 @@ var MascopeTimeTicks = (function () {
         patch[name + ".tickmode"] = "array";
         patch[name + ".tickvals"] = found.map(function (t) { return iso(t.at); });
         var texts = found.map(function (t) { return t.label; });
-        // The days the range shows, under the first tick.
-        if (texts.length) { texts[0] += "<br>" + context(low, high, axes[name]); }
+        // The days the range shows, under the first tick: those its marks
+        // reach, since plotly pads an autorange beyond them, or the whole
+        // range when the reader panned off the marks.
+        var shown = [Math.min(low, high), Math.max(low, high)];
+        var reach = reaches && reaches[name];
+        if (reach && Math.max(shown[0], reach[0]) <= Math.min(shown[1], reach[1])) {
+          shown = [Math.max(shown[0], reach[0]), Math.min(shown[1], reach[1])];
+        }
+        if (texts.length) { texts[0] += "<br>" + context(shown[0], shown[1], axes[name]); }
         patch[name + ".ticktext"] = texts;
         changed = true;
       });

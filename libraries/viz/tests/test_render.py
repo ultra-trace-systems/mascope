@@ -305,8 +305,12 @@ def test_time_axes_show_the_columns_zone_on_both_backends():
     assert plotted.data[1].x[0] == "2026-06-30T21:00:00"
     axis = plotted.layout.xaxis
     assert axis.type == "date" and axis.tickmode == "array"
-    assert plotted.layout.meta == {"mascope_time_axes": {"xaxis": specs.ZONE}}
     low, high = first, first + pd.Timedelta(hours=47)
+    # The axes, their zones and the instants their marks reach, for a page.
+    assert plotted.layout.meta == {
+        "mascope_time_axes": {"xaxis": specs.ZONE},
+        "mascope_time_reach": {"xaxis": [low.value // 10**6, high.value // 10**6]},
+    }
     ticks = common.time_ticks(low, high, specs.ZONE, theme.LIGHT.layout.width)
     assert list(axis.tickvals) == [t.tz_localize(None).isoformat() for t, _ in ticks]
     # The days the range shows under the first tick, as plotly wrote them.
@@ -670,7 +674,7 @@ def test_a_time_y_axis_is_placed_and_ticked_alike():
     (cells,) = [t for t in render.plotly(both).data if t.type == "heatmap"]
     assert cells.text[1][0] == ("2026-10-25 01:00<br>y: 2026-10-25 03:00 (UTC+02:00)")
     assert cells.hovertemplate == "x: %{text}<br>z: %{customdata}<extra></extra>"
-    assert plotted.layout.meta == {"mascope_time_axes": {"yaxis": specs.ZONE}}
+    assert plotted.layout.meta["mascope_time_axes"] == {"yaxis": specs.ZONE}
     # Ticked over the cells' edges, by the panel's height.
     half = pd.Timedelta(minutes=30)
     ticks = common.time_ticks(
@@ -703,7 +707,11 @@ def test_a_time_axis_without_a_mark_is_named_for_the_page():
     )
     panel = Panel("heatmap", encodings={"x": "x", "y": "t", "value": "v"})
     plotted = render.plotly(Figure("e", "E", panels=[panel], data=data))
-    assert plotted.layout.meta == {"mascope_time_axes": {"yaxis": specs.ZONE}}
+    # Named, with no marks to reach.
+    assert plotted.layout.meta == {
+        "mascope_time_axes": {"yaxis": specs.ZONE},
+        "mascope_time_reach": {},
+    }
     assert plotted.layout.yaxis.tickvals is None
 
 
@@ -814,7 +822,7 @@ def test_a_saved_figure_ticks_again_on_zoom_and_a_returned_one_keeps_its_ticks(
     # The figure render.plotly returns names its time axes for a page that
     # would, and keeps the ticks of its full range.
     plotted = render.plotly(fig)
-    assert plotted.layout.meta == {"mascope_time_axes": {"xaxis": specs.ZONE}}
+    assert plotted.layout.meta["mascope_time_axes"] == {"xaxis": specs.ZONE}
     assert len(plotted.layout.xaxis.tickvals) == 6
     # A figure without a time axis names none.
     assert render.plotly(specs.scatter()).layout.meta is None
@@ -845,40 +853,106 @@ _FOLLOW = textwrap.dedent(
     """
     const fs = require("fs");
     const source = fs.readFileSync(process.argv[1], "utf8");
+    const given = JSON.parse(process.argv[2]);
     const patches = [];
     const Plotly = { relayout: (plot, patch) => patches.push(patch) };
     const M = new Function("Plotly", source + "; return MascopeTimeTicks;")(Plotly);
     const handlers = [];
     const plot = {
-      layout: { meta: { mascope_time_axes: { xaxis: "Europe/Helsinki" } } },
-      _fullLayout: {
-        xaxis: { range: ["2026-10-10 07:00", "2026-10-10 10:00"], _length: 880 },
-      },
+      layout: { meta: given.meta },
+      _fullLayout: { xaxis: { range: given.ranges[0], _length: 880 } },
       on: (name, handler) => handlers.push(handler),
     };
     M.follow(plot);
-    // The reader pans across midnight in Helsinki (21:00 UTC).
-    plot._fullLayout.xaxis.range = ["2026-10-10 19:00", "2026-10-11 01:00"];
-    handlers.forEach((h) => h({ "xaxis.range[0]": "x" }));
+    // Each further range is one the reader zoomed or panned to.
+    given.ranges.slice(1).forEach((range) => {
+      plot._fullLayout.xaxis.range = range;
+      handlers.forEach((h) => h({ "xaxis.range[0]": "x" }));
+    });
     console.log(JSON.stringify(patches.map((p) => p["xaxis.ticktext"])));
     """
 )
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
-def test_a_page_names_the_days_again_as_the_reader_zooms_and_pans():
-    source = Path(common.__file__).with_name("time_ticks.js")
+def _follow(ranges: list[list[str]], reach: list[str] | None = None) -> list[list[str]]:
+    """The tick texts a page writes on a Helsinki x axis, for each range
+    plotly gives it in turn (UTC times); *reach*, the first and last
+    instant the marks reach, as the renderer gives them."""
+    meta: dict[str, object] = {"mascope_time_axes": {"xaxis": "Europe/Helsinki"}}
+    if reach is not None:
+        meta["mascope_time_reach"] = {
+            "xaxis": [pd.Timestamp(t, tz="UTC").value // 10**6 for t in reach]
+        }
     done = subprocess.run(
-        ["node", "-e", _FOLLOW, str(source)],
+        [
+            "node",
+            "-e",
+            _FOLLOW,
+            str(Path(common.__file__).with_name("time_ticks.js")),
+            json.dumps({"meta": meta, "ranges": ranges}),
+        ],
         check=True,
         capture_output=True,
         text=True,
     )
-    first, panned = json.loads(done.stdout)
+    return json.loads(done.stdout)
+
+
+_NEEDS_NODE = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+
+
+@_NEEDS_NODE
+def test_a_page_names_the_days_again_as_the_reader_zooms_and_pans():
+    first, panned, late = _follow(
+        [
+            ["2026-10-10 07:00", "2026-10-10 10:00"],
+            # Across midnight in Helsinki (21:00 UTC).
+            ["2026-10-10 19:00", "2026-10-11 01:00"],
+            # Still Oct 10 in UTC, but Oct 11 in Helsinki: the axis' zone.
+            ["2026-10-10 21:30", "2026-10-10 23:00"],
+        ]
+    )
     assert first[0] == "10:00<br>Oct 10, 2026"
     assert "<br>" not in "".join(first[1:])
     assert panned[0].endswith("<br>Oct 10 - 11, 2026")
     assert "<br>" not in "".join(panned[1:])
+    assert late[0].endswith("<br>Oct 11, 2026")
+
+
+@_NEEDS_NODE
+def test_a_page_names_only_the_days_its_marks_reach():
+    """plotly pads an autorange beyond the marks: a series from midnight
+    in Helsinki starts its range on the evening before. The page names
+    the days of the marks in view, as render.plotly does, and the whole
+    range once the reader pans off them."""
+    t = pd.date_range("2026-10-10", periods=12, freq="1h", tz="Europe/Helsinki")
+    fig = Figure(
+        "m",
+        "M",
+        data=pd.DataFrame({"t": t, "v": np.arange(12.0)}),
+        panels=[
+            Panel("series", encodings={"x": "t", "y": "v"}, options={"markers": True})
+        ],
+    )
+    plotted = render.plotly(fig)
+    assert plotted.layout.xaxis.ticktext[0].endswith("<br>Oct 10, 2026")
+    reach = ["2026-10-09 21:00", "2026-10-10 08:00"]
+    assert plotted.layout.meta["mascope_time_reach"] == {
+        "xaxis": [pd.Timestamp(r, tz="UTC").value // 10**6 for r in reach]
+    }
+    loaded, zoomed, off = _follow(
+        [
+            # The padded autorange: 23:20 on Oct 9 in Helsinki.
+            ["2026-10-09 20:20", "2026-10-10 08:39"],
+            ["2026-10-10 02:00", "2026-10-10 05:00"],
+            # Panned a day on, off the marks.
+            ["2026-10-11 07:00", "2026-10-11 10:00"],
+        ],
+        reach,
+    )
+    assert loaded[0].endswith("<br>Oct 10, 2026")
+    assert zoomed[0].endswith("<br>Oct 10, 2026")
+    assert off[0].endswith("<br>Oct 11, 2026")
 
 
 # --- groups, colours, labels ------------------------------------------------------------
