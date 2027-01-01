@@ -371,6 +371,17 @@ async def test_a_parameter_the_kind_does_not_take_is_refused(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tz", ["Mars/Olympus", "Europe", "x" * 300])
+async def test_a_zone_that_is_no_zone_is_refused(guest_client, campaign_batch, tz):
+    """A mistyped zone is the client's to fix: a zone area (Europe) or a
+    name too long for a file is refused as a made-up one is, never a 500."""
+    resp = await guest_client.post(FIGURES, json=_body(campaign_batch.batch, tz=tz))
+
+    assert resp.status_code == 422, resp.text
+    assert "is no time zone" in resp.json()["error"]
+
+
+@pytest.mark.asyncio
 async def test_what_the_chart_kind_cannot_draw_is_refused_with_its_reason(
     guest_client, campaign_batch
 ):
