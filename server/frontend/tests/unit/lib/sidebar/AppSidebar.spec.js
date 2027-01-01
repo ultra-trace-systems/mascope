@@ -128,12 +128,14 @@ describe('the destinations', () => {
     expect(button('Recent').attributes('aria-current')).toBe('page')
   })
 
-  // The finder (MAS-338) adds its entry when it is built: until then there
-  // is none to click.
-  it('hold no entry for the finder before it is built', async () => {
+  it('put the finder beside the raw files, before the recent batches', async () => {
     await setup()
 
-    expect(wrapper.find('ul.destinations').text()).toBe('Raw filesRecent')
+    expect(wrapper.find('ul.destinations').text()).toBe('Raw filesFind samplesRecent')
+
+    await button('Find samples').trigger('click')
+    expect(useDestination().active).toBe('find-samples')
+    expect(button('Find samples').attributes('aria-current')).toBe('page')
   })
 
   it('show the outline with a workspace open, and say to choose one without', async () => {

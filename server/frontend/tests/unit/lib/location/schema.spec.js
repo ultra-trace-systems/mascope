@@ -53,6 +53,26 @@ describe('location schema', () => {
     expect(isEmptyLocation({ destination: 'raw-files' })).toBe(false)
   })
 
+  // The finder's filter goes with the finder, and nowhere else.
+  it("keeps the finder's filter with the finder, in its normal form", () => {
+    const filter = { v: 1, polarity: ['-', '+'], instrument: ['Orbi'] }
+    const loc = normalizeLocation({ destination: 'find-samples', filter })
+
+    expect(loc.destination).toBe('find-samples')
+    expect(loc.filter).toEqual({ v: 1, instrument: ['orbi'], polarity: ['+', '-'] })
+    expect(normalizeLocation({ destination: 'raw-files', filter }).filter).toBeNull()
+    expect(normalizeLocation({ batch: 'b1', filter }).filter).toBeNull()
+    expect(normalizeLocation({ destination: 'find-samples', filter: { v: 1 } }).filter).toBeNull()
+    expect(normalizeLocation({ destination: 'find-samples', filter: 'x' }).filter).toBeNull()
+    expect(emptyLocation().filter).toBeNull()
+  })
+
+  it("tells two places apart by the finder's filter", () => {
+    const at = (polarity) => ({ destination: 'find-samples', filter: { v: 1, polarity } })
+    expect(locationsEqual(at(['+']), at(['-']))).toBe(false)
+    expect(locationsEqual(at(['+', '-']), at(['-', '+']))).toBe(true)
+  })
+
   // Raw files was a chart tab: a location written then opens on Raw files
   // as a destination, and no tab.
   it('reads the old Raw files tab as the Raw files destination', () => {
@@ -94,8 +114,7 @@ describe('location schema', () => {
   describe('the window', () => {
     const window = { t0: '2026-01-01T10:00:00Z', t1: '2026-01-01T10:30:00Z' }
 
-    it('is version 2, and none on an empty location', () => {
-      expect(LOCATION_VERSION).toBe(2)
+    it('is none on an empty location', () => {
       expect(emptyLocation().window).toBeNull()
     })
 

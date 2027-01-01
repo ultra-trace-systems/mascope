@@ -98,6 +98,17 @@ describe('useLocation.read', () => {
     expect(useLocation().read().destination).toBe('raw-files')
   })
 
+  it("reads the finder's filter while the finder is open, and no other time", () => {
+    app.current = makeApp()
+    const filter = { v: 1, polarity: ['+'] }
+    app.current.data.finder = { filter, setFilter: vi.fn() }
+    app.current.ui.destination.active = 'find-samples'
+    expect(useLocation().read().filter).toEqual(filter)
+
+    app.current.ui.destination.active = null
+    expect(useLocation().read().filter).toBeNull()
+  })
+
   // The scope store answers with the open batch's window alone, so the
   // location carries what is on screen.
   it("reads the scope's window with the batch", () => {
@@ -127,6 +138,23 @@ describe('useLocation.apply', () => {
 
     useLocation().apply({ workspace: 'w1', dataset: 'd1', batch: 'b1' })
     expect(ui.destination.active).toBe(null)
+  })
+
+  it('gives the finder its filter, a link to it with none everything, and any other nothing', () => {
+    app.current = makeApp()
+    const setFilter = vi.fn()
+    app.current.data.finder = { filter: { v: 1 }, setFilter }
+    const filter = { v: 1, polarity: ['+'] }
+
+    useLocation().apply({ destination: 'find-samples', filter })
+    expect(app.current.ui.destination.active).toBe('find-samples')
+    expect(setFilter).toHaveBeenLastCalledWith(filter)
+
+    useLocation().apply({ destination: 'find-samples' })
+    expect(setFilter).toHaveBeenLastCalledWith(null)
+
+    useLocation().apply({ workspace: 'w1', destination: 'raw-files' })
+    expect(setFilter).toHaveBeenCalledTimes(2)
   })
 
   // The window is held with the batch the link names, before the chain gets

@@ -1,17 +1,19 @@
 /**
  * Canonical description of "where the app is": the chain of focused/selected
  * record ids, the window inside the open batch, the active tab, and the
- * sidebar's destination. This is the single source of truth for the
- * navigation shape, shared by every reader and writer (localStorage snapshot,
- * URL codec, store applier). It is deliberately free of Vue/Pinia so it can be
- * unit tested and reused anywhere.
+ * sidebar's destination with the finder's filter. This is the single source of
+ * truth for the navigation shape, shared by every reader and writer
+ * (localStorage snapshot, URL codec, store applier). It is deliberately free
+ * of Vue/Pinia so it can be unit tested and reused anywhere.
  */
 
+import { isEmptyFilter, normalizeFilter } from '@/lib/finder/filter'
 import { normalizeWindow } from '@/lib/scope/window'
 
 // 2: the window inside the open batch (MAS-1025). A version 1 location has
 // none, and reads as the whole batch.
-export const LOCATION_VERSION = 2
+// 3: the finder's filter (MAS-338). An earlier location has none.
+export const LOCATION_VERSION = 3
 
 /**
  * The ordered navigation chain. Each level maps a location field to the store
@@ -34,7 +36,7 @@ export const VALID_TABS = ['batch', 'sample', 'match']
  * The sidebar's destinations that take the main area in place of the open
  * batch (stores/ui/destination.js). No destination is the batch itself.
  */
-export const VALID_DESTINATIONS = ['raw-files', 'recent']
+export const VALID_DESTINATIONS = ['raw-files', 'find-samples', 'recent']
 
 // Raw files was a chart tab before it was a destination: a link or a history
 // entry written then says `tab=raw files`, and opens on Raw files still.
@@ -63,7 +65,10 @@ export const emptyLocation = () => ({
   // peaks ledger lists it. No field is no card open.
   batchPeak: null,
   tab: null,
-  destination: null
+  destination: null,
+  // The finder's filter (lib/finder/filter.js), or null for none. It belongs
+  // to the *Find samples* destination of the same location.
+  filter: null
 })
 
 const asId = (value) => (typeof value === 'string' && value ? value : null)
@@ -78,6 +83,9 @@ const asIds = (value) =>
  */
 export const normalizeLocation = (raw) => {
   if (!raw || typeof raw !== 'object') return emptyLocation()
+  const destination = VALID_DESTINATIONS.includes(raw.destination)
+    ? raw.destination
+    : (LEGACY_TAB_DESTINATIONS[raw.tab] ?? null)
   return {
     v: LOCATION_VERSION,
     workspace: asId(raw.workspace),
@@ -93,9 +101,12 @@ export const normalizeLocation = (raw) => {
     window: asId(raw.batch) ? normalizeWindow(raw.window) : null,
     batchPeak: asId(raw.batchPeak),
     tab: VALID_TABS.includes(raw.tab) ? raw.tab : null,
-    destination: VALID_DESTINATIONS.includes(raw.destination)
-      ? raw.destination
-      : (LEGACY_TAB_DESTINATIONS[raw.tab] ?? null)
+    destination,
+    // A filter is the finder's: anywhere else there is none.
+    filter:
+      destination === 'find-samples' && !isEmptyFilter(raw.filter)
+        ? normalizeFilter(raw.filter)
+        : null
   }
 }
 

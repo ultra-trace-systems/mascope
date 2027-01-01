@@ -1,10 +1,12 @@
 /**
  * URL <-> Location codec. A location is carried as query parameters so a link
  * is human-inspectable and works with the app's single history route. Only the
- * semantic chain, the window inside the batch, the tab and the sidebar's
- * destination travel in the URL; personal presentation (splits,
- * theme) is deliberately left out.
+ * semantic chain, the window inside the batch, the tab, and the sidebar's
+ * destination with the finder's filter travel in the URL; personal
+ * presentation (splits, theme) is deliberately left out.
  */
+import { filterParam, parseFilterParam } from '@/lib/finder/filter'
+
 import { normalizeLocation, isEmptyLocation, LOCATION_VERSION } from './schema'
 
 // Short query keys keep shared links compact.
@@ -24,7 +26,9 @@ const QUERY_KEYS = {
   window: 'win',
   batchPeak: 'bp',
   tab: 'tab',
-  destination: 'to'
+  destination: 'to',
+  // The finder's filter, as the JSON the server reads it from.
+  filter: 'f'
 }
 
 const splitIds = (value) => (value ? value.split(',').filter(Boolean) : [])
@@ -63,6 +67,7 @@ export const locationToQuery = (loc) => {
   setId('batchPeak', n.batchPeak)
   if (n.tab) params.set(QUERY_KEYS.tab, n.tab)
   if (n.destination) params.set(QUERY_KEYS.destination, n.destination)
+  setId('filter', n.filter && filterParam(n.filter))
   params.set(QUERY_KEYS.v, String(LOCATION_VERSION))
   return params
 }
@@ -84,7 +89,8 @@ export const locationFromQuery = (params) => {
     window: parseWindow(p.get(QUERY_KEYS.window)),
     batchPeak: p.get(QUERY_KEYS.batchPeak),
     tab: p.get(QUERY_KEYS.tab),
-    destination: p.get(QUERY_KEYS.destination)
+    destination: p.get(QUERY_KEYS.destination),
+    filter: parseFilterParam(p.get(QUERY_KEYS.filter))
   })
 }
 

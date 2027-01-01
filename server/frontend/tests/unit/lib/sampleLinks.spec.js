@@ -158,7 +158,15 @@ describe('useSampleLinks.openSamples', () => {
     mocks.open = vi.fn()
     mocks.get = vi.fn()
     mocks.app = reactive({
-      data: { acquisition: { list: [{ ...FILE }] } },
+      data: {
+        acquisition: { list: [{ ...FILE }] },
+        finder: {
+          list: [
+            { ...FILE, sample_item_id: 'acq-1' },
+            { ...FILE, sample_file_id: 'f2', sample_item_id: 'acq-2' }
+          ]
+        }
+      },
       ui: { notification: { push: vi.fn() } }
     })
   })
@@ -243,6 +251,9 @@ describe('useSampleLinks.openSamples', () => {
       message: 'Still being processed: Orbi_f1.raw'
     })
     expect(mocks.app.data.acquisition.list[0].sample_item_count).toBe(0)
+    // The finder's row of the file carries the same count.
+    expect(mocks.app.data.finder.list[0].sample_item_count).toBe(0)
+    expect(mocks.app.data.finder.list[1].sample_item_count).toBe(2)
   })
 
   it('is busy while its request is out, and refuses a second click meanwhile', async () => {

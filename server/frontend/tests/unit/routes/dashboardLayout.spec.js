@@ -34,6 +34,7 @@ const SIZED_BY_CONTAINER = [
   'lib/panes/PaneBrowserMatch/PaneBrowserMatch.vue',
   'lib/panes/PaneTabMatch/PaneTabMatch.vue',
   'lib/panes/PaneBrowserSample/SampleTable.vue',
+  'lib/panes/PaneFindSamples/PaneFindSamples.vue',
   'lib/panes/PaneRecent.vue',
   'lib/panes/PaneBrowserPeak/PaneBrowserPeak.vue',
   'lib/panes/PanePeakAssign/PanePeakSearch.vue',

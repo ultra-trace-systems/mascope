@@ -19,6 +19,7 @@ import {
   PaneDetail,
   PaneTabMatch,
   PaneTabAcquisitions,
+  PaneFindSamples,
   PaneRecent,
   PaneTabSample,
   PaneTabBatch,
@@ -32,10 +33,11 @@ import { useApp } from '@/stores'
 
 const app = useApp()
 
-// What the main area shows: a destination of the sidebar (Raw files, Recent),
-// or the open batch. Raw files stays mounted while hidden, as it did as a tab:
-// its list and its upload keep their state, and it is told when it is on
-// screen.
+// What the main area shows: a destination of the sidebar (Raw files, Find
+// samples, Recent), or the open batch. Raw files stays mounted while hidden,
+// as it did as a tab: its list and its upload keep their state, and it is told
+// when it is on screen. The finder's state is its store's, so it is mounted
+// only while it is open.
 //
 // The open batch is one of two layouts. With peak assignment on it is the
 // chemistry-first main area (MAS-713, docs/dev/ux_review_2026_10.md, M8),
@@ -143,6 +145,7 @@ const tabs = computed(() => [
         v-show="destination === 'raw-files'"
         :active="destination === 'raw-files'"
       />
+      <PaneFindSamples v-if="destination === 'find-samples'" />
       <PaneRecent v-if="destination === 'recent'" />
       <MainAreaEmpty v-if="!destination && !app.data.batch.focused" />
       <!-- The scope of the batch view: the whole batch, or a window brushed

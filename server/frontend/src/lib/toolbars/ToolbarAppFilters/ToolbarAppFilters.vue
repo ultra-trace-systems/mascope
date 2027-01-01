@@ -15,8 +15,9 @@ const app = useApp()
 
 const filtering = ref(false)
 // The chips filter the open batch's views, so they show with the batch view
-// only: Raw files and Recent are lists of their own, which nothing here
-// filters. They stay mounted, and come back as they were with the batch.
+// only: Raw files, Find samples and Recent are lists of their own, which
+// nothing here filters. They stay mounted, and come back as they were with the
+// batch.
 const chipsShown = computed(() => filtering.value && !app.ui.destination.active)
 </script>
 
@@ -32,10 +33,10 @@ const chipsShown = computed(() => filtering.value && !app.ui.destination.active)
           batch and sample, then the target collection and the open ion, or the
           ledger row you picked. Click a crumb to go back up to it, right click
           it for its menu. The arrows beside the batch and the sample step to
-          the previous or next one. While Raw files or Recent is open, its name
-          comes first, and the batch behind it is dimmed: click it to go back.
-          Notifications, help, settings and your account are at the foot of the
-          navigation sidebar.
+          the previous or next one. While Raw files, Find samples or Recent is
+          open, its name comes first, and the batch behind it is dimmed: click
+          it to go back. Notifications, help, settings and your account are at
+          the foot of the navigation sidebar.
         </p>
         <p>
           On the right, there are filter chips reflecting the open batch's data

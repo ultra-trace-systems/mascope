@@ -38,6 +38,13 @@ export const useDataset = defineStore('app.data.dataset', () => {
   return {
     ...data,
     // backend
+    // The datasets of any workspace, where `list` holds the open one's.
+    ofWorkspace: (workspace_id) =>
+      api.http.get(`/workspaces/${workspace_id}/datasets`, {
+        use: 'read',
+        type: 'load_datasets',
+        errors: 'inline'
+      }),
     create: (dataset) =>
       api.http.post(`${path()}`, dataset, {
         use: 'create',

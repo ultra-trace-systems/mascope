@@ -72,7 +72,24 @@ describe('location URL codec', () => {
 
   it('is a location with a destination alone', () => {
     expect(hasLocationQuery('to=raw-files')).toBe(true)
-    expect(locationToQuery({ destination: 'raw-files' }).toString()).toBe('to=raw-files&v=2')
+    expect(locationToQuery({ destination: 'raw-files' }).toString()).toBe('to=raw-files&v=3')
+  })
+
+  it("round-trips the finder's filter", () => {
+    const filter = { v: 1, instrument: ['orbi a'], chemistry: ['m1,m2', null] }
+    const query = locationToQuery({ destination: 'find-samples', filter })
+
+    expect(JSON.parse(query.get('f'))).toEqual(filter)
+    expect(locationFromQuery(query.toString())).toMatchObject({
+      destination: 'find-samples',
+      filter
+    })
+  })
+
+  it('carries no filter with none set, and reads none from a broken one', () => {
+    expect(locationToQuery({ destination: 'find-samples' }).toString()).toBe('to=find-samples&v=3')
+    expect(locationFromQuery('to=find-samples&f=%7Bx').filter).toBeNull()
+    expect(locationFromQuery('to=find-samples&f=%7Bx').destination).toBe('find-samples')
   })
 
   it('drops a destination it does not know', () => {

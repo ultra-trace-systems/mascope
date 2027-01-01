@@ -29,15 +29,17 @@ const anotherCard = (a, b) =>
 /**
  * Whether going from one location to the next is a new place, a step of its
  * own in the browser's history: another of the sidebar's destinations (Raw
- * files, Recent, or back to the batch), another workspace, dataset, batch or
- * match collection, samples opened on the batch or closed again, another
- * peak in place of the focused one in the same samples, or another batch
- * peak's card in place of the open one in the same batch and samples.
+ * files, Find samples, Recent, or back to the batch), another workspace,
+ * dataset, batch or match collection, samples opened on the batch or closed
+ * again, another peak in place of the focused one in the same samples, or
+ * another batch peak's card in place of the open one in the same batch and
+ * samples.
  * Anything else rewrites the step the reader is on, so Back does not walk
  * through every click: another sample in place of the open one (with the peak
  * the focus follow carries into it, which lands only after the counterpart
  * read), the first peak focused or the peak cleared, the first batch peak's
- * card opened or the card closed, the ion selection, the tab.
+ * card opened or the card closed, the ion selection, the tab, the finder's
+ * filter.
  *
  * `depth` limits the comparison to the levels above it, in chain order: the
  * levels from it down were still loading when one of the two was read, so
