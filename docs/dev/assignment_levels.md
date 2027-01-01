@@ -870,7 +870,7 @@ level options, step 1's rule 2 and step 2's cluster-partner rule):
 | 12.5 | The record of unassigned lines | rider | MAS-1651, listed |
 | 12.6 | Re-levelling without a run | rider | MAS-1634, written: a re-level reads every fact the run read, a partner source's included |
 | 12.7 | The evidence table written again with the final tier | parity | the consensus and the batch level sit on one row (`batch_peaks.compute_consensus`) |
-| 12.8 | Two final rows with one identity marked | new step | MAS-1732, milestone 6, with review item 25: nothing marks two batch peaks with one search reading. A known species has its own form: where the fold splits its trace, one batch peak claims it and the others are held as its twins (`batch_known_species.settle_twins`, `HELD_TWIN`). The step marks rows and changes no assignment; its first task is the count |
+| 12.8 | Two final rows with one identity marked | new step | MAS-1732, milestone 6, with review item 25: nothing marks two batch peaks with one search reading. A known species has its own form: where the fold splits its trace, one batch peak claims it and the others are held as its twins (`batch_known_species.settle_twins`, `HELD_TWIN`). The step marks rows and changes no assignment; its first task is the count. Built: each batch peak of a reading another carries names its principal, the gap and its kind (`batch_shared_readings`, `shared_reading` on the batch ledger and in its export) |
 | 12.9 | A review lifts or lowers the reported level | parity | `claims.claim_level`, `verification`; against the level map's evidence sets: MAS-1634, task 4 |
 
 ### The review list
@@ -1077,6 +1077,7 @@ review are kept here only so that older text can be followed.
 | | a peak without a formula says why: MAS-1656 | |
 | **6 · What the card still shows** | TOF, the assignment reads its calibration's span: MAS-1638 | 10.9 |
 | | MS/MS levels: MAS-942; the same air on two instruments: MAS-944 | 5.8e, 5.8g |
+| | two batch peaks with one consensus reading counted, then each marked with its principal (`shared_reading`): MAS-1732 | 12.8, item 25 |
 
 Step 10.5 was decision 40 (MAS-1633).
 

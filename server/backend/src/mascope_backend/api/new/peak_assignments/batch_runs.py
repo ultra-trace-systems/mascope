@@ -368,6 +368,8 @@ def snapshot_anchor_meta(row: Any, sample_batch_id: str) -> dict:
         # A snapshot keeps no record of why a batch peak reads nothing: the
         # view says the run did not record it, and guesses nothing.
         "unexplained": None,
+        # Nor one of the reading it shared with another batch peak.
+        "shared_reading": None,
         "reference_listing": consensus_listing(
             row.candidates,
             row.consensus_formula,
