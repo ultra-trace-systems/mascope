@@ -49,6 +49,7 @@ mascope/           # Monorepo root directory
   libraries/         # Shared libraries
     chem/              # LEGACY: Chemical calculations
     file/              # Sample file loading, names & paths
+    ionicon/           # Ionicon PTR-TOF files (IoniTOF HDF5)
     match/             # Matching (targeted analysis) module
     runtime/           # Config, logging, state and data
     sdk/               # Public client API library
@@ -2800,6 +2801,7 @@ Javascript). In addition to the three libraries listed here, the [Runtime Librar
   libraries/
     chem/              # LEGACY: Chemical calculations
     file/              # Sample file loading, names & paths
+    ionicon/           # Ionicon PTR-TOF files (IoniTOF HDF5)
     match/             # Matching (targeted analysis) module
     runtime/           # Config, logging, state and data
     sdk/               # Public client API library

@@ -22,6 +22,7 @@ dependencies = [
     "mascope_ai",
     "mascope_runtime",
     "mascope_chem",
+    "mascope_ionicon",
     "mascope_match",
     "mascope_reference",
     "mascope_sdk",
@@ -87,6 +88,7 @@ mascope_cli = { workspace = true }
 mascope_ai = { workspace = true }
 mascope_chem = { workspace = true }
 mascope_file = { workspace = true }
+mascope_ionicon = { workspace = true }
 mascope_match = { workspace = true }
 mascope_reference = { workspace = true }
 mascope_sdk = { workspace =  true }

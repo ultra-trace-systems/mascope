@@ -1,0 +1,14 @@
+[project]
+name = "mascope_ionicon"
+version = "0.0.0"
+description = "Mascope's Ionicon PTR-TOF library"
+authors = [{ name = "Oskari Kausiala", email = "oskari.kausiala@ultratrace.eu" }]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "h5py~=3.11",
+    "numpy~=2.5",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.15"]
+build-backend = "uv_build"
