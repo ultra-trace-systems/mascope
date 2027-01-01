@@ -198,12 +198,38 @@ class TestPerCycle:
             _calibration(path).per_cycle, [pairs[0], pairs[2], pairs[3]]
         )
 
-    def test_the_file_level_pair_is_the_median(self, tmp_path):
-        pairs = [(10_000.0, -20_000.0), (10_001.0, -20_002.0), (10_009.0, -20_030.0)]
-        path = _write(tmp_path, ACQUISITION, cycles=3, calibration=pairs)
-        calibration = _calibration(path)
-        assert calibration.file_level == pairs[1]
-        assert calibration.mz_calibration == {"mode": 0, "par": [10_001.0, -20_002.0]}
+    def test_a_period_is_a_run_of_cycles_with_one_pair(self):
+        """A pair that comes back starts a period of its own, and a step in one
+        parameter is a step."""
+        a, b, c = (1.0, 2.0), (1.0, 3.0), (4.0, 3.0)
+        calibration = MassCalibration(np.array([a, a, b, c, c, c, a]), "test")
+        assert calibration.periods == [
+            slice(0, 2),
+            slice(2, 3),
+            slice(3, 6),
+            slice(6, 7),
+        ]
+        assert MassCalibration(np.array([a]), "test").periods == [slice(0, 1)]
+
+    @pytest.mark.parametrize(
+        "lengths, reference",
+        [
+            ([4], 0),
+            ([9, 2], 1),
+            ([9, 2, 5, 3], 2),
+            ([2, 6, 6, 6, 2], 2),
+            ([2, 6, 6], 2),
+        ],
+        ids=["the only one", "not the first", "the longest", "the middle", "of two"],
+    )
+    def test_the_file_level_pair_is_the_reference_periods(self, lengths, reference):
+        """A pair of the file, where the median of each parameter is none."""
+        pairs = [(10_000.0 + i, -20_000.0 - 3 * i**2) for i in range(len(lengths))]
+        per_cycle = np.repeat(np.array(pairs), lengths, axis=0)
+        calibration = MassCalibration(per_cycle, "test")
+        assert calibration.reference_period == calibration.periods[reference]
+        assert calibration.file_level == pairs[reference]
+        assert calibration.mz_calibration == {"mode": 0, "par": [*pairs[reference]]}
 
     def test_it_is_tofdaqs_mode_0(self):
         calibration = MassCalibration(np.array([DEFAULT_CALIBRATION]), "test")

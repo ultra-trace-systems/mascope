@@ -14,6 +14,7 @@ the record this is written from.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import pairwise
 
 import h5py
 import numpy as np
@@ -46,9 +47,33 @@ class MassCalibration:
     source: str
 
     @property
+    def periods(self) -> list[slice]:
+        """The calibration periods: runs of cycles with one ``(a, b)``."""
+        steps = np.flatnonzero((np.diff(self.per_cycle, axis=0) != 0).any(axis=1)) + 1
+        edges = [0, *steps.tolist(), len(self.per_cycle)]
+        return [slice(start, stop) for start, stop in pairwise(edges)]
+
+    @property
+    def reference_period(self) -> slice:
+        """
+        The period whose bins and calibration stand for the whole file.
+
+        It is the longest one, and of several as long the middle one. The period
+        the file starts with is passed over when there is another: its pair was
+        in force before the acquisition, so it was fitted to other spectra.
+        """
+        periods = self.periods
+        recalibrated = periods[1:] or periods
+        longest = max(period.stop - period.start for period in recalibrated)
+        as_long = [p for p in recalibrated if p.stop - p.start == longest]
+        return as_long[len(as_long) // 2]
+
+    @property
     def file_level(self) -> tuple[float, float]:
-        """One ``(a, b)`` for the whole file: the median of its cycles."""
-        a, b = np.median(self.per_cycle, axis=0)
+        """One ``(a, b)`` for the whole file: the reference period's. A pair that
+        is in the file, where the median of each parameter need not be: ``a`` and
+        ``b`` vary together."""
+        a, b = self.per_cycle[self.reference_period.start]
         return float(a), float(b)
 
     @property
