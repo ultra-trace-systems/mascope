@@ -839,7 +839,7 @@ describe('card states: a sample with no run of its own', () => {
     serveFromLedger()
     state.focusedAssignment = { ...DERIVED, level: null, batch_level: BATCH_LEVEL }
     let wrapper = await mountCard()
-    expect(byTestId(wrapper, 'section-level').text()).toContain('neutral formula')
+    expect(byTestId(wrapper, 'section-level').text()).toContain("molecule's formula, supported")
     expect(byTestId(wrapper, 'level-served-note').text()).toBe(
       "The level is the batch's; this sample has no run of its own."
     )

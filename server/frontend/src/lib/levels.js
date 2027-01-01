@@ -57,65 +57,60 @@ const LEVEL_DEFINITIONS = [
     key: '2c',
     name: 'one structure',
     description:
-      'Level 2c: an identified structure; a 4a whose formula permits one structure, ' +
-      'shown by enumeration'
+      "Level 2c: the one structure the formula permits; the molecule's formula is known, " +
+      'and a fact supports it'
   },
   {
     key: '3a',
     name: 'data and list agree',
-    description: 'Level 3a: data and a list agree; given by a review only'
+    description: 'Level 3a: data and a list agree, by a verdict only'
   },
   {
     key: '3b',
     name: 'one functional group',
-    description: 'Level 3b: a class from the data on a 4a, an MS2 neutral loss'
+    description: 'Level 3b: a compound class, from one MS/MS loss'
   },
   {
     key: '3c',
     name: 'named candidate',
     description:
-      'Level 3c: a named candidate; the split is pinned, and one compound is known ' +
-      'for the formula in the reference lists'
+      "Level 3c: a named candidate; the molecule's formula is known, and the reference " +
+      'lists hold one compound for it'
   },
   {
     key: '3d',
     name: 'homologue series',
-    description: 'Level 3d: a homologue series; given by a review only'
+    description: 'Level 3d: a homologue series, by a verdict only'
   },
   {
     key: '4a',
-    name: 'neutral formula, a fact',
+    name: "molecule's formula, supported",
     description:
-      'Level 4a: the neutral formula; which molecule and reagent make the ion is ' +
-      'pinned, and a positive fact supports it'
+      "Level 4a: the molecule's formula; no other ion and no other molecule is left, and " +
+      'a fact supports it'
   },
   {
     key: '4b',
-    name: 'neutral formula by exclusion',
+    name: "molecule's formula, by exclusion",
     description:
-      'Level 4b: the neutral formula by exclusion; the ion is unique and which ' +
-      'molecule and reagent make it is pinned, with no positive fact'
+      "Level 4b: the molecule's formula by exclusion; no other ion and no other molecule " +
+      'is left'
   },
   {
     key: '4c',
-    name: 'ion formula only',
-    description:
-      "Level 4c: the ion's formula only; which molecule and reagent make the ion " +
-      'is open, or the channel reads the ion only'
+    name: "ion's formula only",
+    description: "Level 4c: the ion's formula only; which molecule makes the ion is open"
   },
   {
     key: '5a',
-    name: 'mass, competitor left',
-    description:
-      'Level 5a: a measured mass; a competitor ion is left in the calibrated window, ' +
-      'or a ceiling holds it'
+    name: 'mass, formula open',
+    description: 'Level 5a: a measured mass; another ion fits it too, or the evidence falls short'
   },
   {
     key: '5b',
     name: 'mass, rejected or untestable',
     description:
-      'Level 5b: a measured mass; rejected by a check, or nothing could be ' +
-      'enumerated or tested'
+      'Level 5b: a measured mass; a check rejects the formula, or nothing could be tested'
   }
 ].map((level) => {
   const number = Number(level.key[0])
@@ -130,12 +125,12 @@ const BUCKET_DEFINITIONS = [
   {
     key: 'reagent',
     name: 'reagent',
-    description: "Reagent: the neutral is made of the reagent's own molecules; not levelled"
+    description: 'Reagent: a molecule of the reagent itself, which has no level'
   },
   {
     key: 'NA',
     name: 'not assessed',
-    description: 'NA: not assessed on this instrument class'
+    description: 'NA: the level is not assessed on this kind of data'
   }
 ].map((bucket) =>
   Object.freeze({
