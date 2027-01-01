@@ -14,10 +14,17 @@
 // A destination is a place to go and come back from: a second click on the
 // open one, or Escape, goes back to the open batch, as the breadcrumb's
 // dimmed chain behind the destination's name does (SidebarMenu.vue).
-import { computed, ref, watch } from 'vue'
+//
+// The open sidebar's right edge is a handle the person drags to widen or
+// narrow it, between 200 and 400px; a double-click on it returns the default
+// width, and from the keyboard it is a separator whose arrow keys step the
+// width. One custom property, --sidebar-width, carries the width to the open
+// sidebar and to the rail's flyout (stores/ui/sidebar.js keeps it).
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onClickOutside, useEventListener } from '@vueuse/core'
 
 import { useApp } from '@/stores'
+import { WIDTH_MAX_PX, WIDTH_MIN_PX } from '@/stores/ui/sidebar'
 
 import { DESTINATIONS } from './destinations'
 import SidebarFoot from './SidebarFoot.vue'
@@ -131,6 +138,47 @@ const onEscape = (event) => {
   }
 }
 useEventListener(document, 'keydown', onEscape)
+// The resize handle. A drag follows the pointer from where it went down; the
+// store clamps each step into the range.
+const WIDTH_STEP_PX = 8
+const dragging = ref(false)
+let dragFrom = null
+const onDragMove = (event) => {
+  if (!dragFrom) return
+  sidebar.value.setWidth(dragFrom.width + event.clientX - dragFrom.x)
+}
+const stopDrag = () => {
+  dragFrom = null
+  dragging.value = false
+  window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointerup', stopDrag)
+  window.removeEventListener('pointercancel', stopDrag)
+}
+const startDrag = (event) => {
+  if (event.button !== 0) return
+  // No text selected on the way, and the handle keeps the focus.
+  event.preventDefault()
+  event.currentTarget.focus?.()
+  dragFrom = { x: event.clientX, width: sidebar.value.width }
+  dragging.value = true
+  window.addEventListener('pointermove', onDragMove)
+  window.addEventListener('pointerup', stopDrag)
+  window.addEventListener('pointercancel', stopDrag)
+}
+onBeforeUnmount(stopDrag)
+const RESIZE_KEYS = {
+  ArrowLeft: (px) => px - WIDTH_STEP_PX,
+  ArrowRight: (px) => px + WIDTH_STEP_PX,
+  Home: () => WIDTH_MIN_PX,
+  End: () => WIDTH_MAX_PX
+}
+const onResizeKey = (event) => {
+  const step = RESIZE_KEYS[event.key]
+  if (!step) return
+  event.preventDefault()
+  sidebar.value.setWidth(step(sidebar.value.width))
+}
+
 // A batch picked (useOutline's pick) or a destination opened (go) closes the
 // flyout; the batch landing later, or a page load converging, does not.
 watch(
@@ -145,7 +193,8 @@ watch(
   <aside
     ref="root"
     class="sidebar"
-    :class="{ rail: sidebar.rail }"
+    :class="{ rail: sidebar.rail, resizing: dragging }"
+    :style="{ '--sidebar-width': `${sidebar.width}px` }"
     aria-label="Navigation"
     v-help.right="{
       message: `
@@ -244,17 +293,34 @@ watch(
       <SidebarOutline v-if="app.data.workspace.focused" class="sidebar-scroll" />
       <p v-else class="sidebar-note">Choose a workspace above to see its datasets.</p>
       <SidebarFoot />
+      <div
+        class="resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Sidebar width"
+        aria-controls="sidebar"
+        tabindex="0"
+        :aria-valuenow="sidebar.width"
+        :aria-valuemin="WIDTH_MIN_PX"
+        :aria-valuemax="WIDTH_MAX_PX"
+        :aria-valuetext="`${sidebar.width} pixels`"
+        v-tooltip.right="'Drag to resize, double-click to reset'"
+        @pointerdown="startDrag"
+        @dblclick="sidebar.resetWidth()"
+        @keydown="onResizeKey"
+      />
     </template>
   </aside>
 </template>
 
 <style scoped>
-/* 236px on the second surface, a hairline on its right; 52px as a rail. */
+/* The person's width (236px by default) on the second surface, a hairline on
+   its right; 52px as a rail. */
 .sidebar {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 236px;
+  width: var(--sidebar-width, 236px);
   height: 100%;
   min-height: 0;
   background: var(--p-surface-100);
@@ -388,7 +454,7 @@ watch(
   z-index: 950;
   display: flex;
   flex-direction: column;
-  width: 236px;
+  width: var(--sidebar-width, 236px);
   background: var(--p-surface-100);
   border: 1px solid var(--p-content-border-color);
   border-radius: 0 6px 6px 0;
@@ -411,5 +477,43 @@ watch(
 .flyout-foot {
   padding: var(--space-1);
   border-top: 1px solid var(--p-content-border-color);
+}
+
+/* The resize handle: a strip over the right hairline, in the gap beside it,
+   drawn in the accent on hover, on focus and while dragged. */
+.resize-handle {
+  position: absolute;
+  top: 0;
+  right: -5px;
+  bottom: 0;
+  z-index: 2;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 3px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background-color 0.15s;
+}
+.resize-handle:hover::after,
+.resize-handle:focus-visible::after,
+.sidebar.resizing .resize-handle::after {
+  background: var(--p-primary-color);
+}
+.resize-handle:focus-visible {
+  outline: none;
+}
+/* While dragged, the cursor stays the handle's and nothing is selected. */
+.sidebar.resizing,
+.sidebar.resizing * {
+  cursor: col-resize;
+  user-select: none;
 }
 </style>

@@ -261,7 +261,7 @@ article {
   /* The toolbar's height is the one number: the dashboard takes what is left
      of the window, and everything under it fills its share of that. The
      navigation sidebar takes the left column, the height of both, at its own
-     width (236px open, 52px as a rail). */
+     width (236px open unless the person drags it, 52px as a rail). */
   grid-template-rows: 60px minmax(0, 1fr) 5px;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-areas:

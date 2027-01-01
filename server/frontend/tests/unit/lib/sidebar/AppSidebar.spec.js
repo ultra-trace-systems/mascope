@@ -549,3 +549,93 @@ describe('the flyout', () => {
     expect(useSidebar().pinned).toBe('open')
   })
 })
+
+// The open sidebar's width is the person's: its right edge is a handle to
+// drag, double-click or step from the keyboard, and one custom property
+// carries the width to the sidebar and to the rail's flyout.
+describe('the width', () => {
+  const handle = () => wrapper.find('[role="separator"]')
+  const aside = () => wrapper.find('aside.sidebar')
+  const key = (name) => handle().trigger('keydown', { key: name })
+  const pointer = (target, type, clientX, button = 0) =>
+    target.dispatchEvent(new PointerEvent(type, { clientX, button, bubbles: true }))
+
+  it('is a separator on the open sidebar that announces its value and range', async () => {
+    await setup()
+
+    expect(handle().attributes()).toMatchObject({
+      'aria-orientation': 'vertical',
+      'aria-label': 'Sidebar width',
+      'aria-valuenow': '236',
+      'aria-valuemin': '200',
+      'aria-valuemax': '400',
+      tabindex: '0'
+    })
+    expect(aside().attributes('style')).toContain('--sidebar-width: 236px')
+  })
+
+  it('steps with the arrow keys, and Home and End go to the ends', async () => {
+    await setup()
+
+    await key('ArrowRight')
+    expect(useSidebar().width).toBe(244)
+    expect(handle().attributes('aria-valuenow')).toBe('244')
+    expect(aside().attributes('style')).toContain('--sidebar-width: 244px')
+    await key('ArrowLeft')
+    await key('ArrowLeft')
+    expect(useSidebar().width).toBe(228)
+    await key('End')
+    expect(useSidebar().width).toBe(400)
+    await key('ArrowRight')
+    expect(useSidebar().width).toBe(400)
+    await key('Home')
+    expect(useSidebar().width).toBe(200)
+    await key('ArrowDown')
+    expect(useSidebar().width).toBe(200)
+  })
+
+  it('returns to the default on a double-click', async () => {
+    await setup()
+    useSidebar().setWidth(360)
+
+    await handle().trigger('dblclick')
+
+    expect(useSidebar().width).toBe(236)
+  })
+
+  it('follows a drag from where it started, and stops at the pointer going up', async () => {
+    await setup()
+    const element = handle().element
+
+    pointer(element, 'pointerdown', 236)
+    await nextTick()
+    expect(aside().classes()).toContain('resizing')
+    pointer(window, 'pointermove', 300)
+    expect(useSidebar().width).toBe(300)
+    pointer(window, 'pointermove', 1000)
+    expect(useSidebar().width).toBe(400)
+    pointer(window, 'pointermove', 250)
+    expect(useSidebar().width).toBe(250)
+    pointer(window, 'pointerup', 250)
+    await nextTick()
+    expect(aside().classes()).not.toContain('resizing')
+
+    pointer(window, 'pointermove', 380)
+    expect(useSidebar().width).toBe(250)
+    // Another button is no drag.
+    pointer(element, 'pointerdown', 250, 2)
+    pointer(window, 'pointermove', 380)
+    expect(useSidebar().width).toBe(250)
+  })
+
+  it('is taken by the flyout, while the rail has no handle', async () => {
+    await setup({ width: 1280 })
+    useSidebar().setWidth(320)
+    useSidebar().openFlyout()
+    await nextTick()
+
+    expect(handle().exists()).toBe(false)
+    expect(aside().attributes('style')).toContain('--sidebar-width: 320px')
+    expect(flyout().exists()).toBe(true)
+  })
+})
