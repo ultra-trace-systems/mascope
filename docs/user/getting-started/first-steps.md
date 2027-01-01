@@ -269,8 +269,9 @@ recorded at acquisition, and makes a batch of what it finds.
   out. Two values of one list mean either of them. Values of different lists
   must all hold.
 - **The dates** are at the top of the same column, **First day** and **Last
-  day**. You can also drag across the strip above the samples, which shows how
-  many samples each month has, or click a month. Days are in UTC.
+  day**. Pick a day in the calendar, or type it in full, such as `2025-08-25`.
+  You can also drag across the strip above the samples, which shows how many
+  samples each month has, or click a month. Days are in UTC.
 - **The filter** is written out above the strip, one chip for each value. Click
   the cross on a chip to drop it, or **Clear the filter** to start again.
 - **The samples** are listed under their count. Sort them by a column header.

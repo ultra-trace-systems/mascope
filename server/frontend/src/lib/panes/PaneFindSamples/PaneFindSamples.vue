@@ -97,6 +97,14 @@ const utcDay = (date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getD
 const isDay = (value) => value instanceof Date && !Number.isNaN(value.getTime())
 const firstDay = computed(() => pickerDay(ends.value.from))
 const lastDay = computed(() => pickerDay(ends.value.to == null ? null : ends.value.to - 1))
+// PrimeVue's picker reads a date out of a half-typed one (`2025-08-2`) and
+// writes it back over the typing, so that no day from 10 on could be typed. It
+// hears of a date once it is whole, and of a box that was emptied; one left
+// half typed goes back to the date in force.
+const WHOLE_DAY = /^(\d{4}-\d{2}-\d{2})?$/
+function holdHalfTyped(event) {
+  if (!WHOLE_DAY.test(event.target.value)) event.stopPropagation()
+}
 // An end moved past the other takes it along, to one day: `dayRange` does it
 // for the last day.
 function setFirstDay(value) {
@@ -212,11 +220,11 @@ const onAdded = (batch) => {
     <aside class="facets" aria-label="Filter values">
       <section class="dates" :aria-label="CLAUSE_LABELS.datetime_utc">
         <h3 class="title">{{ CLAUSE_LABELS.datetime_utc }} (UTC)</h3>
-        <div class="pickers">
+        <div class="pickers" @input.capture="holdHalfTyped">
           <DatePicker
             :modelValue="firstDay"
             inputId="finder-from"
-            :inputProps="{ 'aria-label': 'First day' }"
+            ariaLabel="First day"
             dateFormat="yy-mm-dd"
             placeholder="First day"
             size="small"
@@ -226,7 +234,7 @@ const onAdded = (batch) => {
           <DatePicker
             :modelValue="lastDay"
             inputId="finder-to"
-            :inputProps="{ 'aria-label': 'Last day' }"
+            ariaLabel="Last day"
             dateFormat="yy-mm-dd"
             placeholder="Last day"
             size="small"

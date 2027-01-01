@@ -36,6 +36,26 @@ async function acquired(api) {
 }
 
 test.describe('Find samples', () => {
+  // Key by key into the picker itself: it reads a date out of a half-typed one.
+  test('a typed date is the day typed', async ({ page }) => {
+    await page.goto('/?v=3&to=find-samples')
+    await waitForApp(page)
+    const type = async (label, day) => {
+      const box = page.getByRole('combobox', { name: label })
+      await box.click()
+      await expect(box).toHaveAttribute('aria-expanded', 'true')
+      await box.pressSequentially(day, { delay: 50 })
+      await expect(box).toHaveValue(day)
+      await box.press('Tab')
+      await expect(box).toHaveValue(day)
+    }
+    await type('First day', '2025-08-10')
+    await type('Last day', '2025-08-25')
+    await expect
+      .poll(() => filterInAddress(page)?.datetime_utc)
+      .toEqual({ from: '2025-08-10T00:00:00Z', to: '2025-08-26T00:00:00Z' })
+  })
+
   test('a filter finds the samples, comes back with the link, and makes a batch to refresh', async ({
     page,
     api,
