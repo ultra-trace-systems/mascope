@@ -13,6 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from mascope_backend.api.new.samples.search.filter_schema import (
+    MZ_FACET_STEP,
     NOT_YET,
     SampleFilter,
 )
@@ -139,6 +140,37 @@ def test_a_value_outside_its_vocabulary_is_refused(clause, value):
         _read(**{clause: value})
 
 
+@pytest.mark.parametrize(
+    ("clause", "one", "other", "expected"),
+    [
+        ("chemistry", ["a", None], [None, "a", None], ["a", None]),
+        ("polarity", ["-", None], [None, "-", None], ["-", None]),
+        ("chemistry", [None], [None, None], [None]),
+        ("polarity", [None], [None, None], [None]),
+    ],
+)
+def test_a_null_chemistry_or_polarity_is_kept_once_and_last(
+    clause, one, other, expected
+):
+    """The null selects the samples with none, the facet's null bucket."""
+    dumped = _read(**{clause: one}).canonical()
+
+    assert dumped == _read(**{clause: other}).canonical()
+    assert dumped == {"v": 1, clause: expected}
+    assert SampleFilter.model_validate(dumped).canonical() == dumped
+
+
+def test_the_chemistry_of_no_mechanisms_is_not_the_null():
+    assert _read(chemistry=["", None]).chemistry == ["", None]
+
+
+@pytest.mark.parametrize("clause", ["instrument", "instrument_type", "method"])
+def test_a_null_in_another_list_is_refused(clause):
+    value = "orbi" if clause == "instrument_type" else "x"
+    with pytest.raises(ValidationError):
+        _read(**{clause: [value, None]})
+
+
 def test_a_time_with_no_offset_is_read_as_utc():
     sample_filter = _read(datetime_utc={"from": "2026-06-01T00:00:00", "to": None})
 
@@ -206,11 +238,44 @@ def test_a_relative_time_is_refused(relative):
         _read(datetime_utc={"from": relative})
 
 
-@pytest.mark.parametrize("form", ["covers", "overlaps"])
+@pytest.mark.parametrize("form", ["covers", "overlaps", "rounded"])
 def test_each_m_z_form_reads(form):
     mz_range = _read(mz_range={form: [100, 600]}).mz_range
 
     assert mz_range.form == (form, (100.0, 600.0))
+
+
+def test_the_m_z_form_none_reads_and_dumps_as_itself():
+    sample_filter = _read(mz_range={"none": True})
+
+    assert sample_filter.mz_range.form == ("none", None)
+    assert sample_filter.canonical() == {"v": 1, "mz_range": {"none": True}}
+
+
+def test_a_rounded_range_may_be_one_step():
+    assert _read(mz_range={"rounded": [0, 0]}).mz_range.form == (
+        "rounded",
+        (0.0, 0.0),
+    )
+
+
+def test_the_facet_step_is_ten():
+    """Part of version 1: a stored rounded clause means what the step says."""
+    assert MZ_FACET_STEP == 10.0
+
+
+@pytest.mark.parametrize(
+    "mz_range",
+    [{"rounded": [55, 750]}, {"rounded": [50, 745]}, {"rounded": [50.3, 750]}],
+)
+def test_a_rounded_end_off_the_step_is_refused_naming_the_step(mz_range):
+    with pytest.raises(ValidationError, match="multiple of 10"):
+        _read(mz_range=mz_range)
+
+
+def test_a_rounded_range_out_of_order_is_refused():
+    with pytest.raises(ValidationError, match="high is below low"):
+        _read(mz_range={"rounded": [750, 50]})
 
 
 def test_one_m_z_is_a_range():
@@ -230,6 +295,13 @@ def test_one_m_z_is_a_range():
         {"covers": [100, "inf"]},
         {"covers": [100]},
         {"covers": [100, 200, 300]},
+        {"none": False},
+        {"none": None},
+        {"none": "yes"},
+        {"none": 1},
+        {"none": True, "rounded": [50, 750]},
+        {"rounded": [50, 750], "covers": [50, 750]},
+        {"rounded": [-10, 750]},
     ],
 )
 def test_an_m_z_range_of_another_shape_is_refused(mz_range):

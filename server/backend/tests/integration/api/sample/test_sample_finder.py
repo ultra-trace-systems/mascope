@@ -39,7 +39,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import mascope_backend.db as db_module
 from mascope_backend.api.new.auth.config import auth_settings
-from mascope_backend.api.new.samples.search.filter_schema import NOT_YET
+from mascope_backend.api.new.samples.search import service
+from mascope_backend.api.new.samples.search.filter_schema import NOT_YET, SampleFilter
 from mascope_backend.api.new.samples.search.schema import MAX_PAGE, MAX_PAGE_SIZE
 from mascope_backend.app.fast import fast
 from mascope_backend.db import (
@@ -1473,3 +1474,308 @@ async def test_each_ms2_bucket_sent_as_has_finds_its_count(
         for value in (True, False)
         if await _found(ms2_guest, seeded, **rest, ms2={"has": value})
     ]
+
+
+# --- Every bucket selects itself ---------------------------------------------
+
+INSTRUMENT_D = f"Finder-D-{_SUFFIX}"
+
+#: D's samples: name -> (m/z range of the file, polarity, mode, start,
+#: instrument type, method). d1's ends lie off the step, d2's on a half that
+#: rounds up; d3 has no range and no mode, d4 no polarity, and d6 one end of
+#: a range alone (``_ONE_END``).
+_BUCKET_SAMPLES = {
+    "d1": ([50.3, 749.6], "+", "x1", _utc(2026, 6, 10, 12), "orbi", "alpha.meth"),
+    "d2": ([55.0, 745.0], "-", "y", _utc(2026, 6, 30, 23, 59), "orbi", None),
+    "d3": ([], "+", None, _utc(2026, 7, 1, 0, 0), "tof", "CurrentAcquisition.ini"),
+    "d4": ([50.0, 750.0], None, "x2", _utc(2026, 7, 15, 12), "orbi", "alpha.meth"),
+    "d5": ([96.0, 506.0], "-", "y", _utc(2026, 8, 1, 12), "orbi", "beta.meth"),
+    "d6": ([], "+", "x1", _utc(2026, 8, 15, 12), "orbi", "gamma.meth"),
+}
+
+#: The one m/z end a sample's file records, where it records only one.
+_ONE_END = {"d6": 80.0}
+
+D_SAMPLES = set(_BUCKET_SAMPLES)
+
+
+@pytest_asyncio.fixture(scope="module")
+async def bucket_record(async_session_factory, roles, seeded):
+    """D's record, one file per sample, and a guest of D alone."""
+    workspace, dataset, batch = gen_id(), gen_id(), gen_id()
+    files = {name: gen_id() for name in _BUCKET_SAMPLES}
+    samples = {name: gen_id() for name in _BUCKET_SAMPLES}
+    guest = User(
+        email=f"finder-buckets-{_SUFFIX}@test.com",
+        username=f"finder_buckets_{_SUFFIX}",
+        hashed_password="123456",
+        is_active=True,
+        is_verified=False,
+        role_id=roles["guest"].role_id,
+    )
+    async with async_session_factory() as session:
+        session.add(guest)
+        session.add(
+            Workspace(
+                workspace_id=workspace,
+                workspace_name=f"Acquisitions {INSTRUMENT_D}",
+                is_system=True,
+            )
+        )
+        await session.flush()
+        session.add(
+            WorkspaceMember(
+                workspace_member_id=gen_id(),
+                workspace_id=workspace,
+                user_id=guest.id,
+                workspace_role="guest",
+            )
+        )
+        session.add(
+            Dataset(
+                dataset_id=dataset,
+                workspace_id=workspace,
+                dataset_name=f"Finder D {_SUFFIX}",
+                dataset_type="ACQUISITION",
+            )
+        )
+        await session.flush()
+        session.add(
+            SampleBatch(
+                sample_batch_id=batch,
+                dataset_id=dataset,
+                sample_batch_name="Finder D ACQUISITION",
+                sample_batch_type="ACQUISITION",
+            )
+        )
+        for name, (mz, _, _, start, kind, method) in _BUCKET_SAMPLES.items():
+            sample_file = SampleFile(
+                sample_file_id=files[name],
+                filename=f"finder-{name}_{files[name]}.raw",
+                instrument=INSTRUMENT_D,
+                instrument_type=kind,
+                method_file=method,
+                datetime=start.replace(tzinfo=None),
+                datetime_utc=start,
+                length=60.0,
+                range=mz,
+                polarity="+-",
+            )
+            if name in _ONE_END:
+                sample_file.mz_min = _ONE_END[name]
+            session.add(sample_file)
+        await session.flush()
+        for name, (_, polarity, mode, *_) in _BUCKET_SAMPLES.items():
+            session.add(
+                SampleItem(
+                    sample_item_id=samples[name],
+                    sample_batch_id=batch,
+                    sample_file_id=files[name],
+                    sample_item_name=f"Finder {name}",
+                    sample_item_type="ACQUISITION",
+                    sample_item_attributes={},
+                    polarity=polarity,
+                    ionization_mode_id=mode and seeded["modes"][mode],
+                    tic=1000.0,
+                    t0=0.0,
+                    t1=60.0,
+                )
+            )
+        await session.commit()
+        await session.refresh(guest)
+    seeded["samples"].update(samples)
+    yield {"user": guest}
+    for name in samples:
+        del seeded["samples"][name]
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(Workspace).where(Workspace.workspace_id == workspace)
+        )
+        await session.execute(
+            delete(SampleFile).where(SampleFile.sample_file_id.in_(files.values()))
+        )
+        await session.execute(delete(User).where(User.id == guest.id))
+        await session.commit()
+
+
+@pytest_asyncio.fixture
+async def bucket_guest(bucket_record):
+    async with _client(bucket_record["user"]) as client:
+        yield client
+
+
+def _next_month(month: str) -> str:
+    year, number = (int(part) for part in month.split("-"))
+    year, number = (year + 1, 1) if number == 12 else (year, number + 1)
+    return f"{year:04d}-{number:02d}"
+
+
+def _bucket_clause(facet: str, value):
+    """The clause that selects a facet's bucket, as the routes' docstrings say."""
+    if facet == "datetime_utc":
+        return {
+            "from": f"{value}-01T00:00:00Z",
+            "to": f"{_next_month(value)}-01T00:00:00Z",
+        }
+    if facet == "mz_range":
+        return {"none": True} if value is None else {"rounded": value}
+    if facet == "ms2":
+        return {"has": value}
+    return [value]
+
+
+@pytest.mark.asyncio
+async def test_the_bucket_record_has_every_kind_of_null_bucket(bucket_guest):
+    """What the next test relies on: the facets of D hold each null bucket."""
+    facets = (await _facets(bucket_guest, {"v": 1}))["facets"]
+
+    assert facets["chemistry"][-1] == {"value": None, "count": 1, "label": None}
+    assert facets["polarity"][-1] == {"value": None, "count": 1}
+    assert facets["mz_range"] == [
+        # d1 at 50.3 to 749.6, and d4 on the ends themselves.
+        {"value": [50.0, 750.0], "count": 2},
+        # d2 at 55 to 745: each half rounds up.
+        {"value": [60.0, 750.0], "count": 1},
+        {"value": [100.0, 510.0], "count": 1},
+        # d3 with no end, d6 with one.
+        {"value": None, "count": 2},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "others",
+    [
+        {},
+        {"polarity": ["+"]},
+        {"polarity": [None, "-"]},
+        {"chemistry": [None]},
+        {"mz_range": {"rounded": [50, 750]}},
+        {"mz_range": {"none": True}},
+        {"instrument_type": ["orbi"], "method": [""]},
+        {"datetime_utc": {"from": "2026-07-01T00:00:00Z"}},
+    ],
+)
+async def test_every_bucket_sent_as_its_clause_finds_its_count(
+    bucket_guest, bucket_record, seeded, others
+):
+    """For every facet and every bucket, the clause built from the bucket's
+    value, in place of the facet's own clause, finds exactly its count."""
+    facets = (await _facets(bucket_guest, {"v": 1, **others}))["facets"]
+
+    checked = 0
+    for facet, buckets in facets.items():
+        rest = {clause: value for clause, value in others.items() if clause != facet}
+        under_the_rest = await _found(bucket_guest, seeded, **rest)
+        assert sum(bucket["count"] for bucket in buckets) == len(under_the_rest), facet
+        for bucket in buckets:
+            _, answer = await _search(
+                bucket_guest,
+                seeded,
+                {"v": 1, **rest, facet: _bucket_clause(facet, bucket["value"])},
+            )
+            assert answer["total"] == bucket["count"] > 0, (facet, bucket)
+            checked += 1
+    assert checked >= len(facets)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mz_range", "expected"),
+    [
+        # d1 reads 50.3 to 749.6: in the bucket [50, 750], found by it.
+        ({"rounded": [50, 750]}, {"d1", "d4"}),
+        # covers keeps its answer: d1's range does not contain 50 to 750.
+        ({"covers": [50, 750]}, {"d4"}),
+        # d2 reads 55 to 745, each half rounded up.
+        ({"rounded": [60, 750]}, {"d2"}),
+        # Each end equals its bound, neither is a limit.
+        ({"rounded": [50, 740]}, set()),
+        ({"rounded": [50, 760]}, set()),
+        ({"rounded": [40, 750]}, set()),
+        ({"rounded": [100, 510]}, {"d5"}),
+        # No range, or one end of one.
+        ({"none": True}, {"d3", "d6"}),
+    ],
+)
+async def test_the_rounded_and_none_forms_select_the_facets_buckets(
+    bucket_guest, seeded, mz_range, expected
+):
+    assert await _found(bucket_guest, seeded, mz_range=mz_range) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("clause", "value", "expected"),
+    [
+        ("chemistry", [None], {"d3"}),
+        ("chemistry", [CHEM_X, None], {"d1", "d3", "d4", "d6"}),
+        ("chemistry", [CHEM_X], {"d1", "d4", "d6"}),
+        ("polarity", [None], {"d4"}),
+        ("polarity", ["+", None], {"d1", "d3", "d4", "d6"}),
+        ("polarity", ["+"], {"d1", "d3", "d6"}),
+    ],
+)
+async def test_a_null_selects_the_samples_with_none_beside_the_values_named(
+    bucket_guest, seeded, clause, value, expected
+):
+    assert await _found(bucket_guest, seeded, **{clause: value}) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "others",
+    [
+        {"chemistry": [CHEM_X, None]},
+        {"polarity": ["+", None]},
+        {"mz_range": {"none": True}},
+        {"mz_range": {"rounded": [50, 750]}},
+    ],
+)
+async def test_a_clause_with_a_null_or_a_new_form_leaves_its_own_facet_alone(
+    bucket_guest, seeded, others
+):
+    """Its own facet counts as if it were not given; the others count under it."""
+    (clause,) = others
+    whole = await _facets(bucket_guest, {"v": 1})
+    answer = await _facets(bucket_guest, {"v": 1, **others})
+    _, searched = await _search(bucket_guest, seeded, {"v": 1, **others})
+
+    assert answer["facets"][clause] == whole["facets"][clause]
+    assert answer["total"] == searched["total"]
+    assert (
+        sum(b["count"] for b in answer["facets"]["instrument_type"])
+        == (searched["total"])
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_mode_id_that_names_no_mode_is_selected_by_the_null_chemistry(
+    async_session_factory, bucket_record, seeded
+):
+    """The facet's null bucket counts a mode id the modes read do not name,
+    and so does the clause's null. The foreign key keeps such an id out of
+    ``sample_item`` but for a mode deleted between the read and the query, so
+    the modes read here leave x2 out instead: d4's mode."""
+    user = bucket_record["user"]
+    names = {sample_id: name for name, sample_id in seeded["samples"].items()}
+    async with async_session_factory() as session:
+        modes_without_x2 = await service._modes(session)
+        del modes_without_x2[seeded["modes"]["x2"]]
+        conditions = await service._conditions(
+            session,
+            SampleFilter.model_validate({"v": 1, "chemistry": [None]}),
+            modes_without_x2,
+        )
+        found = await session.scalars(
+            service.Selection(user, conditions, modes_without_x2).apply(
+                select(Sample.sample_item_id).select_from(Sample)
+            )
+        )
+        _, grouped = await service._grouped(
+            session, service.Selection(user, {}, modes_without_x2)
+        )
+    facet = service._facets(grouped, modes_without_x2)["chemistry"]
+
+    assert {names[sample_id] for sample_id in found} == {"d3", "d4"}
+    assert facet[-1] == {"value": None, "count": 2, "label": None}
