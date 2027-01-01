@@ -196,3 +196,154 @@ async def test_each_compound_is_logged_under_its_own_index(
     assert len(logs["1"]["messages"]) == 1
     assert logs["2"]["status_code"] == 200
     assert len(logs["2"]["messages"]) == 1
+
+
+@pytest_asyncio.fixture
+async def formulas(async_session_factory):
+    """Formulas no stored compound has, one per call; every compound of one
+    of them is removed after.
+
+    A compound with no name is found by its formula alone, so a test of one
+    takes a formula of its own and cleans up by it."""
+    made = []
+
+    def make() -> str:
+        formula = f"C{300 + uuid4().int % 600}H{uuid4().int % 50 + 2}N7O9"
+        made.append(formula)
+        return formula
+
+    yield make
+
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(TargetCompound).where(
+                TargetCompound.target_compound_formula.in_(made)
+            )
+        )
+        await session.commit()
+
+
+async def _stored_names(async_session_factory, formula):
+    async with async_session_factory() as session:
+        return (
+            await session.scalars(
+                select(TargetCompound.target_compound_name).where(
+                    TargetCompound.target_compound_formula == formula
+                )
+            )
+        ).all()
+
+
+@pytest.mark.asyncio
+async def test_a_null_name_creates_the_compound_as_no_name_does(
+    editor_client, async_session_factory, formulas
+):
+    """A create that sends ``"target_compound_name": null`` used to answer 500
+    (``norm`` called ``.lower()`` on None). The field is nullable and defaults
+    to the empty string: a null reads as a name left out."""
+    left_out, null = formulas(), formulas()
+
+    omitted = await editor_client.post(
+        "/api/target/compounds", json=[{"target_compound_formula": left_out}]
+    )
+    response = await editor_client.post(
+        "/api/target/compounds",
+        json=[{"target_compound_name": None, "target_compound_formula": null}],
+    )
+
+    assert response.status_code == omitted.status_code == 201, response.text
+    assert response.json()["result"] == omitted.json()["result"]
+    assert response.json()["message-logs"]["1"]["outcome"] == "created"
+    assert await _stored_names(async_session_factory, left_out) == [""]
+    assert await _stored_names(async_session_factory, null) == [""]
+
+
+@pytest.mark.asyncio
+async def test_a_null_name_is_reused_by_formula_as_no_name_is(
+    editor_client, async_session_factory, formulas
+):
+    """The lookup for a stored compound reads the null name as no name too:
+    a second nameless create of one formula reuses the first."""
+    formula = formulas()
+    first = await editor_client.post(
+        "/api/target/compounds", json=[{"target_compound_formula": formula}]
+    )
+    assert first.status_code == 201, first.text
+
+    response = await editor_client.post(
+        "/api/target/compounds",
+        json=[{"target_compound_name": None, "target_compound_formula": formula}],
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["message-logs"]["1"]["outcome"] == "reused"
+    assert await _stored_names(async_session_factory, formula) == [""]
+
+
+@pytest.mark.asyncio
+async def test_a_null_name_with_a_new_formula_recreates_the_compound_nameless(
+    editor_client, async_session_factory, compound_name, formulas
+):
+    """An update's null name clears the name: without a formula change it is
+    written as it is. With one, the formula branch used to answer 500; it
+    recreates the compound under the new formula with no name."""
+    old, new = formulas(), formulas()
+    created = await editor_client.post(
+        "/api/target/compounds",
+        json=[{"target_compound_name": compound_name, "target_compound_formula": old}],
+    )
+    assert created.status_code == 201, created.text
+    (compound,) = created.json()["data"]["created_compounds"]
+
+    response = await editor_client.patch(
+        "/api/target/compounds",
+        json=[
+            {
+                "target_compound_id": compound["target_compound_id"],
+                "target_compound_name": None,
+                "target_compound_formula": new,
+            }
+        ],
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["updated_compounds_results"] == 1
+    assert await _stored_names(async_session_factory, old) == []
+    assert await _stored_names(async_session_factory, new) == [""]
+
+
+@pytest.mark.asyncio
+async def test_a_null_name_with_a_new_formula_meets_a_nameless_compound(
+    editor_client, async_session_factory, compound_name, formulas
+):
+    """The formula branch's check for a stored compound of the new formula and
+    the name reads the null as no name: a nameless compound of that formula
+    answers 409, as the same update with an empty name does."""
+    old, new = formulas(), formulas()
+    created = await editor_client.post(
+        "/api/target/compounds",
+        json=[
+            {"target_compound_name": compound_name, "target_compound_formula": old},
+            {"target_compound_formula": new},
+        ],
+    )
+    assert created.status_code == 201, created.text
+    named = next(
+        c
+        for c in created.json()["data"]["created_compounds"]
+        if c["target_compound_name"] == compound_name
+    )
+
+    response = await editor_client.patch(
+        "/api/target/compounds",
+        json=[
+            {
+                "target_compound_id": named["target_compound_id"],
+                "target_compound_name": None,
+                "target_compound_formula": new,
+            }
+        ],
+    )
+
+    assert response.json()["message-logs"]["1"]["status_code"] == 409, response.text
+    assert await _stored_names(async_session_factory, old) == [compound_name]
