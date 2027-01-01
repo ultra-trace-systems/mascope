@@ -22,6 +22,8 @@ SIDE_EFFECT_PATHS = {
     "/api/workspaces/{workspace_id}/datasets/{dataset_id}/export/package",
     "/api/sample/batches/{sample_batch_id}/peaks",
     "/api/visualization/ion_focus",
+    # fills the sample's peak store with the time series of the peaks named
+    "/api/samples/{sample_item_id}/peaks/timeseries/compute",
 }
 
 
