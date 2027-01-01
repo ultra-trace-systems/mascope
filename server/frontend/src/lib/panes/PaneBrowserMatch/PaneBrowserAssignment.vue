@@ -1769,7 +1769,7 @@ const HEADERS = {
 /* Whose line a member the lens lists away from its M0 is. */
 .line-of {
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   color: var(--p-text-muted-color);
   white-space: nowrap;
 }

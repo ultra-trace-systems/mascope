@@ -24,7 +24,12 @@ const { default: FigureRenderer } = await import('@/lib/charts/FigureRenderer.vu
 const { chartGrounds, figureThemes, ink } = await import('@/lib/charts/colors.js')
 const { axisNames, drawFigure, faceted, facetValues, readFigure, rgba, token } =
   await import('@/lib/charts/figureSpec.js')
-const { formatNumber, parseTime, wallAt } = await import('@/lib/charts/figureFrame.js')
+const { formatNumber, hoverTimes, parseTime } = await import('@/lib/charts/figureFrame.js')
+const { followTimeTicks, timeTicks } = await import('@/lib/charts/timeTicks.js')
+// The tick rule's cases, which the package's Python rule and its page copy
+// (render/time_ticks.js) pass too: the rule is the package's, not the app's.
+const { default: tickCases } =
+  await import('../../../../../../libraries/viz/tests/fixtures/time_ticks.json')
 
 // The package's fixture specs, each beside what its plotly renderer drew of
 // it (libraries/viz/tests/fixtures/figure_contract.py writes them; the
@@ -212,14 +217,17 @@ describe('the theme', () => {
 })
 
 describe('each primitive', () => {
-  it('series: a band, a line and its lone points per group, at wall-clock times', () => {
+  it('series: a band, a line and its lone points per group, at their instants', () => {
     const drawn = draw('series')
     const [band, line, alone] = drawn.data
     const spec = readFigure(fixture('series').spec)
     const value = spec.data.get('value').values
     expect(band.fill).toBe('toself')
-    // Times as the instrument's clock read them, not in UTC
-    expect(line.x.slice(0, 2)).toEqual(['2026-07-01T00:00:00', '2026-07-01T01:00:00'])
+    // Times at their instants, as UTC times: the series starts at midnight
+    // in Helsinki (UTC+03:00), and its hover gives that wall-clock time
+    expect(line.x.slice(0, 2)).toEqual(['2026-06-30T21:00:00', '2026-06-30T22:00:00'])
+    expect(line.text.slice(0, 2)).toEqual(['2026-07-01 00:00', '2026-07-01 01:00'])
+    expect(line.hovertemplate).toBe('(%{text}, %{y})')
     // A bin without a value breaks the line
     expect(line.y.slice(19, 23)).toEqual([value[19], null, null, value[22]])
     // The band runs along hi and back along lo
@@ -229,7 +237,8 @@ describe('each primitive', () => {
     expect(band.y[40]).toBe(null)
     // A value between two gaps is a point: a line through it draws nothing
     expect(alone.mode).toBe('markers')
-    expect(alone.x).toEqual(['2026-07-02T07:00:00'])
+    expect(alone.x).toEqual(['2026-07-02T04:00:00'])
+    expect(alone.text).toEqual(['2026-07-02 07:00'])
     expect(line.name).toBe('Malonic acid')
     expect(drawn.data[4].name).toBe('C3H4O4 $I$ &lt;b&gt;')
     expect(drawn.layout.yaxis.type).toBe('log')
@@ -241,8 +250,15 @@ describe('each primitive', () => {
     const spec = readFigure(fixture('strip').spec)
     expect(cells.orientation).toBe('h')
     expect(new Set(cells.x)).toEqual(new Set([3_600_000]))
-    expect(cells.base[0]).toBe(spec.data.get('t').values[0].wall)
+    expect(cells.base[0]).toBe(spec.data.get('t').values[0].instant)
+    expect(cells.customdata[0]).toBe(
+      spec.data.get('t').values[0].wall.replace('T', ' ').slice(0, 16)
+    )
+    expect(cells.hovertemplate).toBe('%{customdata}<br>%{y}<extra></extra>')
     expect(marked.marker.color).toBe(figureThemes.light.warning)
+    // A flagged cell's hover: the time of its centre in the zone, and its row
+    expect(marked.customdata[0]).toMatch(/^2026-07-0\d \d\d:30$/)
+    expect(marked.hovertemplate).toBe('%{customdata}<br>%{y}')
     expect(marked.name).toBe('acquired, in no batch')
     expect(bar.marker.showscale).toBe(true)
     const rows = [...new Set(spec.data.get('stream').values)]
@@ -354,7 +370,7 @@ describe('what no fixture reaches', () => {
       for (const column of spec.data.columns) column.values.reverse()
     })
     const line = drawn.data.find((t) => t.name === 'Malonic acid' && t.mode === 'lines')
-    expect(line.x.slice(0, 2)).toEqual(['2026-07-01T00:00:00', '2026-07-01T01:00:00'])
+    expect(line.x.slice(0, 2)).toEqual(['2026-06-30T21:00:00', '2026-06-30T22:00:00'])
   })
 
   it('leaves a gap where a log axis cannot draw a value, and draws it on a linear one', () => {
@@ -400,7 +416,7 @@ describe('what no fixture reaches', () => {
     }
     const drawn = drawFigure(readFigure(spec), figureThemes.light)
     expect(drawn.data[0].x).toEqual([1_800_000, 1_800_000, 1_800_000])
-    expect(drawn.layout.xaxis.range).toEqual(['2026-07-01T00:00:00', '2026-07-01T02:30:00'])
+    expect(drawn.layout.xaxis.range).toEqual(['2026-06-30T21:00:00', '2026-06-30T23:30:00'])
   })
 
   it('draws a lone heatmap cell a day wide on a time axis, by its centre', () => {
@@ -410,7 +426,7 @@ describe('what no fixture reaches', () => {
     })
     const [cells] = drawn.data
     expect(cells.x).toBeUndefined()
-    expect(cells.x0).toBe(readFigure(fixture('heatmap').spec).data.get('t').values[0].wall)
+    expect(cells.x0).toBe(readFigure(fixture('heatmap').spec).data.get('t').values[0].instant)
     expect(cells.dx).toBe(86_400_000)
   })
 
@@ -568,6 +584,295 @@ describe('facets', () => {
   })
 })
 
+describe('time axes', () => {
+  it.each(tickCases.cases.map((c) => [c.case, c]))(
+    "ticks as the package's rule does: %s",
+    (_, c) => {
+      const ticks = timeTicks(Date.parse(c.start), Date.parse(c.end), c.zone, c.width)
+      expect(
+        ticks.map((t) => ({
+          at: new Date(t.at).toISOString().replace('.000Z', 'Z'),
+          label: t.label
+        }))
+      ).toEqual(c.ticks)
+    }
+  )
+
+  it('places two instants of a repeated hour an hour apart, and tells them apart in the hover', () => {
+    const drawn = draw('clock_back')
+    const [line] = drawn.data
+    const at = line.text.findIndex((t) => t.startsWith('2026-10-25 03:00'))
+    expect(line.text.slice(at, at + 2)).toEqual([
+      '2026-10-25 03:00 (UTC+03:00)',
+      '2026-10-25 03:00 (UTC+02:00)'
+    ])
+    expect(line.x.slice(at, at + 2)).toEqual(['2026-10-25T00:00:00', '2026-10-25T01:00:00'])
+    // The strip's cells and the heatmap's columns say it the same way
+    const strip = drawn.data.find((t) => t.type === 'bar')
+    expect(strip.customdata).toContain('2026-10-25 03:00 (UTC+02:00)')
+    const heatmap = drawn.data.find((t) => t.type === 'heatmap')
+    expect(heatmap.text[0][at]).toBe('2026-10-25 03:00 (UTC+03:00)')
+    expect(heatmap.hovertemplate).toBe('x: %{text}<br>y: %{y}<br>z: %{customdata}<extra></extra>')
+  })
+
+  it('leaves out the hour the clocks skip', () => {
+    const [line] = draw('clock_forward').data
+    expect(line.text.some((t) => t.includes(' 03:'))).toBe(false)
+    expect(line.text).toContain('2026-03-29 04:00')
+  })
+
+  it('ticks each time axis in its zone over the range every panel sharing it reaches', () => {
+    const { layout } = draw('clock_back')
+    expect(layout.meta).toEqual({
+      mascope_time_axes: {
+        xaxis: 'Europe/Helsinki',
+        xaxis2: 'Europe/Helsinki',
+        xaxis3: 'Europe/Helsinki'
+      }
+    })
+    // The package's ticks (render.plotly draws these for the fixture)
+    expect(layout.xaxis.tickmode).toBe('array')
+    expect(layout.xaxis.tickvals).toEqual([
+      '2026-10-24T21:00:00',
+      '2026-10-24T23:00:00',
+      '2026-10-25T02:00:00',
+      '2026-10-25T04:00:00'
+    ])
+    expect(layout.xaxis.ticktext).toEqual(['Oct-25', '02:00', '04:00', '06:00'])
+    for (const name of ['xaxis2', 'xaxis3']) {
+      expect([layout[name].tickvals, layout[name].ticktext]).toEqual([
+        layout.xaxis.tickvals,
+        layout.xaxis.ticktext
+      ])
+    }
+    // Without shared x, each axis ticks its own panel's reach; shared, all alike
+    const apart = draw('everything').layout
+    expect(apart.xaxis.ticktext).toEqual(['Jul', '02'])
+    expect(apart.xaxis2.ticktext).toEqual(['Jul', '02', '03'])
+    const shared = changed('everything', (spec) => {
+      spec.share_x = true
+    }).layout
+    expect(shared.xaxis.tickvals).toEqual(shared.xaxis2.tickvals)
+    expect(shared.xaxis3.tickvals).toEqual(shared.xaxis2.tickvals)
+    // A figure with no time axis names none
+    expect(draw('scatter').layout.meta).toBeUndefined()
+  })
+
+  it('ticks a drawn figure again when its range or size changes, and leaves any other alone', () => {
+    const handlers = []
+    const plot = {
+      layout: draw('clock_back').layout,
+      _fullLayout: {
+        xaxis: { range: ['2026-10-24T23:30:00', '2026-10-25T01:30:00'], _length: 880 }
+      },
+      on: (name, handler) => handlers.push([name, handler])
+    }
+    const Plotly = { relayout: vi.fn() }
+    followTimeTicks(plot, Plotly)
+    // Half-hour ticks across the repeated hour, at the size drawn
+    expect(Plotly.relayout).toHaveBeenCalledTimes(1)
+    const [target, patch] = Plotly.relayout.mock.calls[0]
+    expect(target).toBe(plot)
+    expect(patch['xaxis.ticktext']).toEqual(['02:30', '03:00', '03:30', '03:00', '03:30'])
+    expect(patch['xaxis.tickvals'][0]).toBe('2026-10-24T23:30:00')
+    // A zoom ticks again; its own patch does not, nor a second follow's handler
+    followTimeTicks(plot, Plotly)
+    expect(handlers).toHaveLength(1)
+    const [[event, relayout]] = handlers
+    expect(event).toBe('plotly_relayout')
+    plot._fullLayout.xaxis.range = ['2026-10-25T00:00:00', '2026-10-25T00:10:00']
+    relayout({ 'xaxis.range[0]': '2026-10-25T00:00:00' })
+    expect(Plotly.relayout.mock.calls.at(-1)[1]['xaxis.ticktext'][0]).toBe('03:00')
+    const calls = Plotly.relayout.mock.calls.length
+    relayout(patch)
+    expect(Plotly.relayout.mock.calls.length).toBe(calls)
+    // A chart whose layout names no time axis
+    const other = { layout: { xaxis: {} }, on: vi.fn() }
+    followTimeTicks(other, Plotly)
+    expect(other.on).not.toHaveBeenCalled()
+    expect(Plotly.relayout.mock.calls.length).toBe(calls)
+  })
+})
+
+describe('time axes, what no fixture reaches', () => {
+  it("ticks the reach of a span past the panel's data", () => {
+    const drawn = changed('series', (spec) => {
+      spec.panels[0].options.spans[0].end = '2026-07-05T00:00:00+03:00'
+    })
+    const last = readFigure(fixture('series').spec).data.get('t').values.at(-1).instant
+    expect(drawn.layout.xaxis.tickvals.at(-1) > last).toBe(true)
+  })
+
+  it("ticks a heatmap's time axis half a cell past the centres at either end", () => {
+    const at = (day) => `2026-07-0${day}T00:00:00+03:00`
+    const drawn = changed('heatmap', (spec) => {
+      const t = columnOf(spec, 't')
+      t.values = t.values.map((v, i) => (v === null ? null : at(1 + (i % 2))))
+    })
+    // Two cells a day apart: their edges are noon the day before and the day after
+    expect(drawn.layout.xaxis.tickvals[0]).toBe('2026-06-30T09:00:00')
+    expect(drawn.layout.xaxis.ticktext[0]).toBe('12:00')
+    expect(drawn.layout.xaxis.tickvals.at(-1)).toBe('2026-07-02T09:00:00')
+    // A lone cell is a day wide
+    const lone = changed('heatmap', (spec) => {
+      const t = columnOf(spec, 't')
+      t.values = t.values.map((v) => (v === null ? null : t.values[0]))
+    })
+    expect(lone.layout.xaxis.tickvals[0] < '2026-06-30T21:00:00').toBe(true)
+    expect(lone.layout.xaxis.tickvals.at(-1) > '2026-06-30T21:00:00').toBe(true)
+  })
+
+  it('ticks a time y axis by the panel height, and hovers a cell by its time there', () => {
+    const drawn = changed('heatmap', (spec) => {
+      spec.panels[0].encodings = { ...spec.panels[0].encodings, x: 'mz', y: 't' }
+    })
+    // A panel 250 px tall takes at most three ticks
+    expect(drawn.layout.yaxis.ticktext).toEqual(['Jul-01', '12:00'])
+    expect(drawn.layout.meta.mascope_time_axes).toEqual({ yaxis: 'Europe/Helsinki' })
+    const [cells] = drawn.data
+    expect(cells.hovertemplate).toBe('x: %{x}<br>y: %{text}<br>z: %{customdata}<extra></extra>')
+    expect(cells.text[1]).toEqual(cells.x.map(() => '2026-07-01 01:00'))
+  })
+
+  it('hovers a cell by both its times where both axes are times', () => {
+    const drawn = changed('heatmap', (spec) => {
+      spec.panels[0].encodings = { ...spec.panels[0].encodings, y: 't' }
+    })
+    const [cells] = drawn.data
+    expect(cells.hovertemplate).toBe('x: %{text}<br>z: %{customdata}<extra></extra>')
+    expect(cells.text[1][2]).toBe('2026-07-01 02:00<br>y: 2026-07-01 01:00')
+  })
+
+  it('names a time axis with no marks, which has no ticks to take', () => {
+    const drawn = changed('series', (spec) => {
+      spec.panels[0].where = { key: ['none'] }
+      spec.panels[0].options.spans = []
+      spec.panels[0].options.rules = []
+    })
+    expect(drawn.layout.meta).toEqual({ mascope_time_axes: { xaxis: 'Europe/Helsinki' } })
+    expect(drawn.layout.xaxis.tickvals).toBeUndefined()
+    // A heatmap's time y axis without a cell, as the package names it
+    const empty = changed('heatmap', (spec) => {
+      spec.panels[0].encodings = { ...spec.panels[0].encodings, x: 'mz', y: 't' }
+      spec.panels[0].where = { part: ['none'] }
+    })
+    expect(empty.layout.meta).toEqual({ mascope_time_axes: { yaxis: 'Europe/Helsinki' } })
+    expect(empty.layout.yaxis.tickvals).toBeUndefined()
+  })
+
+  it("keeps plotly's trace box off the hover of a line without a name", () => {
+    const drawn = changed('series', (spec) => {
+      delete spec.panels[0].encodings.group
+      delete spec.panels[0].encodings.name
+    })
+    const line = drawn.data.find((t) => t.mode === 'lines' && !t.fill)
+    expect(line.hovertemplate).toBe('(%{text}, %{y})<extra></extra>')
+  })
+
+  it('writes a time with seconds to the second in a hover', () => {
+    expect(hoverTimes([parseTime('2026-07-01T06:00:30+03:00'), null], 'Europe/Helsinki')).toEqual([
+      '2026-07-01 06:00:30',
+      null
+    ])
+  })
+})
+
+describe('crowded point labels', () => {
+  const texts = (drawn, xref) => [
+    ...drawn.data.filter((t) => t.mode === 'text' && t.xaxis === xref).flatMap((t) => t.text),
+    ...drawn.layout.annotations.filter((a) => a.xref === xref).map((a) => a.text)
+  ]
+
+  it('moves a label a line out, or two, and drops the weaker one past that', () => {
+    const drawn = draw('crowded')
+    const [first] = drawn.data.filter((t) => t.mode === 'text')
+    expect(first.text).toEqual(['peak-1', 'neg-1', 'far'])
+    const moved = drawn.layout.annotations.filter((a) => a.xref === 'x')
+    expect(moved.map((a) => [a.text, a.yanchor, Math.round(a.yshift * 100) / 100])).toEqual([
+      ['peak-2', 'bottom', 19.63],
+      ['peak-3', 'bottom', 33.93],
+      ['neg-2', 'top', -5.33],
+      ['neg-3', 'top', -19.63]
+    ])
+    // Its mark keeps its hover
+    expect(moved[0].hovertext).toBe('the stick or point peak-2')
+    // The eighth label has no room left: dropped, as the package drops it
+    expect(texts(drawn, 'x')).not.toContain('peak-4')
+  })
+
+  const moved = (drawn, xref) =>
+    drawn.layout.annotations.filter((a) => a.xref === xref).map((a) => a.text)
+
+  it("keeps the spec's y range where a label moved", () => {
+    const drawn = changed('crowded', (spec) => {
+      spec.panels[1].axes.y.range = [0.4, 1.6]
+    })
+    expect(drawn.layout.yaxis2.range).toEqual([0.4, 1.6])
+    expect(moved(drawn, 'x2')).toEqual(['beta', 'gamma'])
+  })
+
+  it("places the labels on the spec's y range, which may leave them room", () => {
+    // Zoomed in, the three tips stand a line apart: no label moves
+    const zoomed = (change) =>
+      changed('crowded', (spec) => {
+        spec.panels[1].axes.y.range = [0.99, 1.001]
+        change(spec.panels[1].axes)
+      })
+    expect(
+      moved(
+        zoomed(() => {}),
+        'x2'
+      )
+    ).toEqual([])
+    // On a log axis the range is read as its logarithm
+    const log = zoomed((axes) => (axes.y.scale = 'log'))
+    expect(moved(log, 'x2')).toEqual([])
+    expect(log.layout.yaxis2.range).toEqual([-0.004364805402450088, 0.0004340774793185929])
+  })
+
+  // The moves and ranges below are what the package's plotly renderer draws
+  // for the same changed specs.
+  it('places a label on a log x axis by its logarithm', () => {
+    // Close on a log axis, far apart on a linear one
+    const drawn = changed('crowded', (spec) => {
+      columnOf(spec, 'x').values.splice(8, 4, 10, 14, 18, 1000)
+      spec.panels[1].axes.x.scale = 'log'
+    })
+    expect(moved(drawn, 'x2')).toEqual(['beta'])
+    const beta = drawn.layout.annotations.find((a) => a.text === 'beta')
+    expect(beta.x).toBeCloseTo(Math.log10(14), 12)
+  })
+
+  it('places a label on a log y axis by its logarithm, and makes room in log units', () => {
+    const drawn = changed('crowded', (spec) => {
+      columnOf(spec, 'y').values.splice(8, 4, 10, 13, 0.6, 0.5)
+      spec.panels[1].axes.y.scale = 'log'
+    })
+    // The largest, 13, is placed first: 10 moves
+    expect(moved(drawn, 'x2')).toEqual(['alpha'])
+    const alpha = drawn.layout.annotations.find((a) => a.text === 'alpha')
+    expect([alpha.x, alpha.y]).toEqual([1, Math.log10(10)])
+    expect(drawn.layout.yaxis2.range).toEqual([-0.3717786630625221, 1.6792443663059289])
+  })
+
+  it('keeps zero in the range of sticks that all stand above it', () => {
+    const drawn = changed('crowded', (spec) => {
+      const y = columnOf(spec, 'y').values
+      for (let i = 4; i < 7; i++) y[i] = -y[i]
+    })
+    expect(moved(drawn, 'x')).toEqual(['peak-2', 'peak-3'])
+    expect(drawn.layout.yaxis.range).toEqual([-50, 1399.5135419404032])
+  })
+
+  it('draws labels that do not collide as before', () => {
+    const drawn = changed('crowded', (spec) => {
+      spec.panels[1].options.top_n = 1
+    })
+    expect(drawn.layout.annotations.filter((a) => a.xref === 'x2')).toEqual([])
+    expect(drawn.layout.yaxis2.range).toBeUndefined()
+  })
+})
+
 describe('reading a document', () => {
   it('refuses a later spec version, whose vocabulary it may not know', () => {
     const spec = { ...fixture('series').spec, figure_spec_version: 2 }
@@ -578,11 +883,17 @@ describe('reading a document', () => {
   it('reads a time at its wall-clock time and its instant', () => {
     const t = parseTime('2026-07-01T06:00:00.250000+03:00')
     expect(t.wall).toBe('2026-07-01T06:00:00.250000')
+    // Where plotly.js places it: its UTC time
+    expect(t.instant).toBe('2026-07-01T03:00:00.250000')
     expect(t.ms).toBe(Date.UTC(2026, 6, 1, 3, 0, 0, 250))
-    // The clock change: an hour after 03:30 on the last Sunday of October
+    // The clock change: an hour after 03:30 on the last Sunday of October the
+    // clock reads 03:30 again, an instant an hour on
     const before = parseTime('2026-10-25T03:30:00+03:00').ms
-    expect(wallAt(before + 3_600_000, 'Europe/Helsinki')).toBe('2026-10-25T03:30:00')
-    expect(wallAt(before + 1500, 'Europe/Helsinki')).toBe('2026-10-25T03:30:01.500000')
+    expect(hoverTimes([before, before + 3_600_000, before + 1500], 'Europe/Helsinki')).toEqual([
+      '2026-10-25 03:30 (UTC+03:00)',
+      '2026-10-25 03:30 (UTC+02:00)',
+      '2026-10-25 03:30:01 (UTC+03:00)'
+    ])
   })
 
   it.each([
@@ -641,7 +952,7 @@ describe('FigureRenderer', () => {
         'formula:C10H15NO6|[M+I]-',
         readFigure(fixture('campaign_species_series').spec)
           .data.get('t')
-          .values.find((t) => t.wall === line.x[index]).iso
+          .values.find((t) => t.instant === line.x[index]).iso
       ]
     ])
     // A click on what is no series' point says nothing

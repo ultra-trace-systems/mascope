@@ -10,6 +10,7 @@ import Popover from 'primevue/popover'
 import { useApp } from '@/stores'
 
 import { samplesShown, withSampleMarkers } from './samples.js'
+import { followTimeTicks } from './timeTicks.js'
 
 const app = useApp()
 
@@ -141,6 +142,11 @@ const drawnLayout = () => ({ ...derived.value.layout, selections: [] })
 /** Redraw the data, selection included. */
 function draw() {
   Plotly.react(plot.value, selectedData(), drawnLayout(), derived.value.config)
+  // A figure's time axes (FigureRenderer) tick by the package's rule at the
+  // size drawn, and again on every zoom and resize; a redraw puts back the
+  // ticks of their full range, so they tick again here. A layout that names
+  // no time axis is left alone.
+  followTimeTicks(plot.value, Plotly)
 }
 
 /**
