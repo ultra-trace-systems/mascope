@@ -440,10 +440,11 @@ def space_of_row(
     (``LevelSpace.widened``); the last two from the level space where there is
     no shadow. A curated formula passes every space, so it is judged by its
     heteroatoms: one no level profile carries together and a shadow profile
-    does is levelled in the shadow."""
+    does is levelled in the shadow. A radical is asked as a molecule is: its
+    odd electron puts it out of no space (``LevelSpace.verdict``)."""
     if counts is None:
         return SPACE_LEVEL, level, None
-    if level.admits(counts, formula):
+    if level.admits(counts, formula, committed=True):
         heteroatoms = carried(counts)
         if (
             shadow is None
@@ -453,7 +454,7 @@ def space_of_row(
         ):
             return SPACE_LEVEL, level, None
         return SPACE_SHADOW, shadow, None
-    if shadow is not None and shadow.admits(counts, formula):
+    if shadow is not None and shadow.admits(counts, formula, committed=True):
         return SPACE_SHADOW, shadow, None
     name, base = (SPACE_LEVEL, level) if shadow is None else (SPACE_SHADOW, shadow)
     if base.reaches(ion, channels):

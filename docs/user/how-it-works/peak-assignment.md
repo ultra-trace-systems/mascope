@@ -1858,9 +1858,7 @@ flowchart TD
   lattice, a carbon-free formula, an oxygen-free neutral on an oxygen-bound anion, a mass
   more than six sigma off the run's calibration, a CF2 ladder its own lines refute. A list
   that names the formula spares it the lattice and the carbon-free setter. A radical is
-  not rejected for being one, and the evidence band alone rejects nothing. A radical no
-  list names is untestable, 5b too, where no other channel reads a molecule of the run's
-  level space off its ion: nothing says which ions compete with it.
+  not rejected for being one, and the evidence band alone rejects nothing.
 - **The competitors (5a).** Every ion of the run's level space whose mass error lies
   inside mu ± 3 sigma of the file's calibration is a competitor, whatever its fit, with
   the engine's own tied alternatives and another reading's isotope line that explains half
@@ -1877,8 +1875,8 @@ flowchart TD
   which peaky's own grade turns from *Low* to *Good*. One sample at 0.80 or above lifts
   that ceiling. It is the level's own bar and no tier's, so a row can hold *assigned* and
   still read 5a by it.
-- **The split (4c).** The ion's decompositions over the run's channels, each plausible or
-  not. The split is pinned where the 15N label pins it, or where one plausible
+- **The split (4c).** The ion's decompositions over the run's channels, each plausible
+  or not. The split is pinned where the 15N label pins it, or where one plausible
   decomposition is left: the committed one. Plausible is asked in the space the
   competitors are counted in: the search's elements, the families the run's own peaks
   evidence, and every formula its lists name. A bromide source's own bromine is always
@@ -1888,15 +1886,16 @@ flowchart TD
   Orbitrap run, a formula's own 37Cl or 81Br line in band opens that halogen for it
   alone. A reading outside only the context's windows is out, and the split says *pinned
   only by the context window*; the X + reagent isobar of a reagent cluster stays live. A
-  committed neutral outside that space or its windows leaves its own split open, and so
-  does a radical, one a list names (HO2) too. On a uronium run the amine gate decides a
-  reading on `[M+NH4]+`: an NH4 reading it keeps leaves the split open, tracking its
-  parent being a tag, not a fact. It pins one only where the compound holds silicon,
-  where the amine of the same ion cannot exist, or where the compound is known without
-  the search: a person set it, or a list names one the search's elements cannot make. An
-  open split, an ion-only channel, an acid cluster and a row no stage elected read 4c,
-  and the level's **why** says which (`ion_only_why` on the ledger route and in the SDK;
-  a 4a's facts are `fact_kind` and `fact_family`).
+  committed neutral outside that space or its windows leaves its own split open. A
+  radical always does, one a list names (HO2) as much as one the search chose: neither
+  the 15N label nor the amine gate pins it, so a radical reads 4c at most. On a uronium
+  run the amine gate decides a reading on `[M+NH4]+`: an NH4 reading it keeps leaves the
+  split open, tracking its parent being a tag, not a fact. It pins one only where the
+  compound holds silicon, where the amine of the same ion cannot exist, or where the
+  compound is known without the search: a person set it, or a list names one the
+  search's elements cannot make. An open split, an ion-only channel, an acid cluster and
+  a row no stage elected read 4c, and the level's **why** says which (`ion_only_why` on
+  the ledger route and in the SDK; a 4a's facts are `fact_kind` and `fact_family`).
 - **The rungs above.** A pinned split reads 4a with a positive fact, 4b without one. The
   label alone is no fact (the hand-over's final run sets `label_alone_4b`): such a row
   reads 4b. A 4a whose formula permits one structure reads 2c. A pinned split whose

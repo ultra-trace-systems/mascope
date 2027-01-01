@@ -442,6 +442,38 @@ def test_no_label_pin_under_a_label_veto_or_on_a_labelled_neutral(changes):
     assert not pin(facts).label_pin
 
 
+def test_neither_the_label_nor_the_amine_gate_pins_a_radical():
+    # A radical is no plausible neutral, so it reads 4c at most (MAS-1710).
+    fails = {"plausible": False, "fails": "odd_electron"}
+    labelled = pair(
+        neutral="C10H15O4",
+        adduct="[M+^NO3]-",
+        readings=(Reading("C10H15O4", "[M+^NO3]-", committed=True, **fails),),
+        labelled=True,
+        label_ion=True,
+        label_channel=True,
+    )
+    ammonium = pair(
+        neutral="C6H9O3",
+        adduct="[M+NH4]+",
+        ion="C6H13NO3",
+        polarity="positive",
+        uronium=True,
+        readings=(Reading("C6H9O3", "[M+NH4]+", committed=True, **fails),),
+        # Its amine is a radical too, which the gate reads as impossible.
+        amine=(AmineCall("C6H9O3", True, True, "amine valence-impossible"),),
+    )
+    for radical in (labelled, ammonium):
+        level = decide(radical)
+        assert level.level == scale.LEVEL_4C
+        assert pin(radical).how.startswith(
+            "committed neutral not plausible (odd_electron)"
+        )
+    # What the gate says of one it leaves open stands.
+    dropped = (AmineCall("C6H9O3", False, False, "parent channels absent"),)
+    assert pin(replace(ammonium, amine=dropped)).how.startswith("amine default")
+
+
 def test_a_labelled_ion_on_an_unlabelled_channel_points_to_the_cluster():
     readings = (
         Reading("C10H17^NO7", "[M-H]-", committed=True),
