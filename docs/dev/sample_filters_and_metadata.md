@@ -347,8 +347,11 @@ and its words in `lib/finder/` and the state in `stores/data/modules/finder.js`:
 - *Add to the open batch* gives the batch the filter as its recipe and
   refreshes it, since a refresh is the one way the server appends by filter.
   Where the batch has another recipe the dialog says that it is replaced, and
-  a refused refresh gives the batch its own back. What was deleted from the
-  batch stays out, and the dialog says so.
+  a refused refresh gives the batch its own back. A refresh whose answer is lost
+  does not: the server may have taken it. What was deleted from the batch since
+  it got a recipe stays out, and the dialog says so. A batch without one keeps
+  no record of its deletions, so what was deleted before comes back where the
+  filter finds it.
 - The result rows count the samples made from their file, and the count is the
   link to them (`raw_file_sample_links.md`).
 
