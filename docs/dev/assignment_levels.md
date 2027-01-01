@@ -3,7 +3,7 @@
 # Assignment levels: one statement of confidence, apart from the engine's own choice
 
 - **Status:** building
-- **As of:** 2026-12-20
+- **As of:** 2027-01-01
 - **Tracked in:** [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b)
   (Linear, P-MAS-27; the steps are listed under "The steps"; the gate it works
   towards is MAS-1118 in the Release 2.0 project)
@@ -357,6 +357,174 @@ set runs no such arm):
   none.
 - Not read: the winners measured per run, the search rows at each level and the
   added seconds per sample. The card does not carry them.
+
+### The fit score three ways
+
+The science review of 2027-01-01 found two things in the fit score
+(`heuristic_filter.score_pattern_v2`, MAS-1828 findings 1 and 2). It weighs
+each isotope line by its predicted share, so the monoisotopic line decides
+almost alone. And an absent line costs a fixed 0.3, so a missing line can
+outscore one that is slightly off. The plan owner chose to measure before
+choosing (MAS-1888). Two scorers were set beside the shipped one, as tooling
+in `tooling/score_eval/`, and every committed row of the bench's runs was
+scored all three ways.
+
+| scorer | how it combines the lines' likelihoods |
+|---|---|
+| as shipped | geometric mean weighted by each line's predicted share; an absent line that should have been seen costs 0.3 |
+| summed | the product of the same likelihoods, unweighted: the sum of their logarithms, exponentiated so it stays on 0 to 1 |
+| censored | the summed score with an absent line's 0.3 replaced by the chance it would have read under the detection threshold, `Phi(threshold - expected S/N)` (the Tobit likelihood, Tobin 1958, at Currie's 1968 detection limit) |
+
+**The review's arithmetic holds.** A C10H16NO7- ion at anchor S/N 1000, width
+0.6 ppm, every line in place but the 13C line:
+
+| 13C line | as shipped | summed | censored |
+|---|---|---|---|
+| in place | 1.00 | 1.00 | 1.00 |
+| 10 % high | 0.82 | 0.14 | 0.14 |
+| 15 % high | 0.65 | 0.01 | 0.01 |
+| 39 % off | 0.26 | 0.00 | 0.00 |
+| absent | 0.89 | 0.30 | 0.00 |
+
+The shipped score ranks the absent line above the one 10 % off; so does the
+summed score. Only the censored one puts the absent line last. A lone weak
+peak with an exact mass and no line above the noise scores 1.00 shipped and
+summed, 0.97 censored.
+
+**How it was measured.** `fit_rows.py` reads each committed row (a
+monoisotopic row with a formula) of a sample's control run and of each decoy
+arm's run of that control. A run stores the fit but not the frame the fit was
+scored on: an absent line, each line's predicted share and its S/N are not in
+the database. So each row's lines are read again through the engine's own
+chain (`seeded_scoring.score_seeds`), at the measurement model the run
+recorded, a decoy on its arm's moved axis. The shipped score of those lines
+is the stored fit on 99.998 % of the 623,426 rows: to the four decimals a
+control run stores, and exactly on a decoy arm's. `fit_report.py` makes the
+tables; a CLI test holds the shipped scorer to `score_pattern_v2` and to the
+stored fit of rows sampled from a private copy of the nitrate sets.
+
+The rows are those of develop's baseline card of 2027-01-01 (commit
+`eb9a8d99a`, with the decoy arms), all six sets, read by the plan owner on
+the shared bench (MAS-1950). Confirmation is the reference's (peaky
+`v0.11.0b1`): the same neutral formula on the same peak. No set of the bench
+has an authors' list.
+
+A private copy of the four nitrate sets, run at the same commit, gave the
+same control and shifted-arm rows, formula by formula. Its swapped-adduct arm
+was another decoy: it searched iodide and bromide, the shared bench chloride
+and iodide. An arm takes the first wrong adducts its deployment holds a
+mechanism for (`decoy.swap_channels`), so that arm's numbers compare only
+between deployments that hold the same ones. With iodide and bromide Nq's
+swapped arm read 0.78 / 0.74 / 0.80.
+
+**Separation** is the area under the ROC curve: the chance a control row
+outscores a decoy row, with ties counted half. It is read on all control
+rows, and on the reference-confirmed rows alone, right formulas against wrong
+ones:
+
+| set | arm | control rows | decoy rows | AUC shipped | summed | censored | confirmed rows: shipped | summed | censored |
+|---|---|---|---|---|---|---|---|---|---|
+| Db | +9 ppm | 41,594 | 43,911 | 0.61 | 0.57 | 0.57 | 0.75 | 0.67 | 0.68 |
+| Db | -9 ppm | 41,594 | 44,245 | 0.68 | 0.64 | 0.64 | 0.79 | 0.72 | 0.73 |
+| Db | swapped adducts | 41,594 | 46,351 | 0.56 | 0.53 | 0.54 | 0.69 | 0.62 | 0.63 |
+| Du | +9 ppm | 107,197 | 99,274 | 0.79 | 0.73 | 0.73 | 0.84 | 0.77 | 0.77 |
+| Du | -9 ppm | 107,197 | 104,643 | 0.80 | 0.76 | 0.75 | 0.85 | 0.79 | 0.79 |
+| Du | swapped adducts | 107,197 | 85,762 | 0.86 | 0.80 | 0.80 | 0.90 | 0.83 | 0.83 |
+| Na | +0.35 Da | 4,804 | 1,926 | 0.79 | 0.56 | 0.64 | 0.84 | 0.57 | 0.60 |
+| Na | swapped adducts | 4,804 | 4,719 | 0.64 | 0.60 | 0.61 | 0.68 | 0.61 | 0.57 |
+| Nc | +0.35 Da | 1,477 | 153 | 0.58 | 0.54 | 0.52 | 0.67 | 0.59 | 0.51 |
+| Nc | swapped adducts | 1,477 | 1,439 | 0.56 | 0.58 | 0.64 | 0.68 | 0.64 | 0.65 |
+| Nm | +0.35 Da | 6,421 | 378 | 0.67 | 0.51 | 0.45 | 0.57 | 0.39 | 0.34 |
+| Nm | swapped adducts | 6,421 | 5,856 | 0.62 | 0.59 | 0.63 | 0.51 | 0.50 | 0.55 |
+| Nq | +9 ppm | 6,384 | 5,603 | 0.55 | 0.51 | 0.52 | 0.73 | 0.61 | 0.63 |
+| Nq | -9 ppm | 6,384 | 6,728 | 0.46 | 0.45 | 0.48 | 0.62 | 0.54 | 0.57 |
+| Nq | swapped adducts | 6,384 | 4,561 | 0.68 | 0.63 | 0.66 | 0.83 | 0.68 | 0.72 |
+
+Decoy rows above the control's median, %:
+
+| set | arm | shipped | summed | censored |
+|---|---|---|---|---|
+| Db | +9 ppm | 35 | 40 | 40 |
+| Db | -9 ppm | 29 | 33 | 33 |
+| Db | swapped adducts | 41 | 46 | 46 |
+| Du | +9 ppm | 17 | 20 | 20 |
+| Du | -9 ppm | 17 | 20 | 20 |
+| Du | swapped adducts | 11 | 13 | 12 |
+| Na | +0.35 Da | 3 | 45 | 20 |
+| Na | swapped adducts | 32 | 39 | 35 |
+| Nc | +0.35 Da | 46 | 49 | 43 |
+| Nc | swapped adducts | 37 | 40 | 27 |
+| Nm | +0.35 Da | 29 | 49 | 56 |
+| Nm | swapped adducts | 32 | 36 | 35 |
+| Nq | +9 ppm | 43 | 53 | 53 |
+| Nq | -9 ppm | 54 | 55 | 54 |
+| Nq | swapped adducts | 25 | 28 | 28 |
+
+**The bands.** Control rows under the two bands the tier and the level read,
+%, and the reference-confirmed rows under 0.45:
+
+| set | control rows | under 0.75: shipped | summed | censored | under 0.45: shipped | summed | censored | confirmed rows | confirmed under 0.45: shipped | summed | censored |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Db | 41,594 | 48.7 | 58.9 | 60.4 | 22.8 | 39.4 | 40.1 | 15,792 | 2.3 | 23.0 | 23.8 |
+| Du | 107,197 | 20.0 | 34.8 | 35.3 | 7.1 | 19.3 | 19.4 | 80,137 | 1.0 | 14.6 | 14.6 |
+| Na | 4,804 | 34.0 | 90.6 | 98.0 | 6.0 | 89.3 | 91.7 | 842 | 0.7 | 96.9 | 97.1 |
+| Nc | 1,477 | 58.3 | 90.1 | 97.4 | 16.3 | 85.9 | 88.5 | 313 | 3.5 | 85.6 | 88.2 |
+| Nm | 6,421 | 28.9 | 62.0 | 75.1 | 8.2 | 58.4 | 59.6 | 376 | 10.6 | 71.8 | 73.9 |
+| Nq | 6,384 | 52.8 | 59.1 | 59.4 | 22.8 | 39.1 | 39.4 | 1,183 | 1.9 | 26.8 | 26.9 |
+
+Every control row that changes side of a band moves down. A product of
+likelihoods is never above their weighted geometric mean, so the summed score
+cannot move a row up. Against the summed score, 29,351 rows cross 0.45, 15,766
+of them confirmed, and 25,826 cross 0.75, 18,687 confirmed. Against the
+censored one, 29,961 cross 0.45, 15,936 confirmed, and 28,321 cross 0.75,
+19,388 confirmed. The confirmed formulas that most often fall under 0.45 on
+the summed score, with their rows and median scores:
+
+| set | confirmed formulas | most often (rows, shipped to summed) |
+|---|---|---|
+| Db | 271 | C9H14O5 (88, 0.88 to 0.09), C10H14O6 (80, 0.77 to 0.15), C10H16O6 (79, 0.76 to 0.05) |
+| Du | 318 | C10H16O2 (232, 0.95 to 0.04), C10H16O5 (232, 0.90 to 0.00), C6H14O4 (216, 0.91 to 0.07) |
+| Na | 660 | C6H5NO4 (6, 0.82 to 0.26), C5H8O5 (6, 0.88 to 0.24), C5H6O5 (6, 0.89 to 0.09) |
+| Nc | 228 | C13H13NO5 (4, 0.82 to 0.09), C13H14O10 (3, 0.83 to 0.09), C15H16O11 (3, 0.73 to 0.06) |
+| Nm | 172 | C12H10O8 (4, 0.77 to 0.08), C2H4O4 (4, 0.80 to 0.07), C4H8O4 (4, 0.67 to 0.06) |
+| Nq | 74 | C7H8O5 (10, 0.69 to 0.00), C6H5NO3 (10, 0.59 to 0.00), C4H2O4 (9, 0.81 to 0.08) |
+
+`fit_report.py --all-crossings` lists every formula, for both scorers and both
+bands.
+
+- **The shipped score separates best overall.** Its AUC is the highest on 12
+  of the 15 set and arm pairs, and on 14 of them for the confirmed rows. On
+  the two demo sets, which hold 89 % of the control rows, it leads on every
+  arm.
+- **The censored score leads on three arms.** They are the swapped adducts of
+  two TOF sets, Nc (0.64 against 0.56) and Nm (0.63 against 0.62), and Nq's
+  -9 ppm arm (0.48 against 0.46). On confirmed rows it leads on Nm's swapped
+  adducts alone (0.55 against 0.51). The summed score passes the shipped one
+  once, on Nc's swapped adducts (0.58).
+- **On the TOF sets the alternatives charge lines that are only hidden.** 70
+  to 97 % of the confirmed rows have a line the gate called detectable that is
+  not in the gated frame. On a TOF that line is usually beside a taller peak
+  or outside the 15 ppm window (MAS-996's measurement in `line_reading.py`),
+  so the absence is not evidence against the formula. Both alternatives charge
+  it at full weight, and put 72 to 97 % of the confirmed rows under 0.45.
+- **On the Orbitrap sets an absent line is rare.** 1 to 2 % of the confirmed
+  rows have one. There the lines that are present decide: 19 % of Nq's
+  confirmed rows, 5 % of Du's and 3 % of Db's have an isotope line with a
+  likelihood under 0.1. The product lets such a line decide. The weighted mean
+  gives it its share of the weight, about a tenth for a 13C line.
+- **Nq's shifted arms separate under no scorer.** Their AUC over all committed
+  rows is 0.45 to 0.55 for all three. On Db it is 0.57 to 0.68 and on Du 0.73
+  to 0.80, with the shipped score ahead. MAS-946 found what separates those
+  arms at level 4 or above: the mass error against the run's own accuracy.
+- **The bands are the shipped score's.** The other two would need bands of
+  their own before their shares could be compared. The AUC does not depend on
+  a band.
+
+Not measured: a scorer between these, such as the shipped mean with a censored
+absent line, and bands fitted to the alternatives. The choice the readings
+leave is MAS-1956: keep the score and say so on the method page, or change it,
+and to which scorer. A change moves every band the level reads, so it would
+wait for MAS-1634 and MAS-1636.
 
 ## The fact map
 
@@ -1078,6 +1246,7 @@ review are kept here only so that older text can be followed.
 | **6 · What the card still shows** | TOF, the assignment reads its calibration's span: MAS-1638 | 10.9 |
 | | MS/MS levels: MAS-942; the same air on two instruments: MAS-944 | 5.8e, 5.8g |
 | | two batch peaks with one consensus reading counted, then each marked with its principal (`shared_reading`): MAS-1732 | 12.8, item 25 |
+| | the fit score measured three ways on real and decoy rows ("The fit score three ways"): MAS-1888; the choice it leaves, a decision: MAS-1956 | |
 
 Step 10.5 was decision 40 (MAS-1633).
 
