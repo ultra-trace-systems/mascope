@@ -1494,6 +1494,31 @@ Postgres tuning parameters are passed as `-c` flags via Docker Compose command o
   allocate `work_mem` per operation, so check the `work_mem` formula below when raising it.
   Requires a postgres container restart.
 
+- **Sample assignment runs per worker** — A sample assignment run holds up to two of its
+  worker's pooled connections. One stays pinned to the sample's claim from the run's
+  start to its end; the other serves the run's own reads and writes. So one worker runs only
+  as many at once as its pool carries beside its requests, at least one:
+
+  ```
+  (pool_size + max_overflow - 2 × min(pool_size, max_overflow)) ÷ 2, rounded down
+  # Prod (3 + 7): (10 - 6) ÷ 2 = 2 runs per worker
+  # Dev (5 + 10): (15 - 10) ÷ 2 = 2 runs per worker
+  ```
+
+  `min(pool_size, max_overflow)` is the requests a worker admits at once, two connections
+  each. A run started past that number waits as `pending`, holds no connection, and starts
+  as an earlier run on the worker ends, so many runs started at once through the API or the
+  SDK all complete, a few at a time. To run more at once per worker, raise `max_overflow`,
+  which costs nothing while idle, and `max_connections` with it. Raising `pool_size` alone
+  admits more requests first, and can leave fewer runs.
+
+  Two kinds of assignment do not queue. **Assign batch** walks its samples one after another
+  in a task of its own and takes no sample's claim. With
+  `peak_assignment_ingest_ledger = "sample"`, the automatic run of a processed sample starts
+  at once, so processing never waits for the queue. Such runs add to the number above: up to
+  three for newly acquired files, which a worker processes at most three at a time, and one
+  for each sample being processed on request, which nothing limits.
+
 ### Memory
 
 - **`shared_buffers`** — PostgreSQL's dedicated data page cache. The single largest performance
