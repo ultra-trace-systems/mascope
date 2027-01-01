@@ -12,22 +12,45 @@ import { defineStore } from 'pinia'
  * splitters' sizes (stores/ui/split.js) and read back with them at the next
  * page load. A pin that matches what the width would give anyway is no pin:
  * the sidebar follows the width again from there.
+ *
+ * The open sidebar's width is the person's too: WIDTH_DEFAULT_PX unless they
+ * drag its edge, between WIDTH_MIN_PX and WIDTH_MAX_PX, and kept in the same
+ * entry beside the pin. The rail's flyout takes the same width; the rail
+ * itself stays 52px.
  */
 
 export const RAIL_BELOW_PX = 1400
 export const SIDEBAR_KEY = 'mascope-sidebar'
 
+export const WIDTH_DEFAULT_PX = 236
+export const WIDTH_MIN_PX = 200
+export const WIDTH_MAX_PX = 400
+
 const MODES = ['open', 'rail']
 
-/** The pin kept in storage, or null when there is none or it is not ours. */
-const readPin = () => {
+/** A width brought into the range, in whole pixels. */
+export const clampWidth = (px) => Math.min(WIDTH_MAX_PX, Math.max(WIDTH_MIN_PX, Math.round(px)))
+
+const isWidth = (value) => typeof value === 'number' && Number.isFinite(value)
+
+/** The entry kept in storage, an empty one when there is none or it is not ours. */
+const readStored = () => {
   try {
     const stored = JSON.parse(localStorage.getItem(SIDEBAR_KEY))
-    return MODES.includes(stored?.pinned) ? stored.pinned : null
+    return stored ?? {}
   } catch {
-    return null
+    return {}
   }
 }
+
+/** The pin kept in storage, or null when there is none or it is not ours. */
+const readPin = (stored) => (MODES.includes(stored.pinned) ? stored.pinned : null)
+
+/**
+ * The width kept in storage, clamped into the range; the default when there
+ * is none (an entry written before the width was kept) or it is no number.
+ */
+const readWidth = (stored) => (isWidth(stored.width) ? clampWidth(stored.width) : WIDTH_DEFAULT_PX)
 
 /**
  * Whether the viewport is narrower than RAIL_BELOW_PX, kept up to date: a
@@ -47,7 +70,10 @@ const useNarrow = () => {
 
 export const useSidebar = defineStore('app.ui.sidebar', () => {
   const narrow = useNarrow()
-  const pinned = ref(readPin())
+  const stored = readStored()
+  const pinned = ref(readPin(stored))
+  /** The open sidebar's width in pixels, also the flyout's. */
+  const width = ref(readWidth(stored))
 
   /** What the width alone would give. */
   const auto = computed(() => (narrow.value ? 'rail' : 'open'))
@@ -65,6 +91,14 @@ export const useSidebar = defineStore('app.ui.sidebar', () => {
   }
   const toggle = () => setMode(rail.value ? 'open' : 'rail')
 
+  /** A width the person dragged or stepped to, clamped; anything else is ignored. */
+  const setWidth = (px) => {
+    if (isWidth(px)) width.value = clampWidth(px)
+  }
+  const resetWidth = () => {
+    width.value = WIDTH_DEFAULT_PX
+  }
+
   const openFlyout = () => {
     if (rail.value) flyout.value = true
   }
@@ -72,8 +106,12 @@ export const useSidebar = defineStore('app.ui.sidebar', () => {
     flyout.value = false
   }
 
-  watch(pinned, (value) => {
-    if (value) localStorage.setItem(SIDEBAR_KEY, JSON.stringify({ pinned: value }))
+  // The entry holds what differs from the defaults, and is gone when nothing does.
+  watch([pinned, width], ([pin, px]) => {
+    const entry = {}
+    if (pin) entry.pinned = pin
+    if (px !== WIDTH_DEFAULT_PX) entry.width = px
+    if (Object.keys(entry).length) localStorage.setItem(SIDEBAR_KEY, JSON.stringify(entry))
     else localStorage.removeItem(SIDEBAR_KEY)
   })
   // An open sidebar has no flyout to show.
@@ -81,5 +119,18 @@ export const useSidebar = defineStore('app.ui.sidebar', () => {
     if (!isRail) flyout.value = false
   })
 
-  return { narrow, pinned, mode, rail, flyout, setMode, toggle, openFlyout, closeFlyout }
+  return {
+    narrow,
+    pinned,
+    mode,
+    rail,
+    flyout,
+    width,
+    setMode,
+    toggle,
+    setWidth,
+    resetWidth,
+    openFlyout,
+    closeFlyout
+  }
 })

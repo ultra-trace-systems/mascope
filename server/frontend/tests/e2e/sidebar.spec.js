@@ -3,7 +3,8 @@ import { test, expect, outline, outlineName, outlineNode, sidebar } from './fixt
 // The navigation sidebar (MAS-712): the demo workspace's dataset and batch in
 // its outline, another batch picked in place of the open one, the rail and its
 // flyout on a narrow window, a shared link to Raw files, and the ways back
-// from it to the batch; and a batch opened from the keyboard alone (MAS-1728).
+// from it to the batch; a batch opened from the keyboard alone (MAS-1728); and
+// a dragged width kept over a reload and taken by the flyout (MAS-1729).
 
 /**
  * The first demo batch with samples, and another of its dataset. Reads the
@@ -161,6 +162,55 @@ test.describe('the navigation sidebar at 1280px', () => {
     // Escape folds it away again.
     await page.keyboard.press('Escape')
     await expect(nav).toHaveCount(0)
+  })
+})
+
+test.describe('the sidebar width', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } })
+
+  test('is dragged wider, kept over a reload, taken by the flyout, and reset', async ({
+    page,
+    api
+  }) => {
+    const found = await demoBatches(api)
+    test.skip(!found, 'The demo data has no batch with samples')
+    await page.goto(link(found))
+    const aside = page.locator('aside.sidebar')
+    const width = async (locator) => Math.round((await locator.boundingBox()).width)
+    await expect(aside).toBeVisible()
+    expect(await width(aside)).toBe(236)
+    const main = await width(page.locator('#main'))
+
+    // Drag the edge 100px to the right: the main area gives up the room.
+    const handle = sidebar(page).getByRole('separator', { name: 'Sidebar width' })
+    const box = await handle.boundingBox()
+    const y = box.y + box.height / 2
+    await page.mouse.move(box.x + box.width / 2, y)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + 50, y, { steps: 5 })
+    await page.mouse.move(box.x + box.width / 2 + 100, y, { steps: 5 })
+    await page.mouse.up()
+    await expect(handle).toHaveAttribute('aria-valuenow', '336')
+    expect(await width(aside)).toBe(336)
+    await expect.poll(() => width(page.locator('#main'))).toBe(main - 100)
+
+    // Kept over a reload.
+    await page.reload()
+    await expect(aside).toBeVisible()
+    expect(await width(aside)).toBe(336)
+
+    // Folded to the rail, the flyout takes the same width.
+    await sidebar(page).getByRole('button', { name: 'Collapse the sidebar' }).click()
+    await expect(page.locator('aside.sidebar.rail')).toBeVisible()
+    await sidebar(page).getByRole('button', { name: 'Outline', exact: true }).click()
+    await expect(page.locator('.flyout')).toBeVisible()
+    expect(await width(page.locator('.flyout'))).toBe(336)
+    await page.keyboard.press('Escape')
+    await sidebar(page).getByRole('button', { name: 'Expand the sidebar' }).click()
+
+    // A double-click returns the default.
+    await sidebar(page).getByRole('separator', { name: 'Sidebar width' }).dblclick()
+    await expect.poll(() => width(aside)).toBe(236)
   })
 })
 
