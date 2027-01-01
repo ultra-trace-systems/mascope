@@ -16,16 +16,28 @@ const PLACE_FIELDS = new Set(['workspace', 'dataset', 'batch', 'samples', 'peak'
 const sameSamples = (a, b) =>
   a.samples.length === b.samples.length && a.samples.every((id, i) => id === b.samples[i])
 
+// The batch peak's card belongs to the batch: it is read only while the batch
+// level has loaded, and cut with it.
+const BATCH_DEPTH = LOCATION_LEVELS.findIndex((level) => level.field === 'batch')
+
+// Another batch peak's card in place of the open one, in the same samples.
+// Opening the first card and closing it are no step. Another batch is a step
+// of its own whatever the card.
+const anotherCard = (a, b) =>
+  a.batchPeak != null && b.batchPeak != null && a.batchPeak !== b.batchPeak && sameSamples(a, b)
+
 /**
  * Whether going from one location to the next is a new place, a step of its
  * own in the browser's history: another of the sidebar's destinations (Raw
  * files, Recent, or back to the batch), another workspace, dataset, batch or
- * match collection, samples opened on the batch or closed again, or another
- * peak in place of the focused one in the same samples. Anything else rewrites the
- * step the reader is on, so Back does not walk through every click: another
- * sample in place of the open one (with the peak the focus follow carries
- * into it, which lands only after the counterpart read), the first peak
- * focused or the peak cleared, the ion selection, the tab.
+ * match collection, samples opened on the batch or closed again, another
+ * peak in place of the focused one in the same samples, or another batch
+ * peak's card in place of the open one in the same batch and samples.
+ * Anything else rewrites the step the reader is on, so Back does not walk
+ * through every click: another sample in place of the open one (with the peak
+ * the focus follow carries into it, which lands only after the counterpart
+ * read), the first peak focused or the peak cleared, the first batch peak's
+ * card opened or the card closed, the ion selection, the tab.
  *
  * `depth` limits the comparison to the levels above it, in chain order: the
  * levels from it down were still loading when one of the two was read, so
@@ -42,7 +54,7 @@ export const isNewPlace = (from, to, { depth = LOCATION_LEVELS.length } = {}) =>
   const b = normalizeLocation(to)
   // A destination is set at once, never loaded, so `depth` does not reach it.
   if (a.destination !== b.destination) return true
-  return LOCATION_LEVELS.slice(0, depth).some(({ field }) => {
+  const levelStep = LOCATION_LEVELS.slice(0, depth).some(({ field }) => {
     if (!PLACE_FIELDS.has(field)) return false
     if (field === 'samples') return a.samples.length > 0 !== b.samples.length > 0
     if (field === 'peak') {
@@ -50,13 +62,15 @@ export const isNewPlace = (from, to, { depth = LOCATION_LEVELS.length } = {}) =>
     }
     return a[field] !== b[field]
   })
+  return levelStep || (depth > BATCH_DEPTH && anotherCard(a, b))
 }
 
 /**
  * The part of a location whose levels have loaded: the levels from `depth`
- * down emptied, and the visualization with them when any level is cut. A
- * level still loading holds the place being left (a batch's samples, while
- * another batch's load), so it is not written as part of the new one.
+ * down emptied, the visualization with them when any level is cut, and the
+ * batch peak's card when the batch level is. A level still loading holds the
+ * place being left (a batch's samples, while another batch's load), so it is
+ * not written as part of the new one.
  *
  * @param {object} loc
  * @param {number} depth - the index of the shallowest level still loading
@@ -70,6 +84,7 @@ export const loadedPart = (loc, depth) => {
   if (!cut.batch) cut.window = null
   cut.visualizedIon = null
   cut.isotope = null
+  if (depth <= BATCH_DEPTH) cut.batchPeak = null
   return cut
 }
 

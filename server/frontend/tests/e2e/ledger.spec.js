@@ -351,6 +351,38 @@ test.describe('the assignment ledger', () => {
     await expect.poll(async () => (await chart.boundingBox()).width).toBe(whole)
   })
 
+  // The open card rides in the address: another card in its place is a step
+  // of the browser's history, and a reload opens the card again.
+  test('goes Back from one batch peak card to the one before, and keeps it over a reload', async ({
+    page
+  }) => {
+    test.setTimeout(90_000)
+    await openLedger(page, target)
+    const count = page.getByTestId('ledger-count')
+    await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
+    const heading = page.getByTestId('batch-peak-card').locator('[data-card-heading]')
+    const mzs = page.getByTestId('ledger-mz')
+    const openCard = () => new URL(page.url()).searchParams.get('bp')
+
+    await mzs.nth(0).click()
+    await expect(heading).toBeVisible()
+    await expect.poll(openCard).not.toBeNull()
+    const first = openCard()
+    const firstHeading = (await heading.innerText()).trim()
+
+    await mzs.nth(1).click()
+    await expect.poll(openCard).not.toBe(first)
+
+    await page.goBack()
+    await expect.poll(openCard).toBe(first)
+    await expect(heading).toHaveText(firstHeading)
+
+    await page.reload()
+    await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
+    await expect(heading).toHaveText(firstHeading, { timeout: 30_000 })
+    expect(openCard()).toBe(first)
+  })
+
   // The rows a reading spans (section 3.5): a series badge opens the series
   // lens, the ledger narrowed to the series' batch peaks in step order, each
   // labelled by its step, and Escape gives the ledger back. Needs a batch the

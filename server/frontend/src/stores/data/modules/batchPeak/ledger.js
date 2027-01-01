@@ -205,6 +205,7 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
     ...data,
     groups,
     partitionSamples,
+    rowsBatch,
     rowsRun,
     instrumentTypes,
     instrumentType,

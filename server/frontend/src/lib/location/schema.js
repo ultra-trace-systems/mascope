@@ -57,6 +57,11 @@ export const emptyLocation = () => ({
   // The window inside the open batch, `{t0, t1}` (lib/scope/window.js), or
   // null for the whole batch. It belongs to the batch of the same location.
   window: null,
+  // The batch peak whose inspector card is open over the batch, if any
+  // (PaneBrowserMatch/stores/batchPeakCard.js). It belongs to the batch, not
+  // to a data store of the chain, so it is restored once the batch's Batch
+  // peaks ledger lists it. No field is no card open.
+  batchPeak: null,
   tab: null,
   destination: null
 })
@@ -86,6 +91,7 @@ export const normalizeLocation = (raw) => {
     isotope: asId(raw.isotope),
     // A window is a span of the open batch: with no batch there is none.
     window: asId(raw.batch) ? normalizeWindow(raw.window) : null,
+    batchPeak: asId(raw.batchPeak),
     tab: VALID_TABS.includes(raw.tab) ? raw.tab : null,
     destination: VALID_DESTINATIONS.includes(raw.destination)
       ? raw.destination
@@ -106,6 +112,7 @@ export const isEmptyLocation = (loc) => {
     n.ions.length === 0 &&
     !n.visualizedIon &&
     !n.isotope &&
+    !n.batchPeak &&
     !n.tab &&
     !n.destination
   )
