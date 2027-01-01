@@ -240,6 +240,73 @@ def test_a_failed_compose_up_is_held(auto_env, root, classification, kind):
     assert compose == []
 
 
+def _watch_the_apply(env, *, sick=None):
+    """Record each health wait and prune, in order; ``sick`` never turns healthy."""
+    steps = []
+
+    def wait_healthy(container):
+        steps.append(container)
+        return container != sick
+
+    env.setattr(prod_main.preflight, "build_plan", lambda **k: _plan("fast-update"))
+    env.setattr(prod_main.auto_update, "wait_healthy", wait_healthy)
+    env.setattr(prod_main, "_run_compose", lambda args: steps.append(args[0]))
+    env.setattr(prod_main, "_prune_images", lambda: steps.append("prune"))
+    return steps
+
+
+def test_an_update_prunes_once_backend_and_frontend_are_healthy(auto_env, root):
+    steps = _watch_the_apply(auto_env)
+
+    with pytest.raises(typer.Exit) as e:
+        prod_main._auto(pull=True)
+
+    assert e.value.exit_code == au.AUTO_OK
+    assert steps == [
+        "pull",
+        "up",
+        "mascope_prod_backend",
+        "mascope_prod_frontend",
+        "prune",
+        "ps",
+    ]
+    assert "v1.4.0 applied; backend and frontend healthy." in _status_log(root)
+
+
+@pytest.mark.parametrize("service", ["backend", "frontend"])
+def test_an_unhealthy_service_is_held_with_the_images_kept(auto_env, root, service):
+    # A frontend that restarts in a loop leaves the site down while the
+    # backend is healthy: the update has failed all the same.
+    steps = _watch_the_apply(auto_env, sick=f"mascope_prod_{service}")
+
+    with pytest.raises(typer.Exit) as e:
+        prod_main._auto(pull=True)
+
+    assert e.value.exit_code == au.AUTO_ERROR
+    assert steps[-1] == f"mascope_prod_{service}"
+    assert "prune" not in steps
+    assert au.load_pending(root).failed_at == "2026-07-20T03:00:00"
+    assert f"did not come up healthy ({service})" in _status_log(root)
+
+
+def test_a_frontend_from_before_its_healthcheck_is_passed_over(auto_env, root):
+    # A checkout starts the release on the compose file it has until the
+    # update succeeds: after a rollback, one whose frontend has no healthcheck
+    # and so never reads healthy. Only the frontend: the backend always had one.
+    steps = _watch_the_apply(auto_env)
+    auto_env.setattr(prod_main.auto_update, "lacks_healthcheck", lambda c: True)
+    warnings = []
+    auto_env.setattr(prod_main.runtime.logger, "warning", warnings.append)
+
+    with pytest.raises(typer.Exit) as e:
+        prod_main._auto(pull=True)
+
+    assert e.value.exit_code == au.AUTO_OK
+    assert steps == ["pull", "up", "mascope_prod_backend", "prune", "ps"]
+    assert "v1.4.0 applied; backend healthy." in _status_log(root)
+    assert any("mascope_prod_frontend" in w for w in warnings), warnings
+
+
 def test_a_failed_pull_is_not_held(auto_env, root):
     # A pull that fails leaves the stack as it was: the next night retries it.
     code, compose = _run_auto(auto_env, classification="fast-update", failing="pull")

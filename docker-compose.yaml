@@ -228,6 +228,17 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    healthcheck:
+      # nginx accepts a connection on :80, which both of its configs listen
+      # on. It opens the port only once the entrypoint has accepted the
+      # host's settings and nginx its config and certificate. A connection
+      # and no request: with TLS on, :80 redirects to the public address,
+      # which a request would follow off the host. `mascope prod update`
+      # waits for this before it deletes the previous release's images.
+      test: ["CMD", "nc", "-z", "127.0.0.1", "80"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     environment:
       - MASCOPE_TIMEZONE
       # Also a build arg above, but passed at run time as well: the entrypoint

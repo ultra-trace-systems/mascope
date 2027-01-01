@@ -104,6 +104,11 @@ database: ...` or `redis: ...`, then `Backend ready again`
 nothing else. nginx does not pass it on, so `https://<server>/ready` gets
 nginx's own 404 page, never the backend's answer.
 
+The frontend is `healthy` while its nginx accepts connections, checked every
+10 s on port 80 inside the container. A frontend that refuses its settings or
+its certificate never opens that port: it restarts in a loop, and
+`mascope prod logs frontend` says why.
+
 **Disk** has one row per filesystem, naming every monitored path on it - the
 state (`.runtime`), the filestore (which may be a volume of its own) and
 docker's image store - with its fill rate over the last 7 and 30 days and, at
@@ -512,6 +517,14 @@ automatically on startup; `db_init` takes a **pre-migration dump** into
 running stack is touched. (You do **not** need `mascope prod down` first - that
 only adds downtime.)
 
+The command then waits, up to 6 minutes each, for the backend and the frontend
+to report healthy. Only then does it [delete the previous release's
+images](#automatic-image-pruning). If either does not come up, it exits 1 and
+names the one that failed. Nothing is rolled back, and the old images stay on
+disk: see [Troubleshooting](#troubleshooting). On a checkout whose compose file
+is from before the frontend had a healthcheck, the command warns that it does
+not wait for the frontend, and you check the site yourself.
+
 #### Running a release candidate
 
 A **pre-release** (`vX.Y.Z-rc.N`, also `-beta.N` / `-alpha.N`) deploys exactly
@@ -578,9 +591,10 @@ Each run:
 - **Already ahead** (this deployment supersedes the newest release) -> nothing.
 - **Up to date** -> nothing.
 - **Fast update** -> applied inside the maintenance window
-  (`MASCOPE_UPDATE_WINDOW`, e.g. `2-5`), then health-checked. A failed health
-  check **alerts and stops - it never rolls back automatically** (see
-  Troubleshooting).
+  (`MASCOPE_UPDATE_WINDOW`, e.g. `2-5`), then health-checked: the backend and
+  the frontend both have to report healthy. A failed health check **alerts and
+  stops - it never rolls back automatically**, and it keeps the previous
+  release's images (see Troubleshooting).
 - **Migration update** -> recorded and reported (exit 30), then applied at the
   next window once its grace period elapses (`MASCOPE_UPDATE_GRACE_DAYS`,
   default 7 days) **or** you confirm it - unless it has been snoozed.
@@ -588,9 +602,8 @@ Each run:
   settles the record as well, so `prod doctor` stops reporting it as pending;
   rolling back to an older release keeps it.
 - **Failed earlier** (an apply of this release did not come up healthy: its
-  migration failed, or the backend never turned healthy, which it does only
-  once it reaches Postgres and Redis, see [Health at a
-  glance](#health-at-a-glance)) ->
+  migration failed, or the backend or the frontend never turned healthy, see
+  [Health at a glance](#health-at-a-glance)) ->
   held: not applied again, and the run exits 2 every time until you act, so
   the timer does not undo your rollback. `mascope prod update --confirm`
   retries it once at the next window; `--snooze <days>` keeps it held but
@@ -1429,12 +1442,14 @@ exits with the error code, so the timer surfaces it. Tune the floor in
 
 ### Automatic image pruning
 
-After a **successful** update the tooling runs `docker image prune -af`, which
-removes the superseded release's images (new images are pulled on every update
+After a **successful** update, one that left the backend and the frontend
+healthy, the tooling runs `docker image prune -af`, which removes the
+superseded release's images (new images are pulled on every update
 and the old ones are otherwise left behind, accumulating gigabytes over time -
 especially with unattended updates). The running stack's images are referenced
 and kept; a manual rollback re-pulls the previous release (guarded by the disk
-guard above), the same as the documented rollback flow.
+guard above), the same as the documented rollback flow. After a failed update
+nothing is removed.
 
 ## PostgreSQL tuning
 
@@ -4572,9 +4587,13 @@ wrong zone can be found and undone row by row without restoring a dump. The
 repair follows the converter's rule for the hour the clocks repeat or skip,
 and names the rows that fall in one.
 
-**Backend unhealthy after an update.** The updater stops and leaves the stack in
-place (no automatic rollback). That covers a failed migration too, which stops
-`docker compose up` before the backend starts. Investigate with
+**Backend or frontend unhealthy after an update.** The updater stops and leaves
+the stack in place (no automatic rollback), with the previous release's images
+still on disk. Its message names the service that did not come up. For the
+frontend, read `mascope prod logs frontend`: its entrypoint names a missing
+certificate or a setting it refuses, and nginx names a certificate it cannot
+load. A failed migration ends the same way: it stops `docker compose up` before
+the backend starts. Investigate that, and an unhealthy backend, with
 `mascope prod logs backend` (and `mascope prod logs db_init` for a migration):
 a backend that runs but cannot reach Postgres or Redis says which in a
 `Backend not ready - ...` line, and `mascope prod doctor` shows whether

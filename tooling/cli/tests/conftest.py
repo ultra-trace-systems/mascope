@@ -63,6 +63,21 @@ def mascope_home() -> Path:
     return TEST_HOME
 
 
+@pytest.fixture(autouse=True)
+def healthy_containers(monkeypatch):
+    """
+    Every container reads healthy, with no docker asked.
+
+    An update waits for the stack's health, and a test that stubs only compose
+    would otherwise inspect whatever containers the machine has. A test about
+    the health itself stubs its own answers over these.
+    """
+    from mascope_cli.cmd.prod import auto_update
+
+    monkeypatch.setattr(auto_update, "health_status", lambda container: "healthy")
+    monkeypatch.setattr(auto_update, "lacks_healthcheck", lambda container: False)
+
+
 @pytest.fixture
 def cli_runner():
     from typer.testing import CliRunner

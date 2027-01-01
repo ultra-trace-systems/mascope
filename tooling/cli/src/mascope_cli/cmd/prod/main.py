@@ -643,6 +643,47 @@ def _abort_if_low_disk(*, auto: bool) -> None:
     raise typer.Exit(1)
 
 
+def _wait_for_stack() -> tuple[list[str], Optional[str]]:
+    """
+    Wait for the backend, then the frontend, to report healthy after an "up".
+
+    The backend alone says nothing about the site: the frontend's entrypoint
+    refuses some per-host settings, and a frontend that restarts in a loop
+    leaves nothing answering while the backend is healthy.
+
+    A frontend container without a healthcheck is passed over with a warning.
+    The release is started on the compose file the deployment has, which on a
+    checkout that has not moved yet can be from before the frontend had one.
+
+    :return: The services that reported healthy, and the one that did not
+        (None when the stack is up).
+    """
+    # Read here, after any refresh of the config files, which may have renamed
+    # the containers.
+    config = runtime.full_config
+    services = {
+        "backend": config.backend.get_backend_container_name(mode=_MODE),
+        "frontend": config.frontend.get_frontend_container_name(mode=_MODE),
+    }
+    healthy: list[str] = []
+    for service, container in services.items():
+        if service == "frontend" and auto_update.lacks_healthcheck(container):
+            runtime.logger.warning(
+                f"'{container}' has no healthcheck: the compose file in use is "
+                "from a release before the frontend had one. Not waiting for "
+                "it; check that the site answers."
+            )
+            continue
+        runtime.logger.info(
+            f"Waiting for the {service} to report healthy "
+            f"(up to {auto_update.HEALTHY_TIMEOUT_S // 60} minutes)"
+        )
+        if not auto_update.wait_healthy(container):
+            return healthy, service
+        healthy.append(service)
+    return healthy, None
+
+
 def _prune_images() -> None:
     """
     Remove unused images after a successful deploy.
@@ -1242,7 +1283,6 @@ def _preflight(
 
 def _apply_update(
     target: str,
-    backend_container: str,
     mascope_path: str,
     *,
     kind: str,
@@ -1253,10 +1293,11 @@ def _apply_update(
     Apply an update to ``target`` and verify health.
 
     Pins the deploy to ``target``, restarts the stack, and waits for the
-    backend to report healthy. For a migration update the db_init service takes
-    the pre-migration dump and runs the migration on startup. On success clears
-    the pending record; on failure it records the failure, which holds the
-    release from later runs, alerts and stops - it never rolls back
+    backend and the frontend to report healthy. For a migration update the
+    db_init service takes the pre-migration dump and runs the migration on
+    startup. On success clears the pending record and deletes the superseded
+    images; on failure it records the failure, which holds the release from
+    later runs, alerts and stops with the images kept - it never rolls back
     automatically. Raises ``typer.Exit`` with the appropriate AUTO_* code.
 
     :param kind: "fast" or "migration" - recorded with a failure, and wording.
@@ -1270,10 +1311,6 @@ def _apply_update(
     _deploy_own_release(target, exit_code=auto_update.AUTO_ERROR)
     os.environ["MASCOPE_VERSION"] = target
     os.environ["_MASCOPE_VERSION_PINNED"] = "1"
-    # Read after the refresh above, which may have renamed the container.
-    backend_container = runtime.full_config.backend.get_backend_container_name(
-        mode=_MODE
-    )
 
     check_data_dirs(_MODE)
     runtime.logger.info(f"Applying {kind} update to '{target}'")
@@ -1293,10 +1330,14 @@ def _apply_update(
         # backend usually fails `up` itself. The stack is half on the release.
         _fail_apply(target, mascope_path, kind=kind, alembic_head=alembic_head)
 
-    if auto_update.wait_healthy(backend_container):
+    healthy, unhealthy = _wait_for_stack()
+    if unhealthy is None:
         auto_update.clear_pending(mascope_path)
         _prune_images()  # reclaim the superseded release's images
-        message = f"{kind.capitalize()} update to {target} applied; backend healthy."
+        message = (
+            f"{kind.capitalize()} update to {target} applied; "
+            f"{' and '.join(healthy)} healthy."
+        )
         runtime.logger.success(message)
         auto_update.record_status(mascope_path, message)
         # Keep the checkout naming the release that runs, so a reboot
@@ -1310,7 +1351,13 @@ def _apply_update(
         _warn_if_cli_stale(auto=True)
         raise typer.Exit(auto_update.AUTO_OK)
 
-    _fail_apply(target, mascope_path, kind=kind, alembic_head=alembic_head)
+    _fail_apply(
+        target,
+        mascope_path,
+        kind=kind,
+        alembic_head=alembic_head,
+        unhealthy=unhealthy,
+    )
 
 
 def _hand_over_to_cli(
@@ -1346,13 +1393,21 @@ def _hand_over_to_cli(
 
 
 def _fail_apply(
-    target: str, mascope_path: str, *, kind: str, alembic_head: str
+    target: str,
+    mascope_path: str,
+    *,
+    kind: str,
+    alembic_head: str,
+    unhealthy: Optional[str] = None,
 ) -> NoReturn:
     """
     Record and report an apply of ``target`` that did not leave a healthy stack.
 
     Holds the release from later unattended runs, alerts and exits
     ``AUTO_ERROR``; it never rolls back automatically.
+
+    :param unhealthy: The service that did not report healthy, named in the
+        message; None when compose itself failed.
     """
     # Recorded before anything else: without it the next window applies the
     # same release again and undoes the operator's rollback.
@@ -1364,9 +1419,11 @@ def _fail_apply(
             f"the next window may apply {target} again - snooze it with "
             "'mascope prod update --snooze <days>'."
         )
+    culprit = f" ({unhealthy})" if unhealthy else ""
     message = (
         f"{kind.capitalize()} update to {target} applied but the stack did not "
-        "come up healthy - manual intervention needed (no automatic rollback). "
+        f"come up healthy{culprit} - manual intervention needed (no automatic "
+        "rollback). "
         f"--auto holds {target} until 'mascope prod update --confirm'."
     )
     runtime.logger.error(message)
@@ -1668,7 +1725,6 @@ def _auto(*, pull: bool) -> None:
             )
             _apply_update(
                 target,
-                backend_container,
                 mascope_path,
                 kind="migration",
                 alembic_head=plan.target_revision,
@@ -1700,7 +1756,6 @@ def _auto(*, pull: bool) -> None:
 
     _apply_update(
         target,
-        backend_container,
         mascope_path,
         kind="fast",
         alembic_head=plan.target_revision,
@@ -1787,8 +1842,10 @@ def update(
     Update the production stack to a newer release.
 
     Pulls the target release images and restarts the stack with them
-    (`docker compose pull` followed by `up --detach`), then shows container
-    status. Database migrations run automatically on startup — the db_init
+    (`docker compose pull` followed by `up --detach`), waits for the backend
+    and the frontend to report healthy, then deletes the superseded images and
+    shows container status. When either does not come up, it exits 1 and keeps
+    the images. Database migrations run automatically on startup — the db_init
     service takes a pre-migration dump into the backups directory first.
     Containers whose image did not change are left running, and a failed
     pull aborts before the running stack is touched.
@@ -1846,6 +1903,14 @@ def update(
     runtime.logger.info(f"Updating the production stack to '{target}'")
     _run_compose(["pull"])
     _run_compose(["up", "--detach"])
+    _, unhealthy = _wait_for_stack()
+    if unhealthy is not None:
+        runtime.logger.error(
+            f"The stack was updated to '{target}' but the {unhealthy} did not "
+            f"report healthy. See 'mascope prod logs {unhealthy}'. Nothing was "
+            "rolled back, and the previous release's images are kept."
+        )
+        raise typer.Exit(1)
     _prune_images()  # reclaim the superseded release's images
     _run_compose(["ps"])
     runtime.logger.success(f"Production stack updated to '{target}'")

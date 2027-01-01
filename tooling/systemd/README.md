@@ -62,8 +62,8 @@ sudo systemctl enable --now mascope-update.timer
 
 - **Up to date** - nothing.
 - **Fast update** (new images, no migration) - applied inside the maintenance
-  window (`MASCOPE_UPDATE_WINDOW`), then health-checked. A failed health check
-  alerts and stops; it never rolls back automatically.
+  window (`MASCOPE_UPDATE_WINDOW`), then health-checked, backend and frontend.
+  A failed health check alerts and stops; it never rolls back automatically.
 - **Migration update** (downtime) - recorded and reported (exit 30). Applied at
   the next window once the grace period elapses (`MASCOPE_UPDATE_GRACE_DAYS`,
   default 7) or an operator confirms it, unless snoozed.
