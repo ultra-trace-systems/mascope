@@ -6,21 +6,25 @@ Peaks are detected once per file, over all its scans together: from the averaged
 ## Orbitrap peak detection
 
 The peaks of a raw Orbitrap file are centroids.
-With each scan, the instrument records a centroid for every peak of the scan's profile spectrum: its m/z, intensity, resolution and signal-to-noise ratio.
+With each scan, the instrument records a centroid for every peak of the scan's profile spectrum that clears the scan's noise: its m/z, intensity, resolution and signal-to-noise ratio.
 Mascope does not centroid the profile spectrum again.
-It averages the scans' centroids at a tolerance of $1\text{ ppm}$, each polarity on its own, or each scan stream in a file detected per stream.
-The averaged centroids are the peaks of the file's summed spectrum.
+It pools the scans' centroids at a tolerance of $1\text{ ppm}$, each polarity on its own, or each scan stream in a file detected per stream.
+Pooled centroids closer together than half the local peak width (the m/z over the resolution; about $4\text{ ppm}$ at a resolution of 120,000) are then merged, as one ion whose position jitters from scan to scan.
+Neighbours up to 1.5 widths apart are merged too when each scan holds one or the other, never both, and they alternate from scan to scan.
+The merged centroids are the peaks of the file's summed spectrum.
 A peak's m/z is the intensity-weighted mean of its centroids.
 Its height follows from their intensities averaged over all the scans, refined at the apex of the averaged profile spectrum.
 
 ### Height at the apex
 
-The instrument stores only a few points across each profile peak, so the highest stored point lies below the true apex.
-Where the averaged profile spectrum has a local maximum $y_k$ within $3\text{ ppm}$ of a peak, the peak's height is taken from the vertex of the parabola through that point and its two neighbours:
+The scans' centroid intensities, averaged, run about 5 to 6% above the apex of the averaged profile spectrum, which is the height the instrument software's own scan averaging gives.
+So a peak's height is taken from the averaged profile where the two agree.
+The profile stores only a few points across each peak, and its highest stored point lies below its apex.
+Where the averaged profile spectrum has a local maximum $y_k$ within $3\text{ ppm}$ of a peak, the apex is the vertex of the parabola through that point and its two neighbours:
 
 $$h = y_k - \frac{(y_{k+1} - y_{k-1})^2}{8\,(y_{k-1} - 2y_k + y_{k+1})}$$
 
-The vertex replaces the averaged centroid intensity only when the two agree within 15%.
+The vertex replaces the averaged centroid intensity only when the two agree within 15%, and usually lowers the height by a few percent.
 A larger difference marks a weak peak or one present in few scans, and the averaged centroid intensity is kept.
 
 ### The first scan (Orbitrap)

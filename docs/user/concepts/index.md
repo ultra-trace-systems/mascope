@@ -163,14 +163,17 @@ workspace, and leaves the batch flagged for its re-match.
 Re-matching or recalibrating a batch moves its samples onto the mode's
 current version. The re-match also gives a daily acquisition batch the
 current version's calibrant and diagnostic collections in place of the
-earlier version's. A collection you attached to the batch yourself stays,
-and an analysis batch keeps all of its collections. If a daily batch still
+earlier version's. So does re-processing a file into its daily batch, which
+flags the batch for re-matching when its collections change. A collection
+you attached to the batch yourself stays, and an analysis batch keeps all of
+its collections. If a daily batch still
 lacks a collection its mode names after the re-match, attach it under
 **Edit batch targets**.
 
 Re-matching or recalibrating a single sample, running peak assignment on it,
 or re-processing its raw file moves only the samples concerned. Their batch
-stays flagged until you re-match the batch.
+keeps its flag: the circling arrows until you re-match the batch, and the
+scales until you recalibrate it, which a re-match does not clear.
 
 ## Sample metadata: annotations and registry fields
 
