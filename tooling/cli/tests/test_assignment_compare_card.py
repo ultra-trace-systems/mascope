@@ -2158,6 +2158,26 @@ def test_the_overview_marks_every_miss_and_states_the_target():
     )
 
 
+def test_the_overview_states_each_set_s_target_where_the_metric_has_none():
+    arm = metrics.decoy_key("swap_adducts", "at_4_or_above")
+    own = {"A": {"stage2": {"max": 4}}, "B": {"stage2": {"max": 7.5}}}
+    entry = {"instruments": ["orbitrap"], "stage1": None, "sets": own}
+    thresholds = {**THRESHOLDS, "targets": {arm: entry}}
+    card = _card({"A": {arm: (4.0, 100)}, "B": {arm: (8.0, 100)}, "C": {arm: (50, 9)}})
+    card["columns"][compare_runs.POOLED] = card["columns"]["C"]
+    card["thresholds"] = thresholds
+    card["gate"] = compare_runs.judge(card, thresholds)
+    (row,) = [
+        line
+        for line in compare_runs.card_markdown(card).split("\n")
+        if line.startswith(f"| {compare_runs.label_of(arm)} |")
+    ]
+    assert row.endswith("| 4 | 8 MISS | 50 | 50 | A <= 4, B <= 7.5 |")
+    # No set shown has one: the column has nothing to state.
+    del entry["sets"]
+    assert compare_runs.overview_target(card, ["A", "B"], thresholds, arm) == "-"
+
+
 def test_a_value_is_printed_in_its_unit():
     assert compare_runs.format_value(3.0, "count") == "3"
     assert compare_runs.format_value(0.2, "ppm") == "0.200"

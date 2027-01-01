@@ -1778,6 +1778,23 @@ def describe_target(target: dict | None) -> str:
     return f"{bound}, a reading" if target.get("reading") else bound
 
 
+def overview_target(card: dict, names: list[str], thresholds: dict, key: str) -> str:
+    """What the overview's target column states of a metric: its own target, or,
+    where it has none, each shown set's own. The marks say which sets a metric's
+    own target holds for, and where a set is held to one of its own."""
+    target = target_for(thresholds, key, None, None)
+    if target is None:
+        columns = card["columns"]
+        held = {
+            name: target_for(thresholds, key, name, columns[name].get("instrument"))
+            for name in names
+        }
+        named = [f"{name} {describe_target(one)}" for name, one in held.items() if one]
+        if named:
+            return ", ".join(named)
+    return describe_target(target)
+
+
 def unit_of(key: str) -> str:
     """A reading's unit: ``%``, ``count`` or ``ppm``."""
     if key.startswith("decoy "):
@@ -2151,9 +2168,7 @@ def card_markdown(card: dict, names: list[str] | None = None) -> str:
                 cells.append(cell)
             row = f"| {label_of(key)} | " + " | ".join(cells) + " |"
             if gate:
-                # The column states the metric's own target; the marks say which
-                # sets it holds for, and where a set is held to one of its own.
-                row += f" {describe_target(target_for(thresholds, key, None, None))} |"
+                row += f" {overview_target(card, names, thresholds, key)} |"
         lines.append(row)
     if metrics.SERIES_LIFTED_METRICS[0][0] in keys:
         lines += ["", SERIES_NOTE]

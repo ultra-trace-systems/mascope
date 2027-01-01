@@ -565,7 +565,8 @@ stage 3's G9 to G14 from the plan's stage 3 text.
   G4a on A, B, D, E and F1 alone: on C, C2 and F2 the reference's reagent rows
   are another claim, so the raw share does not measure the engine. `sets` gives a set
   a target of its own for a stage; a set in `not_gated_sets` is marked against
-  nothing (set J, decision 22).
+  nothing (set J, decision 22). The overview's target column states the metric's
+  own target, or each set's where the metric has none.
 - A gated reading with no value is *not read*: named on the line, neither met
   nor missed.
 - `noise` gives per metric how far a reading moves between two cards of one
@@ -595,12 +596,12 @@ for G9 to G14):
 | `G12`, `G13`, `G14` | - | - | 0 | hold |
 | `G5_level` (Orbitrap) | - | - | 0 | hold |
 | `G6_level` | - | - | <= 5 | hold |
-| `G7_level` | - | - | 0 | hold |
+| `G7_level`, `G15_level` | - | - | 0 | hold |
 | `decoy <arm> at_4_or_above`, arms `mz_shift_ppm=+9`, `mz_shift_ppm=-9` and `swap_adducts` (Orbitrap) | - | - | <= 1 | hold |
 
-The last four rows are the level's (decision 44), not the log's. A card made
-without the arms holds no decoy reading, so nothing on it is marked against the
-decoys' target.
+The last four rows are the level's (decision 44, and `G15_level` MAS-1634),
+not the log's. A card made without the arms holds no decoy reading, so nothing
+on it is marked against the decoys' target.
 
 ### How the card reads G9 to G14
 
