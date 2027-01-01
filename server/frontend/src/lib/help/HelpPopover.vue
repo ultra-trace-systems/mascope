@@ -198,6 +198,9 @@ watchDebounced(
     @mouseenter="pinned = true"
     @mouseleave="onPopoverLeave"
   >
+    <!-- Reviewed: card messages are the app's own HTML and the docs snippets.
+         A user-written name interpolated into one must go through escapeHtml. -->
+    <!-- eslint-disable-next-line vue/no-v-html -->
     <div class="help-content" v-html="displayedMessage" />
     <a
       v-if="displayed?.doc"

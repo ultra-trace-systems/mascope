@@ -10,6 +10,7 @@ import InputText from 'primevue/inputtext'
 
 import { BaseTabbedPanel, BaseCopyableField, BaseStatusIcon, BaseEmptyState } from '@/lib/base'
 import { useApp } from '@/stores'
+import { escapeHtml } from '@/lib/utils'
 
 import {
   BATCH_SEARCH_FIELDS,
@@ -76,7 +77,7 @@ const onStatusAction = (batch) => {
         <h1>Sample Browser: Batches</h1>
 
         <p>Shows all batches in the currently selected dataset 
-        (${app.data.dataset.focused.dataset_name}).
+        (${escapeHtml(app.data.dataset.focused.dataset_name)}).
         </p>
 
         <p>Click on a batch to open it and see the samples within.</p>

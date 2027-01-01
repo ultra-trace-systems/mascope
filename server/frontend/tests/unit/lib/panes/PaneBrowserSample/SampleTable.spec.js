@@ -29,6 +29,7 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
 }))
 
 import SampleTable from '@/lib/panes/PaneBrowserSample/SampleTable.vue'
+import { MARKUP_NAME, renderedHelp } from './helpCard.js'
 
 const SAMPLES = [
   { sample_item_id: 's-1', sample_batch_id: 'b-1', sample_item_name: 'Blank', ms2_group_count: 0 },
@@ -82,8 +83,9 @@ const InputTextStub = {
   template: '<input class="search" />'
 }
 
-function mountTable(list = SAMPLES, columns = ['sample_item_name']) {
+function mountTable(list = SAMPLES, columns = ['sample_item_name'], edit = () => {}) {
   mocks.app = makeApp(list)
+  edit(mocks.app)
   mocks.customizer = reactive({
     config: { columns: columns.map((field) => ({ field, kind: 'standard', label: field })) }
   })
@@ -159,5 +161,18 @@ describe('the table height', () => {
   it('fills the pane', () => {
     const wrapper = mountTable()
     expect(wrapper.findComponent(DataTableStub).vm.$attrs.scrollHeight).toBe('flex')
+  })
+})
+
+describe('the help card', () => {
+  it('shows the name of the batch as text, not as markup', () => {
+    const right = vi.fn(() => ({}))
+    mountTable(SAMPLES, ['sample_item_name'], (app) => {
+      app.data.batch.focused.sample_batch_name = MARKUP_NAME
+      app.ui.help.right = right
+    })
+    const card = renderedHelp(right)
+    expect(card.textContent).toContain(`(${MARKUP_NAME})`)
+    expect(card.querySelector('b, img')).toBeNull()
   })
 })

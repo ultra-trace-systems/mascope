@@ -2,6 +2,14 @@ import { customAlphabet } from 'nanoid'
 
 // STRINGS
 
+// Escape text for a string that is rendered as HTML (a help card's message
+// goes through v-html), so a user-written name shows as the text it is and
+// never as markup.
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+export function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => HTML_ESCAPES[char])
+}
+
 export function beautifySnakeCase(str) {
   // Replace underscores with white space and capitalize first letter
   return capitalizeFirstLetter(str.replaceAll('_', ' '))
