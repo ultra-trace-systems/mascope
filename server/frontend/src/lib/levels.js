@@ -7,17 +7,15 @@
 // The two cross, so the level is shown beside the tier, never instead of it,
 // and nothing here moves a tier.
 //
-// The letters name a kind of evidence, not a rank inside a number: 4a is not
-// "better" than 4b in the way 4 is better than 5. The list is still written in
-// one order, the scale's, so that a level column sorts the same way in every
+// At 4 and 5 the letter is a rank too: 4a holds more than 4b, and 4b more than
+// 4c. At 2 and 3 it names the kind of evidence. The list is written in one
+// order, the scale's, so that a level column sorts the same way in every
 // ledger - most identified (1) first, a bare mass (5b) last - and the filter
 // menus list the levels in the order a reader expects them.
 //
-// Colour follows the number alone: grey for 5 (a mass), yellow for 4 (a
-// formula), green from 3 up (a structure). Two letters of one number share a
-// colour, which is what keeps the colour from claiming a rank the letters do
-// not have. The chip always writes the level beside its colour, so the colour
-// is never the only carrier.
+// Colour follows the number alone: slate for 5 (a mass), blue for 4 (a
+// formula), plum from 3 up (a structure). The chip always writes the level
+// beside its colour, so the colour is never the only carrier.
 
 /**
  * The band of each number - a mass, a formula, a claim about structure - and

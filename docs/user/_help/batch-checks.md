@@ -10,5 +10,4 @@ hold and amber where one refutes the formula; hover it for each.
 - **Urea pair**: a compound's protonated and urea-clustered peaks co-vary
   across the batch.
 
-They change no tier, but a halogen lock or a 14N twin can strengthen the batch
-peak's **Level**.
+They change no tier. A missing 14N twin puts the batch peak's **Level** at 5b.

@@ -208,8 +208,8 @@ export function checksTooltip(record) {
   if (!lines.length) return ''
   return [
     ...lines,
-    'These checks change no tier, but a halogen lock or a 14N twin can give the batch peak a ' +
-      'stronger identification level.'
+    'These checks change no tier, but a missing 14N twin puts the batch peak at ' +
+      'identification level 5b.'
   ].join(' ')
 }
 
