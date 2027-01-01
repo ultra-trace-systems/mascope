@@ -10,6 +10,7 @@ import Column from 'primevue/column'
 import ProgressSpinner from 'primevue/progressspinner'
 import MultiSelect from 'primevue/multiselect'
 import Button from 'primevue/button'
+import ToggleSwitch from 'primevue/toggleswitch'
 
 import { useApp } from '@/stores'
 import { api } from '@/api'
@@ -63,7 +64,9 @@ const rootHelp = {
       props.embedded
         ? `<p>
           Select peaks by clicking rows in the peak browser to the left, or the
-          vertical peak lines in the spectrum chart.
+          vertical peak lines in the spectrum chart, then press <b>Search
+          compositions</b>. <b>Follow the selected peak</b> searches each peak
+          you select instead.
           </p>`
         : `<p>
           The search follows the focused peak: select peaks in the spectrum chart
@@ -365,87 +368,126 @@ watchEffect(() => {
   )
 })
 
-// Debounced composition search. The pane is only mounted while Re-search is
-// active, so no explicit enable flag is needed: it searches for whatever peak
-// is focused and re-runs when the peak or parameters change.
+// Embedded, the pane sits beside the peak browser for as long as the Sample
+// tab is open, and every peak a user browses past would be a server search
+// (ux_review_2026_10.md, F16). There it searches on demand: the *Search
+// compositions* button searches the focused peak once, and *Follow the
+// selected peak*, off by default and kept in this browser, brings back the
+// search that follows the focus. The Re-search takeover is mounted only
+// because the user asked for a search, so it always follows.
+const FOLLOW_KEY = 'mascope.peakSearch.embeddedFollow'
+const follow = ref(localStorage.getItem(FOLLOW_KEY) === 'true')
+watch(follow, (value) => localStorage.setItem(FOLLOW_KEY, value ? 'true' : 'false'))
+const followsFocus = computed(() => !props.embedded || follow.value)
+
+// What a search is asked with, null while something it needs is missing. No
+// mechanisms is nothing to search under: a sample with no ionization mode has
+// none until some are picked by hand, and the search would only come back
+// refused.
+function searchDeps() {
+  if (!store.loaded) return null
+  const deps = {
+    peakFocused: app.data.peak.focused ? app.data.peak.focused.mz : null,
+    sampleId: app.data.sample.focusedId,
+    mzPrecision: mzPrecision.value,
+    formulaRange: formulaRange.value,
+    ionMechanismIds: ionMechs.value.map((m) => m.ionization_mechanism_id).join(',')
+  }
+  return Object.values(deps).every(Boolean) ? deps : null
+}
+
+// Empty the table and move on from any search in flight.
+function clearResults() {
+  searchRequest++
+  supersedePending()
+  results.value = []
+  resultsPeakId.value = null
+  loading.value = false
+  lastRequestParams.value = null
+}
+
+// Whether the rows on screen, or the search in flight, are for what the pane
+// would search now: the on-demand button has nothing to add then.
+const searchedNow = computed(() => {
+  const deps = searchDeps()
+  return deps !== null && lastRequestParams.value === JSON.stringify(deps)
+})
+
+async function runSearch(deps) {
+  const currentParams = JSON.stringify(deps)
+  if (lastRequestParams.value === currentParams) {
+    return
+  }
+  lastRequestParams.value = currentParams
+
+  const request = ++searchRequest
+  supersedePending()
+  loading.value = true
+  results.value = []
+  resultsPeakId.value = null
+  totalMatches.value = 0
+  displayedMatches.value = 0
+
+  try {
+    // No `use` handler: the search's process id rides on the `Process-ID`
+    // response header (the route pops it out of the body), and the `read`
+    // handler throws the response itself away.
+    const response = await api.http.post(
+      `/cheminfo/mz/match/sample/${deps.sampleId}`,
+      {
+        mz: app.data.peak.focused.mz,
+        sample_item_id: deps.sampleId,
+        ionization_mechanism_ids: ionMechs.value.map(
+          ({ ionization_mechanism_id }) => ionization_mechanism_id
+        ),
+        mz_precision: deps.mzPrecision,
+        formula_ranges: deps.formulaRange,
+        // Any line of a candidate's ion may be the peak, not only its
+        // monoisotopic one: a peak searched can be a compound's 13C or 81Br
+        // line, and a candidate found at another line is tagged with it.
+        isotopologues: true,
+        match_params: app.data.match.params.typeDefaults
+      },
+      { type: 'match_compositions_by_mz' }
+    )
+    // A later search may have started while this one was being acknowledged,
+    // and then this one is already moved on from.
+    const processId = response?.headers?.['process-id'] ?? null
+    // Its outcome is rendered here - the rows, or "No results found" - so it
+    // is not toasted as well; a failure still is. The same whether the search
+    // followed the focus or was asked for with the button.
+    app.ui.notification.claim(processId)
+    if (request === searchRequest) pendingProcessId.value = processId
+    else if (processId) superseded.add(processId)
+  } catch {
+    // The http layer has reported the failure. A search that never started
+    // is not running.
+    if (request === searchRequest) loading.value = false
+  }
+}
+
+// The on-demand button: search the focused peak now, with no debounce.
+function searchNow() {
+  const deps = searchDeps()
+  if (deps) runSearch(deps)
+}
+
+// Debounced composition search. It re-runs when the peak or parameters change
+// while the pane follows the focus. On demand, a change only takes away the
+// rows of a search that no longer matches what is on view, so the table never
+// shows one peak's candidates under another peak's m/z; turning *Follow*
+// off keeps the rows that are there.
 watchDebounced(
-  () => {
-    if (!store.loaded) return {}
-    return {
-      peakFocused: app.data.peak.focused ? app.data.peak.focused.mz : null,
-      sampleId: app.data.sample.focusedId,
-      mzPrecision: mzPrecision.value,
-      formulaRange: formulaRange.value,
-      ionMechanismIds: ionMechs.value.map((m) => m.ionization_mechanism_id).join(',')
-    }
-  },
-  async (deps) => {
-    // No mechanisms is nothing to search under: a sample with no ionization
-    // mode has none until some are picked by hand, and the search would only
-    // come back refused.
-    if (
-      !store.loaded ||
-      !deps.peakFocused ||
-      !deps.mzPrecision ||
-      !deps.formulaRange ||
-      !deps.ionMechanismIds
-    ) {
-      searchRequest++
-      supersedePending()
-      results.value = []
-      resultsPeakId.value = null
-      loading.value = false
-      lastRequestParams.value = null
+  () => ({ deps: searchDeps(), follows: followsFocus.value }),
+  async ({ deps, follows }) => {
+    if (!deps) {
+      clearResults()
       return
     }
-    const currentParams = JSON.stringify(deps)
-    if (lastRequestParams.value === currentParams) {
-      return
-    }
-    lastRequestParams.value = currentParams
-
-    const request = ++searchRequest
-    supersedePending()
-    loading.value = true
-    results.value = []
-    resultsPeakId.value = null
-    totalMatches.value = 0
-    displayedMatches.value = 0
-
-    try {
-      // No `use` handler: the search's process id rides on the `Process-ID`
-      // response header (the route pops it out of the body), and the `read`
-      // handler throws the response itself away.
-      const response = await api.http.post(
-        `/cheminfo/mz/match/sample/${deps.sampleId}`,
-        {
-          mz: app.data.peak.focused.mz,
-          sample_item_id: deps.sampleId,
-          ionization_mechanism_ids: ionMechs.value.map(
-            ({ ionization_mechanism_id }) => ionization_mechanism_id
-          ),
-          mz_precision: deps.mzPrecision,
-          formula_ranges: deps.formulaRange,
-          // Any line of a candidate's ion may be the peak, not only its
-          // monoisotopic one: a peak searched can be a compound's 13C or 81Br
-          // line, and a candidate found at another line is tagged with it.
-          isotopologues: true,
-          match_params: app.data.match.params.typeDefaults
-        },
-        { type: 'match_compositions_by_mz' }
-      )
-      // A later search may have started while this one was being acknowledged,
-      // and then this one is already moved on from.
-      const processId = response?.headers?.['process-id'] ?? null
-      // Its outcome is rendered here - the rows, or "No results found" - so it
-      // is not toasted as well; a failure still is.
-      app.ui.notification.claim(processId)
-      if (request === searchRequest) pendingProcessId.value = processId
-      else if (processId) superseded.add(processId)
-    } catch {
-      // The http layer has reported the failure. A search that never started
-      // is not running.
-      if (request === searchRequest) loading.value = false
+    if (follows) {
+      await runSearch(deps)
+    } else if (lastRequestParams.value !== JSON.stringify(deps)) {
+      clearResults()
     }
   },
   {
@@ -698,8 +740,26 @@ watch(
           {{ totalMatches === 1 ? 'compound' : 'compounds' }}
         </span>
       </div>
+      <!-- Embedded, the pane searches when asked (see the script): the
+           button searches the focused peak once, the switch makes the pane
+           follow the selection as the takeover does. -->
+      <div v-if="embedded" class="on-demand">
+        <label class="follow" for="peakSearchFollow">
+          <ToggleSwitch v-model="follow" inputId="peakSearchFollow" />
+          <span>Follow the selected peak</span>
+        </label>
+        <Button
+          v-if="!follow"
+          icon="pi ph ph-magnifying-glass"
+          label="Search compositions"
+          size="small"
+          :disabled="searchedNow || !app.data.peak.focused"
+          data-testid="search-now"
+          @click="searchNow"
+        />
+      </div>
       <Button
-        v-if="!embedded"
+        v-else
         icon="pi pi-times"
         size="small"
         text
@@ -1057,6 +1117,19 @@ watch(
         </i>
       </div>
     </div>
+    <div
+      v-else-if="!followsFocus && !loading && !searchedNow"
+      class="center search-placeholder"
+      data-testid="search-on-demand"
+    >
+      <div class="col" style="gap: var(--space-3); max-width: 45ch; text-align: center">
+        <strong> <span class="pi ph ph-magnifying-glass" /> Not searched yet</strong>
+        <i style="opacity: 0.6">
+          Press Search compositions to find candidates for this peak, or turn on Follow the selected
+          peak to search each peak you select.
+        </i>
+      </div>
+    </div>
     <div v-else-if="!loading && results.length === 0" class="center search-placeholder">
       <div class="col" style="gap: 1rem; max-width: 45ch; text-align: center">
         <strong> <span class="pi ph ph-info" /> No results found </strong>
@@ -1070,6 +1143,24 @@ watch(
 </template>
 
 <style scoped>
+/* The embedded pane's search controls, at the end of its header, or on a line
+   of their own under the title where the pane is narrow. */
+.on-demand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.follow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 /* Where the hand button would be, quiet: the search is still the pane's point. */
 .hand-withheld {
   display: inline-flex;
@@ -1096,6 +1187,7 @@ watch(
 }
 .search-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;

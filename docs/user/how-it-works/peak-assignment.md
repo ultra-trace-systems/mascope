@@ -2572,6 +2572,14 @@ peak, each matched against the sample and scored as a run scores it. A peak with
 many candidates lists the 500 that fit it best; the count beside the peak still says
 how many compositions the search found.
 
+That search follows the focus: select another peak and it searches that one. With peak
+assignment off, the Sample tab shows the search beside the peak ledger all the time, so
+there it searches only when asked. **Search compositions**, in its header, searches the
+focused peak once. **Follow the selected peak**, beside it, makes it search each peak you
+select instead; the switch is off until you turn it on, and this browser keeps it.
+Selecting another peak with the switch off clears the results, so the table never lists
+one peak's candidates under another.
+
 Which line of the ion the peak is decides what can be found. Read as the monoisotopic
 line of every candidate, a peak that is another line of a compound's ion never finds
 that compound: a dibromide shows its 79Br81Br line twice as bright as its monoisotopic
