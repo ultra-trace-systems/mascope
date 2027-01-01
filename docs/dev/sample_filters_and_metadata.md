@@ -374,6 +374,13 @@ not belong. A refresh must not bring those samples back, so deleting a sample
 that has an origin key records the key in the batch's exclusion list. The
 refresh preview says how many are excluded and offers to re-include them.
 
+**Copying the batch.** A copy of a whole batch keeps its recipe: the filter,
+the exclusion list and the time of the last refresh, as they are. The copy
+holds the same samples as the original, so an empty exclusion list would
+bring every removed sample back at its first refresh. It is stamped as built
+now by the person who copied it, with no edit of its filter yet. From then on
+the two recipes are separate. A copy of a batch without a recipe has none.
+
 **What refresh does not do.** It never removes a sample, never re-copies one
 that is present, and never changes a copy because its acquisition record
 changed. A file whose chemistry was corrected after the copy was made keeps
