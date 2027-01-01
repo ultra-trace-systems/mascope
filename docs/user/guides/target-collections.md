@@ -26,14 +26,12 @@ first — this guide assumes them.
    **CALIBRANTS** for mass-axis calibration references, **DIAGNOSTICS** for
    instrument-health monitoring. For this guide, choose **TARGETS**.
 4. Choose the **workspace scope** — which workspace the collection belongs to.
-   Admins can also make a collection *Global (all workspaces)*. The list
-   holds only the workspaces you may edit, as an editor or above: a
-   workspace where you are a guest is not offered. An instrument's workspace
-   follows the same rule; a collection scoped to it is seen by that
-   workspace's members only, and can be attached to its acquisition batches.
-   When the workspace you are in is not one you may scope to, the dialog
-   starts with no scope and **Create** waits until you pick one. Hover over
-   a greyed-out **Create** to see what it still needs.
+   The list offers the workspaces where you are an editor or above,
+   instrument workspaces included; admins can also pick *Global (all
+   workspaces)*. A collection scoped to an instrument's workspace is seen by
+   that workspace's members only, and can be attached to its acquisition
+   batches. **Create** stays greyed out until the collection has a name, a
+   type and a scope: hover over it to see which one is missing.
 
 ### Add compounds
 
@@ -82,8 +80,6 @@ creates a new one. Mascope looks for a stored compound in this order:
 2. **CAS number.** Otherwise a stored compound with the row's CAS number is
    reused.
 3. **Formula.** Otherwise a stored compound of the row's formula is reused.
-   When the save itself meets a row the dialog did not resolve, it matches by
-   name and formula together.
 
 ```mermaid
 flowchart TD
@@ -122,9 +118,7 @@ in the collection's ion table, and open the dialog's *Structure* group. The
 structure says what the target stands for; a match on its formula does not
 confirm it. An InChI has to describe the compound's
 formula: Mascope refuses one that names another formula, since a wrong
-structure is worse than none. Changing a compound's formula makes it another
-substance, so its InChIKey, InChI and SMILES are cleared unless you give them
-again.
+structure is worse than none.
 
 Each row in the collection list gets a status badge — *Create*, *Add*, *Keep*,
 or *Remove* — so you always see what saving will change.
@@ -132,31 +126,26 @@ or *Remove* — so you always see what saving will change.
 #### Mark optional calibration anchors
 
 A **CALIBRANTS** collection's list has an **Optional anchor** checkbox on each
-row. Tick it for a compound a file need not hold, such as a site's background
-that one instrument's spectra carry and another's do not. A TOF fit must keep a
-share of the collection's lines; an optional anchor's lines count toward that
-share only where the fit kept them. A file that lacks the background is then
-held to the rest of the collection
+row. Tick it for a compound that is not in every file, such as a background
+compound that one instrument's spectra show and another's do not. A TOF
+calibration fit has to keep a set share of its collection's lines to be
+verified. The lines of an optional anchor count toward that share only in the
+files where the fit kept them, so a file without the compound is judged on
+the rest of the collection
 ([Calibration → Verification](../how-it-works/calibration.md#verification)).
 
-- The checkbox is there only for **CALIBRANTS** collections. A collection of
-  another type keeps the marks it has, but the dialog neither shows nor sends
-  them.
-- A compound the save creates has no id yet, so its checkbox is greyed out.
-  Save the collection, open it with *Edit target collection*, and tick it then.
-- A removed compound loses its mark. Saving a change of the marks alone asks
-  first: the batches calibrated on the collection are flagged for
-  recalibration, and nothing is re-run from the dialog.
+- The checkbox of a compound that this save creates is greyed out. Save the
+  collection, open it again with the **Edit** entry of its right-click menu,
+  and tick it then.
+- Saving a change to the marks asks you to confirm first: the batches
+  calibrated with the collection are flagged for recalibration, and nothing
+  is re-run until you recalibrate them. A compound you remove loses its mark.
 - Compounds you take from another calibration collection with *Import
-  existing*, such as a shipped one, come with that collection's marks
-  whenever you take them, before or after you pick the type. Each one it
-  marks shows ticked once your collection is a **CALIBRANTS** one. A line
-  under the *Collection* picker then says how many arrived marked and from
-  which collection. Untick those you do not want. Leaving them ticked keeps
-  your collection's TOF files from failing the share when they lack the
-  background.
-- Taking compounds never changes the mark of a compound your collection
-  already holds. Nothing arrives marked from *All compounds*.
+  existing* arrive with that collection's marks. A line under the
+  *Collection* picker says how many arrived marked and from which collection:
+  untick those you do not want.
+- Compounds taken from *All compounds* arrive unmarked, and taking compounds
+  never changes the mark of one your collection already holds.
 
 #### Find a compound's structure
 
@@ -181,7 +170,7 @@ compounds that have it keeps you from pasting the key of another one.
 
 When no active reference list has a structure for the formula, the dialog
 says so. The lists Mascope ships name formulas without structures; a source
-an operator loaded, such as CompTox or a
+your administrator loaded, such as CompTox or a
 [custom list](reference-lists.md) with InChIKeys, gives them.
 Pasting stays possible. As with a typed structure, a picked one says what the
 target stands for, not what a peak is.
@@ -192,6 +181,10 @@ On the **Batches** tab, tick the batches to analyse with this collection — the
 batch you have open is pre-selected when its type is compatible. Click
 **Create**, review the summary (scope, batch assignments, compound counts), and
 confirm with **Create**.
+
+The collection now shows in the *Target collections* pane of each batch you
+ticked. Its matches are not computed yet: go on to
+[Run matching](#run-matching).
 
 ## Attach or detach an existing collection
 
@@ -217,19 +210,10 @@ recalibration (a scales icon, after its ionization mode's calibration
 collection changed) keeps that icon: once recalibrated, it is flagged for
 a rematch, which picks up the target changes too. A rematch forced on such a
 batch leaves it waiting for the recalibration, whether it succeeds, matches
-only some samples or fails: a rematch does not re-fit the m/z axis. Applying
-an m/z calibration to one of its files leaves it waiting too, since its other
-files still owe the recalibration. Recalibrating another batch that holds every
-one of its files does the recalibration for it as well: it is then flagged for
-a rematch. That holds only when each of its samples is in the ionization mode
-the file was fitted in, and neither that mode nor its calibration collection,
-its optional anchors included, changed while the recalibration ran; otherwise
-it keeps waiting. A batch
-edited while its rematch runs keeps the flag the edit set when the run
-finishes, since the run's matches predate the edit; if the run itself still
-owes a recalibration, the batch waits for that. Its icon then shows the
-flag, but refreshing it while the first run still goes is refused as
-locked: refresh again once that run's toast has come.
+only some samples or fails: a rematch does not re-fit the m/z axis. A batch
+edited while its matching runs is still flagged when the run finishes,
+because the run's matches predate the edit: refresh it again once that run's
+toast has come.
 
 - **Click the status icon** to refresh the matches, or right-click the batch
   and choose **Process → Refresh matches**. (**Process → Rematch** rebuilds
@@ -286,13 +270,16 @@ locked: refresh again once that run's toast has come.
 ### Tune the match parameters
 
 In the **Match** tab, the sliders button (top-left, *Match parameters*) opens
-the parameter drawer for the visualized ion. **Isotope settings** (*m/z
-tolerance*, *minimum isotope abundance*, *isotope ratio tolerance*) and **Peak
-settings** (*minimum peak intensity*) change what counts as a match — they
-apply on the next refresh/rematch. The **match score thresholds** (*possible*
-/ *probable*) only re-categorise the scores you already have. Parameters are
-saved per ion and instrument with **Save parameters**; **Set defaults**
-restores them.
+the parameter drawer for the visualized ion. **Isotope settings** (**m/z
+tolerance [ppm]**, **Min. isotope abundance [%]**, **Isotope ratio
+tolerance**) and **Peak settings** (**Min. peak intensity**) change what
+counts as a match. The Match tab redraws as you change one of them, except
+**Min. isotope abundance [%]**, which takes effect when matches are next
+computed. The **Match score thresholds** (**Possible match [%]**, **Probable
+match [%]**) only re-categorise the scores you already have. **Save
+parameters** stores the values for this ion on this instrument and flags the
+batches that use the ion: [refresh their matches](#run-matching) to apply
+them. **Set defaults** puts the default values back.
 
 ### Record your judgement
 
@@ -327,6 +314,6 @@ See [SDK & API](../sdk/index.md) for installation and the full reference.
   yet — check the batch's status icon and refresh its matches.
 - **Editing a calibrants collection warns about calibration.** Changing
   calibrants, or which of them are optional anchors, affects how samples are
-  calibrated; affected batches are flagged for re-calibration, which is an
-  administrative operation. See
+  calibrated. Affected batches are flagged for recalibration, which needs the
+  admin role in the instrument's workspace. See
   [Concepts → Calibration](../concepts/index.md#calibration).

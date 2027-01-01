@@ -89,8 +89,8 @@ Three rules hold for every field:
   acquisitions. The schema does not ask for a version. It does ask for the
   UUID's own spelling, lowercase with its hyphens
   (`0199b6a0-7c00-7000-8000-000000000001`): uppercase, braces, `urn:uuid:` and
-  bare digits are refused, so that the id in the document is spelled as the
-  column made from it.
+  bare digits are refused, so that an identifier is spelled in the document
+  exactly as Mascope stores and exports it.
 - **Content is identified by its SHA-256**, as 64 lowercase hex digits: a
   configuration file, a mode's definition, a sequence's definition, the
   channel file. The raw file's own hash is not in the record: the agent
@@ -116,9 +116,9 @@ says is not a record. That is deliberate: a control program's tests can
 validate what it writes against the same model, so a fault shows there and not
 as a record that half arrived.
 
-It is as strict as it will ever be. A document this version reads is a record
-for good, since refusing it later would be the change that needs a new schema.
-So the document also has to be JSON and nothing more:
+Reading cannot become stricter later. A document this version accepts stays a
+record, because refusing it in a later version would be a change that needs a
+new schema. So the document also has to be JSON and nothing more:
 
 - **No `NaN`, `Infinity` or `-Infinity`**, anywhere, in a field of the schema
   or outside it. They are not numbers JSON has, and a database that stores JSON
@@ -129,17 +129,18 @@ So the document also has to be JSON and nothing more:
 - **No key twice** in one object. Two readers need not pick the same one.
 - **32 levels of nesting at most**, the record itself being the first.
 
-`parse()` is where all of this is held, the spellings of an identifier and a
-time included, so a document is a record when `parse()` says so; the model
-alone reads more. `dump()` writes nothing `parse()` would not read back, and
+`parse()` applies all of these rules, the spellings of an identifier and a
+time included, so a document is a record when `parse()` accepts it; the
+`AcquisitionRecord` model alone accepts more. `dump()` writes nothing
+`parse()` would not read back, and
 refuses a record that holds a number that is not finite. A field that was read
 as `null` is written as `null`.
 
 ## What the server keeps
 
-A record that is refused at the upload is refused with the reason, and the
-agent logs the reason where the instrument's operator sees it and sends the
-file without the record. A record the server keeps is stored on the sample
+When the server refuses a record at the upload, it says why. The agent logs
+the reason, where the instrument's operator sees it, and sends the file
+without the record. A record the server keeps is stored on the sample
 file as it was sent, fields this version does not know included, together
 with:
 
@@ -150,8 +151,8 @@ with:
   received had it. The hash says the file the server holds is the file that
   was sent.
 
-All of them are empty for a file that came with neither, and for every file
-uploaded before records existed. The identifiers and the hash are part of
+All of them are empty for a file that came with neither. The identifiers and
+the hash are part of
 every sample file the API lists, and the batch export writes them beside each
 sample as *Acquisition ID*, *Step ID*, *Sequence run ID*, *Agent ID* and *File
 SHA-256* ([Export files](../reference/exports.md#samples)). The record itself
@@ -160,5 +161,4 @@ is returned only when one file is asked for (`GET /api/sample/files/{id}`).
 Each sample made from the file says what bound it: `bound_by` is `declared`
 for a sample its record bound, `explicit` for a chemistry a person chose,
 `token` for a file-name token and `method` for a binding learnt from the
-file's acquisition method. The field is reported and never taken: a client
-cannot set it.
+file's acquisition method. The field is read-only: a client cannot set it.

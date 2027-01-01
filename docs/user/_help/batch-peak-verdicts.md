@@ -1,12 +1,7 @@
 A **batch-level verdict** judges a batch peak's consensus formula once for the
-whole batch: **confirm**, **reject** or **unsure**, with the evidence behind it,
-exactly as a per-sample verification. It covers every sample in the batch whose
-peak folded into this batch peak and that has no verdict of its own; a
-per-sample verdict always wins, so verifying a sample records an exception. A
-level-1 claim names the time window its standard covers: a sample acquired
-outside it keeps the verdict on the formula, without the structure, and reads
-the engine's level. The
-verdict is pinned to the formula judged &mdash; if the consensus later moves to
-another formula it stays on record as stale until re-judged or retracted
-&mdash; and it never enters the labelled record that confidence calibration is
-fit on.
+whole batch: **Confirm**, **Reject** or **Unsure**, with the evidence behind
+it. Click a row's **Verdict** cell to record, change or retract one. The
+verdict covers every sample of the batch that has the peak and no verdict of
+its own: a verdict recorded on a sample always wins there. It belongs to the
+formula you judged. If the consensus later moves to another formula, the
+verdict is shown as stale until you judge the new formula or retract it.

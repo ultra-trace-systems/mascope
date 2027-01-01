@@ -1,71 +1,68 @@
-# Instrument Functions
+# Instrument functions
 
-The methodology for [calculating instrument-specific peak shapes and resolution functions](https://github.com/ultra-trace-systems/mascope/blob/master/libraries/signal/src/mascope_signal/instrument_func/fit.py) is based on the approach proposed by [DeCarlo et al, 2016](https://pubs.acs.org/doi/10.1021/ac061249n), which emphasizes estimating these parameters directly from experimental data.
-The implementation utilizes iterative optimization and statistical weighting to characterize the mass spectrometer's performance across the mass-to-charge ($m/z$) range.
+An instrument function describes how the instrument draws a peak in a file: the peak shape, and the resolution as a function of mass-to-charge ratio ($m/z$).
+Mascope [estimates both from the file's own summed spectrum](https://github.com/ultra-trace-systems/mascope/blob/master/libraries/signal/src/mascope_signal/instrument_func/fit.py) rather than assuming them, the approach proposed by [DeCarlo et al., 2006](https://pubs.acs.org/doi/10.1021/ac061249n).
 
-## Peak Shape Estimation
+## Peak shape estimation
 
-The peak shape calculation is a unified process that extracts a representative morphology from the raw spectrum.
-The algorithm identifies potential candidates for shape estimation using local maxima detection. Found peaks are filtered based on a distance $\text{dmz}=0.5$ and a quantile-based height threshold of $95\%$ to isolate high-quality signals.
-Each selected peak is fitted using a skewed Gaussian profile.
-For each modeled peak with R-squared above $95\%$, the algorithm calculates the Center of Mass (COM) and the Full Width at Half Maximum (FWHM).
-The standard deviation of the Gaussian distribution is computed for each peak as $\sigma = \frac{\text{FWHM}}{2 \cdot \sqrt{2 \cdot \log{2}}}$. The final peak shape is computed as the median peak shape from a 2D array of individual peaks, alligned by COM and normalized by $\sigma$.
-This approach mitigates the influence of outliers or artifacts in individual peak measurements.
+The peak shape is the median shape of the strongest clean peaks of the summed spectrum.
 
-For TOF spectra, the algorithm includes a detection step to determine if the spectrum should be treated as "ambient" based on a peaks' signal-to-noise ratio threshold of $100$.
-The ambient spectra are processed with a more lenient R-squared threshold of $85\%$ to accommodate the increased noise and variability typically observed in such measurements.
+1. The local maxima of the spectrum that lie at least $\text{dmz}$ apart are found, and the 50 highest are taken. $\text{dmz}$ is $0.5\text{ Th}$ for a TOF file and $0.01\text{ Th}$ for an Orbitrap file.
+2. Each is fitted in a window of $\pm\text{dmz}$ around it: a TOF peak with a skewed Gaussian on a smooth baseline, an Orbitrap peak with a symmetric Gaussian.
+3. A peak is kept when its fit reaches an R-squared of $95\%$. For each kept peak, the Center of Mass (COM) and the Full Width at Half Maximum (FWHM) are calculated, and the standard deviation of the Gaussian distribution as $\sigma = \frac{\text{FWHM}}{2 \cdot \sqrt{2 \cdot \log{2}}}$.
+4. The kept peaks are aligned by COM and normalized by $\sigma$, and the peak shape is their median. The median limits the influence of an outlier or an artifact in any one peak.
 
-## Resolution Function Estimation
+A TOF spectrum whose tallest peak stands less than $100$ times above the noise is treated as *ambient*.
+Its peaks are kept at an R-squared of $85\%$ instead, because the peaks of such a spectrum are noisier.
+This signal-to-noise ratio is the height of the tallest local maximum of the summed spectrum over a noise level: $5 \times 1.4826$ times the scaled median absolute deviation ($1.4826 \times \text{MAD}$) of the heights of all its local maxima.
+
+## Resolution function estimation
 
 The resolution function $R$ characterizes how the resolving power of the mass spectrometer varies with $m/z$.
-
-In mass spectrometry, $R$ and $\text{FWHM}$ are fundamentally linked by $m/z$:
+Resolution and peak width are linked by $m/z$:
 
 $$R = \frac{m/z}{\text{FWHM}}$$
 
-Thus, the resolution function can be derived from the observed $\text{FWHM}$ values across the $m/z$ range.
+So $R$ is fitted to the $\text{FWHM}$ values of the peaks kept for the peak shape, across the $m/z$ range.
 
-### Orbitrap Resolution Function
+### Orbitrap resolution function
 In Orbitrap mass analyzers, the resolution $R$ is modeled as being inversely proportional to the square root of the $m/z$ ([Perry et al, 2008](https://doi.org/10.1002/mas.20186)):
 
 $$R(m/z) = \frac{a}{\sqrt{m/z}}$$
 
 where $a$ is a coefficient determined during the fitting process.
 
-The algorithm employs a statistical anomalous data filtering mechanism based on the distribution of residuals to refine $R$.
-The algorithm first generates a preliminary fit of the observed $\text{FWHM}$ values against their corresponding $m/z$ values.
-For each data point, a residual is calculated as the numerical difference between the observed $\text{FWHM}$ and the value predicted by the initial fit.
-The standard deviation (SD) of the entire set of residuals is calculated to establish a measure of the global fit error.
-Data points are identified as outliers if their individual residuals deviate from the mean by more than one SD.
+Outliers are removed before the fit.
+A second-order polynomial is fitted to the observed $\text{FWHM}$ values against their $m/z$ values, and a peak is an outlier when its residual from that fit is more than one standard deviation of all the residuals.
 
-### TOF Resolution Function
+### TOF resolution function
 TOF spectra are typically more noisy and have more interfering peaks, which makes the estimation of $R$ more challenging.
 
 The $R$ for TOF instruments is modeled using a rational polynomial function ([Junninen, 2013](https://helda.helsinki.fi/server/api/core/bitstreams/6b7681ca-5529-4c82-bc86-de670fbaf77f/content)):
 
 $$R(m/z) = \frac{m/z}{a \cdot m/z + b}$$
 
-To relate $\text{FWHM}$ to $m/z$, the algorithm performs a weighted linear fit using iterative Huber weighting.
+Peaks whose $\ln(\text{FWHM})$ lies 4 median absolute deviations or more from the median are left out.
+In this model the $\text{FWHM}$ is a line in $m/z$, $\text{FWHM} = a \cdot m/z + b$, and that line is fitted first, by weighted least squares with iterative Huber weighting.
 This method minimizes the influence of outliers by adjusting weights $w$ based on residuals.
 Residuals are scaled by a factor derived from the median absolute deviation:
 
 $$s = 1.4826 \cdot \text{median}(|\text{residuals} - \text{median}(\text{residuals})|)$$
 
-Weights are assigned such that $w = 1$ for small residuals and $w = 1/|\text{residuals}|$ for residuals exceeding a defined threshold.
+The weight is $w = 1$ for a residual up to $1.345\,s$ and $w = 1.345\,s/|\text{residual}|$ beyond it.
+The two coefficients are then refined by a non-linear least-squares fit of $R(m/z)$ to the resolutions of the peaks.
 
-To prevent the model from entering a premature plateau, the dynamic range - calculated as the difference between the maximum and minimum values of the rational polynomial divided by their mean - is checked against a target threshold of $0.05$.
-If the range is too low, the intercept coefficient $b$ is scaled upward to increase curvature.
+A fit that is nearly flat over the peaks is given more curvature.
+The dynamic range of $R$, the difference between its maximum and minimum values over the peaks divided by their mean, is checked against a target of $0.05$.
+Below it, the intercept coefficient $b$ is scaled upward, by at most 10 times.
 
-Coefficients $a$ and $b$ are strictly enforced to be positive ($> 10^{-12}$).
-Additionally, the intercept $b$ is adjusted to ensure it contributes to the early curvature of the function based on the median $m/z$ of the observed peaks.
-In cases where fewer than $5$ peaks are available, the algorithm falls back to an approximation where the plateau $a$ is derived from the median resolution of the available data points.
+Both coefficients are kept positive ($> 10^{-12}$), and $b$ is kept at least $0.05 \cdot a$ times the median $m/z$ of the peaks, so that the curve still bends at low $m/z$.
+With fewer than $5$ peaks no curve is fitted: the plateau is taken from the median resolution of the peaks, $a = 1/\text{median}(R)$, with $b = 0.1 \cdot a \cdot \min(m/z)$.
 
-## A TOF File That Borrows Its Instrument Function
+## A TOF file that borrows its instrument function
 
 A TOF file in an ambient or a zero-air mode rarely holds enough clean, strong peaks for these fits.
-Two things go wrong then.
-The fit fails, and the file used to be stored as a blank.
-Or, at the ambient R-squared threshold of $85\%$, a one-sample noise spike passes as a peak: the file gets a width narrower than any ion's, and the detector lists noise.
+Either the fit fails, or, at the ambient R-squared threshold of $85\%$, a one-sample noise spike passes as a peak: the file gets a width narrower than any ion's, and peak detection lists noise.
 
 A TOF's peak width does not change within minutes, and the files of its modes with calibrants carry a good fit.
 So a TOF file may take the peak shape and resolution function of a neighbour, its *lender*:
@@ -77,12 +74,12 @@ So a TOF file may take the peak shape and resolution function of a neighbour, it
 
 The lender's m/z calibration does not matter. As a file is uploaded, only the files before it can lend.
 
-The file's own function is fitted first, as always. Then:
+The file's own function is fitted first. Then:
 
 ```mermaid
 flowchart TD
   A[TOF file uploaded] --> B{Lender within 30 min?}
-  B -- no --> C[Own fit, as before; blank test applies]
+  B -- no --> C[Own fit; blank test applies]
   B -- yes --> D{Own fit succeeded?}
   D -- no --> E[Lender's function]
   D -- yes --> F{"Width off by more than 1.3 times at 60, 200 or 400 Th?"}
@@ -96,23 +93,19 @@ flowchart TD
 ```
 
 The width is compared at 60, 200 and 400 Th, where $\text{FWHM} = m/z \,/\, R(m/z)$, as the larger of the two widths over the smaller.
-Between two neighbouring files of modes with calibrants, the widths differ by more than 1.3 times in 0.3 % of one instrument's files and in none of four other TOFs' files, so files of those modes keep their own function.
+Measured over the files of five TOF instruments, two neighbouring files of modes with calibrants differ by more than 1.3 times in at most 0.3 % of an instrument's files, so files of those modes keep their own function.
 
-A borrowed function is stored as the file's own instrument function: a copy, so deleting the lender leaves the file's peaks and width as they are.
-Its record says where it came from: the lender's file, the time between the two files, and why the file's own fit was not used (it failed, or how many times its width was off).
+A borrowed function is copied to the file, so deleting the lender leaves the file's peaks and width as they are.
 
-Files stored before files could borrow are brought to the same state by an operator, one instrument at a time (*Detecting a TOF instrument's ambient files again* in the [maintenance guide](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#detecting-a-tof-instruments-ambient-files-again)).
-For a stored file the lender may lie before or after it.
-A stored blank with a lender takes the lender's function, and its peaks are detected.
-A stored file whose width is more than 1.3 times off is detected again with the lender's.
-Their batches are then rematched.
+A file gets its lender when it is processed.
+An older file that is still stored as a blank, or whose width was fitted to noise, can be detected again with a lender: ask your administrator (*Detecting a TOF instrument's ambient files again* in the [maintenance guide](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#detecting-a-tof-instruments-ambient-files-again)).
 
-## Blank Measurements
+## Blank measurements
 
-A file stored as a *blank* has no peak list and no instrument function: every view reads it as a file with no peaks.
+A file stored as a *blank* has no peak list and no instrument function: every view shows it as a file with no peaks.
 
-- A TOF file with no lender within 30 minutes is a blank when its summed spectrum's tallest peak stands less than 10 times above the noise, or when too few clean peaks are found to fit its instrument function.
-- An Orbitrap file, which never borrows, is a blank only when too few clean peaks are found to fit its instrument function.
-- A TOF file with a lender is a blank only when the peak detector finds no peak at all with the function chosen for it. There is no limit on the number of peaks: the zero-air files of a TOF hold 8 to 30 strong peaks and the poorest ambient files 7 to 14, so no count tells them apart.
+- A TOF file with no lender within 30 minutes is a blank when its summed spectrum's tallest peak stands less than 10 times above the noise, by the signal-to-noise ratio of the ambient test above, or when fewer than three clean peaks are found to fit its instrument function.
+- An Orbitrap file, which never borrows, is a blank only when fewer than three clean peaks are found to fit its instrument function.
+- A TOF file with a lender is a blank only when peak detection finds no peak at all with the function chosen for it. There is no limit on the number of peaks: a zero-air file and a poor ambient file hold about as many strong peaks, so no count tells them apart.
 
-So a zero-air file that used to be stored as a blank now lists a few peaks instead of none.
+So a zero-air file with a lender lists its few peaks instead of none.

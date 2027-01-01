@@ -76,7 +76,6 @@ from their settings (or at their next sign-in, where two-factor authentication
 is required).
 
 Whether the server requires two-factor authentication, and for which roles, is
-a deployment setting; the note at the bottom of **Manage users** states the
-active policy. Requiring it — and the server-side setup behind this feature —
-is configured by whoever operates the server, per `docs/maintaining.md` in the
-Mascope repository.
+set by whoever operates the server; the note at the bottom of **Manage users**
+states the active policy. The operator's steps are in `docs/maintaining.md` in
+the Mascope repository.

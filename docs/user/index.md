@@ -1,8 +1,12 @@
 # Mascope
 
-Mascope is a platform for analysing high-resolution mass spectrometry data:
-import instrument files, browse samples and batches, run targeted matching,
-and explore results in the web UI or via the Python SDK.
+Mascope is a web application for analysing high-resolution mass spectrometry
+data from Orbitrap and Tofwerk TOF instruments. It takes the raw files an
+instrument writes, detects and calibrates the peaks in them, and matches the
+peaks against the compounds you are looking for, scoring each match on mass
+accuracy, isotope pattern and intensity. You browse and compare the results
+across samples and batches in the browser, or load them into a notebook with
+the Python SDK.
 
 ## Where to start
 
@@ -32,7 +36,3 @@ If you use Mascope in your research, please cite the accompanying paper:
 Full author list and machine-readable metadata are in
 [`CITATION.cff`](https://github.com/ultra-trace-systems/mascope/blob/master/CITATION.cff)
 (GitHub's "Cite this repository" button).
-
-<!-- TODO: a short tour of the UI in words (no screenshots: see "User docs in
-dev" in docs/dev/developer_guide.md); one-paragraph "what is Mascope" aimed at
-scientists; link to a public demo instance once available. -->

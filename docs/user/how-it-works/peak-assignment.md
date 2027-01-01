@@ -1091,6 +1091,47 @@ In practice:
 
 --8<-- "_help/assignment-tiers.md"
 
+**The chip.** A tier chip names the tier, with a dot in its colour: filled for
+*assigned*, half for *candidate*, a ring for *below* and a dashed ring for *unassigned*.
+
+**Roles.** Beside its tier, a peak can have a role: **reagent** (an ion the ionization
+source made: of its reagent, the air it ionizes or its calibrant, or by breaking an
+analyte), **artifact** (a ringing side lobe of a very intense neighbouring peak) or
+**isotopologue** (a line of another assignment's isotope pattern). Reagent and artifact
+peaks are not the sample's compounds, so each has a chip of its own in place of a tier,
+is counted apart from the tiers above the ledger and sorts after them. A tier count
+counts a compound once, with its isotopologues folded in; a role count counts peaks, so a
+reagent ion's isotope lines count with it.
+
+**The badge legend.** In the *Batch peaks* ledger's **Across the batch** column, and on
+each batch line in the inspector, a badge's glyph says which reading of the batch it is,
+and no two readings share one. Its colour says what the reading does to confidence, in
+the colours the tiers use:
+
+| Colour | What it does |
+|---|---|
+| green | supports the reading, as the *assigned* chip is green |
+| amber | holds it back: one of the reasons the peak is not more confident |
+| teal | drifted: the ratio moves while the channels co-vary, and the assignment stands |
+| grey | moves nothing: it says something of the peak, not of its formula |
+| an outline | a person changed this |
+
+| Glyph | Reading | Colour |
+|---|---|---|
+| stairs | in a homologous series of the batch | green |
+| wave | its ionization channels co-vary | green, grey where they do not or cannot be read |
+| three bars | its isotope lines, stamped or stripped to it | green once one holds, grey otherwise |
+| pulse | ratio stability, its pairs one click away | green when stable, teal when it drifts, amber when unstable |
+| check | the batch facts | green, amber where a fact refutes the reading |
+| repeat | searched on persistence alone | amber, grey where something else has seen the reading |
+| two circles | a probable blend of two compounds | amber |
+| equals | a flat series | grey |
+| drop | a reagent decided: a water-ladder rung or a known species | grey |
+| hand | changed by hand | an outline |
+
+On a single sample's row the hand has no outline: it is to the right of the tier and the
+level, or beside an isotope peak's label.
+
 The tiers are the product-facing summary of the confidence layer, and the quantity
 underneath them is the **evidence** — fit × plausibility, the same product the candidates
 were competed on, rather than the fit alone. A tier therefore reflects both how well the
@@ -2105,8 +2146,8 @@ same mark and the same words.
 | **Ion** | the ionization mechanism, and a **×N** pill where the sample's rows read the neutral through N channels | the ion formula the batch peak is, and a **×N** pill where the batch reads the neutral through N channels |
 | **Intensity** | the peak's intensity | **Max intensity**: the brightest sample's |
 | **Tier** | the tier chip, a down arrow on it where a rule holds it down | the consensus tier, the same arrow |
-| **Level** | where any row has one | the members' level, where any row has one |
-| **Samples** | | **n/N**: the species is in n of the N samples folded into its ionization mode and instrument type |
+| **Level** | where any row has one | the samples' level, where any row has one |
+| **Samples** | | **n/N**: the species is in n of the N samples of its ionization mode and instrument type whose peaks the batch peaks include |
 | **Across the batch** | | the batch's readings, as badges |
 | **Verdict** | an icon once someone has judged the row | the batch-level verdict, the same |
 
@@ -2151,7 +2192,7 @@ The batch's readings of a batch peak, one square badge each, from the steps of i
 a homologous series, channels that co-vary, isotope lines stamped or stripped to it,
 ratio stability, the batch facts, persistence, a probable blend, a flat series, a reagent
 decided and a hand's curation. A badge's glyph says which reading it is and its colour
-what the reading does to confidence (the tier help card's legend has each): green
+what the reading does to confidence (the badge legend under [Confidence tiers](#confidence-tiers) has each): green
 supports it, amber holds it back, teal drifted, grey moves nothing, and an outline is a
 person's act.
 
@@ -2370,7 +2411,7 @@ flowchart TD
       peak this reading holds as one of its own isotope peaks is counted as found. A run
       looks for any peak where the isotope is predicted, whoever holds it, so an isotope
       can have a peak that is not this reading's. The caption counts those apart: *1 on
-      another reading's peak*, or *1 on an unassigned peak* where no reading holds it. The
+      another assignment's peak*, or *1 on an unassigned peak* where no reading holds it. The
       count is the run's. Where a person assigned the peak of an isotope the run asked for
       and did not find, or could not test, the isotope still counts as not found or not
       tested, the peak does not add to the found, and the caption names it apart: *1 not
@@ -2566,7 +2607,7 @@ boxes read *—* with the reason under them, and it has no isotope pattern secti
 
     The verdict bar's buttons are disabled, and a line under them says why: verdicts and
     changes are recorded on the latest completed run. *Use* and *Undo* are hidden, and so is
-    a batch pin's *Release*. The hand button of *Find other formulas for this peak* is
+    a batch pin's *Release*. The pin button of *Find other formulas for this peak* is
     hidden too ([searching one peak](#searching-one-peak)). A verdict already recorded
     still shows. Select the latest run again to record one.
 
@@ -2588,7 +2629,7 @@ boxes read *—* with the reason under them, and it has no isotope pattern secti
   peak in its brightest sample, and [the batch peak's card](#a-batch-peaks-card) opens it
   in any of them. A line under the chips then names
   the batch's reading first, then the sample, then whether the sample agrees:
-  *Batch: C3H6O3 · candidate · in 5 samples, 2 of the 3 whose run reads a formula agree.
+  *Batch: C3H6O3 · candidate · in 5 samples, 2 of the 3 with a formula agree.
   Showing sample A, the brightest. This sample agrees.* The agreement counts only the
   samples whose run reads a formula on the peak: a sample whose run reads none there is
   not counted against the batch. Where every sample's run reads one, the line says *2 of
@@ -2596,7 +2637,7 @@ boxes read *—* with the reason under them, and it has no isotope pattern secti
   pinned by hand that no sample's run reads, the line gives the number of samples alone.
   The tier chip on the line carries the same cap mark as the ledger's chip, where the
   batch's own rules hold the tier down. The formula that heads the card is the sample's own run's, which
-  may not be the batch's: the line then says *This sample's run reads* that formula. It
+  may not be the batch's: the line then says *This sample's run assigned* that formula. It
   says when the sample's run reads no formula there, and where the batch's consensus is
   not settled it says so instead of *agrees*. Where the sample's run claims the peak as a
   source's ion, the line names that ion. On a sample with no run of its own, and on one
@@ -2616,7 +2657,7 @@ for the chart. The card is about the batch's reading, and no one sample's:
 
 - **The answer**: the consensus formula, its ion line, and the batch's tier and level. The
   line under them says how firm the reading is, such as *in 40 of 81 samples, 31 of the 40
-  agree · 9 read C3H5O4*. The agreement counts the samples as the line on a sample's card
+  agree · 9 have C3H5O4*. The agreement counts the samples as the line on a sample's card
   does, and *81* is every sample in the batch. Then come the formulas the other samples
   read, the most read first. A sample counts with what the batch reads in it, which is
   what the batch's vote counts. Where a step of the batch rewrote a sample's reading, that
@@ -2714,6 +2755,28 @@ same way, else to the *Batch* tab.
 
 --8<-- "_help/assignment-curation.md"
 
+**What the change does.** The peak's row is edited in place. Its tier is recalculated
+from the new formula's own evidence under the run's thresholds, and the spectrum is asked
+for the isotopes the formula predicts, as the run asked its own rows: a missing one holds
+the assignment at *candidate* at most. *Expected isotope absent*, under
+[Why a row holds its tier](#why-a-row-holds-its-tier), has the rule, and what a hand
+assignment does to the compound's isotope peaks. A verdict the row had stays with the
+formula it judged.
+
+**Which alternatives can be used.** An alternative the run scored shows its fit. One from
+the formula search's shortlist shows its plausibility until it is measured, through every
+channel the run searched, the secondary channels it opened included. An alternative that
+names no adduct cannot be used, as an assignment without its adduct could not be
+verified: search the peak with *Find other formulas for this peak* instead and assign the
+result, which names its adduct.
+
+**Where the row goes.** After the change, **Assignments** shows the row it wrote. The
+row can land under another one: an isotope peak folds under its compound's main peak, and
+a main peak can gain isotope peaks. So the ledger opens that compound's rows, selects the
+row and scrolls to it. Your filters stay as they were: when a tier chip, the search, the
+**to verify** chip, the lens or a choice under **Show** hides the row, a note under the
+filter bar names it.
+
 A hand assignment says "this candidate is the better reading of the evidence"; a
 verification says "I have evidence of *this grade* that it is right". Keeping the two
 apart is what keeps the calibration honest: the labelled record that future confidence
@@ -2755,7 +2818,7 @@ twice as many candidates as reading the monoisotopic line alone; most of the ext
 are compounds whose monoisotopic line the spectrum does not hold, which the fit score
 ranks low.
 
-The hand button on a result assigns that composition to the peak
+The pin button on a result assigns that composition to the peak
 ([assigning a peak yourself](#assigning-a-peak-yourself)). It follows the inspector's
 rule. A viewer of the workspace is not offered it. Nor is anyone on a run that is not
 the sample's result: an earlier run, a newer one that has not completed, the batch
@@ -2970,6 +3033,30 @@ was given when it was judged.
 
 --8<-- "_help/assignment-runs.md"
 
+**Who produced a run.** The first chip beside a run's number names its engine:
+
+- **Mascope**: Mascope's own engine. It does not assign a sample whose m/z calibration is
+  present but not verified.
+- **Copy**: a run copied from another sample of the batch. The formulas are that
+  sample's, and the fit, the m/z error and the tier were measured again against this one.
+  Hover the chip for the sample it was copied from. Mascope makes no new copies.
+- **Batch ledger**: the sample has no run of its own. Its peaks were folded into the batch
+  peaks and are read back from there; assign the sample for a ledger of its own.
+- any other name: a run computed elsewhere and published into the sample's history, with
+  the engine's version beside it. The ledger, the inspector and the batch overview read
+  it as they read a run of Mascope's, and the newest completed run is the one shown by
+  default, whichever engine produced it.
+
+Hover the engine chip for the tier bands the run used: tiers are comparable between
+engines only when the evidence thresholds behind them match. A published run calibrates on
+its own side, so it declares what it calibrated against: that is its **calibration** chip,
+and hovering it shows the declaration.
+
+**Starting a run.** A sample runs one assignment at a time. While a run is in progress,
+**Assign sample** waits with a spinner; it is offered again once the run ends, whether it
+completes, fails or is cancelled. Starting a run needs the editor role in the workspace:
+a viewer sees **Assign sample** disabled, with the reason.
+
 **What `completed` means to a client.** A run reads `completed` once its ledger is
 written: from then on its rows are what the ledger reads. The sample is then folded into
 the batch peaks, after `completed`, and the sample stays held while the fold runs. A
@@ -3109,8 +3196,8 @@ same whichever way a sample is served. The arbitration confidence, which only a 
 sample computes by weighing the peak's candidates against each other, reads as a dash with
 that explanation.
 
-When such a sample has no run of its own, the inspector says so under the answer: *No run
-of its own: this is the batch's reading for this sample, from the batch ledger.* Beside it,
+When such a sample has no run of its own, the inspector says so under the answer: *This sample
+has no assignment run of its own: the card shows what the batch ledger has for it.* Beside it,
 **Assign sample** opens the same run configuration as the button in the bar above the
 ledger, and the browser switches to **Assignments** to show it. A viewer sees it disabled,
 with the reason, as are the bar's and the one in the ledger's empty state. Like the bar's,
@@ -3277,8 +3364,8 @@ once a pass has run, and while an earlier run is on screen. It holds:
   pass runs the list moves with it, stage by stage. A stage that could not read some
   of the batch's samples names them: *Skipped 1 sample it could not read: ...*.
 - **A one-line result for each stage that finished**, from the counts the pass
-  kept: *24 samples folded*, *52 of 80 batch peaks assigned a composition*, *38 rows
-  folded under their compound, 14 isotope lines stamped*. A stage that found
+  kept: *24 samples gathered*, *52 of 80 batch peaks assigned a composition*, *38 rows
+  moved under their compound as isotope lines, 14 isotope lines stamped*. A stage that found
   nothing to read says so.
 - **The change to the tier counts**, as chips: *+12 assigned*, *−9 candidate*. They
   compare the ledger as the pass found it, the snapshot of the run before it, with
@@ -4071,8 +4158,8 @@ the thresholds. It changes no tier, no member and no per-sample run.
 
 A sample's own view shows the stamp too. Select a peak the batch stamped in that sample,
 and the peak inspector says so in one line under the channel badge: *Stamped by the
-batch as the 81Br isotopologue of C2H4O2 (predicted)*, or *(found by the peak picker)*
-where the sample's own run had read the peak as that line. It shows whatever the row
+batch as the 81Br isotopologue of C2H4O2 (found by the batch alone)*, or *(also assigned
+by this sample's own run)* where the sample's own run had read the peak as that line. It shows whatever the row
 reads the peak as, its own formula or none. Click the line to select the parent's peak
 in the sample. On the parent's monoisotopic row, where the batch shows one of its
 isotope lines and the row reads the formula and ionization the lines were predicted for,

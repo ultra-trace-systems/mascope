@@ -9,24 +9,17 @@ notebooks. The setup takes about 15 minutes.
 
 ## Why Python?
 
-Python has become the de facto standard for scientific computing and data
-analysis. Its ecosystem, including libraries like NumPy, pandas, and SciPy, is
-unmatched for working with tabular data, statistics, machine learning and
-visualization. Most new tools, tutorials, and research workflows in the data
-science community are built around Python.
-
-The Mascope SDK lets you tap into that ecosystem. Instead of being limited to
-the analyses available in the Mascope application, you can pull your mass
-spectrometry data into Python and build any custom analysis pipeline you need:
-filter, transform, visualize, export, or feed data into machine learning
-models.
+The Mascope SDK brings your mass spectrometry data into Python, where
+libraries such as pandas, NumPy and SciPy work with tabular data, statistics
+and plots. You are then not limited to the analyses the Mascope application
+offers: you can filter, transform, plot and export the data, or feed it into
+an analysis of your own.
 
 ## Install VS Code
 
 VS Code is a free, lightweight code editor that can run Jupyter notebooks:
 interactive documents that mix code, output, and text. This is the recommended
-way to use the Mascope SDK. The VS Code ecosystem includes an extension library
-with many useful plugins, for example to visualize data frames interactively.
+way to use the Mascope SDK.
 
 1. Download VS Code from [code.visualstudio.com](https://code.visualstudio.com/)
    and install it.
@@ -145,23 +138,23 @@ URL** and an **API token**.
     If an AI agent (a coding assistant driving the SDK, for example) works
     with your data for you, generate a token for **AI Agent** in the same
     list and give the agent that one rather than your Jupyter Notebooks
-    token. It opens everything your notebook token opens, as you and with
-    your permissions: not only reading your data but also changing and
-    deleting what your role allows, such as uploading and deleting sample
-    files, creating instrument configurations and rematching samples. Give it
-    only to an agent you would let do that. Its requests carry the service
-    name `ai-agent`, so the server's log tells the agent's requests apart from
-    your own. The agent
-    passes that name to the SDK, `MascopeClient(service_name="ai-agent")`;
-    under any other name its token is refused. Each token is generated and
-    expired on its own: generating a new AI Agent token leaves your notebook
-    token working, and the other way round.
+    token. It can do everything your notebook token can, acting as you with
+    your permissions. That includes changing and deleting what your role
+    allows, such as uploading and deleting sample files, adding instrument
+    functions and rebuilding a batch's matches
+    ([What a token may change](index.md#what-a-token-may-change)), so give it
+    only to an agent you would let do that. The agent creates its client with
+    `MascopeClient(service_name="ai-agent")`; under any other service name
+    its token is refused. The server's log records that name, so the agent's
+    requests can be told apart from your own. The two tokens are independent:
+    generating a new AI Agent token leaves your notebook token working, and
+    the other way round.
 
 ### When your token expires
 
 An API token works for **360 days** from the moment you generate it. After
 that, every request made with it is refused with a `401`, and the SDK reports
-an `AuthenticationError` (see [Troubleshooting](#authenticationerror-or-401-response)).
+an `AuthenticationError` (see [Troubleshooting](#troubleshooting)).
 
 To rotate a token, before or after it expires:
 
@@ -172,8 +165,8 @@ To rotate a token, before or after it expires:
    new token.
 3. Restart the Jupyter kernel, so the SDK reads the new value.
 
-Mascope stores only a fingerprint of your token, not the token itself, so it
-cannot show you a token again: if you lose it, generate a new one.
+Mascope does not keep the token itself, so it cannot show you a token again:
+if you lose it, generate a new one.
 
 ### Create a `.env` file
 
@@ -281,46 +274,16 @@ For full API documentation and advanced usage, see the
 
 ## Troubleshooting
 
-### `uv` is not recognized
+| What you see | Likely cause | What to do |
+|---|---|---|
+| `uv` is not recognized | The uv installer didn't add itself to your PATH, or you haven't reopened your terminal yet | Close and reopen VS Code (or your terminal), then try `uv --version` again |
+| `No module named 'mascope_sdk'` | The SDK isn't installed in the active environment | Run `uv add "mascope_sdk[examples]"` inside your project folder, and check in the bottom status bar that VS Code uses the interpreter in your project's `.venv` folder ([Select the interpreter in VS Code](#select-the-interpreter-in-vs-code)) |
+| `ConfigurationError` saying that the Mascope URL or the access token is not configured | The SDK can't find your credentials | Check that the `.env` file is in the folder you opened in VS Code, that the variable names are spelled `MASCOPE_URL` and `MASCOPE_ACCESS_TOKEN`, and that there are no extra spaces around the `=` sign |
+| `AuthenticationError` or a `401` response | Your API token is invalid or expired: a token works for 360 days after it is generated | Generate a new one and put it in your `.env` file ([When your token expires](#when-your-token-expires)) |
+| Notebook cells show `[*]` and never finish | The kernel may be stuck | Try **Kernel → Restart** from the notebook toolbar, then re-run the cells |
 
-The uv installer didn't add itself to your PATH, or you haven't reopened your
-terminal yet. Close and reopen VS Code (or your terminal), then try
-`uv --version` again.
+Every time you edit the `.env` file, restart the Jupyter kernel for the
+changes to take effect.
 
-### `No module named 'mascope_sdk'`
-
-The SDK isn't installed in the active environment. Make sure:
-
-1. You ran `uv add mascope_sdk` inside your project folder.
-2. VS Code is using the correct interpreter. It should point to the `.venv`
-   folder in your project (check the bottom status bar).
-
-### `ConfigurationError: Missing MASCOPE_URL or MASCOPE_ACCESS_TOKEN`
-
-The SDK can't find your credentials. Verify that:
-
-- The `.env` file is in your project's root directory (the folder you opened
-  in VS Code).
-- The variable names are spelled correctly: `MASCOPE_URL` and
-  `MASCOPE_ACCESS_TOKEN`.
-- There are no extra spaces around the `=` sign.
-
-### `AuthenticationError` or `401` response
-
-Your API token is invalid or expired: a token works for 360 days after it is
-generated. Generate a new one in your Mascope account settings and put it in
-your `.env` file (see [When your token expires](#when-your-token-expires)).
-
-!!! note
-    Every time you edit the `.env` file, you will need to restart the Jupyter
-    kernel for the changes to take effect.
-
-### Notebook cells show `[*]` and never finish
-
-The kernel may be stuck. Try: **Kernel → Restart** from the notebook toolbar,
-then re-run the cells.
-
-### Something else?
-
-Check the [SDK overview](index.md) for additional configuration options, or
-reach out to your Mascope administrator.
+For anything else, check the [SDK overview](index.md) for additional
+configuration options, or reach out to your Mascope administrator.
