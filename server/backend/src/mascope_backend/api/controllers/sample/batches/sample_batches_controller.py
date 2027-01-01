@@ -1145,6 +1145,7 @@ async def copy_sample_batch(
     3. Prepare TargetCollectionInSampleBatch records associated with the original sample batch.
     4. Create a new sample batch with updated information and copy all other data.
     5. Copy associated sample items from the original to the new sample batch.
+    6. Send the new batch's whole record once its samples are in.
 
     A copy of a batch built from a filter keeps the recipe, its exclusion list
     included, and is stamped as built by the person copying it
@@ -1253,7 +1254,20 @@ async def copy_sample_batch(
             parent_id=process_id,
         )
 
-    # Step 6: Return the copied batch and message
+    # Step 6: Tell the dataset the copy is complete. While the claim was held
+    # the batch had no count of new samples (count_new_samples), so whoever
+    # shows one asks again on this. Read again: the copies changed its status.
+    async with async_session() as session:
+        copied = await session.get(SampleBatch, new_sample_batch["sample_batch_id"])
+    if copied is not None:
+        await emit_record_updated(
+            record_type="batch",
+            record_id=copied.sample_batch_id,
+            record=SampleBatchRead.model_validate(copied).model_dump(),
+            room=copied.dataset_id,
+        )
+
+    # Step 7: Return the copied batch and message
     sample_batch_name = new_sample_batch["sample_batch_name"]
     new_sample_batch_id = new_sample_batch["sample_batch_id"]
     return {

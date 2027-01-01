@@ -8,6 +8,7 @@ from mascope_backend.api.controllers.sample.batches.recipe.schema import (
 from mascope_backend.api.controllers.sample.batches.recipe.service import (
     append_from_recipe,
     check_refresh,
+    count_new_samples,
     create_batch_from_filter,
     preview_refresh,
     put_batch_recipe,
@@ -178,6 +179,24 @@ async def create_sample_batch_from_filter_route(
         process_id=process_id,
     )
     return {**created, "process_id": process_id}
+
+
+@sample_batches_router.get("/refresh/counts")
+@api_route()
+async def count_sample_batch_refreshes_route(
+    dataset_id: str = Query(description="The dataset whose batches are counted."),
+    user=Depends(current_active_user),
+):
+    """Count what a refresh would add to each batch built from a filter.
+
+    One entry per batch of the dataset that has a recipe, with ``new``: the
+    count the batch's refresh preview gives the caller, over the acquisition
+    record the caller reads, without its samples. A batch whose samples are
+    being added from its filter right now is left out until they are in, and
+    so is one whose recipe this server cannot read.
+    """
+    await check_dataset_access(dataset_id, user, "guest")
+    return await count_new_samples(dataset_id=dataset_id, user=user)
 
 
 @sample_batches_router.get("/{sample_batch_id}/refresh")

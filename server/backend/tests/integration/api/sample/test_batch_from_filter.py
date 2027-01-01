@@ -356,6 +356,15 @@ async def _preview(client, batch_id) -> dict:
     return response.json()["data"]
 
 
+async def _counts(client, dataset_id) -> dict[str, int]:
+    """The dataset's recipe batches' new-sample counts, by batch id."""
+    response = await client.get(
+        "/api/sample/batches/refresh/counts", params={"dataset_id": dataset_id}
+    )
+    assert response.status_code == 200, response.text
+    return {row["sample_batch_id"]: row["new"] for row in response.json()["data"]}
+
+
 async def _refresh(client, batch_id, **body):
     return await client.post(f"/api/sample/batches/{batch_id}/refresh", json=body)
 
@@ -1310,6 +1319,82 @@ async def test_a_refresh_waits_for_the_copy_of_the_batch(person, world, monkeypa
 
 
 @pytest.mark.asyncio
+async def test_a_copy_ends_with_the_batchs_whole_record(person, world, monkeypatch):
+    """A batch being copied into has no count of new samples, so the event that
+    asks for it again comes once the claim is released, as after a refresh."""
+    own = world.datasets["own"]
+    batch_id = (await _build(person, world))["data"]["sample_batch_id"]
+    await world.acquire("s4", minutes=40)
+    copy_items = sample_batches_controller.copy_sample_items
+    during, sent = [], []
+
+    async def counted_meanwhile(**kwargs):
+        during.append(await _counts(person, own))
+        result = await copy_items(**kwargs)
+        # What the batch reads as once its samples are in, not as it was made
+        async with world.factory() as session:
+            await session.execute(
+                update(SampleBatch)
+                .where(SampleBatch.sample_batch_id == kwargs["sample_batch_id"])
+                .values(status="recalibrate")
+            )
+            await session.commit()
+        return result
+
+    async def updated(**event):
+        sent.append((event, await _counts(person, own)))
+
+    monkeypatch.setattr(
+        sample_batches_controller, "copy_sample_items", counted_meanwhile
+    )
+    monkeypatch.setattr(sample_batches_controller, "emit_record_updated", updated)
+
+    copy_id = await _copy_batch(person, world, batch_id)
+
+    assert during == [{batch_id: 1}]
+    [(event, counts)] = sent
+    assert counts == {batch_id: 1, copy_id: 1}
+    assert (event["record_type"], event["record_id"]) == ("batch", copy_id)
+    assert event["room"] == own
+    assert event.get("changed_fields") is None
+    assert event["record"]["status"] == "recalibrate"
+    assert event["record"]["source_filter"]["filter"] == world.filter
+
+
+@pytest.mark.asyncio
+async def test_a_copy_deleted_meanwhile_ends_without_an_event(
+    person, world, monkeypatch
+):
+    batch_id = (await _build(person, world))["data"]["sample_batch_id"]
+    sent = []
+
+    async def deleted_meanwhile(**kwargs):
+        async with world.factory() as session:
+            await session.delete(
+                await session.get(SampleBatch, kwargs["sample_batch_id"])
+            )
+            await session.commit()
+
+    async def updated(**event):
+        sent.append(event)
+
+    monkeypatch.setattr(
+        sample_batches_controller, "copy_sample_items", deleted_meanwhile
+    )
+    monkeypatch.setattr(sample_batches_controller, "emit_record_updated", updated)
+
+    await sample_batches_controller.copy_sample_batch.__wrapped__(
+        sample_batch_id=batch_id,
+        dataset_id=world.datasets["own"],
+        sample_batch_name="Gone",
+        sample_batch_description="",
+        user_id=world.users["person"].id,
+    )
+
+    assert sent == []
+
+
+@pytest.mark.asyncio
 async def test_a_copy_adds_nothing_to_a_batch_a_refresh_is_filling(
     person, world, monkeypatch
 ):
@@ -1339,3 +1424,112 @@ async def test_a_copy_adds_nothing_to_a_batch_a_refresh_is_filling(
 
     assert refused.value.status_code == 409
     assert await world.held(refused.value.tech_message["sample_batch_id"]) == []
+
+
+# --- The count of new samples -------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_count_is_the_previews_for_each_batch_with_a_recipe(person, world):
+    own = world.datasets["own"]
+    everything = (await _build(person, world))["data"]["sample_batch_id"]
+    first_half_hour = (
+        await _build(
+            person,
+            world,
+            {**world.filter, "datetime_utc": {"to": "2026-06-01T12:30:00Z"}},
+        )
+    )["data"]["sample_batch_id"]
+    by_hand = await person.post(
+        "/api/sample/batches",
+        json={
+            "dataset_id": own,
+            "sample_batch_name": "By hand",
+            "sample_batch_type": "ANALYSIS",
+            "polarity": "+-",
+            "target_collection_ids": [],
+        },
+    )
+    assert by_hand.status_code == 201, by_hand.text
+    # A recipe batch of another dataset is not this dataset's
+    async with world.factory() as session:
+        session.add(
+            SampleBatch(
+                sample_batch_id=gen_id(),
+                dataset_id=world.datasets["own_acq"],
+                sample_batch_name="Elsewhere",
+                sample_batch_type="ANALYSIS",
+                polarity="+-",
+                source_filter={"filter": world.filter},
+            )
+        )
+        await session.commit()
+    assert await _counts(person, own) == {everything: 0, first_half_hour: 0}
+
+    # An exclusion is not new, and two arrivals are, to the batch whose filter
+    # selects them
+    await _delete(person, world, everything, "s2")
+    await world.acquire("s4", minutes=40)
+    await world.acquire("s5", minutes=50)
+
+    counts = await _counts(person, own)
+    assert counts == {everything: 2, first_half_hour: 0}
+    for batch_id, count in counts.items():
+        assert (await _preview(person, batch_id))["new"]["count"] == count
+
+    assert (await _refresh(person, everything)).status_code == 202
+    assert await _counts(person, own) == {everything: 0, first_half_hour: 0}
+
+
+@pytest.mark.asyncio
+async def test_the_count_reads_the_record_of_the_person_asking(
+    person, colleague, world
+):
+    """The colleague reads the batch and no instrument: nothing is new to them."""
+    batch_id = (await _build(person, world))["data"]["sample_batch_id"]
+    await world.acquire("s4", minutes=40)
+    await world.acquire("f2", minutes=45, where="foreign")
+
+    assert await _counts(person, world.datasets["own"]) == {batch_id: 1}
+    assert await _counts(colleague, world.datasets["own"]) == {batch_id: 0}
+    assert (await _preview(colleague, batch_id))["new"]["count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_dataset_the_person_cannot_read_is_not_counted(colleague, world):
+    response = await colleague.get(
+        "/api/sample/batches/refresh/counts",
+        params={"dataset_id": world.datasets["inst"]},
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_batch_being_added_to_is_left_out_of_the_count(person, world):
+    own = world.datasets["own"]
+    filling = (await _build(person, world))["data"]["sample_batch_id"]
+    other = (await _build(person, world))["data"]["sample_batch_id"]
+    await world.acquire("s4", minutes=40)
+
+    async with recipe_claim(filling) as claimed:
+        assert claimed
+        assert await _counts(person, own) == {other: 1}
+
+    assert await _counts(person, own) == {filling: 1, other: 1}
+
+
+@pytest.mark.asyncio
+async def test_a_recipe_that_cannot_be_read_is_left_out_of_the_count(person, world):
+    own = world.datasets["own"]
+    unreadable = (await _build(person, world))["data"]["sample_batch_id"]
+    other = (await _build(person, world))["data"]["sample_batch_id"]
+    async with world.factory() as session:
+        await session.execute(
+            update(SampleBatch)
+            .where(SampleBatch.sample_batch_id == unreadable)
+            .values(source_filter={"filter": {"v": 99}})
+        )
+        await session.commit()
+
+    assert await _counts(person, own) == {other: 0}

@@ -48,7 +48,10 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mascope_backend.api.controllers.sample.batches.recipe.claim import recipe_claim
+from mascope_backend.api.controllers.sample.batches.recipe.claim import (
+    appending_batches,
+    recipe_claim,
+)
 from mascope_backend.api.controllers.sample.batches.recipe.schema import (
     MAX_LISTED,
     BatchFromFilterBody,
@@ -179,6 +182,26 @@ async def recipe_parts(
                 ionization_mode_id=row.ionization_mode_id,
             )
     return list(parts.values())
+
+
+async def recipe_keys(
+    session: AsyncSession, sample_filter: SampleFilter, user: User
+) -> set[str]:
+    """The origin keys of :func:`recipe_parts`, without the samples: what a
+    count needs."""
+    selection = await resolve(session, sample_filter, user)
+    rows = await session.execute(
+        selection.apply(
+            select(
+                Sample.sample_file_id,
+                Sample.polarity,
+                Sample.t0,
+                Sample.t1,
+                Sample.origin_key,
+            ).select_from(Sample)
+        )
+    )
+    return {copy_origin_key(row) for row in rows}
 
 
 async def held_keys(session: AsyncSession, sample_batch_id: str) -> set[str]:
@@ -364,6 +387,50 @@ async def preview_refresh(sample_batch_id: str, user: User) -> dict:
             "changed": changed,
             "recipe": recipe.stored(),
         },
+    }
+
+
+@api_controller()
+async def count_new_samples(dataset_id: str, user: User) -> dict:
+    """How many samples a refresh would append to each of the dataset's
+    batches that has a recipe, for *user*: the ``new`` count of
+    :func:`preview_refresh`, counted and not listed.
+
+    A batch samples are being appended to right now is left out, since what it
+    holds is about to change, and so is one whose recipe this server cannot
+    read, which has no preview either.
+
+    :return: ``data``, one ``sample_batch_id`` and ``new`` per batch counted.
+    """
+    counts = []
+    async with async_session() as session:
+        batches = (
+            await session.scalars(
+                select(SampleBatch)
+                .where(
+                    SampleBatch.dataset_id == dataset_id,
+                    SampleBatch.source_filter.is_not(None),
+                )
+                .order_by(SampleBatch.sample_batch_id)
+            )
+        ).all()
+        appending = await appending_batches(
+            session, [b.sample_batch_id for b in batches]
+        )
+        for batch in batches:
+            if batch.sample_batch_id in appending:
+                continue
+            try:
+                recipe = read_recipe(batch)
+            except ApiException:
+                continue
+            selected = await recipe_keys(session, recipe.filter, user)
+            held = await held_keys(session, batch.sample_batch_id)
+            new = selected - held - set(recipe.excluded)
+            counts.append({"sample_batch_id": batch.sample_batch_id, "new": len(new)})
+    return {
+        "message": f"Counted the new samples of {len(counts)} batches.",
+        "data": counts,
     }
 
 
