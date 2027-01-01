@@ -1063,7 +1063,7 @@ def decoy_report(
             decoy_rows = assigned_rows(decoy_ledger)
             decoy = assigned_counts(decoy_rows)
             decoy.update(on_control_reagent(decoy_rows, control_ledger))
-            decoy.update(metrics.level_counts(decoy_ledger))
+            decoy.update(metrics.level_counts(decoy_ledger, odd_electron_neutral))
             decoy.update(metrics.tier_counts(decoy_ledger))
             if arm == "swap_adducts":
                 decoy.update(ion_split(decoy_rows, control_ledger))

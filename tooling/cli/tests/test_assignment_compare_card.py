@@ -1263,6 +1263,46 @@ def test_an_arm_reads_its_committed_rows_at_level_4_or_above():
     assert metrics.DECOY_LABELS["at_4_or_above"]
 
 
+def test_the_radicals_at_level_4_or_above_are_counted():
+    # MAS-1634: a radical reads 4c at most, and the reference confirms none.
+    radical = {"assigned_formula": "C10H17O5", "ion_formula": "C10H17BrO5-"}
+    frame = _frame(
+        [
+            _row("p1", assigned_formula="HO2", ion_formula="HBrO2-", level="4c"),
+            _row("p2", **radical, level="4c"),
+            _row("p3", **radical, level="5a"),
+            _row("p4", **radical, level="4c", role="isotopologue"),
+            _row("p5", level="4b"),
+        ]
+    )
+    readings = metrics.card_readings(frame)
+    assert _value(readings["level_radicals_at_4"]) == (2, 3)
+    # A set whose samples alone all read NA states no level.
+    unread = _frame([_row("p1", **radical, level="NA")])
+    readings = metrics.card_readings(unread)
+    assert _value(readings["level_radicals_at_4"]) == (None, None)
+
+
+def test_an_arms_radicals_at_level_4_or_above_are_a_count_of_its_rows_there():
+    ledger = pd.DataFrame(
+        {
+            "role": ["M0", "M0", "M0", "M0"],
+            "level": ["4c", "4b", "5a", "4c"],
+            "assigned_formula": ["HO2", "C6H10O4", "C10H17O5", "C10H17O5"],
+        }
+    )
+    counts = metrics.level_counts(ledger, compare_runs.odd_electron_neutral)
+    assert counts == {"levelled": 4, "at_4_or_above": 3, "radicals_at_4": 2}
+    bare = ledger.drop(columns="level")
+    counts = metrics.level_counts(bare, compare_runs.odd_electron_neutral)
+    assert counts == {"levelled": 0, "at_4_or_above": 0, "radicals_at_4": 0}
+    arm = {"decoy": {"rows": 2, "levelled": 4, "at_4_or_above": 3, "radicals_at_4": 2}}
+    readings = metrics.decoy_arm_readings(arm)
+    assert _value(readings["radicals_at_4"]) == (2, 3)
+    assert "radicals_at_4" in metrics.DECOY_COUNTS
+    assert metrics.DECOY_LABELS["radicals_at_4"]
+
+
 def test_g13_and_g14_read_the_rows_records_and_none_without_them():
     rows = [_row("p1"), _row("p2"), _row("p3"), _row("p4", tier="candidate")]
     provenance = {

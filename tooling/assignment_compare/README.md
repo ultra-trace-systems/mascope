@@ -219,6 +219,9 @@ Beside them the level against the reference's:
 
 - `level_at_4` and `ref_level_at_4`: the share of each engine's levelled
   monoisotopic rows at 4 or above.
+- `level_radicals_at_4`: how many of the first engine's rows at 4 or above
+  commit a radical, an odd-electron neutral. The level's rules read one 4c at
+  most, and the reference's search commits none, so it confirms none of them.
 - `ref_level_above_4`, `ref_level_4a`, `ref_level_4b`, `ref_level_4c`,
   `ref_level_5a`, `ref_level_5b`: the reference's levels, as the first
   engine's `level_4a` to `level_5b` read.
@@ -387,6 +390,8 @@ whose misses are its own.
 `decoy <arm> held`, `held_lt_350`, `held_ge_350`, `held_intensity`,
 `new_ion` and `on_control_reagent`, per set and pooled, which have no target,
 and `decoy <arm> at_4_or_above`, which has one on an Orbitrap (decision 44).
+`decoy <arm> radicals_at_4` counts the radicals among those rows, as
+`level_radicals_at_4` does the control's.
 Each arm's committed rows are also counted, as rows rather than a share, at
 each tier: `decoy <arm> assigned_main`, `candidate_main` and
 `below_assignability_main` count its monoisotopic rows (the main peaks), and
