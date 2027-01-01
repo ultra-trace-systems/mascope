@@ -594,6 +594,25 @@ describe('the width', () => {
     expect(useSidebar().width).toBe(200)
   })
 
+  it('takes a plain key for itself and leaves a chord to the browser', async () => {
+    await setup()
+    const press = (init) => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      handle().element.dispatchEvent(event)
+      return event
+    }
+
+    expect(press({ key: 'ArrowRight' }).defaultPrevented).toBe(true)
+    expect(useSidebar().width).toBe(244)
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey']) {
+      const event = press({ key: 'ArrowLeft', [modifier]: true })
+      expect(event.defaultPrevented).toBe(false)
+      expect(useSidebar().width).toBe(244)
+    }
+    expect(press({ key: 'End', ctrlKey: true }).defaultPrevented).toBe(false)
+    expect(useSidebar().width).toBe(244)
+  })
+
   it('returns to the default on a double-click', async () => {
     await setup()
     useSidebar().setWidth(360)
@@ -610,6 +629,8 @@ describe('the width', () => {
     pointer(element, 'pointerdown', 236)
     await nextTick()
     expect(aside().classes()).toContain('resizing')
+    // The handle keeps the focus, so the arrow keys step it straight after.
+    expect(document.activeElement).toBe(element)
     pointer(window, 'pointermove', 300)
     expect(useSidebar().width).toBe(300)
     pointer(window, 'pointermove', 1000)
@@ -626,6 +647,21 @@ describe('the width', () => {
     pointer(element, 'pointerdown', 250, 2)
     pointer(window, 'pointermove', 380)
     expect(useSidebar().width).toBe(250)
+  })
+
+  it('stops following when the browser cancels the drag', async () => {
+    await setup()
+    const element = handle().element
+
+    pointer(element, 'pointerdown', 236)
+    pointer(window, 'pointermove', 280)
+    expect(useSidebar().width).toBe(280)
+    pointer(window, 'pointercancel', 280)
+    await nextTick()
+    expect(aside().classes()).not.toContain('resizing')
+
+    pointer(window, 'pointermove', 360)
+    expect(useSidebar().width).toBe(280)
   })
 
   it('is taken by the flyout, while the rail has no handle', async () => {
