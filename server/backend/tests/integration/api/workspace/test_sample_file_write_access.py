@@ -250,6 +250,37 @@ async def test_the_file_is_not_moved_to_an_instrument_the_caller_administers(
 
 
 @pytest.mark.asyncio
+async def test_an_editor_of_the_instrument_does_not_move_the_file_to_their_own(
+    async_session_factory,
+    outsider_client,
+    outsider_user,
+    acquisitions_workspace,
+    held_file,
+    own_instrument,
+    reached,
+):
+    # Admin where the file would go and editor where it is: the check on the
+    # stored file has to ask for admin, not for the editor role they hold.
+    async with async_session_factory() as session:
+        session.add(
+            WorkspaceMember(
+                workspace_member_id=gen_id(),
+                workspace_id=acquisitions_workspace,
+                user_id=outsider_user.id,
+                workspace_role="editor",
+                granted_at=_NOW,
+                granted_by=outsider_user.id,
+            )
+        )
+        await session.commit()
+
+    resp = await _write(outsider_client, "edit", held_file, own_instrument)
+
+    assert resp.status_code == 403
+    assert reached == []
+
+
+@pytest.mark.asyncio
 async def test_a_role_where_a_sample_is_held_still_reads_the_file(
     outsider_client, held_file
 ):
