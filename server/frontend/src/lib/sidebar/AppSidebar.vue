@@ -173,6 +173,8 @@ const RESIZE_KEYS = {
   End: () => WIDTH_MAX_PX
 }
 const onResizeKey = (event) => {
+  // A chord is the browser's or the app's (Alt+Left is Back), not a step.
+  if (event.altKey || event.ctrlKey || event.metaKey) return
   const step = RESIZE_KEYS[event.key]
   if (!step) return
   event.preventDefault()
