@@ -12,8 +12,10 @@ section 5); keeping the decisions here is what keeps them from drifting.
 A time axis too: both renderers place a time at its instant, on an axis
 where an hour is always as long, and take its ticks, their labels and the
 hover's time texts from :func:`time_ticks` and :func:`time_texts`, written
-in the column's zone. ``time_ticks.js`` beside this module is the same tick
-rule for a page, where a saved plotly figure ticks again on zoom.
+in the column's zone; an axis a reader zooms, plotly's, also names the days
+it shows (:func:`time_context`). ``time_ticks.js`` beside this module is
+the same tick rule for a page, where a saved plotly figure ticks again on
+zoom.
 
 Pandas and NumPy only.
 """
@@ -1531,6 +1533,10 @@ def kind_of(fig: Figure, panel: Panel, axis: str) -> str:
 #    formatter reads one: a year, a month (its year in January), a day
 #    (its month on the 1st), an hour and minute or a second (the date at
 #    midnight).
+# 5. An axis a reader can zoom also names the days its range shows, as
+#    plotly's own date axis did under its first tick: the day the range
+#    starts on, in the zone (``Oct 25, 2026``), or the span of days when
+#    the range crosses midnight (``Oct 24 - 25, 2026``).
 
 #: CSS pixels of an axis' length for each tick on a time axis.
 TICK_SPACING = 110
@@ -1725,6 +1731,35 @@ def time_ticks_ms(
         if len(ticks) <= most:
             break
     return [(t, _tick_label(t + _offset(tz, t), unit)) for t in ticks]
+
+
+def _day_text(day: datetime.date, year: bool = True) -> str:
+    text = f"{MONTHS[day.month - 1]} {day.day}"
+    return f"{text}, {day.year}" if year else text
+
+
+def time_context_ms(low: int, high: int, zone: str) -> str:
+    """:func:`time_context` in milliseconds since 1970 UTC."""
+    low, high = sorted((int(low), int(high)))
+    tz = zone_of(zone)
+    first, last = sorted(_fields(t + _offset(tz, t)).date() for t in (low, high))
+    if first == last:
+        return _day_text(first)
+    if first.year != last.year:
+        return f"{_day_text(first)} - {_day_text(last)}"
+    if first.month != last.month:
+        return f"{_day_text(first, year=False)} - {_day_text(last)}"
+    return f"{_day_text(first, year=False)} - {last.day}, {last.year}"
+
+
+def time_context(low: Any, high: Any, zone: "str | datetime.tzinfo | None") -> str:
+    """The days a time axis from *low* to *high* shows, on *zone*'s wall
+    clock, for an axis a reader zooms (rule 5 above :func:`time_ticks`):
+    ``Oct 25, 2026`` for a range inside one day, else the span of days,
+    ``Oct 24 - 25, 2026``, ``Oct 31 - Nov 1, 2026`` or
+    ``Dec 31, 2026 - Jan 1, 2027``. A time without a zone is UTC."""
+    name = zone if isinstance(zone, str) else zone_name(zone)
+    return time_context_ms(instant_ms(low), instant_ms(high), name)
 
 
 def time_ticks(

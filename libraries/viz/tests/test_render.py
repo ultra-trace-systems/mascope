@@ -309,7 +309,10 @@ def test_time_axes_show_the_columns_zone_on_both_backends():
     low, high = first, first + pd.Timedelta(hours=47)
     ticks = common.time_ticks(low, high, specs.ZONE, theme.LIGHT.layout.width)
     assert list(axis.tickvals) == [t.tz_localize(None).isoformat() for t, _ in ticks]
-    assert list(axis.ticktext) == [text for _, text in ticks]
+    # The days the range shows under the first tick, as plotly wrote them.
+    texts = [text for _, text in ticks]
+    texts[0] += "<br>Jul 1 - 2, 2026"
+    assert list(axis.ticktext) == texts
     assert "Jul-02" in axis.ticktext
     drawn = render.matplotlib(fig)
     drawn.canvas.draw()
@@ -356,7 +359,7 @@ def test_a_clock_going_back_repeats_an_hours_label_not_its_place():
     x = _ms(plotted.data[0].x)
     assert (np.diff(x) == 3_600_000).all()
     assert list(plotted.layout.xaxis.ticktext) == [
-        "01:00",
+        "01:00<br>Oct 25, 2026",
         "02:00",
         "03:00",
         "03:00",
@@ -371,7 +374,14 @@ def test_a_clock_going_forward_leaves_no_hole_and_one_label_out():
     plotted = render.plotly(_hourly(spring))
     assert (np.diff(_ms(plotted.data[0].x)) == 3_600_000).all()
     labels = list(plotted.layout.xaxis.ticktext)
-    assert labels == ["Mar-29", "01:00", "02:00", "04:00", "05:00", "06:00"]
+    assert labels == [
+        "Mar-29<br>Mar 29, 2026",
+        "01:00",
+        "02:00",
+        "04:00",
+        "05:00",
+        "06:00",
+    ]
     assert (np.diff(_ms(plotted.layout.xaxis.tickvals)) == 3_600_000).all()
 
 
@@ -666,7 +676,11 @@ def test_a_time_y_axis_is_placed_and_ticked_alike():
     ticks = common.time_ticks(
         _BACK[0] - half, _BACK[-1] + half, specs.ZONE, theme.LIGHT.layout.panel
     )
-    assert list(plotted.layout.yaxis.ticktext) == [text for _, text in ticks]
+    texts = [text for _, text in ticks]
+    texts[0] += "<br>" + common.time_context(
+        _BACK[0] - half, _BACK[-1] + half, specs.ZONE
+    )
+    assert list(plotted.layout.yaxis.ticktext) == texts
     assert list(_ms(plotted.layout.yaxis.tickvals)) == [
         t.value // 1_000_000 for t, _ in ticks
     ]
@@ -720,6 +734,28 @@ def test_the_tick_rule_passes_the_fixture_cases(case):
     assert [
         {"at": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "label": label} for at, label in ticks
     ] == case["ticks"]
+    assert (
+        common.time_context(case["start"], case["end"], case["zone"])
+        == (case["context"])
+    )
+
+
+def test_the_fixture_names_the_day_of_a_window_and_the_span_across_midnight():
+    """The cases the context rests on: a window inside one day and one
+    across midnight, both in a zone other than UTC, where the day in the
+    zone is not the day in UTC."""
+    by_case = {c["case"]: c for c in _TICK_CASES}
+    inside = by_case["a zoom into a few hours names the day in the zone, not in UTC"]
+    assert (inside["zone"], inside["context"]) == ("Europe/Helsinki", "Oct 10, 2026")
+    across = by_case["a day across the change, four-hour steps"]
+    assert (across["zone"], across["context"]) == (
+        "Europe/Helsinki",
+        "Oct 25 - 26, 2026",
+    )
+    year = by_case["across New Year in the zone: the span names both years"]
+    assert year["context"] == "Dec 31, 2026 - Jan 1, 2027"
+    month = by_case["clocks go back at 02:00 in New York: 01:00 twice"]
+    assert month["context"] == "Oct 31 - Nov 1, 2026"
 
 
 _NODE = textwrap.dedent(
@@ -734,9 +770,12 @@ _NODE = textwrap.dedent(
         label: t.label,
       }))
     );
+    const contexts = cases.map((c) =>
+      M.context(Date.parse(c.start), Date.parse(c.end), c.zone)
+    );
     const read = ["2026-10-25 01:30:12.5", "2026-10-25", "2026-10-25T03:00", 1.5e12]
       .map((v) => M.iso(M.parse(v)));
-    console.log(JSON.stringify({ ticks, read }));
+    console.log(JSON.stringify({ ticks, contexts, read }));
     """
 )
 
@@ -755,6 +794,7 @@ def test_the_pages_tick_rule_passes_the_fixture_cases_too():
     result = json.loads(done.stdout)
     for case, ticks in zip(_TICK_CASES, result["ticks"]):
         assert ticks == case["ticks"], case["case"]
+    assert result["contexts"] == [case["context"] for case in _TICK_CASES]
     # The ends of a range as plotly.js gives them, read back as UTC times.
     assert result["read"] == [
         "2026-10-25T01:30:12",
@@ -778,6 +818,67 @@ def test_a_saved_figure_ticks_again_on_zoom_and_a_returned_one_keeps_its_ticks(
     assert len(plotted.layout.xaxis.tickvals) == 6
     # A figure without a time axis names none.
     assert render.plotly(specs.scatter()).layout.meta is None
+
+
+def test_a_saved_month_names_its_days_under_the_first_tick(tmp_path):
+    """The issue's figure: a month, hourly, in Helsinki. Its saved page
+    names the days the axis shows, and the PNG of it leaves them out: a
+    static figure always shows its full range, and its subtitle names it."""
+    t = pd.date_range("2026-10-01", periods=24 * 30, freq="1h", tz=specs.ZONE)
+    fig = Figure(
+        "p",
+        "t",
+        data=pd.DataFrame({"t": t, "v": np.arange(len(t), dtype=float)}),
+        panels=[Panel("series", encodings={"x": "t", "y": "v"})],
+    )
+    page = render.save(fig, tmp_path / "month.html").read_text()
+    # plotly writes the layout as JSON, with "<" and ">" escaped.
+    assert "\\u003cbr\\u003eOct 1 - 30, 2026" in page
+    assert render.plotly(fig).layout.xaxis.ticktext[0].endswith("<br>Oct 1 - 30, 2026")
+    drawn = render.matplotlib(fig)
+    drawn.canvas.draw()
+    labels = [label.get_text() for label in drawn.axes[0].get_xticklabels()]
+    assert labels and not any("2026" in label for label in labels)
+
+
+_FOLLOW = textwrap.dedent(
+    """
+    const fs = require("fs");
+    const source = fs.readFileSync(process.argv[1], "utf8");
+    const patches = [];
+    const Plotly = { relayout: (plot, patch) => patches.push(patch) };
+    const M = new Function("Plotly", source + "; return MascopeTimeTicks;")(Plotly);
+    const handlers = [];
+    const plot = {
+      layout: { meta: { mascope_time_axes: { xaxis: "Europe/Helsinki" } } },
+      _fullLayout: {
+        xaxis: { range: ["2026-10-10 07:00", "2026-10-10 10:00"], _length: 880 },
+      },
+      on: (name, handler) => handlers.push(handler),
+    };
+    M.follow(plot);
+    // The reader pans across midnight in Helsinki (21:00 UTC).
+    plot._fullLayout.xaxis.range = ["2026-10-10 19:00", "2026-10-11 01:00"];
+    handlers.forEach((h) => h({ "xaxis.range[0]": "x" }));
+    console.log(JSON.stringify(patches.map((p) => p["xaxis.ticktext"])));
+    """
+)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+def test_a_page_names_the_days_again_as_the_reader_zooms_and_pans():
+    source = Path(common.__file__).with_name("time_ticks.js")
+    done = subprocess.run(
+        ["node", "-e", _FOLLOW, str(source)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    first, panned = json.loads(done.stdout)
+    assert first[0] == "10:00<br>Oct 10, 2026"
+    assert "<br>" not in "".join(first[1:])
+    assert panned[0].endswith("<br>Oct 10 - 11, 2026")
+    assert "<br>" not in "".join(panned[1:])
 
 
 # --- groups, colours, labels ------------------------------------------------------------

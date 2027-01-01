@@ -5,8 +5,10 @@ plotly.js has no zones, so a time axis is given each value's instant, as
 its UTC time, and its ticks and hover texts in the column's zone: the zone
 the figure's subtitle and axis label name. An hour is then always as long,
 and a clock change shows as an hour's label repeated or missing
-(:func:`.common.time_ticks`). The ticks are those of the axis' full range;
-:func:`post_script` ticks it again in a page when its range changes.
+(:func:`.common.time_ticks`). Under the first tick it names the days the
+range shows (:func:`.common.time_context`). The ticks are those of the
+axis' full range; :func:`post_script` ticks it again in a page when its
+range changes.
 Every text from the spec is HTML-escaped,
 since plotly.js reads a subset of HTML in its labels: a name is drawn as
 written, never as markup or a link.
@@ -94,6 +96,17 @@ def post_script(plot: str = "{plot_id}") -> str:
         source.read_text(encoding="utf-8")
         + f'MascopeTimeTicks.follow(document.getElementById("{plot}"));\n'
     )
+
+
+def _tick_texts(ticks: list[tuple[int, str]], context: str) -> list[str]:
+    """A time axis' tick labels, the days its range shows under the first
+    (:func:`.common.time_context`), as plotly's own date axis wrote the
+    date: a reader who zooms into a few hours still sees which day they
+    are on. ``time_ticks.js`` writes them so again on zoom."""
+    texts = [text for _, text in ticks]
+    if texts:
+        texts[0] = f"{texts[0]}<br>{context}"
+    return texts
 
 
 def _value_texts(array: np.ndarray) -> list[str | None]:
@@ -191,11 +204,12 @@ class _Drawing:
                 reach = [ms for each in shared for ms in each]
             if not reach:
                 continue
-            ticks = common.time_ticks_ms(min(reach), max(reach), zone, length)
+            low, high = min(reach), max(reach)
+            ticks = common.time_ticks_ms(low, high, zone, length)
             self.drawn.layout[name].update(
                 tickmode="array",
                 tickvals=[_instant_at(pd.Timestamp(ms, unit="ms")) for ms, _ in ticks],
-                ticktext=[text for _, text in ticks],
+                ticktext=_tick_texts(ticks, common.time_context_ms(low, high, zone)),
             )
         self.drawn.layout.meta = {
             TIME_AXES: {name: zone for name, (zone, _, _) in self.times.items()}

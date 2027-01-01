@@ -486,10 +486,19 @@ an axis `length` CSS pixels long:
    January; `02` for a day, its month on the 1st; `14:00` for hours and
    minutes and `14:00:30` for seconds, the date (`Jul-02`) at midnight.
    Month names are English whatever the locale.
+5. An axis a reader can zoom also names the days its range shows, in the
+   zone (`render.common.time_context(low, high, zone)`): `Oct 25, 2026`
+   for a range inside one day, else the span of days, `Oct 24 - 25, 2026`,
+   `Oct 31 - Nov 1, 2026` or `Dec 31, 2026 - Jan 1, 2027`. plotly writes
+   it as a second line under the first tick, where its own date axis
+   wrote the date, so a reader who zooms into a few hours of a long
+   campaign still sees which day they are on. matplotlib leaves it out: a
+   static figure always shows its full range, and its subtitle names the
+   period.
 
 `libraries/viz/tests/fixtures/time_ticks.json` holds tick cases (a zone, a
-range, a length and the ticks expected, both kinds of clock change among
-them) that every renderer of a Figure spec follows. matplotlib ticks by the
+range, a length, the ticks expected and the days named, both kinds of
+clock change among them) that every renderer of a Figure spec follows. matplotlib ticks by the
 same rule over the range it shows. A saved HTML figure ticks again by it
 when the reader zooms, pans or drags a range slider, with the same rule in
 the page (`render/time_ticks.js`), and so does the digest's dashboard. A
