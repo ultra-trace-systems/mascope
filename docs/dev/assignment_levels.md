@@ -190,6 +190,11 @@ Mascope's facts:
   `[M+Br]-` is then open against X + HBr through `[M-H]-`, as in the contract,
   though no grid holds bromine. A run that recorded no level space is marked
   `needs_rerun`.
+- **What a batch's series reads.** A pair the pass rejects or holds under a
+  ceiling is no member of a chain, no second route of another pair and no ion a
+  competitor's shift can land on. A pair pinned only by an element its own line
+  opened anchors nothing. A formate alias takes the route fact and leaves the
+  anchor's route tag.
 - **Left different from the contract's split.** The level space lacks the
   contract's minimum carbon for a halogen in a neutral (MAS-1698's space), a
   listed formula is still asked the oxygen cap, and a bromine ion's merged
