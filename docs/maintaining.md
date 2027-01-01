@@ -1051,9 +1051,11 @@ echo $MASCOPE_PATH   # e.g. /home/<deploy-user>/mascope (from /etc/environment)
    success and `<url>/fail` on failure, so a silently broken cron job (the
    classic backup failure mode) still raises an email alert. A run that made
    no fresh dump counts as a failure. That includes a night when Docker does
-   not answer `docker info` within 5 seconds: every `mascope dev db` and
-   `mascope prod db` command then logs "Docker daemon is not running or not
-   accessible" and exits 1, as it does when no database is configured. The
+   not answer `docker info` within 5 seconds: `mascope prod db backup create`
+   then logs "Docker daemon is not running or not accessible" and exits 1, as
+   it does when no database is configured. So do the other database commands
+   that check Docker first, `mascope prod db script run` (the assignment-prune
+   unit's command) among them. The
    log line names the cause, so read the cron output first
    (`journalctl -t mascope-backup` with the crontab line above).
 
