@@ -104,7 +104,7 @@ def backup_create(
         mascope prod db backup create --compress 0
     """
     if not check_prerequisites(_MODE):
-        return
+        raise typer.Exit(1)
     if not is_server_ready(_MODE):
         runtime.logger.error("PostgreSQL not running — run 'mascope prod up' first")
         raise typer.Exit(1)

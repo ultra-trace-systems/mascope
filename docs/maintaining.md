@@ -802,6 +802,10 @@ backup from cron:
    file (PostgreSQL custom format, `pg_dump -Fc`) of the **active environment's
    database** to `.runtime/database/backups/prod/`, then prunes dumps older than
    `LOCAL_RETENTION_DAYS` (default 7). These give fast same-host restores.
+   The script prunes only after it finds a dump newer than its own start. With
+   none, it stops there and fails: nothing is pruned or pushed off-site, and
+   no success is reported. So a night without a dump never ages the last good
+   dumps out.
 2. **Encrypted off-site copy** — [restic](https://restic.net/) pushes the dump
    directory **and the filestore** (uploaded raw files) to an encrypted remote
    repository, then applies the `KEEP_DAILY`/`KEEP_WEEKLY`/`KEEP_MONTHLY`
@@ -1048,7 +1052,13 @@ echo $MASCOPE_PATH   # e.g. /home/<deploy-user>/mascope (from /etc/environment)
 5. **Monitoring (recommended):** set `HEALTHCHECK_URL` in `backup.env` to a
    [healthchecks.io](https://healthchecks.io) ping URL. The script pings it on
    success and `<url>/fail` on failure, so a silently broken cron job (the
-   classic backup failure mode) still raises an email alert.
+   classic backup failure mode) still raises an email alert. A run that made
+   no fresh dump counts as a failure. That includes a night when Docker does
+   not answer `docker info` within 5 seconds: every `mascope dev db` and
+   `mascope prod db` command then logs "Docker daemon is not running or not
+   accessible" and exits 1, as it does when no database is configured. The
+   log line names the cause, so read the cron output first
+   (`journalctl -t mascope-backup` with the crontab line above).
 
 ### Restoring
 
@@ -2429,7 +2439,9 @@ A value **below** one of those minimums is rejected rather than raised to it:
 the pass exits non-zero and prunes nothing that night, so check
 `journalctl -u mascope-assignment-prune.service` after changing one. Leaving a
 variable unset, or setting it to something that is not an integer, uses the
-default.
+default. The unit also shows **failed** on a night when Docker does not answer
+or no database is configured: its database script command exits 1 then,
+where it used to exit 0 with nothing pruned. The journal names the cause.
 
 The keep-newest budget counts **per sample and engine**, which matters on a
 server where assignment runs are also published from an external engine rather

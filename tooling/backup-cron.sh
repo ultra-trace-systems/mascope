@@ -71,7 +71,19 @@ fi
 # --- Layer 1: local database dump -------------------------------------------
 
 log "creating database dump..."
+# Prune and report success only when this run made a dump. A `backup create`
+# that exits 0 without dumping must not age the last good dumps out or ping
+# the healthcheck. run_start is whole seconds rounded down, and find compares
+# mtimes to the nanosecond, so a dump written during the run is newer than it.
+run_start=$(date +%s)
 mascope prod db backup create --label cron
+fresh_dump=$(find "$DUMP_DIR" -maxdepth 1 -type f -name '*.dump' \
+    -newermt "@$run_start" -print -quit 2>/dev/null || true)
+if [[ -z "$fresh_dump" ]]; then
+    log "ERROR: no dump in $DUMP_DIR newer than this run's start — not pruning"
+    false
+fi
+log "new dump: $(basename "$fresh_dump")"
 log "pruning local dumps older than ${LOCAL_RETENTION_DAYS} days..."
 mascope prod db backup delete --retention-days "$LOCAL_RETENTION_DAYS"
 
