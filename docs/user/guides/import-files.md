@@ -49,10 +49,11 @@ Name files as:
     - A paired **File Agent** reports the instrument named in its
       configuration with every upload, and the server puts `<instrument>_`
       in front of the stored name.
-    - In the web app, when a name starts with no instrument Mascope knows,
-      the upload dialog asks which instrument the files came from. Pick one
-      it offers, or type the name of a new one and confirm that it should
-      be created.
+    - In the web app, when a name starts with no instrument Mascope can
+      place (neither one it has files for nor a name that says its kind,
+      containing `orbi`, `tof` or `api`), the upload dialog asks which
+      instrument the files came from. Pick one it offers, or type the name
+      of a new one and confirm that it should be created.
 - **Acquisition time** — not needed in the name. Mascope reads when the file
   was acquired from the file and stores the file under a name with that time
   after the instrument segment, which places and orders it. A TOF file whose
@@ -229,7 +230,7 @@ To import files you already have on your machine:
 2. Either click **Upload** and pick your files, or drag them onto the pane. You
    can add many files at once (up to 5 GB each by default).
 3. Mascope checks each file's name against the rules above. When a name
-   starts with no instrument it knows, the *Resolve issues with uploaded
+   starts with no instrument it can place, the *Resolve issues with uploaded
    files* dialog lists the file: pick the instrument it came from, or type
    the name of a new one and tick **Create it**, then click **Save**. A file
    that is neither `.raw` nor `.h5` is left out. A file whose name carries no

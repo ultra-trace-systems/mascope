@@ -2617,7 +2617,7 @@ boxes read *—* with the reason under them, and it has no isotope pattern secti
 - **The viewer role.** The card checks your role in the workspace before it offers
   anything. A viewer sees the recorded verdict and no *Confirm*, *Reject*, *Unsure* or
   *Change*. Where no verdict is recorded, a line says verifying needs editor access.
-  *Use*, *Undo* and *Release* are not offered either, nor the composition search's hand
+  *Use*, *Undo* and *Release* are not offered either, nor the composition search's pin
   button.
 - **Loading.** While the row's detail is on its way, the Why box, the four measurements
   and the folded sections are grey placeholder lines. The answer and the verdict bar show

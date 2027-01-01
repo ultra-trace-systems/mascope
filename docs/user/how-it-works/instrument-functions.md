@@ -2,6 +2,7 @@
 
 An instrument function describes how the instrument draws a peak in a file: the peak shape, and the resolution as a function of mass-to-charge ratio ($m/z$).
 Mascope [estimates both from the file's own summed spectrum](https://github.com/ultra-trace-systems/mascope/blob/master/libraries/signal/src/mascope_signal/instrument_func/fit.py) rather than assuming them, the approach proposed by [DeCarlo et al., 2006](https://pubs.acs.org/doi/10.1021/ac061249n).
+A raw Orbitrap file whose scans stored centroids only has no profile to fit: its peak shape is a fixed Gaussian, and its resolution function is read from the resolutions the instrument reported with the scans' centroids.
 
 ## Peak shape estimation
 
