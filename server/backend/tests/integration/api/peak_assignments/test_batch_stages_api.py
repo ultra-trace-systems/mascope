@@ -53,6 +53,7 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     fail_run,
     start_run,
 )
+from mascope_backend.api.new.peak_assignments.batch_stage_records import reading_of
 from mascope_backend.api.new.peak_assignments.batch_stages import (
     STAGES,
     assign_batch,
@@ -66,6 +67,8 @@ from mascope_backend.api.new.peak_assignments.batch_stages import (
 )
 from mascope_backend.api.new.peak_assignments.batch_staleness import (
     BatchStage,
+    LeftBehind,
+    describe_left_behind,
     mark_batch_stale,
 )
 from mascope_backend.api.new.peak_assignments.config import (
@@ -644,6 +647,70 @@ async def test_a_running_stage_is_left_to_its_own_end_by_a_recompute(
     stand_ins["hooks"]["series"] = leaves_a_record_behind
     await _run(batch_id, "series")
     assert (await _states(batch_id))["series"]["state"] == "current"
+
+
+async def _put_known_species(async_session_factory, batch_id, formula):
+    """Store ``formula`` as the glucose anchor's reading, with a known-species
+    record decided for it. The members still vote glucose, so the next
+    recompute moves the reading and leaves the record behind."""
+    async with async_session_factory() as session:
+        anchor = (
+            await session.execute(
+                select(BatchPeak).where(
+                    BatchPeak.sample_batch_id == batch_id,
+                    BatchPeak.consensus_formula == "C6H12O6",
+                )
+            )
+        ).scalar_one()
+        voted = reading_of(anchor)
+        anchor.consensus_role = "reagent"
+        anchor.consensus_formula = formula
+        anchor.consensus_ion_formula = f"{formula}-"
+        stored = reading_of(anchor)
+        anchor.provenance = {
+            **(anchor.provenance or {}),
+            "known_species": {"verdict": "present", "reads": stored},
+        }
+        await session.commit()
+        return anchor.batch_peak_id, stored, voted
+
+
+async def test_a_record_left_behind_is_logged_with_both_readings(
+    folded, stand_ins, async_session_factory, monkeypatch
+):
+    """A later stage of the pass moves the reading known_species was decided
+    for: the line names the key, both readings and the stage then running."""
+    batch_id = folded["batch_id"]
+    await _run(batch_id)
+    warnings, seen = [], {}
+    monkeypatch.setattr(batch_staleness.runtime.logger, "warning", warnings.append)
+
+    async def moves_the_reading(call):
+        seen["peak"] = await _put_known_species(
+            async_session_factory, batch_id, "C7H14O6"
+        )
+        await recompute_batch_consensus(batch_id, {seen["peak"][0]})
+
+    stand_ins["hooks"]["series"] = moves_the_reading
+    await _run(batch_id, "series")
+
+    anchor_id, old, new = seen["peak"]
+    assert old["formula"] == "C7H14O6" and new["formula"] == "C6H12O6"
+    assert old["role"] == "reagent" and new["role"] is None
+    (line,) = [w for w in warnings if "left records stale" in w]
+    assert line == describe_left_behind(
+        batch_id,
+        [LeftBehind(batch_id, anchor_id, frozenset({"known_species"}), old, new)],
+        ["series"],
+    )
+    # The mark itself is as it was: on the finished stage, not the running one.
+    states = await _states(batch_id)
+    assert states["known_species"]["stale_reason"] == "consensus"
+    assert states["series"]["state"] == "current"
+    # A recompute that leaves nothing behind says nothing.
+    warnings.clear()
+    await recompute_batch_consensus(batch_id, {anchor_id})
+    assert warnings == []
 
 
 async def test_every_stale_record_outlives_the_next_recompute(

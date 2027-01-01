@@ -14,11 +14,12 @@ import asyncio
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from enum import StrEnum
-from typing import Optional
+from typing import Any, NamedTuple, Optional
 
 from sqlalchemy import case, select, update
 
 from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
+from mascope_backend.api.new.peak_assignments.batch_stage_records import reading_of
 from mascope_backend.db import BatchPeakStage, async_session
 from mascope_backend.runtime import runtime
 
@@ -94,7 +95,67 @@ STAGE_OF_KEY: dict[str, BatchStage] = {
 SAMPLES_UNREAD = "samples_unread"
 
 
+#: How many batch peaks the log line of a consensus recompute names per record
+#: key (:func:`describe_left_behind`).
+LEFT_BEHIND_NAMED = 5
+
+
 # --- pure parts -------------------------------------------------------------------
+
+
+class LeftBehind(NamedTuple):
+    """A batch peak whose records a consensus recompute marked stale."""
+
+    sample_batch_id: str
+    batch_peak_id: str
+    #: The provenance keys of the records marked (``batch_peaks.went_stale``).
+    keys: frozenset[str]
+    #: Its reading before the recompute and after it (``reading_of``).
+    old: dict
+    new: dict
+
+
+def left_behind(anchor: Any, consensus: Any, keys: Iterable[str]) -> LeftBehind:
+    """What a recompute left behind on an anchor. Read before the consensus is
+    written to the anchor, while the anchor still holds its old reading."""
+    return LeftBehind(
+        anchor.sample_batch_id,
+        anchor.batch_peak_id,
+        frozenset(keys),
+        reading_of(anchor),
+        reading_of(consensus),
+    )
+
+
+def describe_left_behind(
+    sample_batch_id: str, left: Iterable[LeftBehind], running: Iterable[str]
+) -> str:
+    """The log line of the records a recompute marked stale on a batch: each
+    record key with how many batch peaks it went stale on, the stages running
+    then, and the old and the new reading of the first
+    :data:`LEFT_BEHIND_NAMED` of them. Bounded per key, so a key that went
+    stale on many batch peaks does not crowd out one that did on a few."""
+    by_key: dict[str, list[LeftBehind]] = {}
+    for peak in left:
+        for key in peak.keys:
+            by_key.setdefault(key, []).append(peak)
+
+    def said(reading: dict) -> str:
+        return ", ".join(f"{part}={value}" for part, value in reading.items())
+
+    named = [
+        f"{key} on {len(peaks)} batch peak(s): "
+        + "; ".join(
+            f"'{peak.batch_peak_id}' [{said(peak.old)}] -> [{said(peak.new)}]"
+            for peak in peaks[:LEFT_BEHIND_NAMED]
+        )
+        for key, peaks in sorted(by_key.items())
+    ]
+    return (
+        f"Consensus recompute left records stale on batch '{sample_batch_id}' "
+        f"| running stages: {', '.join(sorted(running)) or 'none'} | "
+        + " | ".join(named)
+    )
 
 
 def count_unread(counts: dict, sample_item_id: str) -> None:
@@ -176,6 +237,32 @@ async def mark_stale(
     )
 
 
+async def mark_left_behind(session, left: list[LeftBehind]) -> None:
+    """A consensus recompute's mark: the stages that wrote the records it
+    marked stale, on the batches it found them in. Each batch's line in the
+    log says which records, from what reading to what, and which stages were
+    running then: a mark names no cause of its own, and one a pass leaves on a
+    stage it already ran is read there."""
+    keys = {key for peak in left for key in peak.keys}
+    stages = {STAGE_OF_KEY[key] for key in keys if key in STAGE_OF_KEY}
+    for sample_batch_id in sorted({peak.sample_batch_id for peak in left}):
+        running = await session.scalars(
+            select(BatchPeakStage.stage).where(
+                BatchPeakStage.sample_batch_id == sample_batch_id,
+                BatchPeakStage.state == STATE_RUNNING,
+            )
+        )
+        of_batch = [peak for peak in left if peak.sample_batch_id == sample_batch_id]
+        runtime.logger.warning(
+            describe_left_behind(sample_batch_id, of_batch, running.all())
+        )
+        # A stage running now is left to its own end: a record its own run
+        # leaves behind is its run's business, not news to it.
+        await mark_stale(
+            session, sample_batch_id, stages, REASON_CONSENSUS, skip_running=True
+        )
+
+
 async def mark_every_stage_stale(session, sample_batch_id: str, reason: str) -> None:
     """A fold's mark: every stage reads the members it rewrote."""
     await mark_stale(session, sample_batch_id, tuple(BatchStage), reason)
@@ -221,11 +308,15 @@ async def stage_states(session, sample_batch_id: str) -> dict[str, BatchPeakStag
 
 __all__ = [
     "BatchStage",
+    "LeftBehind",
     "SAMPLES_UNREAD",
     "STAGE_OF_KEY",
     "count_unread",
+    "describe_left_behind",
+    "left_behind",
     "mark_batch_stale",
     "mark_every_stage_stale",
+    "mark_left_behind",
     "mark_stale",
     "stage_states",
     "stages_from",
