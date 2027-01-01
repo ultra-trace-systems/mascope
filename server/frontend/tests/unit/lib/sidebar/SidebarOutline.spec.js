@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
+vi.mock('@/stores/auth', () => ({ useAuth: () => ({ onLogin: vi.fn() }) }))
 vi.mock('@/api', () => ({
   api: {
     http: { get: (...args) => mocks.get(...args) },

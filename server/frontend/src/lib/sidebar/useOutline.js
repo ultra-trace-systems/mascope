@@ -1,8 +1,9 @@
-import { onScopeDispose, reactive, ref, watch } from 'vue'
+import { nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { api } from '@/api'
 import { useApp } from '@/stores'
+import { useAuth } from '@/stores/auth'
 import { isAcquisitionWorkspace } from '@/stores/data/modules/workspace'
 
 import { batchTime, monthKey } from './outline'
@@ -22,6 +23,11 @@ import { batchTime, monthKey } from './outline'
  * focused dataset's room only, so the outline holds the room of each other
  * dataset it shows open and the workspace still lists, and reads the dataset
  * again as it joins: what happened before then reached nobody.
+ *
+ * Of the batches built from a filter it also keeps how many new samples each
+ * one's refresh would add. That is asked once per dataset, as the dataset is
+ * shown open, and again when such a batch arrived or changed: after its
+ * refresh above all. Samples acquired meanwhile are counted the next time it is asked.
  */
 export const useOutline = defineStore('sidebar.outline', () => {
   const app = useApp()
@@ -76,6 +82,58 @@ export const useOutline = defineStore('sidebar.outline', () => {
       cache[datasetId] = { batches: kept, pending: false, error }
     }
   }
+
+  // How many new samples a refresh of each batch built from a filter would
+  // add, by dataset id: { <batch id>: count }. The server leaves out a batch
+  // that samples are being added to; a refresh, a build and a copy each end
+  // with a `batch_updated`, which asks again.
+  const counts = reactive({})
+
+  /** How many new samples match the filter the batch was built from. */
+  const newSamplesOf = ({ dataset_id, sample_batch_id }) =>
+    counts[dataset_id]?.[sample_batch_id] ?? 0
+
+  // A failed count says nothing: a badge is a hint, and what it said before is
+  // no longer known to hold. Of two asked at once the newer wins.
+  const asks = {}
+  async function count(datasetId) {
+    const seq = (asks[datasetId] = (asks[datasetId] ?? 0) + 1)
+    let rows = null
+    try {
+      rows = await api.http.get('/sample/batches/refresh/counts', {
+        params: { dataset_id: datasetId },
+        use: 'read',
+        type: 'count_new_samples',
+        errors: 'inline'
+      })
+    } catch {
+      // no badge
+    }
+    if (seq !== asks[datasetId]) return
+    counts[datasetId] = Object.fromEntries(
+      (rows ?? []).map((row) => [row.sample_batch_id, row.new])
+    )
+  }
+
+  // What is due is asked once for all the changes of one tick.
+  const due = new Set()
+  function countSoon(datasetId) {
+    due.add(datasetId)
+    nextTick(() => {
+      const datasetIds = [...due]
+      due.clear()
+      datasetIds.forEach(count)
+    })
+  }
+
+  // Another person may sign in on this tab, and the count is of the samples
+  // the person asking can see: what the last one was told, or still awaits,
+  // is not theirs.
+  useAuth().onLogin(() => {
+    for (const key of Object.keys(counts)) delete counts[key]
+    for (const key of Object.keys(asks)) asks[key] += 1
+    counted.forEach(countSoon)
+  })
 
   const isExpanded = (datasetId) => expanded.has(datasetId)
 
@@ -163,6 +221,7 @@ export const useOutline = defineStore('sidebar.outline', () => {
       months.clear()
       browsing.value = null
       for (const key of Object.keys(cache)) delete cache[key]
+      for (const key of Object.keys(counts)) delete counts[key]
     }
   )
 
@@ -197,6 +256,22 @@ export const useOutline = defineStore('sidebar.outline', () => {
     { immediate: true, flush: 'post' }
   )
 
+  // The datasets shown open with a batch built from a filter among their
+  // batches: each is counted as it joins them, so one opened again is counted
+  // again, and one with no such batch costs no request.
+  let counted = new Set()
+  const toCount = () =>
+    [...expanded].filter((datasetId) => batchesOf(datasetId)?.some((batch) => batch.source_filter))
+  watch(
+    () => toCount().join(','),
+    () => {
+      const shown = new Set(toCount())
+      for (const datasetId of shown) if (!counted.has(datasetId)) countSoon(datasetId)
+      counted = shown
+    },
+    { immediate: true, flush: 'post' }
+  )
+
   // The batch events, applied to what the outline read as the batch store
   // applies them to its list: a whole record, or the fields an update names.
   // A move is a delete from one dataset's room and a create in the other's.
@@ -209,14 +284,24 @@ export const useOutline = defineStore('sidebar.outline', () => {
     }
   }
   const has = (batches, id) => batches.some((batch) => same(batch.sample_batch_id, id))
+  const recount = (record) => {
+    if (record?.source_filter && counted.has(record.dataset_id)) countSoon(record.dataset_id)
+  }
   const events = {
-    batch_created: ({ record_id, record }) =>
+    batch_created: ({ record_id, record }) => {
+      // One moved here brings its samples, and sends nothing after.
+      recount(record)
       patch((batches, datasetId) =>
         same(record?.dataset_id, datasetId) && !has(batches, record_id)
           ? [...batches, record]
           : batches
-      ),
-    batch_updated: ({ record_id, record, changed_fields }) =>
+      )
+    },
+    batch_updated: ({ record_id, record, changed_fields }) => {
+      // A refresh applied, a build or a copy finished and a filter edited each
+      // send the whole record; a change of status sends its fields, and counts
+      // nothing.
+      if (!changed_fields?.length) recount(record)
       patch((batches) =>
         has(batches, record_id)
           ? batches.map((batch) =>
@@ -227,7 +312,8 @@ export const useOutline = defineStore('sidebar.outline', () => {
                 : batch
             )
           : batches
-      ),
+      )
+    },
     batch_deleted: ({ record_id }) =>
       patch((batches) =>
         has(batches, record_id)
@@ -244,6 +330,7 @@ export const useOutline = defineStore('sidebar.outline', () => {
     browsing,
     batchesOf,
     errorOf,
+    newSamplesOf,
     isExpanded,
     toggle,
     isMonthOpen,

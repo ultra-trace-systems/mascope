@@ -139,6 +139,13 @@ same: it recalibrates a batch that needs it, else refreshes the matches. The
 batch you have open always shows the same icon beside the **Samples** title
 above its samples.
 
+A batch built from a filter shows an orange number beside that icon when new
+samples match its filter: how many a refresh of the batch would add. It counts
+the samples of the instruments you can see, so a colleague may read another
+number. The number is brought up to date when you open the dataset in the
+outline or reload the page, and when the batch is refreshed, copied or moved;
+it goes once nothing is new.
+
 In an instrument's `Acquisitions` workspace the batches are grouped by month,
 newest first, and each month starts closed but for the month of the batch you
 have open. Under its month a batch whose name starts with its date shows the
@@ -311,8 +318,9 @@ samples, tick them and click **Copy selected**, then paste them into a batch
 from its right-click menu.
 
 **Refreshing the batch.** A batch made this way keeps its filter. When new
-samples have come in, right-click the batch in the sidebar and choose **Refresh
-from its filter**. Mascope shows what it would add before it adds anything:
+samples have come in, the batch shows their number in orange in the sidebar.
+Right-click the batch there and choose **Refresh from its filter**. Mascope
+shows what it would add before it adds anything:
 
 - new samples the filter finds now;
 - samples you deleted from the batch. They stay out unless you tick them;
