@@ -20,9 +20,10 @@ pull request; nobody reads the tree. A check in CI is the review that keeps pace
 **The structure check works where it applies.** `tooling/structure.py check` holds two packages,
 the backend's `api/new/peak_assignments` and `mascope_tools/composition`, to "no worse than the
 baseline": no new import cycle, no more function-level imports, no module over 1,500 lines
-growing by more than 2 %, no function over 100 lines growing. Since MAS-1079 the assignment
-package has no import cycle, and the check has kept it that way through three months of heavy
-work. Outside the two packages nothing is held:
+growing by more than 2 %, no function over 100 lines growing. The check landed in late November
+2026 (MAS-1078), and MAS-1079 took the assignment package's last import cycle out at the same
+time. In the six weeks of heavy work since, none has come back. Outside the two packages nothing
+is held, and over three months the largest files grew like this:
 
 | File (`server/backend/src/mascope_backend/`) | Lines on 2026-10-01 | Lines now |
 |---|---|---|
@@ -36,7 +37,7 @@ work. Outside the two packages nothing is held:
 
 **Static analysis is thin.** Ruff selects `I, F, E, W`. With
 `--select B,ASYNC,DTZ,PLE,RUF006,RUF012,S110 --ignore B008` it reports 989 findings over the
-repository, tests included:
+repository, tests included. The twelve largest rules:
 
 | Rule | Count | Rule | Count |
 |---|---|---|---|
@@ -47,14 +48,17 @@ repository, tests included:
 | `ASYNC240` blocking path call in async | 34 | `ASYNC230` blocking open in async | 9 |
 | `B023` function uses loop variable | 32 | `S110` try-except-pass | 8 |
 
-Three rules make up three quarters of that and are the least likely to find a bug. The rest is
-about 260 findings, some of which will be real: a loop variable captured by a closure, a
-blocking file call on the event loop.
+Ten smaller rules make up the other 60: `DTZ005` 22, `DTZ006` 8, `DTZ007` 8, `DTZ011` 6,
+`B028` 5, `B006` 4, `PLE2502` 3, `ASYNC110` 2, `DTZ901` 1 and `PLE0604` 1.
+
+Three rules (`B905`, `DTZ001`, `RUF012`) make up three quarters of the 989 and are the least
+likely to find a bug. The rest is about 260 findings, some of which will be real: a loop
+variable captured by a closure, a blocking file call on the event loop.
 
 No type checker runs. The SDK ships a `py.typed` marker, so its users' checkers trust
 annotations that nothing has checked.
 
-**The frontend has no ratchet.** `server/frontend/src` is 231 JavaScript and 165 Vue files with
+**The frontend has no ratchet.** `server/frontend/src` is 233 JavaScript and 165 Vue files with
 no TypeScript; `jsconfig.json` sets a path alias and nothing else; ESLint runs
 `pluginVue.configs['flat/essential']`, the smallest Vue set.
 `lib/panes/PanePeakAssign/card/useAssignmentCard.js` is 2,645 lines in one exported function,

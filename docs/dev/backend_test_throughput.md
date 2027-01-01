@@ -28,11 +28,20 @@ fast `develop` can move.
   | `tests/migrations` | 63 | not counted |
   | `tests/system` | 7 | 34 |
 
-- **The unit tier needs a database to start.** `tests/conftest.py` calls
-  `_check_postgres_available()` at import, so with credentials set and no server every test
-  fails before it runs, a pure function's test included. Most unit tests ask for no database
-  fixture. How many do is not measured: a grep for engine and session fixture names matches 130
-  of the 386 unit files, which bounds the files and says nothing of the tests.
+  Parametrised, the unit tier's 7,524 functions are 10,712 test runs.
+
+- **The unit tier needs a database to start, and almost none of it uses one.**
+  - `tests/conftest.py` calls `_check_postgres_available()` at import, so with credentials set
+    and no server every test fails before it runs, a pure function's test included.
+  - Every unit test requests the engine: `tests/unit/conftest.py` binds the database through
+    two autouse fixtures, `patch_db` (once a session) and `bind_db` (every test), which take
+    the session factory and so the engine.
+  - Measured in the review of this note's pull request, with a pytest plugin that counts the
+    sessions opened during each fixture's setup and each test's call: 536 of the 10,712 runs,
+    in 33 of the 386 files, touched Postgres. The other 10,176 touched nothing.
+  - 308 of those runs, in 15 files, ask for no database fixture of their own. The code under
+    test opens its session through `mascope_backend.db.async_session()`. Most are the
+    assignment package's tests. So a fixture name does not say which tests need a database.
 - **A category shares one database for the session.** `async_engine_factory` makes one per
   category, and tests commit into it: 1,012 `.commit()` calls under `tests/integration`. What
   one test leaves, the next finds. So tests cannot run in parallel within a category, and some
@@ -52,10 +61,15 @@ directories do not share state with each other.
    needs the shards and is skipped for a docs-only pull request as today, so the required check
    and the merge queue's settings do not change. This needs nothing from the steps below and
    should come first.
-2. **The unit tier imports and runs without Postgres** (MAS-1864, after step 1). The
-   availability check moves into the engine fixture; a `db` marker is applied automatically to
-   any test that requests an engine or session; CI's unit shard runs the rest with no database
-   service. A developer on a machine without Docker can then run most of the unit tier.
+2. **The unit tier imports and runs without Postgres** (MAS-1864, after step 1).
+   - The autouse binding stops creating the engine up front: a session maker that connects on
+     first use.
+   - The availability check runs at that first use, not at import.
+   - The `db` marker comes from use, not from fixture names: a measured list, or a test that
+     opens a session without the marker fails with a message that names it.
+   - CI's unit shard runs the unmarked tests with no database service.
+
+   A developer on a machine without Docker can then run 95 % of the unit tier.
 3. **Per-test isolation for the integration tier** (MAS-1852, after the decision MAS-1822). A
    rolled-back transaction per test, a database per xdist worker cloned from a migrated
    template, or both. Its first task is a trial on one directory that counts what breaks.

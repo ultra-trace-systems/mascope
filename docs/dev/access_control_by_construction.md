@@ -18,10 +18,12 @@ Mascope's access model is in [`docs/authorization.md`](../authorization.md): a g
 account, and workspace membership that decides which data the account reads and writes. The
 model is sound. What this note is about is how a route states that it follows it.
 
-**A check is expressed several ways.** All of them live in
-`server/backend/src/mascope_backend/api/new/workspaces/dependencies.py`:
+**A check is expressed several ways.** The object checks live in
+`server/backend/src/mascope_backend/api/new/workspaces/dependencies.py`, the global-role
+dependencies beside it in `api/new/auth/dependencies.py`:
 
-- a global-role dependency on the route;
+- a global-role dependency on the route (`guest_user`, `editor_user`, `admin_user`,
+  `owner_user`);
 - a path dependency made by `require_workspace_role`, `require_dataset_role`,
   `require_batch_role` or `require_sample_role`;
 - a `check_*` call in the handler or its controller (`check_batch_access`,
@@ -35,16 +37,18 @@ covered by a call in the handler. Both are correct; only the first can be read o
 signature by a test.
 
 **No test asks the structural question.** `server/backend/tests/unit/api/routes/` already walks
-every route the app registers, four times: that each renders through `@api_route`
+every route the app registers, five times: that each renders through `@api_route`
 (`test_api_route_coverage.py`), sits behind the password gate, declares its token access as
-`security/pentest/token_writes.json` lists it, and uses the right verb for a side effect. None
+`security/pentest/token_writes.json` lists it, uses the right verb for a side effect, and reads
+no binding's provenance from its caller. The fifth, `test_binding_provenance_is_no_input.py`,
+already walks every request model a route reads into, which is the walk step 1 needs. None
 asks whether each object id a route takes is covered by a check. The assessment suite
 (`security/pentest`) probes a fixed list of cross-workspace cases by path id and by socket room.
 
 **A token is as wide as its user.** `docs/authorization.md` says so, and
 `token_writes.json` lists the 59 state-changing operations a token may call. A route opts in
 with `@api_route(token_access=True)` (112 routes) or names the services it takes,
-`token_access=("file-converter",)` (3 routes). So the default for a service's token is
+`token_access=("file-converter",)` (one route, the rematch of a single sample). So the default for a service's token is
 everything its user may do. A File Agent's device token is kept on an instrument PC and needs a
 handful of routes: pairing, the resumable upload, the acquisition record.
 
@@ -115,5 +119,5 @@ Each is a Linear issue labelled *Decision* in the project.
 - [`device_identity_plan.md`](device_identity_plan.md): pairing and device tokens, and MAS-333,
   which refuses a non-device token on the agent scopes.
 - [`ai_layer.md`](ai_layer.md), section 7: why each token write was opened one route at a time.
-- `security/pentest/README.md` and `docs/maintaining.md` for how the assessment suite runs
-  against staging.
+- `security/pentest/README.md` for the assessment suite, and `tooling/monitoring/README.md`,
+  section 10, for how it runs against staging on a schedule.
