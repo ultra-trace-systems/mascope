@@ -102,11 +102,11 @@ from mascope_backend.api.new.peak_assignments.batch_stage_records import (
     tof_test_set_record_of,
 )
 from mascope_backend.api.new.peak_assignments.batch_staleness import (
-    REASON_CONSENSUS,
     REASON_FOLD,
-    STAGE_OF_KEY,
+    LeftBehind,
+    left_behind,
     mark_every_stage_stale,
-    mark_stale,
+    mark_left_behind,
 )
 from mascope_backend.api.new.peak_assignments.batch_unexplained import (
     anchor_record,
@@ -902,10 +902,9 @@ async def _recompute_consensus_chunk(
     # isotopologues record comes off here: its reading moved, or the anchor
     # went.
     unstamped: dict[str, set[str]] = {}
-    # The records this recompute marked stale, by key, and their batches: the
-    # stage that wrote each is stale until it runs again.
-    stale_keys: set[str] = set()
-    stale_batches: set[str] = set()
+    # The batch peaks whose records this recompute marked stale: the stage
+    # that wrote each is stale until it runs again.
+    left: list[LeftBehind] = []
     # The rows a strip read as a parent's line whose record comes off here:
     # their members read them otherwise now, or the anchor went. Parent id ->
     # those rows.
@@ -935,8 +934,7 @@ async def _recompute_consensus_chunk(
         )
         newly = went_stale(bp.provenance, consensus.provenance)
         if newly:
-            stale_keys |= newly
-            stale_batches.add(bp.sample_batch_id)
+            left.append(left_behind(bp, consensus, newly))
         if DIAGNOSTIC_ISOTOPOLOGUES_KEY in newly:
             unstamped[bp.batch_peak_id] = stamped_lines(diagnostic_isotopologues)
         if MERGED_ISOTOPOLOGUE_OF_KEY in newly:
@@ -964,13 +962,7 @@ async def _recompute_consensus_chunk(
     # Which batch peaks share a reading, now that every vote is in
     # (``batch_shared_readings``).
     await mark_shared_readings(session, {bp.sample_batch_id for bp in anchors})
-    stages = {STAGE_OF_KEY[key] for key in stale_keys if key in STAGE_OF_KEY}
-    for sample_batch_id in sorted(stale_batches):
-        # A stage running now is left to its own end: a record its own run
-        # leaves behind is its run's business, not news to it.
-        await mark_stale(
-            session, sample_batch_id, stages, REASON_CONSENSUS, skip_running=True
-        )
+    await mark_left_behind(session, left)
     return set(asked)
 
 
