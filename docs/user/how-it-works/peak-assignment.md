@@ -2168,9 +2168,20 @@ or the **×N** pill in the **Ion** column, narrows the ledger to the group's row
   *differs: batch reads C19H32O12*, or the channel where only that differs. The
   **Channel** or **Step** is then the batch's, and **Compound** and **Ion** are the row's
   own; hover the note for both readings in full, with the isotope of a row that is an
-  isotope line on its own. A member that is an isotope line is named as one too, such as
-  *differs: batch reads the [81Br] line of C6H5BrO*, where its ion formula shows the
-  isotope. The bar counts such rows apart, as *1 differs in this sample*.
+  isotope peak on its own. A member that is an isotope peak is named as one too, such as
+  *differs: batch reads the [81Br] isotope peak of C6H5BrO*, where its ion formula shows
+  the isotope.
+  The sample may also read a member's peak as an isotope peak of another row, which
+  folds under that row's caret. The lens then lists that line where the group places it,
+  named by its isotope and its M0's formula, such as *[13C] of C10H15NO2S*. It differs
+  from the member: *differs: batch reads C10H14O5* where the formulas differ, and
+  *differs: batch reads C19H30O12, not an isotope peak* where only the isotope does.
+  A halogen-lock pair or a co-variation group may list an isotope peak under its M0's
+  ion formula, with no isotope shown. There the lens compares the isotope only where the
+  member's ion formula shows it, so the same line in the sample is no difference.
+  With the family unfolded, the line is not drawn a second time under its M0.
+  The bar counts such rows apart, as *1 differs in this sample*. Only a member with no
+  peak in the sample, or whose peak the sample has no row on, is *not in this sample*.
   When the rows reload, the lens reads the batch's group again. Until that is read, or
   where the read fails or the batch no longer has the group, the note says *listed as*
   instead of *batch reads*, and its hover gives what the batch read before.

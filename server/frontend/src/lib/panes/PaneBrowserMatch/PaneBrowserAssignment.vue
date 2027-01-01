@@ -718,20 +718,22 @@ function isotopologuesOf(parent) {
     .childrenOf(parent.peak_assignment_id)
     .slice()
     .sort((a, b) => (a.sample_peak_mz ?? 0) - (b.sample_peak_mz ?? 0))
-    .map((child) => ({
-      ...child,
-      // Only the parents are sorted - children are spliced in under their
-      // parent whatever the sort - so a family sorts as one block.
-      tierRank: parent.tierRank,
-      // A line is its M0's formula measured again: it shows its label, its m/z
-      // and its intensity, and repeats nothing of its M0's row.
-      listing: null,
-      target: null,
-      mech: mechById.value.get(child.ionization_mechanism_id) ?? null,
-      shownLevel: shownLevelOf(child),
-      isChild: true
-    }))
+    .map((child) => familyLine(child, parent))
 }
+// One of a family's lines, decorated as it is drawn under its M0's row.
+const familyLine = (child, parent) => ({
+  ...child,
+  // Only the parents are sorted - children are spliced in under their
+  // parent whatever the sort - so a family sorts as one block.
+  tierRank: parent?.tierRank ?? bucketRank(child.tier, child.role),
+  // A line is its M0's formula measured again: it shows its label, its m/z
+  // and its intensity, and repeats nothing of its M0's row.
+  listing: null,
+  target: null,
+  mech: mechById.value.get(child.ionization_mechanism_id) ?? null,
+  shownLevel: shownLevelOf(child),
+  isChild: true
+})
 
 // An isotope line that stands as a row of its own: an isotopologue with no
 // owner, such as one assigned by hand on a sample whose run holds no M0 of its
@@ -828,15 +830,31 @@ const rows = computed(() => {
 // batch's: where the sample's row on a member's peak reads it otherwise, as
 // after a hand assignment, the row stays listed and its line says so. An
 // isotope line that stands alone names its isotope with its reading.
-const memberRow = (member) =>
-  member.sample_peak_id != null
-    ? (rowByPeak.value.get(String(member.sample_peak_id)) ?? null)
-    : null
+//
+// The sample may read a member's peak as a line of another row's isotope
+// pattern (isIsotopeLine), which no row of its own stands for: the member is
+// then that line, decorated as it is drawn under its M0, and named by its
+// isotope and its M0's formula. It is in this sample, so it is listed, and
+// says it differs where the batch reads the peak as no isotope peak.
+const memberRow = (member) => {
+  if (member.sample_peak_id == null) return null
+  const id = String(member.sample_peak_id)
+  const row = rowByPeak.value.get(id)
+  if (row) return row
+  const record = assignments.value.forPeak(id)
+  if (!isIsotopeLine(record)) return null
+  const m0 = assignments.value.m0Of(record)
+  const line = familyLine(record, rowByPeak.value.get(String(m0?.sample_peak_id)))
+  return { ...line, lineOf: m0 && m0 !== record ? formulaOf(m0) : null }
+}
+// A row's reading, as the lens compares it with its member's. Every row says
+// whether it is an isotope peak (`isotope`, null where it is none), a line by
+// its label. A line's formula is its M0's: the engine copies it onto the line.
 const readingOf = (row) => ({
   formula: row.assigned_formula,
   ion_formula: row.ion_formula,
   mechanism: row.mech,
-  isotope: row.standingLine
+  isotope: row.isChild ? childLabel(row) : row.standingLine
 })
 // Whether the group was read with the rows shown, so that it is what the batch
 // reads now.
@@ -903,10 +921,15 @@ const lensRows = computed(() => {
           pseudoNote: 'not in this sample'
         }
   }
+  // An unfolded family lists its lines under its member, but not a line that
+  // is a member of its own: that one is listed where the group places it.
+  const memberIds = new Set(members.map((row) => row.peak_assignment_id))
   const result = []
   const withFamily = (row) => {
     result.push(row)
-    if (families.isOpen(row.peak_assignment_id)) result.push(...isotopologuesOf(row))
+    if (!families.isOpen(row.peak_assignment_id)) return
+    const lines = isotopologuesOf(row)
+    result.push(...lines.filter((line) => !memberIds.has(line.peak_assignment_id)))
   }
   if (lensState.value?.sorted && sortField.value) {
     sort(members, byConfidence)
@@ -1565,6 +1588,8 @@ const HEADERS = {
         <span class="child-label" v-tooltip.top="data.isotope_formula || data.isotope_label">{{
           childLabel(data)
         }}</span>
+        <!-- A line the lens lists as a member, away from its M0: whose line. -->
+        <span v-if="data.lineOf" class="line-of" data-testid="line-of">of {{ data.lineOf }}</span>
         <!-- A line a hand edit wrote: the hand a manual row wears after its
              level, here after the label, as a folded line has no chips. -->
         <BaseEvidenceBadge
@@ -1745,6 +1770,13 @@ const HEADERS = {
 /* A hand line's mark, centred on the line's label rather than its baseline. */
 .hand-line-mark {
   align-self: center;
+}
+/* Whose line a member the lens lists away from its M0 is. */
+.line-of {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: var(--p-text-muted-color);
+  white-space: nowrap;
 }
 .line-tag {
   margin-left: 0.35rem;

@@ -25,6 +25,7 @@ import {
   BATCH_PEAKS,
   CHANNEL_GROUP,
   CO_VARIATION_GROUP,
+  HALOGEN_GROUP,
   SERIES_GROUP,
   TWIN_GROUP,
   idOf,
@@ -317,6 +318,9 @@ describe('a row that differs from its member', () => {
     ion_formula: 'C6H10NO7-',
     mechanism: '[M+NO3]-'
   }
+  // A halogen lock's line, and a row of the same formula and channel.
+  const ISO_MEMBER = { formula: 'C6H5BrO', ion_formula: 'C6H4[81Br]O-', mechanism: '[M-H]-' }
+  const ISO_ROW = { formula: 'C6H5BrO', ion_formula: 'C6H4BrO-', mechanism: '[M-H]-' }
 
   it.each([
     ['the same reading', LISTED, SAME, false],
@@ -350,9 +354,61 @@ describe('a row that differs from its member', () => {
     ],
     ['neither side with a reading', { batch_peak_id: 'bp-x' }, {}, false],
     ['a bare-ion member, the same ion of a formula', { ion_formula: 'C6H10NO7-' }, SAME, false],
-    ['a bare-ion member, now nothing', { ion_formula: 'C6H10NO7-' }, {}, true]
+    ['a bare-ion member, now nothing', { ion_formula: 'C6H10NO7-' }, {}, true],
+    // A row that says whether it is an isotope peak (MAS-1497): the sample's.
+    ['an isotope peak of the same reading', LISTED, { ...SAME, isotope: '[13C]' }, true],
+    ['the same reading, said to be no isotope peak', LISTED, { ...SAME, isotope: null }, false],
+    [
+      'an isotope peak of another formula',
+      LISTED,
+      { ...SAME, formula: 'C7H14O3', isotope: '[13C]' },
+      true
+    ],
+    ['a line member, the row no isotope peak', ISO_MEMBER, { ...ISO_ROW, isotope: null }, true],
+    ['a line member, the row a line too', ISO_MEMBER, { ...ISO_ROW, isotope: '[81Br]' }, false],
+    // The batch's rows are the members' own batch peaks, and do not say.
+    ['a line member, a row that does not say', ISO_MEMBER, ISO_ROW, false]
   ])('%s', (_, listed, reading, differs) => {
-    expect(readsOtherwise(listed, reading)).toBe(differs)
+    expect(readsOtherwise(listed, reading, CHANNEL_GROUP)).toBe(differs)
+  })
+
+  // A member that shows no isotope is no line only in a group that holds none
+  // (channels, series). A halogen lock's or a co-variation's may be a line
+  // whose ion formula is its M0's, which says nothing of it.
+  const BARE_LINE = { ...ISO_MEMBER, ion_formula: 'C6H4BrO-' }
+  it.each([
+    ['a channel', CHANNEL_GROUP, { ...SAME, isotope: '[13C]' }, true],
+    ['a series', SERIES_GROUP, { ...SAME, isotope: '[13C]' }, true],
+    ['a halogen lock, the row a line', HALOGEN_GROUP, { ...ISO_ROW, isotope: '[81Br]' }, false],
+    ['a halogen lock, the row no line', HALOGEN_GROUP, { ...ISO_ROW, isotope: null }, false],
+    ['a co-variation, the row a line', CO_VARIATION_GROUP, { ...SAME, isotope: '[13C]' }, false],
+    ['no group', null, { ...SAME, isotope: '[13C]' }, false]
+  ])('a member with no bracket in %s', (_, group, reading, differs) => {
+    const listed = group === HALOGEN_GROUP ? BARE_LINE : LISTED
+    expect(readsOtherwise(listed, reading, group)).toBe(differs)
+  })
+
+  it("lists a halogen lock's bracketless line as the sample's line, no difference", () => {
+    const lock = {
+      ...HALOGEN_GROUP,
+      members: [
+        { ...member('root'), formula: 'C6H5BrO', ion_formula: 'C6H4BrO-', mechanism: '[M-H]-' },
+        { ...member('root_line'), ...BARE_LINE }
+      ]
+    }
+    const entries = lensEntries(lock, rowOf, {
+      scope: 'sample',
+      current: true,
+      readingOf: (row) => ({
+        ...ISO_ROW,
+        isotope: row.batch_peak_id === idOf('root_line') ? '[81Br]' : null
+      })
+    })
+    expect(entries.map((entry) => [entry.entry, entry.differs])).toEqual([
+      ['member', null],
+      ['member', null]
+    ])
+    expect(lensTitle(lock, entries, { scope: 'sample', current: true })).not.toContain('differs')
   })
 
   const entriesOf = (
@@ -392,6 +448,49 @@ describe('a row that differs from its member', () => {
       tooltip:
         'The batch reads this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
         "This sample's row reads it as C6H10O4 through [M-H]-"
+    })
+  })
+
+  // A sample that reads the member's peak as a line of another row's isotope
+  // pattern (MAS-1497).
+  describe('an isotope peak on one side only', () => {
+    it('names the isotope peak apart where the formula is the same', () => {
+      expect(differsOf({ ...SAME, isotope: '[13C]' })[1]).toEqual({
+        note: 'differs: batch reads C6H10O4, not an isotope peak',
+        tooltip:
+          'The batch reads this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
+          "This sample's row reads it as the [13C] isotope peak of C6H10O4 through [M+NO3]-"
+      })
+      expect(differsOf({ ...SAME, isotope: '[13C]' }, { current: false })[1].note).toBe(
+        'differs: listed as C6H10O4, not an isotope peak'
+      )
+    })
+
+    it('names the formula where it is another', () => {
+      expect(differsOf({ ...SAME, formula: 'C7H14O3', isotope: '[13C]' })[1]).toEqual({
+        note: 'differs: batch reads C6H10O4',
+        tooltip:
+          'The batch reads this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
+          "This sample's row reads it as the [13C] isotope peak of C7H14O3 through [M+NO3]-"
+      })
+    })
+
+    it("names the member's isotope where it is the line and the row is not", () => {
+      const group = { ...CHANNEL_GROUP, members: [{ ...LISTED, ...ISO_MEMBER }] }
+      const [differs] = lensEntries(group, rowOf, {
+        scope: 'sample',
+        current: true,
+        readingOf: () => ({ ...ISO_ROW, isotope: null })
+      }).map((entry) => entry.differs)
+      expect(differs.note).toBe('differs: batch reads the [81Br] isotope peak of C6H5BrO')
+    })
+
+    it('counts it in the bar as a row that differs, not as one the sample lacks', () => {
+      const entries = entriesOf({ ...SAME, isotope: '[13C]' })
+      expect(entries.map((entry) => entry.entry)).toEqual(['member', 'member'])
+      expect(lensTitle(CHANNEL_GROUP, entries, { scope: 'sample', current: true })).toBe(
+        'C6H10O4 through two channels, 2 batch peaks, 1 differs in this sample'
+      )
     })
   })
 
@@ -443,9 +542,11 @@ describe('a row that differs from its member', () => {
   it('names the isotope of a row that is an isotope line, beside an ion too', () => {
     const text = (reading) => differsOf({ isotope: '[13C]', ...reading })[1].tooltip
     expect(text({ formula: 'C7H14O3', mechanism: '[M-H]-' })).toContain(
-      'reads it as the [13C] line of C7H14O3 through [M-H]-'
+      'reads it as the [13C] isotope peak of C7H14O3 through [M-H]-'
     )
-    expect(text({ ion_formula: 'C7H13O3-' })).toContain('reads it as the [13C] line of C7H13O3-')
+    expect(text({ ion_formula: 'C7H13O3-' })).toContain(
+      'reads it as the [13C] isotope peak of C7H13O3-'
+    )
     expect(text({})).toContain("This sample's row gives it no formula")
   })
 
@@ -459,15 +560,15 @@ describe('a row that differs from its member', () => {
 
     it('in the note and the hover, read now or before', () => {
       expect(listed(LINE)).toEqual({
-        note: 'differs: batch reads the [81Br] line of C6H5BrO',
+        note: 'differs: batch reads the [81Br] isotope peak of C6H5BrO',
         tooltip:
-          'The batch reads this peak as the [81Br] line of C6H5BrO through [M-H]-, so the ' +
+          'The batch reads this peak as the [81Br] isotope peak of C6H5BrO through [M-H]-, so the ' +
           "group lists it. This sample's row reads it as C7H14O3 through [M-H]-"
       })
       expect(listed(LINE, { scope: 'batch' })).toEqual({
-        note: 'differs: listed as the [81Br] line of C6H5BrO',
+        note: 'differs: listed as the [81Br] isotope peak of C6H5BrO',
         tooltip:
-          'The group lists this peak as the [81Br] line of C6H5BrO through [M-H]-. ' +
+          'The group lists this peak as the [81Br] isotope peak of C6H5BrO through [M-H]-. ' +
           'The row shown reads it as C7H14O3 through [M-H]-'
       })
     })
@@ -475,14 +576,14 @@ describe('a row that differs from its member', () => {
     // A labelled reagent's atom is part of every line of its ion, spelled with
     // a caret or in brackets: it is no isotope of the line.
     it.each([
-      ['two isotopes', { ion_formula: '[13C]C5H4[81Br]O-' }, 'the [13C][81Br] line of '],
+      ['two isotopes', { ion_formula: '[13C]C5H4[81Br]O-' }, 'the [13C][81Br] isotope peak of '],
       ['no bracket', { ion_formula: 'C6H4BrO-' }, ''],
       ['no ion formula', { ion_formula: null }, ''],
-      ['a line, no mechanism', { mechanism: null }, 'the [81Br] line of '],
+      ['a line, no mechanism', { mechanism: null }, 'the [81Br] isotope peak of '],
       [
         "a labelled reagent's line",
         { mechanism: '[M+^NO3]-', ion_formula: '[13C]C5H5BrO4^N-' },
-        'the [13C] line of '
+        'the [13C] isotope peak of '
       ],
       [
         "a labelled reagent's main peak in brackets",
