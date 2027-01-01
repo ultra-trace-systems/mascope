@@ -722,6 +722,29 @@ def _sampled(name: str, sample_id: str, modified: str | None) -> Ref:
     )
 
 
+class _Datasets:
+    """A tool surface over a workspace's datasets, for :func:`ai_golden._datasets`."""
+
+    def __init__(self, **n_batches: int):
+        self.n_batches = n_batches
+
+    def find(self, query, kind=None, limit=50, *, within=None):
+        found = [Ref(name, "dataset", name) for name in self.n_batches]
+        return Found(found, total=len(found))
+
+    def describe(self, ref):
+        return {"n_batches": self.n_batches[ref.name]}
+
+
+class TestTheDatasets:
+    def test_an_empty_dataset_is_left_out(self):
+        # The app opens a dataset for the current year in an acquisition
+        # workspace, so the demo gains an empty one every January
+        surface = _Datasets(**{"2025": 2, "2026": 3, "2027": 0})
+
+        assert ai_golden._datasets(surface) == {"2025": 2, "2026": 3}
+
+
 class TestASampleByName:
     def test_the_sample_of_that_name(self):
         surface = _Batch(
