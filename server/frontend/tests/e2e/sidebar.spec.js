@@ -406,5 +406,19 @@ test.describe('a shared link to Raw files', () => {
     await onRawFiles()
     await page.keyboard.press('Escape')
     await onBatch()
+
+    // From a dropdown too: its open list closes first.
+    await destination.click()
+    await onRawFiles()
+    const status = page
+      .getByRole('region', { name: 'Raw files' })
+      .getByRole('combobox', { name: 'Processing status' })
+    await status.click()
+    await expect(status).toHaveAttribute('aria-expanded', 'true')
+    await page.keyboard.press('Escape')
+    await expect(status).toHaveAttribute('aria-expanded', 'false')
+    await onRawFiles()
+    await page.keyboard.press('Escape')
+    await onBatch()
   })
 })

@@ -210,7 +210,12 @@ function makeApp() {
         queue: { list: queueList, count: queueList.length }
       }
     },
-    ui: { tab: { active: 'sample' }, help: helpStub, notification: { push: vi.fn() } }
+    ui: {
+      tab: { active: 'sample' },
+      destination: { active: null },
+      help: helpStub,
+      notification: { push: vi.fn() }
+    }
   }
 }
 

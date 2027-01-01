@@ -12,8 +12,14 @@ import { keysReachingRow } from '../menuKeys'
 // columns in sentence case, the scope's own columns where its slots put them,
 // the tier strip, and the states that stand where the table would.
 
+const mocks = vi.hoisted(() => ({ destination: { active: null } }))
 vi.mock('@/stores', () => ({
-  useApp: () => ({ ui: { help: { docUrl: (path = '') => `/docs/${path}` } } })
+  useApp: () => ({
+    ui: {
+      help: { docUrl: (path = '') => `/docs/${path}` },
+      destination: mocks.destination
+    }
+  })
 }))
 vi.mock('@/lib/base', () => ({
   BaseTabbedPanel: {
@@ -1268,6 +1274,26 @@ describe('AssignmentLedger, groups', () => {
     removed.mockRestore()
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(wrapper.emitted('close-lens')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  // A destination hides the ledger but leaves it mounted. The sidebar leaves an
+  // Escape in a text field alone, such as Raw files' Search filenames.
+  it('stays open on Escape in a text field of a destination over it', () => {
+    const wrapper = mountLedger('batch', { props: { rows, lens: LENS }, attachTo: document.body })
+    const search = document.createElement('input')
+    document.body.appendChild(search)
+    const escape = () =>
+      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    mocks.destination.active = 'raw-files'
+    escape()
+    expect(wrapper.emitted('close-lens')).toBeUndefined()
+
+    mocks.destination.active = null
+    escape()
+    expect(wrapper.emitted('close-lens')).toHaveLength(1)
+    search.remove()
     wrapper.unmount()
   })
 

@@ -46,6 +46,7 @@ import {
 } from '@/lib/processingStatus'
 import { peakAssignmentEnabled } from '@/lib/features'
 import { useSampleLinks } from '@/lib/sampleLinks'
+import { destinationOf } from '@/lib/sidebar/destinations'
 import { useApp } from '@/stores'
 
 import SampleCountCell from './SampleCountCell.vue'
@@ -434,7 +435,7 @@ const currentPageReportTemplate =
 </script>
 
 <template>
-  <div class="pane-wrapper">
+  <section class="pane-wrapper" :aria-label="destinationOf('raw-files').label">
     <menu class="acquisition-menu">
       <div class="row">
         <Button
@@ -800,7 +801,7 @@ const currentPageReportTemplate =
       />
       <BaseContextMenu :model="contextMenuItems" ref="contextMenuRef" />
     </div>
-  </div>
+  </section>
 </template>
 
 <style scoped>

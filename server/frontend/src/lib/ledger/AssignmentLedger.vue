@@ -281,9 +281,12 @@ const rowClass = (row) => {
 }
 
 // Escape closes the lens, wherever the focus is, but not while a menu or a
-// dialog over the ledger is open: Escape is theirs first.
+// dialog over the ledger is open: Escape is theirs first. Nor while a
+// destination of the sidebar hides the ledger: it stays mounted behind it, and
+// an Escape the sidebar leaves alone, as in a text field, is not the lens's.
 function onLensKey(event) {
   if (event.key !== 'Escape' || event.defaultPrevented || !props.lens) return
+  if (app.ui.destination.active) return
   const target = event.target
   if (target?.closest?.('.p-popover, .p-dialog, .p-select-overlay')) return
   emit('close-lens')
