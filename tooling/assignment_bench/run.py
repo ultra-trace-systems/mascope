@@ -985,6 +985,28 @@ def choose_sets(state: dict, sets: list[str] | None) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def reference_named(reference: dict) -> dict:
+    """What a card's ``run.json`` records of the reference it was read beside.
+
+    Only a batch reference says how it ran, by the settings file's digest (its
+    name stays in the private state): a card of the per-sample one writes what
+    it always did.
+    """
+    return {
+        "pin": reference.get("pin"),
+        "version": reference.get("version"),
+        **(
+            {
+                "mode": "batch",
+                "settings": (reference.get("settings") or {}).get("sha256"),
+                "universe": reference.get("universe"),
+            }
+            if reference.get("mode") == "batch"
+            else {}
+        ),
+    }
+
+
 def plan_sets(state: dict, chosen: list[str], reference: dict) -> dict[str, SetPlan]:
     """Every sample of the chosen sets, and those the run cannot read.
 
@@ -1559,22 +1581,7 @@ class BenchRun:
             "develop": None,
             "started": now(),
             "finished": None,
-            "reference": {
-                "pin": reference["pin"],
-                "version": reference.get("version"),
-                # Only a batch reference says how it ran, by the settings
-                # file's digest (its name stays in the private state): a card
-                # of the per-sample one writes what it always did.
-                **(
-                    {
-                        "mode": "batch",
-                        "settings": (reference.get("settings") or {}).get("sha256"),
-                        "universe": reference.get("universe"),
-                    }
-                    if reference.get("mode") == "batch"
-                    else {}
-                ),
-            },
+            "reference": reference_named(reference),
             "decoys": decoys,
             # Only with the arm: a run without it writes what it always did.
             **({"batch": True} if batch else {}),

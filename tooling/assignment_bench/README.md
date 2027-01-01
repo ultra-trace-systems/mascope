@@ -31,6 +31,7 @@ uv run python tooling/assignment_bench/bench.py review
 uv run python tooling/assignment_bench/bench.py review --record <sheet> --recalibrate
 uv run python tooling/assignment_bench/bench.py status
 uv run python tooling/assignment_bench/bench.py inspect
+uv run python tooling/assignment_bench/bench.py mass-scatter
 ```
 
 - **`init <manifest> [--ref REF]`** builds the instance, or brings it up to
@@ -134,6 +135,11 @@ uv run python tooling/assignment_bench/bench.py inspect
   the env's settings and its filestore. It reads the database in read-only
   sessions, takes no lock, and prints sets by letter and no other name;
   "Looking inside the bench" below.
+- **`mass-scatter [--card PATH]`** reads the committed rows of a card's
+  in-app runs, develop's rolling baseline when no card is named, and prints
+  how far their mass errors sit from their run's centre in units of the width
+  they were scored at; "The mass scatter of a card's rows" below. It reads as
+  `inspect` does.
 - `--checkout DIR` names a `corpus checkout` for a manifest that names
   corpus objects. `--keep-running` leaves the backend up. `--wait` queues
   behind the bench commands that hold the lock or wait for it ("One run at
@@ -1211,6 +1217,33 @@ that). No instrument names either, so it cannot check by hand that a card's
 scrub held against the names the instance stores. That check stays the
 bench's own: every card and every comment is scrubbed again against them
 before it is written or posted ("The scrub", above).
+
+## The mass scatter of a card's rows (`mass-scatter`)
+
+`bench.py mass-scatter` measures whether the widths the engine scores at are
+the scatter its rows show. It prints Markdown tables, per set and pooled per
+instrument class:
+
+| table | what |
+|---|---|
+| Runs | the width each run fitted and scored at, the runs that took their class's width instead, and those whose width was fitted on under 20 anchors or on exactly the minimum; the same for the model the search ranked at |
+| Spread | the mass errors less the run's centre, in widths: the median, the robust and the plain spread. Over all committed rows, the isotope lines, the monoisotopic rows, and the confirmed ones |
+| Cost of the bands | the confirmed rows so far out that one line's mass term falls under the 0.75 or the 0.45 band, and how many would with the prediction's 0.5 ppm taken off that width. A refit held at its floor keeps the floor |
+| Scatter by S/N | the errors' spread in ppm per bin, beside the score's S/N law and the mass gate's |
+
+- **A monoisotopic row is read at two widths:** its run's, and the one its fit
+  used, which adds the line's own S/N. An isotope line is read at the run's
+  alone, since a row records the S/N of its ion's monoisotopic peak only.
+- **Confirmed** means that the reference commits the same formula through the
+  same adduct on the same peak, or that the set's authors' list holds the
+  formula. Both engines use the mass to choose, so it is not proof.
+- **The `check` lines** compare the distances it works out with the ones the
+  runs stored (`provenance.mass_z`).
+- **A card whose runs are gone is refused:** one that reused another card, one
+  whose run put the database back after it, or one read beside another
+  reference than the bench holds now (its pin, version, mode, settings or
+  universe differ). While a run puts the database back, no
+  card can be read; ask again when it has ended.
 
 ## The bench's home
 
