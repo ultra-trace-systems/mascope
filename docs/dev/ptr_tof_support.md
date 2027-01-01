@@ -72,11 +72,14 @@ Scalars are stored as one-element arrays, and strings as fixed-length bytes in l
 | `InstrumentType` | `IoniTof` | Present in A, A′ and B; the cheapest content check |
 | `InstSubType`, `InstSerial#` | absent in A, B | Read by PyTRMS when present; a model name may be here |
 | `Timebin width (ps)` | 109.74 (A), 100 (B) | TDC bin width |
-| `Pulsing Period (ns)` | 20,000 (A), 80,000 (B) | Extraction period; with the bin width, the axis length |
+| `Pulsing Period (ns)` | 20,000 (A), 80,000 (B) | Extraction period. It holds the start delay as well as the axis, so the number of bins comes from the shape of `SPECdata/Intensities` |
+| `Start Delay (ns)` | 22,000 (B) | The part of the period before the first bin: 22,000 ns and 580,001 bins of 0.1 ns make file B's 80,000 ns. Whether file A has it is not on record |
 | `Single Spec Duration (ms)` | 1000 | One cycle |
 | `PoissonDeadTime (ns)`, `PoissonEnabled` | 12, True (A) | Whether dead-time correction was applied at acquisition, and its dead time |
 | `UTC_Offset` | 7200 | Seconds; local time = UTC + offset |
-| `FileCreatedTime_UTC` | 3.73 × 10⁹ | LabVIEW seconds (section 2.4) |
+| `FileCreatedTime_UTC` | 3.73 × 10⁹ (A), absent in B | LabVIEW seconds (section 2.4) |
+| `IC_StartTime` | 3.75 × 10⁹ (B) | LabVIEW seconds; the third column of file B's `Times` counts from it. It is hours before the first cycle, so it is not the file's start |
+| `CPS` | 1 (B) | Not known (section 7) |
 | `AutoCalEnabled`, `AutoCalPeriod (s)` | True, 60 (A) | Re-calibration during acquisition (section 2.7) |
 | `FileBaseName` | `<year>_<month>_<day>\Data_<hour>_...` (A) | How IoniTOF names and folders files |
 | `CountDevice` | a TDC model (A) | Counting electronics |
@@ -86,11 +89,11 @@ Scalars are stored as one-element arrays, and strings as fixed-length bytes in l
 | Path | Shape, type | Content |
 |---|---|---|
 | `SPECdata/Intensities` | cycles × bins, float32, gzip, one chunk per cycle | The spectra, in counts per cycle |
-| `SPECdata/Times` | cycles × 4 (A) or × 3 (B), float64 | A: relative cycle, absolute cycle, LabVIEW seconds, relative seconds. B: cycle, LabVIEW seconds, a second counter |
+| `SPECdata/Times` | cycles × 4 (A) or × 3 (B), float64 | A: relative cycle, absolute cycle, LabVIEW seconds, relative seconds. B: absolute cycle (21,690 in its first row), LabVIEW seconds, seconds since `IC_StartTime` |
 | `SPECdata/AverageSpec` | bins (A) | Mean spectrum |
 | `CALdata/Mapping` | 3 × 2 (A) | Calibration points: m/z, bin |
-| `CALdata/Spectrum` | cycles × 2 (A) | Calibration `(a, b)` per cycle (section 2.5) |
-| `AddTraces/<group>/Data`, `/Info` | cycles × n float32; 2 × n strings | Per-cycle instrument values; `Info` rows are names and units, as `_Set`/`_Act` pairs. A: `PTR-Reaction`, `PTR-Instrument`, `PTR-Misc`, `DataCollection`, `Sequencer`, `TOFSupply`. B: `PTR-Instrument`, `Misc` |
+| `CALdata/Spectrum` | cycles × 2 (A) | Calibration `(a, b)` per cycle (section 2.5). B keeps its own in `AddTraces/Misc` |
+| `AddTraces/<group>/Data`, `/Info` | cycles × n float32; 2 × n strings | Per-cycle instrument values; `Info` rows are names and units, as `_Set`/`_Act` pairs. A: `PTR-Reaction`, `PTR-Instrument`, `PTR-Misc`, `DataCollection`, `Sequencer`, `TOFSupply`. B: `PTR-Instrument`, and `Misc`, which holds IoniTOF's own calibration per cycle among its 56 traces (section 2.5) |
 | `CalcTraces/Data`, `/Info` | cycles × n (A) | IoniTOF's calculated traces (primary-ion totals, PerMaSCal ratios), with their formulas in `Info` |
 | `TRACEdata/TraceRaw`, `TraceCorrected`, `TraceConcentration`, `TraceInfo` | cycles × peaks (A) | IoniTOF's own peak traces; `TraceInfo` rows: index, label, centre, low, high, multiplier, k-rate, transmission |
 | `PTR-PrimaryIons/Descriptions`, `/Masses_Factors` | 10; 10 × 2 × 10 (A) | Primary ions by index: name, then m/z and multiplier rows (H3O+ at 21.0221 × 500, i.e. measured on H3¹⁸O+) |
@@ -107,12 +110,25 @@ multiplier and resolution.
   dead-time corrected at acquisition when `PoissonEnabled` is set. That is a flag per file, so
   the reader records it (MAS-1601) rather than assume it. There is no single-ion signal to
   divide by. Mascope's TOF signal is ions per second per time bin (the TOFWERK reader converts
-  TofDaq's mV to that), so the reader divides each row by the cycle length (MAS-1599). Spectra
-  are sparse: 3% (B) to 11% (A) of bins are non-zero.
+  TofDaq's mV to that), so the reader divides each row by the cycle length. Spectra are sparse:
+  3% (B) to 11% (A) of bins are non-zero.
+* **Cycle length:** one for the file. It is `Single Spec Duration (ms)` when any two cycles in
+  a row are spaced by that length in `SPECdata/Times`, within 5%, or when the mean spacing is. A
+  cycle is never longer than its spacing, so the longer ones are pauses. Late timestamps and a
+  coarse clock even out in the mean. When neither agrees, the length is the median spacing.
+  Spacings are counted per row, so a row that was never written makes no cycle longer. A file of
+  two cycles with a pause between them reads the pause as the length: nothing in it tells them
+  apart.
 * **Times:** LabVIEW seconds count from 1904-01-01 UTC, 2,082,844,800 s before the Unix epoch.
-  The root `UTC_Offset` gives local time.
+  The root `UTC_Offset` gives local time. A file's start is its first cycle's time in
+  `SPECdata/Times`, in both layouts. No root attribute gives it in both. When the clock was set
+  back during the acquisition, the reader moves the later times on, so that they rise with the
+  rows, and logs it.
+* **Cycles never written:** a row with no time, and the rows at the end whose spectrum is all
+  zero. The reader leaves them out and says how many there were.
 * **AddTraces** values are float32 per cycle; units sit in the second `Info` row, sometimes
-  padded with spaces (`sccm   `). Names differ between generations (section 2.6).
+  padded with spaces (`sccm   `). Names can be padded too: in file B an actual value with a unit
+  has a trailing space (`p-Drift_Act `). Names differ between generations (section 2.6).
 
 ### 2.5 Mass calibration
 
@@ -123,15 +139,34 @@ is TofDaq's mass calibration mode 0, `i = p1·√m + p2`, which Mascope already 
 
 Check on file A's first cycle: a = 6786.033, b = −25,766.73 puts m/z 21.0221 at bin 5,346.1,
 and `CALdata/Mapping` lists 5,346.07. File A calibrates on H3¹⁸O+ (21.022), C6H5I+ (203.943)
-and C6H4I2·H+ (330.848), the last two from Ionicon's PerMaSCal standard. File B's points are
-NH3+ (17.026), C2H4O2·H+ (61.028) and C11H18·H+ (151.148), chosen by its authors.
+and C6H4I2·H+ (330.848), the last two from Ionicon's PerMaSCal standard.
+
+A file can hold more than one calibration. The reader takes the first of these that has a pair,
+and returns which it was:
+
+1. `CALdata/Spectrum`: a pair per cycle (the acquisition layout).
+2. `CALdata/Mapping`, when `Spectrum` is empty: one pair for the file, fitted to the calibration
+   points by least squares on `bin = a·√m + b`.
+3. `AddTraces/Misc`: a pair per cycle, in the traces
+   `Misc.DataCollection.ACQ_SRV_MassCal_a_Act` and `Misc.DataCollection.ACQ_SRV_MassCal_b_Act`
+   (the reduced layout).
+4. `PROCESSED/MassCalibration/ParametersData`: a later recalibration.
+
+The acquisition's own comes first because an untouched file has nothing else. `PROCESSED` exists
+only once a tool has been over the file, so a reader that leaned on it would read file B and fail
+on a file straight from the instrument. File B's recalibration is its authors', on NH3+ (17.026),
+C2H4O2·H+ (61.028) and C11H18·H+ (151.148). How accurate the chosen calibration is matters less:
+milestone 3 refits the axis.
+
+A cycle whose pair was never written goes by the last one before it. The pair for the whole file
+is the median of its cycles' until MAS-1600 chooses the axis they are put on.
 
 ### 2.6 Two IoniTOF layouts, and TofDaq's
 
 | | Acquisition layout (A) | Reduced layout (B) |
 |---|---|---|
 | `SPECdata/Times` | 4 columns | 3 columns |
-| Calibration | `CALdata/Spectrum` per cycle, `CALdata/Mapping` | only `PROCESSED/MassCalibration` |
+| Calibration | `CALdata/Spectrum` per cycle, `CALdata/Mapping` | `AddTraces/Misc` per cycle; file B also has its authors' recalibration, `PROCESSED/MassCalibration` |
 | Drift conditions | `AddTraces/PTR-Reaction`: `Udrift_Act`, `p-Drift_Act`, `T-Drift_Act`, `E/N_Act`, `PrimIon_Act`, `TransSet_Act` | no `PTR-Reaction`; `p-Drift_Act`, `T-Drift_Act` and `FUS_*` voltages in `PTR-Instrument`; no E/N, no primary-ion index |
 | Primary ions, transmission | `PTR-PrimaryIons`, `PTR-Transmission` | only under `PROCESSED/` (H3O+, O2+, NH4+, NO+ listed) |
 | IoniTOF traces | `TRACEdata`, `CalcTraces` | none |
@@ -139,8 +174,9 @@ NH3+ (17.026), C2H4O2·H+ (61.028) and C11H18·H+ (151.148), chosen by its autho
 Whether B's layout is what current IoniTOF writes is unknown until MAS-1596 brings untouched
 files. The authors' published code does not remove groups (section 2.1), so the missing ones
 were most likely never written, but a step not in the record could have removed them. The
-reader therefore detects the layout and has one accessor per layout (MAS-1599), and MAS-1618
-checks it on untouched files.
+reader (`libraries/ionicon/src/mascope_ionicon/ionitof.py`) therefore tells the layouts apart, by
+the columns of `SPECdata/Times`, and has one accessor per layout. It refuses a layout it does not
+know and says what the file holds. MAS-1618 checks it on untouched files.
 
 **The third layout is TofDaq's, with Ionicon's PTR groups beside the spectra.** All thirteen
 ptairData files have it (section 2.1). Ionicon's PTR-Manager acquired them through TOFWERK's
@@ -189,8 +225,9 @@ What it means for the two checks and the converter:
   file without its attributes fails, as a TOFWERK file without them does.
 
 ptairMS also shows two things of IoniTOF's acquisition layout that file A does not. It handles
-an empty `CALdata/Spectrum` by solving `(a, b)` from the first two points of `CALdata/Mapping`,
-and it looks for the drift conditions in `PTR-Instrument` too, under names such as
+an empty `CALdata/Spectrum` by solving `(a, b)` from the first two points of `CALdata/Mapping`
+(Mascope's reader fits all of them, section 2.5; no file at hand has an empty one), and it looks
+for the drift conditions in `PTR-Instrument` too, under names such as
 `Udrift[Act]` and `Temp: T-Drift[Act]`.
 
 ### 2.7 The m/z axis moves within a file
@@ -201,7 +238,12 @@ bin's m/z under each cycle's calibration against the file's mean calibration:
 | File | Distinct `(a, b)` | m/z 21 | m/z 59 | m/z 137 | m/z 300 |
 |---|---|---|---|---|---|
 | A (3 periods of 60 s) | 3 of 129 | −241 to +221 ppm | −174 to +159 | −139 to +127 | −118 to +107 |
-| B (every cycle) | 478 of 481 | ±23 ppm (sd 7.8) | ±8 (sd 2.9) | ±23 (sd 6.9) | ±33 (sd 9.7) |
+| B, IoniTOF's own (a step about every 6 s, set to 5 s) | 81 of 481 | −5 to +3 ppm (sd 1.5) | −4 to +5 (sd 2.1) | −6 to +11 (sd 3.2) | −8 to +14 (sd 4.0) |
+| B, the `PROCESSED` recalibration (every cycle) | 478 of 481 | ±23 ppm (sd 7.8) | ±8 (sd 2.9) | ±23 (sd 6.9) | ±33 (sd 9.7) |
+
+The reader takes IoniTOF's own (section 2.5), which was measured on 2027-01-01. File B's
+recalibration puts a bin, on average over the cycles, +13 ppm from it at m/z 21, −49 at 59, −81 at
+137 and −101 at 300.
 
 Mascope sums cycles into one spectrum and integrates peaks per cycle on one axis per file,
 which holds for TofDaq files. Summed on the raw bins, file A's peaks would be smeared by a large
@@ -213,8 +255,9 @@ say. A poor auto-calibration fit in one period would otherwise blur the sum, not
 ### 2.8 Sizes
 
 File A is 7.5 MB on disk, 80 MB of float32 spectra. File B is 65 MB on disk, 1.1 GB of spectra.
-The Zenodo record's largest files are 1.1 GB on disk. Rows are separate gzip chunks, so a
-reader can stream cycle by cycle. A five-cycle copy of file B compresses to about 530 kB
+The Zenodo record's largest files are 1.1 GB on disk. Rows are separate gzip chunks, so the
+reader streams cycle by cycle: summing file B takes 3 s and some 40 MB of memory on the agent
+host. A five-cycle copy of file B compresses to about 530 kB
 (gzip 9 with shuffle), which is the fixture (MAS-1598).
 
 ## 3. How Mascope reads TOF data today
@@ -425,6 +468,10 @@ Out of scope here, possible follow-ups:
   is unchecked. And the file that kept its settings has TofDaq recalibrating every 60 writes,
   which none of these short files reaches: a longer one may carry an axis that moves within the
   file (section 2.7), which `H5Processor` does not follow.
+* **Counts per cycle or per second.** Section 2.4 takes the intensities as counts per cycle, and
+  the reader divides them by the cycle length. Files A and B have 1 s cycles, where the two are
+  the same number, so neither shows it, and what file B's `CPS` attribute (1) means is not known.
+  A file with another cycle length would show it (MAS-1618).
 * **Files open during acquisition.** IoniTOF keeps a file open while acquiring. The
   converter's watcher already holds a file until its size is stable across a poll, so the
   File Agent is where a half-written file could be sent (MAS-1605). The content check must not
