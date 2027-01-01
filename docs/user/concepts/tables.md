@@ -242,7 +242,7 @@ here.
 
 | Column | Meaning |
 | --- | --- |
-| `consensus_target_id` | The target compound the consensus names: the one every member reading the consensus formula that was matched to a target agrees on. It is set even for a compound with no name and no InChIKey, which `reference_listing` leaves out. `None` where no member names one, or where they disagree. |
+| `consensus_target_id` | The target compound the consensus names: the one every member reading the consensus formula that was matched to a target agrees on. It is set even for a compound with no name and no InChIKey, which `reference_listing` leaves out. `None` where no member names one, where they disagree, or where the compound has been deleted since. |
 
 ## Rows that repeat, and rows that are missing
 
