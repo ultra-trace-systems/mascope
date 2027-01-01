@@ -218,15 +218,24 @@ noise take the guide's Grey 600, `#5C5D5A`.
 
 Every other colour a chart under `lib/charts` draws (the grid, the TIC's
 diamonds, the Sum line, the matched peak, the sample spectrum's peaks, tiers,
-focused, previewed and theoretical peaks) is named once per theme in `ink` in `colors.js`, and a
+focused, previewed and theoretical peaks, a stitched spectrum's segment
+boundaries) is named once per theme in `ink` in `colors.js`, and a
 chart reads the set of the theme in use, `chartInk(app.ui.darkmode.active)`. A
 chart names no colour of its own: `colors.spec.js` reads the charts' sources
 for a hex, an `rgb()` or a colour name and fails on one, so a light theme's
 grey cannot reach the dark ground again (MAS-159; the grid was `#333333` at
 60 % in both themes, 1.2:1 on the dark grounds). The same spec measures every
-dark colour but the grid at 3:1 or more on the dark grounds, and names the
-light colours that fall short: the candidate tier, the below-assignability
-tier and the focused peak (#4105). The assignment time series' dotted Sum
+colour of both themes but the grid at 3:1 or more on all of its theme's
+grounds. Three colours of the sample spectrum differ per theme for that
+(#4105):
+
+| Colour | Light | Dark |
+|---|---|---|
+| Candidate tier | `#8a6200`, the light `--state-warning` (4.8:1 or more) | `#d99a2b` (6.5:1 or more) |
+| Below-assignability tier | `#6f83a6` (3.3:1 or more) | `#8a94a6` (5.2:1 or more) |
+| Focused peak | `#cf6b59` (3.1:1 or more) | `#fb8f74` (7.0:1 or more) |
+
+The assignment time series' dotted Sum
 line is the guide's Grey 600, `#5C5D5A`, on light (5.9:1 or more) and
 `#9aa2b1` on dark (6.2:1 or more); `#9aa2b1` on light was 2.3 to 2.6:1
 (#3874).

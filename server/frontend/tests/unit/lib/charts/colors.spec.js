@@ -150,47 +150,48 @@ describe('ink', () => {
     )
   })
 
-  it('reads at 3:1 on every dark ground with every colour but the grid', () => {
-    expect(below('dark')).toEqual([])
-  })
+  it.each(['light', 'dark'])(
+    'reads at 3:1 on every %s ground with every colour but the grid',
+    (theme) => {
+      expect(below(theme)).toEqual([])
+    }
+  )
 
-  it('names the light colours that read below 3:1, and no others', () => {
-    // Kept as the charts drew them before the dark-mode audit (MAS-159), which
-    // changed only the grid in the light theme. They are #4105's: a fix takes
-    // its colour off this list, as #3874's took the Sum line off.
-    expect(below('light')).toEqual(['focusedPeak', 'tiers.candidate', 'tiers.below_assignability'])
-  })
-
-  it('keeps the light theme as the charts drew it, but for the grid, the Sum line and the matched peak', () => {
-    // The literals the charts named before they read them from here: `grey`
-    // is #808080, `red` #ff0000, `#222` #222222. The grid was #33333399, the
-    // Sum line #9aa2b1 (#3874), and the matched peak the backend's white.
+  it('draws these colours in the light theme', () => {
+    // Pinned, so a colour changes here on purpose.
     expect(ink.light).toEqual({
       grid: '#00000026',
       tic: '#222222',
       sum: '#5c5d5a',
       matchedPeak: '#222222',
       peak: '#808080',
-      focusedPeak: '#fb8f74',
+      focusedPeak: '#cf6b59',
       previewPeak: '#ff0000',
       theoretical: '#d1345b',
+      boundary: '#888888',
       tiers: {
         assigned: '#1f9d63',
-        candidate: '#d99a2b',
-        below_assignability: '#8a94a6',
+        candidate: '#8a6200',
+        below_assignability: '#6f83a6',
         reagent: '#8a5ed0',
         unassigned: '#808080'
       }
     })
   })
 
-  it('moves the grid in the dark theme, and keeps the TIC, the Sum line and the matched peak as they were there', () => {
+  it('draws these colours differently in the dark theme, and the rest the same', () => {
     expect(ink.dark).toEqual({
       ...ink.light,
       grid: '#ffffff2e',
       tic: '#888888',
       sum: '#9aa2b1',
-      matchedPeak: '#ffffff'
+      matchedPeak: '#ffffff',
+      focusedPeak: '#fb8f74',
+      tiers: {
+        ...ink.light.tiers,
+        candidate: '#d99a2b',
+        below_assignability: '#8a94a6'
+      }
     })
   })
 
@@ -296,8 +297,7 @@ describe.each(['light', 'dark'])('the %s grid', (theme) => {
   })
 
   it('reads fainter on every ground than any colour a chart draws over it', () => {
-    // A grid as strong as a series crowds the series (MAS-159). The light
-    // colours below 3:1 are drawn too, so they count here as well.
+    // A grid as strong as a series crowds the series (MAS-159).
     const marks = [
       ...flatten(ink[theme])
         .filter(([path]) => path !== 'grid')

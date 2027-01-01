@@ -289,9 +289,10 @@ describe('where two runs meet', () => {
   })
 
   it('is drawn as a line the height of the plot at that m/z', () => {
-    const [first] = boundaryShapes(runs)
+    const [first] = boundaryShapes(runs, '#123456')
     expect(first).toMatchObject({ type: 'line', xref: 'x', yref: 'paper', x0: 67, x1: 67 })
     expect([first.y0, first.y1]).toEqual([0, 1])
+    expect(first.line.color).toBe('#123456')
     expect(boundaryShapes(runs)).toHaveLength(4)
   })
 })

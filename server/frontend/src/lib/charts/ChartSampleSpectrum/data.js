@@ -401,7 +401,7 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
   ])
 
   // Where a stitched spectrum's scan ranges meet, as layout shapes
-  const shapes = computed(() => boundaryShapes(spectrumData.value?.runs))
+  const shapes = computed(() => boundaryShapes(spectrumData.value?.runs, ink.value.boundary))
 
   // unload data and switch tab if necessary
   function unload() {
