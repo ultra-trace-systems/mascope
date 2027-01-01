@@ -285,6 +285,8 @@ def restore_member(member: Any, state: dict) -> None:
     """Put an archived state back on a member."""
     member.candidate = state.get("candidate")
     member.target_compound_id = state.get("target_compound_id")
+    # An archive made before the flag holds none: read as it did then.
+    member.target_read = bool(state.get("target_read"))
     member.tier = state.get("tier")
     member.fit_score = state.get("fit_score")
     member.role = state.get("role")

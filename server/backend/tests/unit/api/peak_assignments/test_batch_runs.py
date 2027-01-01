@@ -12,6 +12,7 @@ import pytest
 from mascope_backend.api.new.peak_assignments.batch_peaks import compute_consensus
 from mascope_backend.api.new.peak_assignments.batch_peaks_records import (
     _batch_peak_meta,
+    _snapshot_member_targets,
 )
 from mascope_backend.api.new.peak_assignments.batch_runs import (
     BATCH_RUN_KEEP,
@@ -25,6 +26,7 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     snapshot_partition_samples,
     snapshot_series,
 )
+from mascope_backend.api.new.peak_assignments.listing import consensus_target_id
 
 
 def _member(sample, peak, **over):
@@ -80,7 +82,9 @@ def _anchor(**over):
 def test_member_arrays_are_parallel_and_in_sample_order():
     arrays = member_arrays(
         [
-            _member("s2", "p9", intensity=20.0, target_compound_id="tc-2"),
+            _member(
+                "s2", "p9", intensity=20.0, target_compound_id="tc-2", target_read=True
+            ),
             _member("s1", "p1", intensity=10.0),
         ]
     )
@@ -90,7 +94,31 @@ def test_member_arrays_are_parallel_and_in_sample_order():
     assert arrays["intensities"] == [10.0, 20.0]
     # Each member's own target compound, as the batch ledger names one off it.
     assert arrays["target_compound_ids"] == [None, "tc-2"]
+    # And whether the fold read it; a member without the flag reads false.
+    assert arrays["target_reads"] == [False, True]
     assert {len(v) for v in arrays.values()} == {2}
+
+
+def test_a_snapshot_serves_the_member_targets_the_live_ledger_did():
+    """MAS-1218: the snapshot's members carry whether the fold read their
+    target, so an earlier run names the consensus target the live ledger
+    named. One taken before the flag reads every member as unread, and one
+    taken before the targets as naming none: each as the ledger read then."""
+    candidates = [{"formula": "C6H12O6", "target_compound_id": "tc-glucose"}]
+    members = [
+        _member("s1", "p1", target_compound_id=None, target_read=True),
+        _member("s2", "p2", target_compound_id="tc-fructose", target_read=True),
+    ]
+    row = SimpleNamespace(members=member_arrays(members))
+    served = _snapshot_member_targets(row)
+    assert served == [(0, None, True), (0, "tc-fructose", True)]
+    assert consensus_target_id(candidates, "C6H12O6", served) == "tc-fructose"
+    del row.members["target_reads"]
+    served = _snapshot_member_targets(row)
+    assert served == [(0, None, False), (0, "tc-fructose", False)]
+    assert consensus_target_id(candidates, "C6H12O6", served) is None
+    del row.members["target_compound_ids"]
+    assert _snapshot_member_targets(row) == [(0, None, False), (0, None, False)]
 
 
 def test_the_snapshot_row_carries_the_consensus_the_registry_and_the_members():

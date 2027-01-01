@@ -292,7 +292,8 @@ async def _with_consensus_targets(
     as the sample ledger reads it. A live anchor's members are read in one
     grouped statement over the served anchors, whatever their number
     (:func:`_member_targets`); a snapshot's ride in its member arrays, and one
-    taken before the members kept their targets answers off its registry.
+    taken before the members kept their targets, or before they said whether
+    the fold read them, answers off its registry as it did then.
 
     :param session: An open async session.
     :param data: The served records, one per row, modified in place.
@@ -319,12 +320,12 @@ async def _with_consensus_targets(
 
 async def _member_targets(
     session, batch_peak_ids: list[str]
-) -> dict[str, list[tuple[int, Optional[str]]]]:
-    """Each anchor's distinct (registry index, own target) pairs among its
-    assigned members: one grouped read, the ids as one array parameter, so a
-    ledger of any size stays one statement, planned for that array (as
-    :func:`_with_member_levels` reads)."""
-    found: dict[str, list[tuple[int, Optional[str]]]] = defaultdict(list)
+) -> dict[str, list[tuple[int, Optional[str], bool]]]:
+    """Each anchor's distinct (registry index, own target, whether the fold
+    read it) triples among its assigned members: one grouped read, the ids as
+    one array parameter, so a ledger of any size stays one statement, planned
+    for that array (as :func:`_with_member_levels` reads)."""
+    found: dict[str, list[tuple[int, Optional[str], bool]]] = defaultdict(list)
     if not batch_peak_ids:
         return found
     query = (
@@ -332,6 +333,7 @@ async def _member_targets(
             BatchPeakOccurrence.batch_peak_id,
             BatchPeakOccurrence.candidate,
             BatchPeakOccurrence.target_compound_id,
+            BatchPeakOccurrence.target_read,
         )
         .where(
             BatchPeakOccurrence.batch_peak_id
@@ -342,24 +344,32 @@ async def _member_targets(
             BatchPeakOccurrence.batch_peak_id,
             BatchPeakOccurrence.candidate,
             BatchPeakOccurrence.target_compound_id,
+            BatchPeakOccurrence.target_read,
         )
     )
     await session.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
     rows = (await session.execute(query)).all()
     await session.execute(text("SET LOCAL plan_cache_mode = DEFAULT"))
-    for batch_peak_id, candidate, target_compound_id in rows:
-        found[batch_peak_id].append((candidate, target_compound_id))
+    for batch_peak_id, candidate, target_compound_id, target_read in rows:
+        found[batch_peak_id].append((candidate, target_compound_id, bool(target_read)))
     return found
 
 
-def _snapshot_member_targets(row) -> list[tuple[Any, Optional[str]]]:
-    """A snapshot row's (registry index, own target) per member; every target
-    None in a snapshot taken before the members kept one."""
+def _snapshot_member_targets(row) -> list[tuple[Any, Optional[str], bool]]:
+    """A snapshot row's (registry index, own target, whether the fold read
+    it) per member, as the live ledger served them when it was taken: every
+    target None in a snapshot taken before the members kept one, and every
+    flag false in one taken before they said whether the fold read it."""
     arrays = row.members if isinstance(row.members, dict) else {}
     candidates = arrays.get("candidates") or []
     targets = arrays.get("target_compound_ids") or []
+    reads = arrays.get("target_reads") or []
     return [
-        (candidate, targets[i] if i < len(targets) else None)
+        (
+            candidate,
+            targets[i] if i < len(targets) else None,
+            bool(reads[i]) if i < len(reads) else False,
+        )
         for i, candidate in enumerate(candidates)
     ]
 

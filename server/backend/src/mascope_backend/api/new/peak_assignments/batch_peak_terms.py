@@ -466,8 +466,11 @@ def candidate_index(
         the first member's compound, and an isomer a later member matched
         through the same ion is not on it: each member keeps its own
         (``BatchPeakOccurrence.target_compound_id``), and the entry's answers
-        only for a member that names none (``fold_view.member_target_id``,
-        ``listing.consensus_target_id``). Not part of the match.
+        only for a member whose own the fold did not read - folded before it
+        kept one, or re-pointed since (``target_read`` false;
+        ``fold_view.member_target_id``, ``listing.consensus_target_id``). A
+        member the fold read that matched none names none. Not part of the
+        match.
     :return: The position the member's row should name.
     """
     for index, entry in enumerate(candidates):

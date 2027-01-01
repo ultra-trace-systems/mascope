@@ -3411,13 +3411,21 @@ class BatchPeakOccurrence(Base):
     # where the fold brought it from the target library: two isomeric
     # compounds share a registry entry, which keeps the first one only. NULL
     # on a member no target matched, on one a batch stage rewrote
-    # (``batch_peaks.mark_member``), and on one folded before the column, which
-    # the readers answer off its registry entry (``fold_view.member_target_id``).
+    # (``batch_peaks.mark_member``), and on one folded before the column.
     # Shown, never read by a tier. SET NULL with the compound, indexed only
     # where set: most members name none.
     target_compound_id: Mapped[Optional[str]] = mapped_column(
         String(16),
         ForeignKey("target_compound.target_compound_id", ondelete="SET NULL"),
+    )
+    # Whether ``target_compound_id`` is what the member's own sample matched,
+    # None included: true on every member a fold writes, with or without a
+    # target (MAS-1218). False on a member folded before the flag and on one
+    # a batch stage, a pin or an import re-pointed, which takes it off with
+    # the target; the readers answer those off the registry entry instead
+    # (``fold_view.member_target_id``, ``listing.consensus_target_id``).
+    target_read: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
     )
     # The member's per-sample role and, for an isotopologue, the anchor its
     # owning peak folded into in the same sample. NULL when the owner is unknown

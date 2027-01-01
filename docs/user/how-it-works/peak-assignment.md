@@ -3014,11 +3014,14 @@ the rest of the batch saw at that m/z. Where this sample's peak was matched to a
 target compound, **Compound** and the inspector show *target* and that compound's
 name, as the batch ledger does. Two samples whose peaks were matched to two isomers
 through the same ion, glucose in one and fructose in the other, each show their own.
+A peak its sample matched to no target when the sample was last folded shows none,
+even where another sample matched the same identity to one.
 A peak folded into the batch before the batch kept each sample's target, or one a
 batch step such as *Search untargeted* or a pin on the batch peak has re-read since,
 shows the target another member of the batch matched the same identity to, which this
 peak itself may not have been matched to; folding the sample again (*Re-assign from
-scratch*) shows its own. It carries no mass error or isotope label, and
+scratch*) shows its own. A batch step's claim that is withdrawn puts the peak's own
+target back. It carries no mass error or isotope label, and
 it cannot be edited by hand &mdash; assign the sample for a ledger of its own. Verdicts
 can still be recorded against it.
 
@@ -4544,8 +4547,10 @@ It names one only where every member reading the consensus formula that was matc
 a target was matched to the same one. Where members were matched to two isomers of the
 formula, glucose and fructose read through the same ion, it names none: a target is
 shown under the formula, never part of the reading, and each sample's ledger still
-shows its own. A batch ledger folded before the target was recorded shows it once its
-samples are folded again. The column a ledger is sorted by is kept per ledger - it
+shows its own. A member matched to no target counts as naming none: a sample folded
+again after its target list changed no longer counts as the compound it was matched to
+before. A batch ledger folded before the target was recorded, or before the batch noted
+which members were matched to none, shows it once its samples are folded again. The column a ledger is sorted by is kept per ledger - it
 survives the switch between the *Batch peaks* ledger and a sample's ledger, and a reload.
 
 Because a batch peak is one identity for a species across the batch, the focused peak

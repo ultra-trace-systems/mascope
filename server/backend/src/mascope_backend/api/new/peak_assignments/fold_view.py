@@ -24,9 +24,10 @@ label, no target ids, no evidence (the source is the registry entry's, where
 the member that brought the identity recorded one). Those are per-sample numbers a
 run computes and a member does not carry; the design note leaves them to an
 on-demand re-score. The target compound is the one the member's own sample
-matched (``BatchPeakOccurrence.target_compound_id``), else, for a member folded
-before the member kept one, its registry entry's (``batch_peaks.candidate_index``),
-shared by every member of that identity. Neither is a claim the batch makes
+matched (``BatchPeakOccurrence.target_compound_id``), None included where the
+fold read it (``target_read``), else, for a member folded before the member
+kept one or re-pointed since, its registry entry's
+(``batch_peaks.candidate_index``), shared by every member of that identity. Neither is a claim the batch makes
 about the row, so it stays out of ``target_compound_id``: the ledger and detail
 reads only put what that compound declares on ``reference_listing``
 (:func:`member_target_id`), as the batch ledger does for its consensus.
@@ -341,10 +342,13 @@ def member_target_id(member: Any, anchor: Any) -> str | None:
     The member's own (``BatchPeakOccurrence.target_compound_id``), which the
     fold writes: two members that matched two isomeric compounds through one
     ion share a registry entry, and the entry keeps the first compound only.
-    Where the member names none - folded before it kept one, or re-pointed by
-    a batch stage, a pin or an import (``batch_peaks.mark_member``) - its
-    registry entry answers, as it did for every member before, until the
-    sample folds again.
+    A member the fold wrote (``target_read``) reads its own and nothing else:
+    one whose peak matched no target names none, though an earlier member
+    brought a compound to its entry (MAS-1218). Where the fold did not read
+    it - folded before the flag, or re-pointed by a batch stage, a pin or an
+    import (``batch_peaks.mark_member``) - its own answers where set, else its
+    registry entry, as it did for every member before, until the sample folds
+    again.
 
     Only for the display (``reference_listing.target``, through
     :func:`~mascope_backend.api.new.peak_assignments.target_listing.with_target_listings`'s
@@ -359,8 +363,8 @@ def member_target_id(member: Any, anchor: Any) -> str | None:
     :return: The compound id, or None.
     """
     own = getattr(member, "target_compound_id", None)
-    if own:
-        return own
+    if own or getattr(member, "target_read", False):
+        return own or None
     identity = resolve_candidate(anchor.candidates, member.candidate)
     return identity.get("target_compound_id") or None
 

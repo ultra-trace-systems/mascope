@@ -37,11 +37,13 @@ def resolution_from_tol_ppm(
 def member_state(member: Any) -> dict:
     """What a member reads - the fields a curation may overwrite and a release
     puts back. ``tier`` and ``role`` stay as the codes the row stores; the
-    member's own target compound goes with its ``candidate``."""
+    member's own target compound goes with its ``candidate``, and with it
+    whether the fold read it (``target_read``)."""
     return {
         "sample_item_id": _member(member, "sample_item_id"),
         "candidate": _member(member, "candidate"),
         "target_compound_id": _member(member, "target_compound_id"),
+        "target_read": bool(_member(member, "target_read")),
         "tier": _member(member, "tier"),
         "fit_score": _member(member, "fit_score"),
         "role": _member(member, "role"),
@@ -96,17 +98,20 @@ def mark_member(member: Any, stage: Optional[str]) -> None:
     with no stage, take the mark off: a person's or an import's reading is
     not the batch's.
 
-    Either way the member's own target compound comes off: that is what its
-    sample matched the fold's reading to, and the member is about to read
-    another identity, a stage's claim or a person's pin or an import. A
-    stage's mark keeps it under ``before``, so a withdrawn claim puts it back
-    (:func:`restore_marked`); a pin archives it with the rest of the member
-    (``measured_state``), so its release puts it back. Until then the member
-    is read as one folded without it (``fold_view.member_target_id``). Its
-    stated level comes off and goes back too.
+    Either way the member's own target compound comes off, and the flag that
+    says the fold read it (``target_read``): that is what its sample matched
+    the fold's reading to, and the member is about to read another identity,
+    a stage's claim or a person's pin or an import. A stage's mark keeps both
+    under ``before``, so a withdrawn claim puts them back
+    (:func:`restore_marked`); a pin archives them with the rest of the member
+    (``measured_state``), so its release puts them back. Until then the
+    member is read as one folded before it kept a target, off its new
+    identity's registry entry (``fold_view.member_target_id``). Its stated
+    level comes off and goes back too.
     """
     member.batch_written = None if stage is None else batch_mark(member, stage)
     member.target_compound_id = None
+    member.target_read = False
     restore_level(member, {})
 
 
@@ -132,6 +137,8 @@ def restore_marked(member: Any, stage: str) -> bool:
         "p_correct",
     ):
         setattr(member, key, before.get(key))
+    # A mark made before the flag holds none: the member reads as it did then.
+    member.target_read = bool(before.get("target_read"))
     restore_level(member, before)
     member.batch_written = before.get("batch_written")
     return True

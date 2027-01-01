@@ -541,3 +541,18 @@ def test_the_target_shown_is_the_members_own_over_its_entrys():
     # A member of an entry with no target still shows its own.
     assert member_target_id(fructose, _anchor()) == "tc-fructose"
     assert member_row(fructose, anchor)["target_compound_id"] is None
+
+
+def test_a_member_the_fold_read_shows_its_own_target_or_none():
+    """MAS-1218: a member the fold wrote (``target_read``) reads its own and
+    nothing else. Folded again with no target, it shows none, though the
+    entry still keeps the compound it brought earlier; a member without the
+    flag (folded before it, or re-pointed) still shows the entry's."""
+    anchor = _anchor()
+    anchor.candidates = [{**_REGISTRY[0], "target_compound_id": "tc-glucose"}]
+    refolded = _member(candidate=0, target_compound_id=None, target_read=True)
+    assert member_target_id(refolded, anchor) is None
+    fructose = _member(candidate=0, target_compound_id="tc-fructose", target_read=True)
+    assert member_target_id(fructose, anchor) == "tc-fructose"
+    unread = _member(candidate=0, target_compound_id=None, target_read=False)
+    assert member_target_id(unread, anchor) == "tc-glucose"

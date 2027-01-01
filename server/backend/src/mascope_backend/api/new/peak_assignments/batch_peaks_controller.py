@@ -267,14 +267,24 @@ async def _seeds_batch_peaks(session, sample_batch_id: str) -> bool:
     )
 
 
-def _member_candidate(registry: list, row, provenance: dict) -> tuple[int, str | None]:
+#: What the fold writes of a member's own identity where its row brings none:
+#: no registry entry, no target, and the target read all the same.
+_NO_CANDIDATE = {"candidate": None, "target_compound_id": None, "target_read": True}
+
+
+def _member_candidate(registry: list, row, provenance: dict) -> dict:
     """A folded row's index into its anchor's registry (``registry`` extended
     in place, :func:`~mascope_backend.api.new.peak_assignments.batch_peaks.
-    candidate_index`), and the target compound the member keeps as its own.
+    candidate_index`), and the target compound the member keeps as its own:
+    the member's ``candidate``, ``target_compound_id`` and ``target_read``.
 
     The member keeps its own beside the registry's: an isomer of the compound
     an earlier member brought through the same ion shares that member's entry,
-    which keeps the first one (``fold_view.member_target_id``).
+    which keeps the first one (``fold_view.member_target_id``). None is the
+    member's own too: the fold marks every member it writes as read
+    (``target_read``, as :data:`_NO_CANDIDATE` does for a row with no
+    identity), so one that matched no target names none rather than the
+    entry's (MAS-1218).
     """
     target_compound_id = getattr(row, "target_compound_id", None) or None
     candidate = candidate_index(
@@ -286,7 +296,11 @@ def _member_candidate(registry: list, row, provenance: dict) -> tuple[int, str |
         listing=reference_listing(provenance.get("reference_identities")),
         target_compound_id=target_compound_id,
     )
-    return candidate, target_compound_id
+    return {
+        "candidate": candidate,
+        "target_compound_id": target_compound_id,
+        "target_read": True,
+    }
 
 
 def _owner_anchor(row, anchor_of_assignment: dict[str, str]) -> str | None:
@@ -554,15 +568,13 @@ async def fold_sample_into_batch_peaks(
         for f in folded:
             r = f.peak["row"]
             provenance = r.provenance if isinstance(r.provenance, dict) else {}
-            candidate, target_compound_id = None, None
+            own = _NO_CANDIDATE
             if r.assigned_formula or (r.role in SOURCE_ROLES and r.ion_formula):
                 if f.batch_peak_id not in registries:
                     registries[f.batch_peak_id] = list(
                         rows_by_id[f.batch_peak_id].candidates or []
                     )
-                candidate, target_compound_id = _member_candidate(
-                    registries[f.batch_peak_id], r, provenance
-                )
+                own = _member_candidate(registries[f.batch_peak_id], r, provenance)
             session.add(
                 BatchPeakOccurrence(
                     batch_peak_id=f.batch_peak_id,
@@ -575,8 +587,7 @@ async def fold_sample_into_batch_peaks(
                     intensity=r.sample_peak_intensity,
                     tier=tier_code(r.tier),
                     fit_score=r.fit_score,
-                    candidate=candidate,
-                    target_compound_id=target_compound_id,
+                    **own,  # its target read, None included (_member_candidate)
                     role=role_code(r.role),
                     owner_batch_peak_id=_owner_anchor(r, anchor_of_assignment),
                     p_correct=provenance.get("p_correct"),

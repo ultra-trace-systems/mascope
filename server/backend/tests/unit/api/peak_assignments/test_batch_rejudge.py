@@ -47,6 +47,7 @@ def _member(anchor="bp-1", **fields):
         sample_peak_id="p-1",
         candidate=0,
         target_compound_id=None,
+        target_read=False,
         tier=tier_code("candidate"),
         fit_score=0.7,
         role=role_code("M0"),
@@ -76,6 +77,7 @@ class TestTheMark:
         assert mark["before"] == {
             "candidate": 0,
             "target_compound_id": None,
+            "target_read": False,
             "tier": tier_code("candidate"),
             "fit_score": 0.7,
             "role": role_code("M0"),
@@ -108,6 +110,17 @@ class TestTheMark:
         mark_member(member, None)
         assert member.target_compound_id is None
 
+    def test_any_mark_takes_off_the_fold_read_flag_a_stage_keeps_it_before(self):
+        """MAS-1218: the flag goes with the target. A re-pointed member reads
+        its new identity's registry entry, as one folded before the flag."""
+        member = _member(target_read=True)
+        mark_member(member, "search")
+        assert member.target_read is False
+        assert batch_mark_of(member)["before"]["target_read"] is True
+        member = _member(target_compound_id="tc-1", target_read=True)
+        mark_member(member, None)
+        assert (member.target_compound_id, member.target_read) == (None, False)
+
     def test_a_person_or_an_import_takes_it_off(self):
         member = _member()
         mark_member(member, "search")
@@ -127,6 +140,17 @@ class TestTheWithdrawal:
             member.tier,
             member.fit_score,
         ) == (0, "tc-1", tier_code("candidate"), 0.7)
+        # What the fold read comes back with it (MAS-1218).
+        member = _member(target_read=True)
+        mark_member(member, "known_species")
+        assert restore_marked(member, "known_species")
+        assert member.target_read is True
+        # A mark made before the flag holds none: the member reads as then.
+        member = _member(target_read=True)
+        mark_member(member, "known_species")
+        member.batch_written["before"].pop("target_read")
+        assert restore_marked(member, "known_species")
+        assert member.target_read is False
         member = _member()
         mark_member(member, "search")
         mark_member(member, "known_species")

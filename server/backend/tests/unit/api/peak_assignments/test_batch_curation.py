@@ -260,6 +260,7 @@ def test_a_member_state_round_trips_through_restore():
         sample_item_id="s1",
         candidate=0,
         target_compound_id="tc-1",
+        target_read=True,
         tier=3,
         fit_score=0.95,
         role=1,
@@ -271,6 +272,7 @@ def test_a_member_state_round_trips_through_restore():
         "sample_item_id": "s1",
         "candidate": 0,
         "target_compound_id": "tc-1",
+        "target_read": True,
         "tier": 3,
         "fit_score": 0.95,
         "role": 1,
@@ -278,7 +280,7 @@ def test_a_member_state_round_trips_through_restore():
         "p_correct": 0.9,
     }
     member.candidate, member.tier, member.fit_score, member.p_correct = 1, 2, 0.5, None
-    member.target_compound_id = None
+    member.target_compound_id, member.target_read = None, False
     restore_member(member, state)
     assert (member.candidate, member.tier, member.fit_score, member.p_correct) == (
         0,
@@ -286,8 +288,12 @@ def test_a_member_state_round_trips_through_restore():
         0.95,
         0.9,
     )
-    # The member's own target goes back with the reading it was matched for.
-    assert member.target_compound_id == "tc-1"
+    # The member's own target goes back with the reading it was matched for,
+    # and with it whether the fold read it (MAS-1218).
+    assert (member.target_compound_id, member.target_read) == ("tc-1", True)
+    # An archive made before the flag holds none: the member reads as then.
+    restore_member(member, {k: v for k, v in state.items() if k != "target_read"})
+    assert member.target_read is False
 
 
 # --- what the inspector is handed ---------------------------------------------

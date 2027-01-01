@@ -1171,10 +1171,11 @@ async def test_a_sample_read_off_the_batch_ledger_shows_the_target_its_identity_
     whose identity a member of the batch matched to a target shows what that
     compound declares under ``reference_listing``, in the ledger and in the
     inspector detail, but never names it as its own ``target_compound_id``:
-    the registry entry is shared by every member of the identity. So a member
-    folded before the target match (A1) shows the target too, and still names
-    none; a member of no target shows none; and once the compound is deleted,
-    the entry's stale id shows nothing."""
+    the registry entry is shared by every member of the identity. A member
+    the fold wrote with no target of its own (A1) shows none (MAS-1218), and
+    one folded before members said so shows the entry's target, and still
+    names none; a member of no target shows none; and once the compound is
+    deleted, the entry's stale id shows nothing."""
     batch, samples = seeded
     compound_id = gen_id(16)
     async with async_session_factory() as s:
@@ -1241,8 +1242,21 @@ async def test_a_sample_read_off_the_batch_ledger_shows_the_target_its_identity_
         assert detail["target_compound_id"] is None
         # B2 came from no target and shows none.
         assert rows["B2"]["reference_listing"] is None
-        # A1 was never matched to the target: it shows the identity's target,
+        # A1 was never matched to the target, and the fold read that: it shows
+        # none, though B1 added the target to the entry A made (MAS-1218).
+        rows, detail = await derived("A", "A1")
+        assert rows["A1"]["reference_listing"] is None
+        assert detail["reference_listing"] is None
+        # A member folded before members said whether the fold read their
+        # target answers off its entry: A1 then shows the identity's target,
         # and names it as its own no more than B1 does.
+        async with async_session_factory() as s:
+            await s.execute(
+                update(BatchPeakOccurrence)
+                .where(BatchPeakOccurrence.sample_item_id == samples["A"])
+                .values(target_read=False)
+            )
+            await s.commit()
         rows, detail = await derived("A", "A1")
         assert rows["A1"]["reference_listing"]["target"] == target
         assert detail["reference_listing"]["target"] == target
@@ -1425,13 +1439,14 @@ async def test_isomeric_targets_each_member_keeps_its_own_compound(
         assert await derived("A", "A1") == target_of(glucose)
         assert await derived("B", "B1") == target_of(fructose)
 
-        # A member folded before it kept a target answers off its registry
-        # entry: B's then shows glucose, and the members agree on it.
+        # A member folded before it kept a target (and so before the flag
+        # that says the fold read it) answers off its registry entry: B's then
+        # shows glucose, and the members agree on it.
         async with async_session_factory() as s:
             await s.execute(
                 update(BatchPeakOccurrence)
                 .where(BatchPeakOccurrence.sample_item_id == samples["B"])
-                .values(target_compound_id=None)
+                .values(target_compound_id=None, target_read=False)
             )
             await s.commit()
         assert await derived("B", "B1") == target_of(glucose)
@@ -1446,6 +1461,219 @@ async def test_isomeric_targets_each_member_keeps_its_own_compound(
             r for r in earlier["data"] if r["batch_peak_id"] == shared.batch_peak_id
         ]
         assert earlier_charted["reference_listing"] is None
+    finally:
+        async with async_session_factory() as s:
+            await s.execute(
+                update(PeakAssignment)
+                .where(PeakAssignment.target_compound_id.in_(list(declared)))
+                .values(target_compound_id=None)
+            )
+            await s.execute(
+                delete(TargetCompound).where(
+                    TargetCompound.target_compound_id.in_(list(declared))
+                )
+            )
+            await s.commit()
+
+
+async def test_a_member_folded_again_with_no_target_names_none(
+    async_session_factory, seeded
+):
+    """MAS-1218, the issue's example. Sample A's peak matched glucose and
+    brought the identity's registry entry; B's matched fructose through the
+    same ion. A is folded again with no target match. The entry still keeps
+    glucose, but A's member says the fold read its target, so A's row names
+    none and the batch peak's consensus names fructose, where it named none
+    before (A read as glucose beside B's fructose).
+
+    A stage's claim re-points A to another entry: A reads that entry's
+    target until the claim is withdrawn, which puts back its own reading.
+    The snapshot taken of the live ledger serves what it served, whatever the
+    members read since."""
+    batch, samples = seeded
+    glucose, fructose, galactose = gen_id(16), gen_id(16), gen_id(16)
+    declared = {
+        glucose: ("glucose", "WQZGKKKJIJFFOK-GASJEMHNSA-N"),
+        fructose: ("fructose", "BJHIKXHVCXFQLS-UYFOZJQFSA-N"),
+        galactose: ("galactose", "WQZGKKKJIJFFOK-SVZMEOIVSA-N"),
+    }
+
+    def target_of(compound_id):
+        name, inchikey = declared[compound_id]
+        return {"label": "target", "name": name, "inchikey": inchikey, "listed": False}
+
+    async def match(sample, peak, compound_id):
+        async with async_session_factory() as s:
+            await s.execute(
+                update(PeakAssignment)
+                .where(
+                    PeakAssignment.sample_item_id == samples[sample],
+                    PeakAssignment.sample_peak_id == peak,
+                )
+                .values(target_compound_id=compound_id)
+            )
+            await s.commit()
+
+    async def ledger_target(**params):
+        (record,) = (await get_batch_peak_ledger(sample_batch_id=batch, **params))[
+            "data"
+        ]
+        listing = record["reference_listing"]
+        return listing["target"] if listing else None
+
+    async def shown_target(sample, peak, batch_peak_id):
+        rows = {
+            r["sample_peak_id"]: r
+            for r in (await get_peak_assignments(samples[sample]))["data"]
+        }
+        (detail,) = (
+            await get_peak_assignment_detail(
+                samples[sample], fold_assignment_id(batch_peak_id)
+            )
+        )["data"]
+        assert rows[peak]["peak_assignment_run_id"] == fold_run_id(samples[sample])
+        assert detail["reference_listing"] == rows[peak]["reference_listing"]
+        listing = rows[peak]["reference_listing"]
+        return listing["target"] if listing else None
+
+    async def member_of(session, sample, batch_peak_id):
+        return (
+            await session.execute(
+                select(BatchPeakOccurrence).where(
+                    BatchPeakOccurrence.batch_peak_id == batch_peak_id,
+                    BatchPeakOccurrence.sample_item_id == samples[sample],
+                )
+            )
+        ).scalar_one()
+
+    async with async_session_factory() as s:
+        for compound_id, (name, inchikey) in declared.items():
+            s.add(
+                TargetCompound(
+                    target_compound_id=compound_id,
+                    target_compound_name=name,
+                    target_compound_formula="C6H12O6",
+                    inchikey=inchikey,
+                )
+            )
+        await s.commit()
+    try:
+        await match("A", "A1", glucose)
+        await match("B", "B1", fructose)
+        await fold_sample_into_batch_peaks(samples["A"])
+        await fold_sample_into_batch_peaks(samples["B"])
+        shared = next(
+            p
+            for p in await _batch_peaks(async_session_factory, batch)
+            if p.n_present == 2
+        )
+        # Every member the fold wrote says it read its target, one of no
+        # identity (A3) and one of no target (A2, B2) included.
+        async with async_session_factory() as s:
+            reads = (
+                await s.execute(
+                    select(
+                        BatchPeakOccurrence.sample_peak_id,
+                        BatchPeakOccurrence.target_read,
+                    ).where(
+                        BatchPeakOccurrence.sample_item_id.in_(list(samples.values()))
+                    )
+                )
+            ).all()
+        assert dict(reads) == dict.fromkeys(["A1", "A2", "A3", "B1", "B2"], True)
+        # A brought the entry, which keeps glucose; the members disagree.
+        assert [e.get("target_compound_id") for e in shared.candidates] == [glucose]
+        assert await ledger_target() is None
+
+        # A's target list changed: its peak matches no target, and A folds
+        # again. Its member names none, and says the fold read that.
+        await match("A", "A1", None)
+        await fold_sample_into_batch_peaks(samples["A"])
+        async with async_session_factory() as s:
+            a = await member_of(s, "A", shared.batch_peak_id)
+            b = await member_of(s, "B", shared.batch_peak_id)
+            assert (a.target_compound_id, a.target_read) == (None, True)
+            assert (b.target_compound_id, b.target_read) == (fructose, True)
+            registry = (
+                await s.execute(
+                    select(BatchPeak.candidates).where(
+                        BatchPeak.batch_peak_id == shared.batch_peak_id
+                    )
+                )
+            ).scalar_one()
+        assert [e.get("target_compound_id") for e in registry] == [glucose]
+        assert await ledger_target() == target_of(fructose)
+
+        # Both runs deleted: each sample reads its row off the batch ledger.
+        # The fold's run is snapshotted first, as the next run starts.
+        async with async_session_factory() as s:
+            fold_run = (
+                await s.execute(
+                    select(BatchPeakRun.batch_peak_run_id).where(
+                        BatchPeakRun.sample_batch_id == batch,
+                        BatchPeakRun.is_current == 1,
+                    )
+                )
+            ).scalar_one()
+        run_id = await start_run(batch, ACTION_SEARCH)
+        await complete_run(batch, run_id)
+        async with async_session_factory() as s:
+            await s.execute(
+                delete(PeakAssignmentRun).where(
+                    PeakAssignmentRun.sample_item_id.in_([samples["A"], samples["B"]])
+                )
+            )
+            await s.commit()
+        assert await shown_target("A", "A1", shared.batch_peak_id) is None
+        assert await shown_target("B", "B1", shared.batch_peak_id) == target_of(
+            fructose
+        )
+        # The snapshot serves what the live ledger served.
+        assert await ledger_target(batch_peak_run_id=fold_run) == target_of(fructose)
+
+        # A stage's claim re-points A to an identity whose entry names
+        # galactose: A reads that entry's target, as a member folded before
+        # the flag does, and dissents from B.
+        async with async_session_factory() as s:
+            anchor = (
+                await s.execute(
+                    select(BatchPeak).where(
+                        BatchPeak.batch_peak_id == shared.batch_peak_id
+                    )
+                )
+            ).scalar_one()
+            anchor.candidates = [
+                *anchor.candidates,
+                {
+                    **anchor.candidates[0],
+                    "ionization_mechanism_id": "m-claim",
+                    "target_compound_id": galactose,
+                },
+            ]
+            a = await member_of(s, "A", shared.batch_peak_id)
+            batch_peaks.mark_member(a, batch_peaks.MARK_KNOWN_SPECIES)
+            a.candidate = len(anchor.candidates) - 1
+            await s.commit()
+        async with async_session_factory() as s:
+            a = await member_of(s, "A", shared.batch_peak_id)
+            assert (a.target_compound_id, a.target_read) == (None, False)
+        assert await shown_target("A", "A1", shared.batch_peak_id) == target_of(
+            galactose
+        )
+        assert await ledger_target() is None
+        # The snapshot still serves the reading it was taken of.
+        assert await ledger_target(batch_peak_run_id=fold_run) == target_of(fructose)
+
+        # The claim withdrawn, A reads its own again: none, the fold's.
+        async with async_session_factory() as s:
+            a = await member_of(s, "A", shared.batch_peak_id)
+            assert batch_peaks.restore_marked(a, batch_peaks.MARK_KNOWN_SPECIES)
+            await s.commit()
+        async with async_session_factory() as s:
+            a = await member_of(s, "A", shared.batch_peak_id)
+            assert (a.candidate, a.target_compound_id, a.target_read) == (0, None, True)
+        assert await shown_target("A", "A1", shared.batch_peak_id) is None
+        assert await ledger_target() == target_of(fructose)
     finally:
         async with async_session_factory() as s:
             await s.execute(
