@@ -18,6 +18,7 @@ import sys
 import textwrap
 import zoneinfo
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -691,6 +692,33 @@ def test_a_time_axis_without_a_mark_is_named_for_the_page():
     plotted = render.plotly(Figure("e", "E", panels=[panel], data=data))
     assert plotted.layout.meta == {"mascope_time_axes": {"yaxis": specs.ZONE}}
     assert plotted.layout.yaxis.tickvals is None
+
+
+def test_a_time_axis_without_a_mark_is_drawn_on_windows_too(monkeypatch):
+    """matplotlib leaves such an axis at 1970's first day, and its ticks ask
+    for the zone's offset a day before that. On Windows ``fromtimestamp``
+    refuses a time more than 12 hours before 1970. CI runs on Linux, which
+    takes any, so the test refuses it on every platform."""
+
+    class OnWindows(datetime.datetime):
+        @classmethod
+        def fromtimestamp(cls, timestamp, tz=None):
+            if timestamp < -12 * 3600:
+                raise OSError(22, "Invalid argument")
+            return super().fromtimestamp(timestamp, tz)
+
+    names = vars(datetime) | {"datetime": OnWindows}
+    monkeypatch.setattr(common, "datetime", SimpleNamespace(**names))
+    fig = _hourly(_BACK)
+    fig.data = fig.data.iloc[:0]
+    drawn = render.matplotlib(fig)
+    drawn.canvas.draw()
+    labels = [label.get_text() for label in drawn.axes[0].get_xticklabels()]
+    assert labels == ["04:00", "08:00", "12:00", "16:00", "20:00", "Jan-02"]
+    # A time before 1970 has the offset its zone kept then: here summer time
+    evening = ("1969-07-20T22:00Z", "1969-07-21T04:00Z")
+    ticks = common.time_ticks(*evening, "America/New_York", 440)
+    assert [label for _, label in ticks] == ["18:00", "20:00", "22:00", "Jul-21"]
 
 
 @pytest.mark.parametrize(
