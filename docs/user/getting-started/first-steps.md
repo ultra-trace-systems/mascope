@@ -109,7 +109,8 @@ dataset. A right-click on the empty space under the datasets pastes a cut
 dataset.
 
 From the keyboard the outline is one stop of `Tab`. It lands on the node you
-were on last, else on the batch you have open, else on the first dataset.
+were on last, else on the batch or dataset you have open, else on the first
+dataset.
 Then:
 
 | Key | What it does |
