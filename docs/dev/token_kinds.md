@@ -168,9 +168,10 @@ any other is Read-write. Storing the word instead would let a row disagree with 
 ### 3.4 The refusal
 
 A Read-only token on a route that changes state gets a **403** whose detail carries the code
-`token_read_only`. A 401 would be wrong: the SDK adds "Please check your API token" to it, and
-this token is valid. MAS-1829 refuses with 401 a route outside a service's list, as a narrowed
-route does today. The two differ on purpose: here the user has a way forward.
+`token_read_only`. It is raised as a `CodedHTTPException`, since a plain `HTTPException` loses the
+code. A 401 would be wrong: the SDK adds "Please check your API token" to it, and this token is
+valid. MAS-1829 refuses with 401 a route outside a service's list, as a narrowed route does today.
+The two differ on purpose: here the user has a way forward.
 
 ## 4. Defaults
 
@@ -192,13 +193,20 @@ tell a token that writes from one that only reads.
 | Existing token | `read_only` | What changes for its holder |
 |---|---|---|
 | `mascope_sdk` | false (recommended) | Nothing: it stays Read-write until it expires or is replaced |
-| `ai-agent` | true (recommended) | It goes on reading. Its next write is refused, with what to do |
+| `ai-agent` | true (recommended) | It goes on reading. Its next write is refused; an upgraded AI layer says what to do |
 | `file-agent`, `instrument-agent` | false | Nothing here; MAS-1829's list makes it Upload |
 | `tof-agent`, `export-agent`, `file-converter` | false | Nothing |
 
 The `ai-agent` row goes further than the triage of MAS-1816, which recommended keeping personal
 tokens as they are so that no notebook breaks. An AI token is no notebook's, and a token lives
 360 days, so leaving them would put off the change by up to a year. MAS-1968 asks.
+
+**An AI layer that was not upgraded gives the wrong reason.** Today's `mascope-ai` turns every 403
+into "access denied", drops the server's sentence, and tells the user to ask a workspace admin for
+a role they may already have. It is installed on the user's own computer, so upgrading the server
+does not upgrade it. The fix therefore ships first (step 3 of section 8), and the changelog entry
+of the migration tells AI agent users to upgrade `mascope-sdk` and `mascope-ai`, and to generate a
+Read-write token if they use `apply`.
 
 **Downgrading deletes the read-only tokens.** The older release does not know the column and would
 accept them for every write. Their holders generate new ones, and the migration's docstring says
@@ -227,11 +235,12 @@ personal tokens. The changelog entry and the SDK docs page say it too.
 
   It is a subclass of `PermissionDeniedError`, so existing handlers catch it. It needs a message
   of its own, because that error names the role the user lacks, and here the role is not the
-  reason. An SDK that predates it shows the server's own sentence, so that sentence must say the
-  same.
+  reason. The SDK's write helper rebuilds a `PermissionDeniedError` to name the object
+  (`resources/_base.py`), and must keep the subclass. An SDK that predates it first says that the
+  write needs a role, and then quotes the server's sentence, so that sentence must name the fix.
 - **The AI toolkit.** `mascope_ai/errors.py` turns a `PermissionDeniedError` into "access denied"
-  with a role. It gets a case for this error, so the agent tells the user what to generate. The
-  `mascope-ai setup` command prints the token's kind.
+  with a role. It gets a case for this error, so the agent tells the user what to generate. A
+  toolkit that predates it gives the wrong reason (section 5).
 - **The user docs.** In `docs/user/sdk/getting-started.md`, "Generate an API token" explains the
   choice, and "A token for an AI agent" no longer says the token can do everything. In
   `docs/user/sdk/index.md`, "What a token may change" applies to Read-write tokens. In
@@ -260,33 +269,53 @@ In order, each one PR:
    3.2. Nothing a user meets changes. `token_writes.json` can then leave out the queries, which
    its comment says it lists only because the check cannot tell them from writes. The check reads
    the published OpenAPI document, so the value has to be published there. Size S to M.
-3. **The server** (MAS-1798). The column and its migration, the refusal, an optional kind on the
+3. **The SDK and the AI layer.** `ReadOnlyTokenError` and the toolkit's case for it. Both react
+   only to the code `token_read_only`, which no server sends yet, so nothing changes until step 4.
+   The user docs say what leaves the deployment when an AI agent is used. Size S.
+4. **The server** (MAS-1798). The column and its migration, the refusal, an optional kind on the
    mint route, and the routes that list and revoke a user's tokens. A mint that names no kind
    still makes a Read-write token, so the pane keeps working until the next step. The demo
    seeder's fixed tokens are written as Read-write, because the SDK's contract tests write with
-   one. Changelog under `security`. Size M.
-4. **The SDK and the AI layer.** `ReadOnlyTokenError`, the toolkit's case for it, and
-   `libraries/ai/README.md` and [`ai_layer.md`](ai_layer.md) saying that the token is the gate.
-   The user docs say what leaves the deployment when an AI agent is used. Size S.
+   one. `libraries/ai/README.md` and [`ai_layer.md`](ai_layer.md) say that the token is the gate,
+   which is true from here on. The callers listed below start to name the kind. Changelog under
+   `security`, with the advice to upgrade of section 5. Size M.
 5. **The app.** The kind choice, the **Your tokens** list, the pairing dialog, the default of
    MAS-1966 and MAS-1967, and the docs pages of section 6. The mint route now requires the kind
    for the two services that have a choice. Size M.
 
-Step 4 comes before step 5, so that the first Read-only token a user generates meets an SDK that
-explains the refusal.
+Step 3 comes before step 4 because the first Read-only tokens may be ones nobody generated: with
+the recommended answer to MAS-1968, the migration of step 4 makes every existing AI Agent token
+Read-only. A release that carries step 4 must carry step 3 too.
+
+**Callers that mint without a kind.** Besides the Settings pane, these post only `service_name`
+for one of the two services, and would fail at step 5. Step 4 makes each name its kind:
+
+| Caller | Service | Kind |
+|---|---|---|
+| `tooling/assignment_bench/bench.py` (`token`; no CI job runs it) | `mascope_sdk` | Read-write, as today |
+| `security/pentest/test_40_authorization.py` | `mascope_sdk` | Read-write, so that only the gate it tests can refuse the call |
+| `libraries/sdk/tests/test_contract.py` | `mascope_sdk` | Read-write: it tests that a guest's role refuses the write |
+| `libraries/ai/tests/test_ai_plans_contract.py` | `ai-agent` | Read-write: it applies plans |
+| `libraries/ai/tests/test_ai_safety_contract.py` | `ai-agent` | Read-write, so that only the toolkit can be what blocks a write |
+| `libraries/ai/tests/golden_transcripts/matrix/matrix_row.py`, two calls | `ai-agent` | The same in both: the second call exists to end the first one's token |
+| Backend tests: `test_ai_agent_token.py`, `test_token_renewal.py`, and the unit tests that build an `AccessTokenRequest` | both | As each test needs |
+
+The pen test also runs against deployments older than step 4. Those ignore the extra field,
+because `AccessTokenRequest` does not forbid unknown ones, so naming the kind is safe there. The bench and `test_46_device_identity.py` also mint `file-agent` tokens, which have no
+choice and need no kind.
 
 **What MAS-1798's brief must change:**
 
-- It becomes step 3 alone. Steps 2, 4 and 5 are filed as issues of their own, and step 2 blocks
-  it.
-- Its item 2, the AI layer's default, moves to step 5. Its items 3 and 4, the AI layer's pages
-  and the user docs, move to step 4.
+- It becomes step 4 alone. Steps 2, 3 and 5 are filed as issues of their own, and steps 2 and 3
+  block it.
+- Its item 2, the AI layer's default, moves to step 5. Its item 4, the user docs, moves to step 3.
+  Its item 3, the AI layer's own pages, stays.
 - Its item 1 names the declaration of step 2 as the source, and the 403 with its code.
-- It gains the migration's values, the downgrade, the token list and revoke routes, and the demo
-  seeder.
+- It gains the migration's values, the downgrade, the token list and revoke routes, the demo
+  seeder, the callers above, and the changelog's advice to upgrade.
 - Its older text counts 59 state-changing operations. The list holds 60 now, and 45 of them
   change state.
-- The dependency on MAS-1781, which is about `toolkit.py`, moves to step 4.
+- The dependency on MAS-1781, which is about `toolkit.py`, moves to step 3.
 
 ## 9. Questions for the owner
 
@@ -302,7 +331,8 @@ Each is a Linear issue labelled *Decision* that blocks MAS-1798.
    3. The same default as a personal token.
 3. **What happens to the tokens that exist?** (MAS-1968)
    1. All stay Read-write until they expire or are replaced.
-   2. Notebook tokens stay Read-write, AI Agent tokens become Read-only. **Recommended.**
+   2. Notebook tokens stay Read-write, AI Agent tokens become Read-only. **Recommended.** An agent
+      whose `mascope-ai` was not upgraded gives the wrong reason for the refusal (section 5).
    3. All become Read-only. Every notebook that writes stops on the day of the upgrade.
 4. **May a user hold a Read-only and a Read-write token at once?** (MAS-1969) Today **Regenerate**
    deletes the user's token of that service, so making one kind would stop the other.
