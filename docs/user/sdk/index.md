@@ -224,8 +224,8 @@ Besides these, a token can:
 
 - upload raw files, and delete the raw files no sample uses
   (`POST /api/sample/files/delete`, admin in the instrument's workspace);
-- add an instrument function (`POST /api/instrument_configs`, the global
-  editor role);
+- add an instrument function (`POST /api/instrument_configs`, editor in the
+  instrument's workspace and the global editor role);
 - curate a sample's peak assignments and review the batch peak ledger, and
   refit an instrument's peak-assignment confidence calibration (a
   superuser).

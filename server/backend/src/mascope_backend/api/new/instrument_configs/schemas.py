@@ -103,7 +103,7 @@ class BorrowedFrom(BaseModel):
 
 
 class CreateInstrumentConfigBody(BaseModel):
-    instrument: str | None = Field(None, description="Instrument name")
+    instrument: str = Field(..., description="Instrument name")
     datetime_utc: datetime | None = Field(
         None,
         description="UTC timestamp of the sample file used to fit the instrument functions.",

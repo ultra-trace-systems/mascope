@@ -31,6 +31,8 @@ acquisition/instrument routes):
 - ``check_sample_item_file_instrument_access``: sample_item_id → its file's instrument
 - ``check_sample_batch_file_instrument_access``: sample_batch_id → its files' instruments
 - ``check_filename_file_instrument_access``: filename → that file's instrument
+- ``check_filename_file_access``: filename → its file's instrument *or* a sample of it
+- ``check_instrument_config_access``: instrument_function_id → its row's instrument
 - ``check_instrument_workspace_access``: instrument name → workspace
 - ``accessible_acquisition_instruments``: set of instruments user can access
 - ``check_target_collection_access``:  target_collection_id → workspace_id
@@ -55,6 +57,7 @@ from mascope_backend.api.new.auth.dependencies import current_active_user
 from mascope_backend.api.new.auth.exceptions import ForbiddenAccessException
 from mascope_backend.db import (
     Dataset,
+    InstrumentFunction,
     SampleBatch,
     SampleFile,
     SampleItem,
@@ -171,6 +174,14 @@ async def _get_workspace_id_from_instrument(instrument: str) -> str | None:
             )
         )
         return result.scalar_one_or_none()
+
+
+async def _get_sample_file_id_from_filename(filename: str) -> str | None:
+    """Resolve a raw file's name, which is unique, to its ID."""
+    async with async_session() as session:
+        return await session.scalar(
+            select(SampleFile.sample_file_id).where(SampleFile.filename == filename)
+        )
 
 
 async def _get_workspace_ids_from_batches(
@@ -614,14 +625,69 @@ async def check_filename_file_instrument_access(
     :raises ForbiddenAccessException: If no such file exists, or its instrument
         workspace denies access.
     """
-    async with async_session() as session:
-        sample_file_id = (
-            await session.execute(
-                select(SampleFile.sample_file_id).where(SampleFile.filename == filename)
-            )
-        ).scalar_one_or_none()
+    await _check_resolved_file_instrument_access(
+        await _get_sample_file_id_from_filename(filename), user, min_role
+    )
 
-    await _check_resolved_file_instrument_access(sample_file_id, user, min_role)
+
+async def check_filename_file_access(filename: str, user: User, min_role: str) -> None:
+    """Check ``check_sample_file_instrument_access``'s rule on a file by its name.
+
+    The rule for reading a file: a role in its instrument's workspace, or in a
+    workspace holding a sample item of it. The file converter reads a file's
+    instrument function by name while it rebuilds the file's peaks, with the
+    token of whoever asked for the rebuild, who may reach the file only
+    through a sample.
+
+    A caller who clears every instrument workspace is let through before the
+    name is looked up, so that the route answers 404 for a file that does not
+    exist. Anyone else is refused it as a foreign file.
+
+    :param filename: The raw file's name.
+    :param user: The authenticated user.
+    :param min_role: Minimum role required, in the instrument's workspace or
+        in a workspace holding a sample item of the file.
+    :raises ForbiddenAccessException: If no such file exists, or neither path
+        grants access.
+    """
+    if _bypasses_instrument_acl(user):
+        return
+
+    sample_file_id = await _get_sample_file_id_from_filename(filename)
+    if sample_file_id is None:
+        raise ForbiddenAccessException()
+
+    await check_sample_file_instrument_access(sample_file_id, user, min_role)
+
+
+async def check_instrument_config_access(
+    instrument_function_id: str, user: User, min_role: str
+) -> None:
+    """Check the ACL of the instrument an instrument config belongs to.
+
+    As for a file by its name: a caller who clears every instrument workspace
+    is let through before the row is looked up, and anyone else is refused an
+    id that does not exist as they are refused another instrument's.
+
+    :param instrument_function_id: The instrument config.
+    :param user: The authenticated user.
+    :param min_role: Minimum role required in the instrument's workspace.
+    :raises ForbiddenAccessException: If no such config exists, or its
+        instrument workspace denies access.
+    """
+    if _bypasses_instrument_acl(user):
+        return
+
+    async with async_session() as session:
+        instrument = await session.scalar(
+            select(InstrumentFunction.instrument).where(
+                InstrumentFunction.instrument_function_id == instrument_function_id
+            )
+        )
+    if instrument is None:
+        raise ForbiddenAccessException()
+
+    await check_instrument_workspace_access(instrument, user, min_role)
 
 
 async def check_instrument_workspace_access(

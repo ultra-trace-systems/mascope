@@ -20,10 +20,15 @@ from mascope_backend.api.new.instrument_configs.service import (
     get_lender,
 )
 from mascope_backend.api.new.workspaces.dependencies import (
+    access_granted,
+    accessible_acquisition_instruments,
+    check_filename_file_access,
     check_filename_file_instrument_access,
+    check_instrument_config_access,
     check_instrument_workspace_access,
 )
 from mascope_backend.db.id import gen_id
+from mascope_file.name import get_instrument_name, validate_instrument_name
 
 
 instrument_configs_router = APIRouter(
@@ -40,6 +45,11 @@ async def get_instrument_configs_route(
     """
     Retrieve a list of instrument functions.
 
+    An instrument function is fitted on a file, so it is read as the file is:
+    asking for an instrument, by its name or by a filename that starts with
+    it, takes a guest of its workspace. Asking for none lists those of the
+    instruments the caller may read.
+
     :param query_params: Query parameters for filtering, sorting, and pagination.
     :type query_params: GetInstrumentConfigsQueryParams
     :param user: The current authenticated user (guest or higher).
@@ -47,7 +57,15 @@ async def get_instrument_configs_route(
     :return: A list of instrument functions and the total count.
     :rtype: dict
     """
-    return await get_instrument_configs(**query_params.model_dump())
+    instrument = query_params.instrument or (
+        get_instrument_name(query_params.filename) if query_params.filename else None
+    )
+    if instrument:
+        await check_instrument_workspace_access(instrument, user, "guest")
+    return await get_instrument_configs(
+        **query_params.model_dump(),
+        allowed_instruments=await accessible_acquisition_instruments(user),
+    )
 
 
 @instrument_configs_router.get("/by_filename/{filename}")
@@ -59,14 +77,30 @@ async def get_instrument_config_by_filename_route(
     """
     Retrieve details of a specific instrument config by a sample filename.
 
+    The caller must be able to read the file: a guest of its instrument's
+    workspace, or of a workspace holding a sample of it. The file converter
+    asks while it rebuilds a file's peaks, with the token of whoever caused
+    the rebuild, who may reach the file only through a sample.
+
+    A borrowed function's ``borrowed_from`` names another file of the
+    instrument, so it is None for a caller who is no guest of its workspace,
+    as ``/lender`` refuses them.
+
     :param filename: The filename for which to retrieve the instrument config.
     :type filename: str
     :return: The requested instrument function's details.
     :rtype: dict
     """
-    return await get_instrument_config(
+    await check_filename_file_access(filename, user, "guest")
+    result = await get_instrument_config(
         filename=filename,
     )
+    config = result["data"]
+    if config["borrowed_from"] is not None and not await access_granted(
+        check_instrument_workspace_access(config["instrument"], user, "guest")
+    ):
+        config["borrowed_from"] = None
+    return result
 
 
 @instrument_configs_router.get("/lender")
@@ -109,11 +143,14 @@ async def get_instrument_config_by_id_route(
     """
     Retrieve details of a specific instrument config by its instrument function id.
 
+    For a guest of the instrument's workspace.
+
     :param instrument_function_id: The unique identifier of the instrument config to retrieve.
     :type instrument_function_id: str
     :return: The requested instrument function's details.
     :rtype: dict
     """
+    await check_instrument_config_access(instrument_function_id, user, "guest")
     return await get_instrument_config(
         instrument_function_id=instrument_function_id,
     )
@@ -127,6 +164,11 @@ async def create_instrument_config_route(
 ):
     """Create a new instrument function.
 
+    Takes what uploading the file takes: editor in the instrument's
+    workspace, beside the global role. The converter asks with the uploader's
+    token, before the file has a record, so an instrument with no workspace
+    yet is let through as its upload is.
+
     :param body: The data required to create a new instrument function.
     :type body: InstrumentConfigCreateBody
     :param user: The current authenticated user, defaults to Depends(editor_user).
@@ -134,6 +176,10 @@ async def create_instrument_config_route(
     :return: A dictionary containing the details of the created instrument function.
     :rtype: dict
     """
+    await check_instrument_workspace_access(
+        body.instrument, user, "editor", allow_new=True
+    )
+    validate_instrument_name(body.instrument)
     return await create_instrument_config(instrument_config=body)
 
 
@@ -145,11 +191,14 @@ async def delete_instrument_config_route(
 ):
     """Delete a specific instrument function by ID.
 
+    Takes admin in the instrument's workspace, as deleting a file does.
+
     :param instrument_function_id: The unique identifier of the instrument function to delete.
     :type instrument_function_id: str
     :param user: The current authenticated user, defaults to Depends(editor_user).
     :type user: User, optional
     """
+    await check_instrument_config_access(instrument_function_id, user, "admin")
     return await delete_instrument_config(instrument_function_id)
 
 

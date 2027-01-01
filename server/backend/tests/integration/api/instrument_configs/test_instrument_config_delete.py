@@ -116,12 +116,12 @@ async def _state(async_session_factory, rows):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["empty_1", "named_1"])
 async def test_delete_removes_only_the_named_config(
-    editor_client, async_session_factory, shared_pair_configs, target
+    admin_client, async_session_factory, shared_pair_configs, target
 ):
     rows = shared_pair_configs
     config_id, sample_file_id = rows[target]
 
-    response = await editor_client.delete(f"/api/instrument_configs/{config_id}")
+    response = await admin_client.delete(f"/api/instrument_configs/{config_id}")
     assert response.status_code == 200, response.text
 
     remaining, links = await _state(async_session_factory, rows)
@@ -135,11 +135,11 @@ async def test_delete_removes_only_the_named_config(
 
 @pytest.mark.asyncio
 async def test_delete_of_an_unknown_config_is_not_found(
-    editor_client, async_session_factory, shared_pair_configs
+    admin_client, async_session_factory, shared_pair_configs
 ):
     rows = shared_pair_configs
 
-    response = await editor_client.delete(f"/api/instrument_configs/{gen_id(32)}")
+    response = await admin_client.delete(f"/api/instrument_configs/{gen_id(32)}")
     assert response.status_code == 404, response.text
 
     remaining, _ = await _state(async_session_factory, rows)

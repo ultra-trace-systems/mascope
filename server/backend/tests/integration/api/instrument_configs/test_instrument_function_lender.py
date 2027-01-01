@@ -288,7 +288,7 @@ async def test_the_route_answers_the_lender_and_none(editor_client, instrument):
 
 @pytest.mark.asyncio
 async def test_a_borrowed_row_says_where_it_came_from_and_outlives_the_lender(
-    editor_client, async_session_factory, instrument
+    editor_client, admin_client, async_session_factory, instrument
 ):
     """The converter stores the borrowed function as a row of the file's own
     that names its lender. Deleting the lender's row leaves it whole, and it
@@ -373,7 +373,7 @@ async def test_a_borrowed_row_says_where_it_came_from_and_outlives_the_lender(
 
     assert (await _lender(instrument)).sample_file_id == files["own"]["id"]
 
-    deleted = await editor_client.delete(
+    deleted = await admin_client.delete(
         f"/api/instrument_configs/{files['reagent']['function_id']}"
     )
     assert deleted.status_code == 200, deleted.text

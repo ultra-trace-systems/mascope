@@ -1391,9 +1391,10 @@ Each API resource uses one of the two authorization layers. The table below docu
 | Sample files (mutations)                                               | Workspace ACL | editor / admin | Requires Acquisitions workspace membership            |
 | File download                                                          | Workspace ACL | guest          | Via sample items in accessible workspaces             |
 | An instrument's calibration (read)                                     | Workspace ACL | guest          | Latest calibration and trend, by its workspace        |
+| Instrument configs (read)                                              | Workspace ACL | guest          | By its workspace; by filename, as the file is read    |
+| Instrument configs (mutations)                                         | Workspace ACL | editor / admin | Add / delete; the global editor role too              |
 | **Global (shared system resources)**                                   |               |                |                                                       |
 | Instruments                                                            | Global RBAC   | guest          | Shared hardware definitions                           |
-| Instrument configs                                                     | Global RBAC   | guest / editor | Shared instrument configuration                       |
 | Ionization modes                                                       | Global RBAC   | guest / editor | Shared chemistry reference data                       |
 | Ionization mechanisms                                                  | Global RBAC   | guest / editor | Shared chemistry reference data                       |
 | Attribute templates                                                    | Global RBAC   | guest / editor | Shared metadata schemas                               |

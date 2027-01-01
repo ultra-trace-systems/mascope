@@ -1139,6 +1139,6 @@ purpose. None of it is the toolkit's to write; phase 3 should keep it closed.
 | `DELETE /api/attribute_templates/{id}` | global editor | no | **yes** |
 | `POST /api/datasets/acquisition` | global admin | no | no (creates the missing acquisition datasets) |
 | `DELETE /api/datasets/acquisition` | global admin | no | **yes** (orphaned acquisition datasets and empty instrument workspaces) |
-| `POST /api/instrument_configs` | global editor | **yes** | no (a new row each time) |
+| `POST /api/instrument_configs` | global editor, and instrument workspace editor | **yes** | no (a new row each time) |
 | `POST /api/instrument_configs/fit` | instrument workspace admin | no | no (background job; returns a fit, stores nothing) |
-| `DELETE /api/instrument_configs/{id}` | global editor | no | **yes** (references to it are set to null) |
+| `DELETE /api/instrument_configs/{id}` | global editor, and instrument workspace admin | no | **yes** (references to it are set to null) |

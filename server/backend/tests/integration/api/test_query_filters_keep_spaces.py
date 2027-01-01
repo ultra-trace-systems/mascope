@@ -199,9 +199,9 @@ async def test_samples_by_a_filename_with_a_bare_plus_are_none(editor_client, se
 
 
 @pytest.mark.asyncio
-async def test_instrument_configs_by_a_method_file_with_a_space(guest_client, seeded):
+async def test_instrument_configs_by_a_method_file_with_a_space(admin_client, seeded):
     rows = _data(
-        await guest_client.get(
+        await admin_client.get(
             "/api/instrument_configs",
             params={
                 "instrument": seeded["instrument"],
@@ -215,10 +215,10 @@ async def test_instrument_configs_by_a_method_file_with_a_space(guest_client, se
 
 @pytest.mark.asyncio
 async def test_instrument_configs_by_a_method_file_with_a_bare_plus_are_none(
-    guest_client, seeded
+    admin_client, seeded
 ):
     rows = _data(
-        await guest_client.get(
+        await admin_client.get(
             f"/api/instrument_configs?instrument={quote(seeded['instrument'])}"
             f"&method_file={_bare(seeded['method_file'])}"
         )
@@ -228,10 +228,10 @@ async def test_instrument_configs_by_a_method_file_with_a_bare_plus_are_none(
 
 
 @pytest.mark.asyncio
-async def test_instrument_configs_by_a_filename_with_a_space(guest_client, seeded):
+async def test_instrument_configs_by_a_filename_with_a_space(admin_client, seeded):
     """The route reads the instrument off the name, up to its first ``_``."""
     rows = _data(
-        await guest_client.get(
+        await admin_client.get(
             "/api/instrument_configs", params={"filename": seeded["filename"]}
         )
     )
