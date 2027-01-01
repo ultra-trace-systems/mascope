@@ -63,6 +63,7 @@ from mascope_cli.cmd.env._paths import (
 )
 from mascope_cli.cmd.env._ssh import cygwin_bin, get_identity_args, ssh_bash_args
 from mascope_cli.pg import (
+    check_restore,
     dirs,
     drop_database,
     grant_readonly_role,
@@ -71,6 +72,7 @@ from mascope_cli.pg import (
     pg_dump,
     pg_restore,
     purge_old_dumps,
+    take_safety_dump,
 )
 from mascope_cli.pg.admin import create_database as admin_create_database
 from mascope_cli.runtime import DEPLOYMENT_FILE, runtime
@@ -472,8 +474,9 @@ def _restore_local(mode: str, env_name: str, dump_file: Path) -> None:
     """
     Restore a database in a local PostgreSQL container from a transfer dump.
 
-    Drops and recreates the target database before restoring. The dump file
-    must reside in the local transfer directory (bind-mounted as `/transfer`).
+    Drops and recreates the target database before restoring, after the checks
+    and the safety dump of `mascope {mode} db restore`. The dump file must
+    reside in the local transfer directory (bind-mounted as `/transfer`).
 
     :param mode: Mode of the local container to restore into (`"dev"` or `"prod"`).
     :type mode: str
@@ -481,7 +484,8 @@ def _restore_local(mode: str, env_name: str, dump_file: Path) -> None:
     :type env_name: str
     :param dump_file: Host path to the `.dump` file in the local transfer directory.
     :type dump_file: Path
-    :raises RuntimeError: If the server is not ready or any step fails.
+    :raises RuntimeError: If the server is not ready, the restore is refused
+                          or any step fails.
     :raises FileNotFoundError: If `dump_file` does not exist on the host.
     """
     if not is_server_ready(mode):
@@ -493,6 +497,9 @@ def _restore_local(mode: str, env_name: str, dump_file: Path) -> None:
     container = db_cfg.get_postgres_container_name(mode=mode)
     database = db_cfg.get_postgres_database_name(env_name)
     _, transfer_mount = dirs(transfer=True, mode=mode)
+
+    check_restore(mode, env_name, dump_file, transfer=True)
+    take_safety_dump(mode, env_name, dump_file, transfer=True)
 
     runtime.logger.info(f"Dropping '{database}' in local {mode} container...")
     drop_database(container, db_cfg.user, database)

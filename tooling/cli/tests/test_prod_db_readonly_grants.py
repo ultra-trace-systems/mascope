@@ -189,6 +189,9 @@ def prod_stack(monkeypatch, tmp_path):
     monkeypatch.setattr(prod_db, "is_server_ready", lambda _mode: True)
     monkeypatch.setattr(prod_db, "validate_env", lambda _env: True)
     monkeypatch.setattr(prod_db, "dirs", lambda transfer, mode: (tmp_path, "/backups"))
+    # The checks before the drop have tests of their own: test_restore_guard.py.
+    for guard in ("check_restore", "take_safety_dump"):
+        monkeypatch.setattr(prod_db, guard, lambda *a, **k: None)
     monkeypatch.setattr(
         prod_db, "drop_database", lambda *a: events.append("drop database")
     )
@@ -250,6 +253,9 @@ def test_create_grants_the_role_in_the_new_database(prod_stack):
 def test_env_sync_grants_the_role_after_restoring(monkeypatch, tmp_path):
     events = []
     monkeypatch.setattr(_sync, "is_server_ready", lambda _mode: True)
+    # The checks before the drop have tests of their own: test_restore_guard.py.
+    for guard in ("check_restore", "take_safety_dump"):
+        monkeypatch.setattr(_sync, guard, lambda *a, **k: None)
     monkeypatch.setattr(
         _sync, "drop_database", lambda *a: events.append("drop database")
     )

@@ -194,6 +194,9 @@ def prod_stack(monkeypatch, tmp_path):
     monkeypatch.setattr(prod_db, "is_server_ready", lambda _mode: True)
     monkeypatch.setattr(prod_db, "validate_env", lambda _env: True)
     monkeypatch.setattr(prod_db, "dirs", lambda transfer, mode: (tmp_path, "/backups"))
+    # The checks before the drop have tests of their own: test_restore_guard.py.
+    for guard in ("check_restore", "take_safety_dump"):
+        monkeypatch.setattr(prod_db, guard, lambda *a, **k: None)
     monkeypatch.setattr(prod_db, "drop_database", lambda *a: None)
     monkeypatch.setattr(prod_db, "_create_database_if_missing", lambda *a: True)
     monkeypatch.setattr(
@@ -268,6 +271,9 @@ def local_sync(monkeypatch, tmp_path):
     monkeypatch.setattr(
         env_sync, "dirs", lambda transfer, mode: (tmp_path, "/transfer")
     )
+    # The checks before the drop have tests of their own: test_restore_guard.py.
+    for guard in ("check_restore", "take_safety_dump"):
+        monkeypatch.setattr(env_sync, guard, lambda *a, **k: None)
     monkeypatch.setattr(env_sync, "drop_database", lambda *a: None)
     monkeypatch.setattr(env_sync, "admin_create_database", lambda *a: None)
     monkeypatch.setattr(
