@@ -58,6 +58,9 @@ from mascope_backend.api.new.peak_assignments.batch_series import (
     read_batch_groups,
     snapshot_group_row,
 )
+from mascope_backend.api.new.peak_assignments.batch_shared_readings import (
+    shared_reading_of,
+)
 from mascope_backend.api.new.peak_assignments.batch_stages import stage_standing
 from mascope_backend.api.new.peak_assignments.batch_unexplained import (
     standing_record,
@@ -264,8 +267,16 @@ def _batch_peak_record(bp) -> dict:
     how many samples hold each reason, and where the batch search refused
     every candidate the count and the closest of them. None on a batch peak
     with a formula, a role or a line link, and on one folded before the
-    record."""
-    return {**_batch_peak_meta(bp), "unexplained": standing_record(bp)}
+    record. ``shared_reading`` is, where another batch peak of the partition
+    reads the same consensus ion, one formula through one mechanism, the one
+    this batch peak shares it with, its principal, with the gap between their
+    centres and its kind (``batch_shared_readings``); None on the principal
+    and on a batch peak whose reading no other carries."""
+    return {
+        **_batch_peak_meta(bp),
+        "unexplained": standing_record(bp),
+        "shared_reading": shared_reading_of(bp),
+    }
 
 
 async def _with_member_levels(session, data: list[dict], rows) -> list[dict]:

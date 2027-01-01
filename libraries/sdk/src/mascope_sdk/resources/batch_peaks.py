@@ -403,7 +403,16 @@ class BatchPeaksResource(BaseResource):
                  ``batch_checks``, and ``flat_series``, ``flat_series_cv``
                  and ``flat_series_source_ion``, the flat-series flag's
                  verdict, cv and source ion; null where none, and absent from
-                 a server that predates them. Why a row has no formula
+                 a server that predates them. Then
+                 ``shared_reading_principal``, ``shared_reading_gap_ppm`` and
+                 ``shared_reading_kind``: where another batch peak of the
+                 partition reads the anchor's consensus ion, its formula
+                 through the same mechanism, the one it shares the reading with (the one
+                 with the most members), the gap between their centres in ppm,
+                 and ``same_line`` (at most half the FWHM), ``resolved`` or
+                 ``unknown_width``; null on that principal and elsewhere, and
+                 absent from a server that predates them. A flag only: no
+                 tier reads it. Why a row has no formula
                  follows, in columns of its own and never in the formula
                  columns: ``unexplained`` (the reason the member's run
                  recorded: ``search_off``, ``below_height_limit``,

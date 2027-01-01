@@ -4732,6 +4732,29 @@ SDK (`mascope.peak_assignments.get(...)`) carries the same four columns, with
 `refused_candidates` as a list of records. Each is empty on a row with a formula and on
 a run made before the reason was kept.
 
+Two batch peaks of one instrument type and ionization mode can carry the same reading:
+the same formula through the same mechanism, as the same ion. The batch keeps one member per sample in
+each batch peak, so where its fold makes one ion twice, the ion's samples are split
+between two rows, or counted on both. Such a pair is marked. The batch peak with the
+most members is the reading's principal, or on a tie the first by its id; every other
+batch peak of the reading names it, with the gap between the two traces' centres in
+ppm and one of three kinds. *same_line*: the gap is at most half the peak width (FWHM)
+at that m/z, so the two rows are one line the fold split. *resolved*: the gap is wider,
+two lines the instrument tells apart. *unknown_width*: no width is known for either
+batch peak. The ledger route serves the mark as `shared_reading` (the principal's id
+and m/z, the gap in ppm and in half-widths, the kind, and how many samples hold a
+member of both), and *Export ledger (CSV)* writes it on every member as
+`shared_reading_principal`, `shared_reading_gap_ppm` and `shared_reading_kind`. The
+principal and a batch peak whose reading no other carries leave them empty. The mark
+is only a flag: nothing is joined, and no tier, level or batch stage reads it, so a
+count of species or of assigned rows still counts such a reading twice. A known
+species split over two batch peaks keeps its own mark, the m/z of the batch peak that
+claims it (*Deciding known species*, above), and gets no second one. An isotope line
+is its owner's line and shares no reading: its ion is another, such as a 13C or 81Br
+ion, even where its members name the owner's formula. The mark is read again with every
+consensus, so it follows each fold and each stage run. An earlier run's snapshot
+keeps none.
+
 A batch peak the source accounts for reads as the sample ledger reads it. Where more
 of its members are peaks the reagent or artifact pass claimed - the reagent's ions, the
 air's, the calibrant beam's, or an intense peak's ringing - than peaks a formula was

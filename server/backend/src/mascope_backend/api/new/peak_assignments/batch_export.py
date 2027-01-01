@@ -52,6 +52,9 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     standing_flat_series_record,
     tier_name,
 )
+from mascope_backend.api.new.peak_assignments.batch_shared_readings import (
+    shared_reading_columns,
+)
 from mascope_backend.api.new.peak_assignments.batch_unexplained import (
     standing_record,
 )
@@ -150,6 +153,9 @@ COLUMNS = (
     "flat_series",
     "flat_series_cv",
     "flat_series_source_ion",
+    "shared_reading_principal",
+    "shared_reading_gap_ppm",
+    "shared_reading_kind",
     "unexplained",
     "unexplained_rule",
     "unexplained_refused",
@@ -178,9 +184,8 @@ def member_export_row(
     the stamping, or ``picker`` where the sample's own run already read the
     member as the parent's isotopologue (``batch_isotopologues``); else None.
 
-    ``instrument_type`` and ``intensity_variable`` name the anchor's partition
-    and the unit its ``max_intensity`` and the member's ``intensity`` are in,
-    as the ledger route serves them.
+    ``instrument_type`` and ``intensity_variable``: the anchor's partition and
+    the unit of its ``max_intensity`` and the member's ``intensity``.
 
     ``halogen_lock``, ``label_twin`` and ``neutral_pair`` are the verdicts the
     batch's isotope checks read for the anchor's reading (``batch_checks``):
@@ -258,6 +263,7 @@ def member_export_row(
         "flat_series": flat.get("verdict"),
         "flat_series_cv": flat.get("cv"),
         "flat_series_source_ion": (flat.get("source_ion") or {}).get("label"),
+        **shared_reading_columns(anchor),
         **_unexplained_columns(member, anchor, identity.get("formula"), run_row),
     }
 
