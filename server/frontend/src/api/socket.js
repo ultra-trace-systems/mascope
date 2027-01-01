@@ -41,7 +41,17 @@ export async function initSocket() {
   // Wait for connection
   if (!socket.connected) {
     console.debug('⏳ [api:sio] Waiting for connection...')
+    // The app is not mounted until this connect (api/client.js awaits it at
+    // import), so its own "No connection" overlay cannot show yet and the page
+    // would stay blank. Nothing has to remove the notice: Vue empties #app when
+    // it mounts there.
+    const showNotice = () => {
+      document.getElementById('app').textContent = 'No connection to the server. Retrying...'
+    }
+    socket.once('connect_error', showNotice)
     await new Promise((resolve) => socket.once('connect', resolve))
+    // Once the app is mounted, writing into #app would wipe it
+    socket.off('connect_error', showNotice)
     socketConnected.value = true
     console.debug('✅ [api:sio] Socket connected')
   }
