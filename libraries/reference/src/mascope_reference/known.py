@@ -25,7 +25,7 @@ isotopologues per sample:
 """
 
 import json
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, or_, select
@@ -384,7 +384,7 @@ async def known_listings(
 
 @dataclass(frozen=True)
 class SourceRead:
-    """One active compound source, and whether a run's regimes read it.
+    """One compound source a run may read, and whether its regimes read it.
 
     :param reference_source_id: The source row's id, which names the load.
     :param name: The source's name.
@@ -410,36 +410,51 @@ class SourceRead:
 
 
 async def sources_read(
-    session: AsyncSession, regimes: frozenset[str] | None
+    session: AsyncSession,
+    regimes: frozenset[str] | None,
+    *,
+    licenses: Collection[str] | None = None,
+    polarities: Collection[str] | None = None,
 ) -> list[SourceRead]:
-    """Every active compound source, and whether a run under *regimes* reads it.
+    """Every compound source a run may read, and whether *regimes* read it.
 
-    The sources :func:`iter_known_compositions` reads from under the same
-    regimes, before any window, polarity or licence narrows what each gives:
+    The sources :func:`iter_known_compositions` reads from at the same
+    licences, polarity and regimes, before a window narrows what each gives:
     what a run records as the lists it read, and what the launcher shows it
-    will read. A spectral library's or a universe-only load holds no compound
-    Stage A matches, so neither is named.
+    will read. A source the licences or the polarity rule out is not named at
+    all: no environment would have the run read it. Neither is a spectral
+    library's or a universe-only load, which holds no compound Stage A matches.
 
     :param session: Active async session.
     :param regimes: The regimes the run's environments name, or None.
+    :param licenses: Name only sources under these licences; None names all.
+    :param polarities: The polarities of the samples read, ``positive`` or
+        ``negative``: a source detected in neither of them is not named.
+        None names every source.
     :return: One entry per source, by name and then id.
     """
-    rows = (
-        await session.execute(
-            select(
-                reference_source.c.reference_source_id,
-                reference_source.c.name,
-                reference_source.c.version,
-                reference_source.c.applies_to_contexts,
-                reference_source.c.always_active,
-            )
-            .where(reference_source.c.is_active.is_(True))
-            .where(
-                func.coalesce(reference_source.c.kind, COMPOUND_KIND) == COMPOUND_KIND
-            )
-            .order_by(reference_source.c.name, reference_source.c.reference_source_id)
+    stmt = (
+        select(
+            reference_source.c.reference_source_id,
+            reference_source.c.name,
+            reference_source.c.version,
+            reference_source.c.applies_to_contexts,
+            reference_source.c.always_active,
         )
-    ).all()
+        .where(reference_source.c.is_active.is_(True))
+        .where(func.coalesce(reference_source.c.kind, COMPOUND_KIND) == COMPOUND_KIND)
+        .order_by(reference_source.c.name, reference_source.c.reference_source_id)
+    )
+    if licenses is not None:
+        stmt = stmt.where(reference_source.c.license.in_(licenses))
+    if polarities is not None:
+        stmt = stmt.where(
+            or_(
+                reference_source.c.polarity.is_(None),
+                reference_source.c.polarity.in_(polarities),
+            )
+        )
+    rows = (await session.execute(stmt)).all()
     reads = []
     for row in rows:
         selection = SourceSelection.from_row(row)
