@@ -308,7 +308,7 @@ async def create_target_compound(
                 # save the new compound for creation if it doesn't exist
                 target_compound = TargetCompound(
                     target_compound_id=gen_id(),
-                    target_compound_name=norm(target_compound.target_compound_name),
+                    target_compound_name=norm(_name_of(target_compound)),
                     target_compound_formula=norm(
                         target_compound.target_compound_formula
                     ),
@@ -405,6 +405,17 @@ def compound_outcomes(result: dict) -> list[dict]:
     ]
 
 
+def _name_of(compound: TargetCompoundBase | TargetCompoundUpdate) -> str:
+    """The name a compound sent carries, a null read as no name.
+
+    The name field is nullable, and ``norm`` takes a string: a create that
+    sends ``null`` stores the empty string it would store for a name left
+    out, and an update that clears the name while changing the formula
+    recreates the compound with no name.
+    """
+    return compound.target_compound_name or ""
+
+
 async def _find_stored_compound(
     session: AsyncSession, incoming: TargetCompoundBase
 ) -> TargetCompound | None:
@@ -476,7 +487,7 @@ async def _find_stored_compound(
         func.lower(TargetCompound.target_compound_formula)
         == norm(incoming.target_compound_formula, lower=True),
         func.lower(TargetCompound.target_compound_name)
-        == norm(incoming.target_compound_name, lower=True),
+        == norm(_name_of(incoming), lower=True),
     )
     if key:
         return await first(same_name_and_formula, TargetCompound.inchikey.is_(None))
@@ -617,7 +628,7 @@ async def update_target_compound(
                                 target_compound.target_compound_formula, lower=True
                             ),
                             func.lower(TargetCompound.target_compound_name)
-                            == norm(target_compound.target_compound_name, lower=True),
+                            == norm(_name_of(target_compound), lower=True),
                         )
                     )
                 )
