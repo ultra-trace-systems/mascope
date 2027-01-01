@@ -44,7 +44,7 @@ describe('batch checks tags', () => {
     expect(tags.map((tag) => [tag.key, tag.label, tag.tone])).toEqual([
       ['halogen_lock', 'Cl lock', TONE_HOLDS],
       ['label_twin', '14N twin', TONE_HOLDS],
-      ['neutral_pair', 'urea pair', TONE_HOLDS]
+      ['neutral_pair', 'pair co-varies', TONE_HOLDS]
     ])
   })
 

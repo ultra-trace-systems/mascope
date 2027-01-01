@@ -81,6 +81,12 @@ describe('the evidence mark registry', () => {
     })
   })
 
+  it('says of a drifted ratio only that the two channels co-vary', () => {
+    expect(TONES.drifted.meaning).toBe(
+      'the ratio drifts while the two channels co-vary across the batch'
+    )
+  })
+
   it('knows only its own readings', () => {
     expect(markOf('constructor')).toBeNull()
     expect(markOf('nope')).toBeNull()

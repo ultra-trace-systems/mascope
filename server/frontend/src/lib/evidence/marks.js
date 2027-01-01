@@ -89,7 +89,7 @@ export const TONES = Object.freeze({
     key: TONE_DRIFTED,
     color: 'var(--state-info)',
     label: 'drifted',
-    meaning: 'the ratio drifts while the channels co-vary: the assignment stands'
+    meaning: 'the ratio drifts while the two channels co-vary across the batch'
   },
   [TONE_NEUTRAL]: {
     key: TONE_NEUTRAL,
