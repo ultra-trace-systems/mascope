@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick, reactive, toRaw } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
+import { mount } from '@vue/test-utils'
 
 // The store talks to the API and the app store at setup; both are stubbed.
 vi.mock('@/api', () => ({
@@ -72,6 +73,30 @@ const seriesRecord = (ionId, series, extra = {}) => ({
   match_series: series,
   ...extra
 })
+
+/** One-sample series of an ion, at the given intensity. */
+const oneSample = (ionId, sampleId = 's1', intensity = 5) =>
+  seriesRecord(ionId, {
+    sample_item_ids: [sampleId],
+    sample_peak_intensity_sums: [intensity],
+    match_categories: [1]
+  })
+
+/** Deliver a socket event to the listener the store registered for it. */
+const emit = (name, event) =>
+  api.socket.on.mock.calls
+    .filter(([registered]) => registered === name)
+    .at(-1)[1](event)
+
+/** Make the next series request hang until the test settles it. */
+const holdRequest = () => {
+  const held = Promise.withResolvers()
+  api.http.post.mockReturnValueOnce(held.promise)
+  return held
+}
+
+const ionTraceIds = (store) =>
+  store.traces.map((trace) => trace.matchData?.target_ion_id).filter(Boolean)
 
 const flushAsync = async () => {
   // let the selection watcher run, awaited fetches resolve, and computeds settle
@@ -291,6 +316,139 @@ describe('chart.batch.overview data store', () => {
 
     expect(store.traces).toHaveLength(2) // ion-2 emptied out; ion-1 + TIC remain
     expect(store.traces[0].y).toEqual([5, null, null])
+  })
+
+  it('keeps following rematches after the chart that created it unmounts', async () => {
+    store.$dispose()
+    setActivePinia(createPinia())
+    api.socket.on.mockClear()
+    const wrapper = mount({
+      setup() {
+        store = useChartData()
+        return () => null
+      }
+    })
+    api.http.post.mockResolvedValue([oneSample('ion-1')])
+    mockApp.data.match.ion.selectedIds = ['ion-1']
+    await flushAsync()
+
+    wrapper.unmount()
+    expect(api.socket.off).not.toHaveBeenCalled()
+
+    api.http.post.mockResolvedValue([oneSample('ion-1', 's1', 8)])
+    emit('batch_match_created', { record: { sample_batch_id: 'batch-1' } })
+    await flushAsync()
+
+    expect(store.traces[0].y).toEqual([8, null, null])
+  })
+
+  describe('a request that fails', () => {
+    let listeners
+
+    // The store lets the rejection through (the API layer has already told the
+    // user), so keep Vitest from counting it as an error of the run.
+    beforeEach(() => {
+      listeners = process.listeners('unhandledRejection')
+      process.removeAllListeners('unhandledRejection')
+      process.on('unhandledRejection', () => {})
+    })
+
+    afterEach(() => {
+      process.removeAllListeners('unhandledRejection')
+      listeners.forEach((listener) => process.on('unhandledRejection', listener))
+    })
+
+    const failRequest = async (held) => {
+      expect(store.pending).toBe(true)
+      held.reject(new Error('request failed'))
+      await new Promise((resolve) => setTimeout(resolve))
+    }
+
+    it('clears pending after an ion selection', async () => {
+      const held = holdRequest()
+      mockApp.data.match.ion.selectedIds = ['ion-1']
+      await nextTick()
+      await failRequest(held)
+
+      expect(store.pending).toBe(false)
+    })
+
+    it('clears pending after a new sample match', async () => {
+      api.http.post.mockResolvedValue([])
+      mockApp.data.match.ion.selectedIds = ['ion-1']
+      await flushAsync()
+
+      const held = holdRequest()
+      emit('sample_match_created', { record: { sample_item_id: 's1' } })
+      await failRequest(held)
+
+      expect(store.pending).toBe(false)
+    })
+  })
+
+  describe('a response the user has moved on from', () => {
+    it('leaves out an ion deselected while its series loads', async () => {
+      const held = holdRequest()
+      mockApp.data.match.ion.selectedIds = ['ion-1', 'ion-2']
+      await nextTick()
+      mockApp.data.match.ion.selectedIds = ['ion-2']
+      await nextTick()
+      expect(store.pending).toBe(true) // ion-2 is still loading
+      held.resolve([oneSample('ion-1'), oneSample('ion-2')])
+      await flushAsync()
+
+      expect(ionTraceIds(store)).toEqual(['ion-2'])
+    })
+
+    it('leaves out an ion deselected while a new sample loads', async () => {
+      api.http.post.mockResolvedValueOnce([oneSample('ion-1'), oneSample('ion-2')])
+      mockApp.data.match.ion.selectedIds = ['ion-1', 'ion-2']
+      await flushAsync()
+
+      const held = holdRequest()
+      emit('sample_match_created', { record: { sample_item_id: 's2' } })
+      mockApp.data.match.ion.selectedIds = ['ion-2']
+      await nextTick()
+      held.resolve([oneSample('ion-1', 's2', 7), oneSample('ion-2', 's2', 7)])
+      await flushAsync()
+
+      expect(ionTraceIds(store)).toEqual(['ion-2'])
+      expect(store.traces[0].y).toEqual([5, 7, null])
+    })
+
+    it('drops the series of the previous batch, and asks for no more of them', async () => {
+      const held = holdRequest()
+      const ids = Array.from({ length: 150 }, (_, i) => `ion-${i}`)
+      mockApp.data.match.ion.selectedIds = ids
+      await nextTick()
+
+      api.http.post.mockResolvedValue([])
+      mockApp.data.batch.focusedId = 'batch-2'
+      await flushAsync()
+      // the held chunk, then the two chunks of the new batch's reload
+      expect(api.http.post).toHaveBeenCalledTimes(3)
+
+      held.resolve([oneSample('ion-1')])
+      await new Promise((resolve) => setTimeout(resolve))
+
+      expect(ionTraceIds(store)).toEqual([])
+      expect(api.http.post).toHaveBeenCalledTimes(3)
+    })
+
+    it('drops a new sample of the previous batch', async () => {
+      api.http.post.mockResolvedValue([])
+      mockApp.data.match.ion.selectedIds = ['ion-1']
+      await flushAsync()
+
+      const held = holdRequest()
+      emit('sample_match_created', { record: { sample_item_id: 's1' } })
+      mockApp.data.batch.focusedId = 'batch-2'
+      await flushAsync()
+      held.resolve([oneSample('ion-1')])
+      await new Promise((resolve) => setTimeout(resolve))
+
+      expect(ionTraceIds(store)).toEqual([])
+    })
   })
 
   describe('x-axis pick', () => {

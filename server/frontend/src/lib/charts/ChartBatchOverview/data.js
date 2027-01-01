@@ -1,4 +1,4 @@
-import { ref, shallowRef, triggerRef, computed, watch, onUnmounted } from 'vue'
+import { ref, shallowRef, triggerRef, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
@@ -48,32 +48,43 @@ export const useChartData = defineStore('chart.batch.overview', () => {
     return data ? data.filter((record) => record.match_series.sample_item_ids.length > 0) : []
   }
 
+  /** Keep only the records whose ion is selected now */
+  const onlySelected = (newRecords) => {
+    const selectedIds = new Set(app.data.match.ion.selectedIds)
+    return newRecords.filter((record) => selectedIds.has(record.target_ion_id))
+  }
+
   /**
-   * Handle ion selection changes
+   * Handle ion selection changes. A response that comes back after the focused
+   * batch changed is discarded, and so are the records of ions deselected while
+   * it was in flight.
    */
   async function handleIonsSelected(nextSelected, prevSelected) {
     // Remove records for unselected ions
     console.debug(`🔄 [chart.batch.overview] removing datapoints for unselected ion(s)`)
     records.value = records.value.filter((record) => nextSelected.includes(record.target_ion_id))
 
-    pending.value = true
-
     // Process newly selected ions
     const newlySelectedIds = nextSelected.filter((id) => !prevSelected.includes(id))
+    if (newlySelectedIds.length === 0) return
 
-    if (newlySelectedIds.length > 0) {
-      const chunkSize = 100 // How many ions to load per request
+    const batchId = app.data.batch.focusedId
+    const chunkSize = 100 // How many ions to load per request
 
+    pending.value = true
+    try {
       for (let i = 0; i < newlySelectedIds.length; i += chunkSize) {
         const chunk = newlySelectedIds.slice(i, i + chunkSize)
         const newRecords = await fetchMatchSeries(chunk)
+        if (app.data.batch.focusedId !== batchId) return
         console.debug(
           `🔄 [chart.batch.overview] adding series for ${newRecords.length} of ${chunk.length} ions`
         )
-        records.value = records.value.concat(newRecords)
+        records.value = records.value.concat(onlySelected(newRecords))
       }
+    } finally {
+      pending.value = false
     }
-    pending.value = false
   }
 
   /** Handle ion reload event */
@@ -95,7 +106,9 @@ export const useChartData = defineStore('chart.batch.overview', () => {
   }
 
   /**
-   * Handle new sample match creation
+   * Handle new sample match creation. Discards what the focused batch or the
+   * ion selection has moved on from while the request was in flight, as
+   * handleIonsSelected does.
    */
   const handleNewSample = async (event) => {
     console.debug('🔄 [chart.batch.overview] handling sample_match_created event', event)
@@ -104,9 +117,17 @@ export const useChartData = defineStore('chart.batch.overview', () => {
 
     if (targetIonIds.length === 0) return // no selected ions, nothing to do
 
-    pending.value = true
+    const batchId = app.data.batch.focusedId
+    let newRecords
 
-    const newRecords = await fetchMatchSeries(targetIonIds, [sampleItemId])
+    pending.value = true
+    try {
+      newRecords = await fetchMatchSeries(targetIonIds, [sampleItemId])
+    } finally {
+      pending.value = false
+    }
+    if (app.data.batch.focusedId !== batchId) return
+    newRecords = onlySelected(newRecords)
 
     console.debug(
       `🔄 [chart.batch.overview] merging series of ${newRecords.length} ions for new sample ${sampleItemId}`
@@ -134,8 +155,6 @@ export const useChartData = defineStore('chart.batch.overview', () => {
     }
     records.value = added.length ? records.value.concat(added) : records.value
     triggerRef(records) // in-place series mutations above bypass the shallowRef
-
-    pending.value = false
   }
 
   /**
@@ -244,10 +263,10 @@ export const useChartData = defineStore('chart.batch.overview', () => {
       await handleIonsSelected(nextSelected, prevSelected)
     }
   )
-  // Socket listeners for match data changes. Keep a reference to each listener
-  // so onUnmounted can actually remove it: socket.off only detaches a handler
-  // whose identity matches the one passed to socket.on, so an inline arrow
-  // registered here could never be removed (leaking a listener per mount).
+
+  // Socket listeners for match data changes. They stay for the life of the app:
+  // the store is a singleton whose setup runs once, so a listener removed when
+  // a chart unmounts would never be registered again.
   const onSampleMatchCreated = (event) => {
     console.debug('📬 [api:sio] sample_match_created received:', event)
     handleNewSample(event)
@@ -275,13 +294,6 @@ export const useChartData = defineStore('chart.batch.overview', () => {
   api.socket.on('batch_match_deleted', onBatchMatchDeleted)
   api.socket.on('match_ion_reload', onMatchIonReload)
 
-  onUnmounted(() => {
-    api.socket.off('sample_match_created', onSampleMatchCreated)
-    api.socket.off('batch_match_created', onBatchMatchCreated)
-    api.socket.off('sample_match_deleted', onSampleMatchDeleted)
-    api.socket.off('batch_match_deleted', onBatchMatchDeleted)
-    api.socket.off('match_ion_reload', onMatchIonReload)
-  })
   /**
    * X-axis field selection
    */
