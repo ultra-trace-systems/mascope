@@ -517,7 +517,8 @@ layout's `meta` names its time axes and their zones
 would tick them again, and the instants each axis' marks reach, in
 milliseconds since 1970 UTC (`{"mascope_time_reach": {"xaxis": [low,
 high]}}`): plotly pads an axis' range beyond its marks, and the days the
-page names under the first tick are those of the marks in view.
+page names under the first tick are those of the marks and the ticks in
+view.
 
 **The theme** (`mascope_viz.render.theme`) has a light and a dark variant
 of the web app's look: its grounds, IBM Plex Sans (DejaVu Sans where it is
