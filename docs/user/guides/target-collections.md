@@ -205,22 +205,26 @@ batches** to assign it across many batches at once.
 ## Run matching
 
 Changing a batch's collections (or a collection's compounds) does not
-recompute matches immediately — the batch is *flagged*: its status icon in the
-sidebar's outline changes to circling arrows with the tooltip *"Batch has been
-modified, matches may be out of date"*. A batch that already waits for an m/z
-recalibration (a scales icon, after its ionization mode's calibration
-collection changed) keeps that icon: once recalibrated, it is flagged for
-a rematch, which picks up the target changes too. A rematch forced on such a
+recompute matches immediately — the batch is *flagged*: its status icon
+changes to circling arrows with the tooltip *"Batch has been modified, matches
+may be out of date"*. The open batch shows the icon beside the **Samples**
+title above its samples. In the sidebar's outline it shows at the end of the
+batch's row, but only when the batch's name leaves room for it: a long name,
+as most acquisition batches have, pushes it out of sight. A batch that
+already waits for an m/z recalibration (a scales icon, after its ionization
+mode's calibration collection changed) keeps that icon: once recalibrated, it
+is flagged for a rematch, which picks up the target changes too. A rematch forced on such a
 batch leaves it waiting for the recalibration, whether it succeeds, matches
 only some samples or fails: a rematch does not re-fit the m/z axis. A batch
 edited while its matching runs is still flagged when the run finishes,
 because the run's matches predate the edit: refresh it again once that run's
 toast has come.
 
-- **Click the status icon** to refresh the matches, or right-click the batch
-  and choose **Process → Refresh matches**. (**Process → Rematch** rebuilds
-  all matches from scratch — use it if results look stale after parameter
-  changes.)
+- Right-click the batch in the sidebar's outline and choose **Process →
+  Refresh matches**, or click the status icon. From the keyboard, open the
+  batch's menu in the outline with the menu key or `Shift`+`F10`. (**Process →
+  Rematch** rebuilds all matches from scratch — use it if results look stale
+  after parameter changes.)
 - To refresh a whole dataset at once, right-click it in the sidebar's outline and
   choose **Process → Refresh matches**. Unlike the per-batch entry this one asks
   you to confirm first, because the run walks the whole dataset and cannot be
@@ -228,7 +232,7 @@ toast has come.
   first; batches that are already up to date are skipped, and a batch that is
   mid-processing is left alone. A toast reports what was done when the run
   finishes.
-- While matching runs, the batch row shows a spinner, progress bars appear
+- While matching runs, the status icon turns into a spinner, progress bars appear
   along the bottom edge of the app, and a toast reports completion. New files
   processed into a batch are matched automatically as part of processing.
 
@@ -341,7 +345,8 @@ See [SDK & API](../sdk/index.md) for installation and the full reference.
   entries with a lock icon belong to another workspace; recreate the
   collection in this workspace or move your batch.
 - **Scores did not change after editing a collection.** Matching has not run
-  yet — check the batch's status icon and refresh its matches.
+  yet — check the status icon beside the batch's **Samples** title, and
+  refresh its matches from the batch's **Process** menu.
 - **Editing a calibrants collection warns about calibration.** Changing
   calibrants, or which of them are optional anchors, affects how samples are
   calibrated. Affected batches are flagged for recalibration, which needs the
