@@ -41,15 +41,15 @@ repository, tests included. The twelve largest rules:
 
 | Rule | Count | Rule | Count |
 |---|---|---|---|
-| `B905` zip without `strict=` | 443 | `B018` useless expression | 18 |
-| `DTZ001` datetime without tzinfo | 188 | `B007` unused loop variable | 18 |
-| `RUF012` mutable class default | 97 | `ASYNC109` timeout argument | 11 |
-| `B904` raise without `from` | 61 | `B017` assert raises `Exception` | 10 |
-| `ASYNC240` blocking path call in async | 34 | `ASYNC230` blocking open in async | 9 |
-| `B023` function uses loop variable | 32 | `S110` try-except-pass | 8 |
+| `B905` zip without `strict=` | 443 | `DTZ005` `datetime.now()` without tz | 22 |
+| `DTZ001` datetime without tzinfo | 188 | `B018` useless expression | 18 |
+| `RUF012` mutable class default | 97 | `B007` unused loop variable | 18 |
+| `B904` raise without `from` | 61 | `ASYNC109` timeout argument | 11 |
+| `ASYNC240` blocking path call in async | 34 | `B017` assert raises `Exception` | 10 |
+| `B023` function uses loop variable | 32 | `ASYNC230` blocking open in async | 9 |
 
-Ten smaller rules make up the other 60: `DTZ005` 22, `DTZ006` 8, `DTZ007` 8, `DTZ011` 6,
-`B028` 5, `B006` 4, `PLE2502` 3, `ASYNC110` 2, `DTZ901` 1 and `PLE0604` 1.
+Ten smaller rules make up the other 46: `DTZ006` 8, `DTZ007` 8, `S110` 8, `DTZ011` 6, `B028` 5,
+`B006` 4, `PLE2502` 3, `ASYNC110` 2, `DTZ901` 1 and `PLE0604` 1.
 
 Three rules (`B905`, `DTZ001`, `RUF012`) make up three quarters of the 989 and are the least
 likely to find a bug. The rest is about 260 findings, some of which will be real: a loop
