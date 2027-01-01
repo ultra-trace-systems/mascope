@@ -389,6 +389,71 @@ async def check_sample_file_instrument_access_bulk(
         await _enforce(workspace_id, user, min_level)
 
 
+async def check_sample_file_instrument_or_item_access_bulk(
+    sample_file_ids: list[str],
+    user: User,
+    min_role: str,
+) -> None:
+    """Check ``check_sample_file_instrument_access``'s rule on many files at once.
+
+    Each file passes when the caller holds *min_role* in its instrument's
+    workspace, or holds it in a workspace with a sample item of the file. The
+    routes that make a sample item from a file id in their body take this
+    check, the rule the PATCH route applies to a changed file: without it an
+    editor could name any file and read it through their own sample.
+
+    Unlike ``check_sample_file_instrument_access_bulk``, the instrument role
+    is not the only way in: that strict form would stop a workspace member
+    from making a second sample of a file their workspace already holds.
+
+    The instruments are resolved in one query, each once, and only the files
+    whose instrument workspace refuses go on to the item check, itself one
+    query. An id that names no file fails closed, as in the single form, so
+    the answer never tells which raw files exist.
+
+    :param sample_file_ids: The files; repeats are checked once.
+    :param user: The authenticated user.
+    :param min_role: Minimum role required, in the instrument's workspace or
+        in a workspace holding a sample item of the file.
+    :raises ForbiddenAccessException: If any id names no file, or any file is
+        reached by neither path.
+    """
+    if _bypasses_instrument_acl(user):
+        return
+
+    wanted = set(sample_file_ids)
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(SampleFile.sample_file_id, SampleFile.instrument).where(
+                    SampleFile.sample_file_id.in_(wanted)
+                )
+            )
+        ).all()
+
+    if len(rows) != len(wanted):
+        raise ForbiddenAccessException()
+
+    files_by_instrument: dict[str, list[str]] = {}
+    for row in rows:
+        files_by_instrument.setdefault(row.instrument, []).append(row.sample_file_id)
+
+    min_level = _role_levels[min_role]
+    through_items: list[str] = []
+    for instrument, file_ids in files_by_instrument.items():
+        workspace_id = await _get_workspace_id_from_instrument(instrument)
+        membership = (
+            await _get_workspace_membership(workspace_id, user)
+            if workspace_id is not None
+            else None
+        )
+        if membership is None or _role_levels[membership.workspace_role] < min_level:
+            through_items.extend(file_ids)
+
+    if through_items:
+        await check_sample_file_access_bulk(through_items, user, min_role)
+
+
 def _bypasses_instrument_acl(user: User) -> bool:
     """Whether *user* clears every instrument-workspace check without membership.
 
