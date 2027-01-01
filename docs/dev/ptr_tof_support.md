@@ -1,7 +1,7 @@
 # Ionicon PTR-TOF support
 
 - **Status:** building
-- **As of:** 2027-01-01
+- **As of:** 2027-01-02
 - **Tracked in:** [Ionicon PTR-TOF support](https://linear.app/ultra-trace/project/ionicon-ptr-tof-support-dc94c3388a32)
   (Linear, MAS-1595 to MAS-1616 and MAS-1618, filed 2026-12-09, and MAS-1894: milestones 0 to 5 follow
   section 6; the untouched IoniTOF files are MAS-1596, the decision on concentrations MAS-1613)
@@ -159,7 +159,7 @@ C2H4O2·H+ (61.028) and C11H18·H+ (151.148). How accurate the chosen calibratio
 milestone 3 refits the axis.
 
 A cycle whose pair was never written goes by the last one before it. The pair for the whole file
-is the median of its cycles' until MAS-1600 chooses the axis they are put on.
+is that of its reference period (section 2.7).
 
 ### 2.6 Two IoniTOF layouts, and TofDaq's
 
@@ -246,18 +246,86 @@ recalibration puts a bin, on average over the cycles, +13 ppm from it at m/z 21,
 137 and −101 at 300.
 
 Mascope sums cycles into one spectrum and integrates peaks per cycle on one axis per file,
-which holds for TofDaq files. Summed on the raw bins, file A's peaks would be smeared by a large
-fraction of their width. Every cycle is therefore resampled onto a reference axis before it is
-summed (MAS-1600). File A's shift is large, so before the file's own calibrations are used to
-align, MAS-1600 checks on the raw peaks that they move between periods as the calibrations
-say. A poor auto-calibration fit in one period would otherwise blur the sum, not sharpen it.
+which holds for TofDaq files. Here every cycle has to be put on one axis first. The obvious way
+is by the calibrations the file stores, and it is the wrong one: **the peaks do not move as the
+calibrations say.** A calibration period is a run of cycles with one `(a, b)`. Measured on
+2027-01-02 (MAS-1600), on the raw bins:
+
+**File A**, each period against the second one. The peaks are known to 0.2 bins or better.
+
+| Ion | Cycles 1-61: peak moved | `(a, b)` says | Cycles 123-129: peak moved | `(a, b)` says |
+|---|---|---|---|---|
+| H3¹⁸O+, 21.022 | −0.8 bins | +7.2 | +0.4 | +0.7 |
+| 29.997 | −0.7 | +7.6 | +0.4 | +0.7 |
+| 69.070 | −0.4 | +9.0 | −0.4 | +0.7 |
+| C6H5I+, 203.943 | −0.6 | +11.8 | +0.1 | +0.6 |
+| C6H4I2·H+, 330.848 | −0.5 | +13.6 | −0.1 | +0.5 |
+
+The peaks drift slowly, by 1.5 bins at m/z 21 over the 129 cycles, and make no step where the
+calibration does. The first period's pair is the one that is off, by 8 bins at m/z 21. It was in
+force when the file began, so it was fitted to earlier spectra.
+
+**File B**, each of its 481 cycles against both calibrations it holds. *Miss* is the standard
+deviation of the distance between the peak and where the calibration puts it, and *offset* its
+mean.
+
+| Ion | Peak scatter (from counting) | IoniTOF's: miss, offset | `PROCESSED`: miss, offset |
+|---|---|---|---|
+| 21.022 (1 bin = 20 ppm) | 0.16 bins (0.09) | 0.17, +1.6 | 0.42, +2.2 |
+| 59.049 (1 bin = 12 ppm) | 0.14 (0.06) | 0.20, +2.0 | 0.26, −2.2 |
+| 137.133 (1 bin = 8 ppm) | 0.99 (0.77) | 1.03, +10.0 | 1.34, −0.6 |
+
+Neither calibration comes closer to the peak than a constant does, so neither would sharpen a
+sum. The recalibration of every cycle mostly follows noise. IoniTOF's steps are small enough to do
+no harm, and there is nothing for them to correct: the peaks stay within a tenth of their width.
+
+**So the cycles are aligned on their peaks** (`libraries/ionicon/src/mascope_ionicon/align.py`),
+for both generations:
+
+1. **Reference.** The file's axis is that of one period, with the pair IoniTOF gave it: the
+   longest period, and of several as long the middle one. The first period is passed over when
+   there is another, for what file A shows. A period is used rather than the median `(a, b)`
+   because there have to be spectra to compare with, and because the medians of `a` and of `b`
+   need not be a pair that any cycle had.
+2. **Movement.** The tallest peak in each of 32 equal parts of the axis is looked for in the
+   summed spectrum of every other period (up to ten cycles of each). A line in the bin is fitted
+   to how far they moved, robustly. Two calibrations of the form `a·√m + b` differ by such a line
+   and no more. The stored pairs only say how far to look.
+3. **Resampling.** The counts of a period that moved are shared out over the reference's bins by
+   overlap, so none is made or lost. Those that land before the first bin the reader keeps
+   (m/z 10) or past the last bin are left out, as the reader leaves out the raw ones there.
+4. **When nothing is done.** A file with one calibration is not measured. A period that moved by
+   less than half a bin stays as it is, since sharing a bin's counts over two would widen its
+   peaks more than the movement does. So does one whose ions disagree.
+
+The width of a peak in the sum, as a Gaussian's FWHM in bins with the standard error of the fit:
+
+| File | Ion | Raw bins summed | Aligned on the stored `(a, b)` | Aligned on the peaks |
+|---|---|---|---|---|
+| A | 29.997 | 13.1 ± 0.7 | 19.1 ± 1.0 | 13.3 ± 0.7 |
+| A | 59.049 | 11.8 ± 0.1 | 17.2 ± 0.5 | 11.9 ± 0.1 |
+| A | 203.943 | 22.9 ± 0.3 | 28.9 ± 0.3 | 22.9 ± 0.3 |
+| A | 330.848 | 28.5 ± 0.3 | 34.7 ± 0.2 | 28.5 ± 0.3 |
+| B | 21.022 | 7.9 ± 0.2 | 8.0 ± 0.2 | 7.9 ± 0.2 |
+| B | 59.049 | 14.4 ± 0.4 | 14.4 ± 0.4 | 14.4 ± 0.4 |
+| B | 137.133 | 21.7 ± 0.8 | 21.7 ± 0.8 | 21.7 ± 0.8 |
+| Fixture (5 cycles of B) | 21.022 | 7.7 ± 0.2 | 7.7 ± 0.2 | 7.7 ± 0.2 |
+| Fixture | 59.049 | 14.4 ± 0.5 | 14.4 ± 0.5 | 14.4 ± 0.5 |
+| Fixture | 137.133 | 22.2 ± 1.8 | 22.2 ± 1.8 | 22.2 ± 1.8 |
+
+Aligned on the stored pairs, file A would lose a third of its resolution at m/z 30 and 59. On
+these two files the raw bins alone would do as well as the peaks: one of file A's three periods is
+moved, by 0.5 to 0.9 bins, and 3 of file B's 81, by less than a bin. The alignment is there for a
+file whose peaks do step, which so far only the synthetic ones do. It is also what keeps such a
+file from being read on trust in its calibrations. Movement inside a period is not followed.
 
 ### 2.8 Sizes
 
 File A is 7.5 MB on disk, 80 MB of float32 spectra. File B is 65 MB on disk, 1.1 GB of spectra.
 The Zenodo record's largest files are 1.1 GB on disk. Rows are separate gzip chunks, so the
-reader streams cycle by cycle: summing file B takes 3 s and some 40 MB of memory on the agent
-host. A five-cycle copy of file B compresses to about 530 kB
+reader streams cycle by cycle. On the agent host, otherwise idle, summing file B takes 1.6 s, and
+3.2 s the first time, when its cycles' movement is measured (section 2.7). It takes some 60 MB of
+memory. A five-cycle copy of file B compresses to about 530 kB
 (gzip 9 with shuffle), which is the fixture (MAS-1598).
 
 ## 3. How Mascope reads TOF data today
@@ -476,8 +544,8 @@ Out of scope here, possible follow-ups:
   converter's watcher already holds a file until its size is stable across a poll, so the
   File Agent is where a half-written file could be sent (MAS-1605). The content check must not
   fail on a locked file (MAS-1603).
-* **Size.** A 1.1 GB file must stream, and resampling every cycle onto a common axis must stay
-  one pass (MAS-1600). `TofPeakDetector` has not met 580k-bin spectra (MAS-1609).
+* **Size.** A 1.1 GB file must stream. A file that was recalibrated is read once more to measure
+  how its cycles moved (section 2.7), up to ten cycles of each period. `TofPeakDetector` has not met 580k-bin spectra (MAS-1609).
 * **Resolution.** PTR-TOFs run from about R 1,000 to above 10,000. The peak assignment
   already predicts isotope lines at the file's own R(m/z). The classic match's stored TOF lines
   (`STORED_TOF_RESOLVING_POWER = 1e4`) and the class-keyed tolerances were set on TOFWERK CIMS
