@@ -279,13 +279,18 @@ def _filter_breadcrumb(crumb: dict, hint: dict) -> dict:
 _SENTRY_OWN_MODULES: tuple[str, ...] = ("mascope",)
 
 #: Mascope's own packages whose frames are sent without their variables all
-#: the same: the sign-in, second factor, token, pairing and Turnstile code.
-#: What its frames hold is a credential more often than not, under names no
+#: the same. The sign-in, second factor, token, pairing and Turnstile code:
+#: what its frames hold is a credential more often than not, under names no
 #: list keeps up with - a TOTP or recovery code as ``code`` or ``codes``, an
 #: agent's pairing secret as ``device_code``, the Redis record that carries an
 #: issued token as the JSON string ``raw``, Turnstile's siteverify form as
-#: ``payload``. A package and the modules under it.
-_SENTRY_NO_VARIABLES_MODULES: tuple[str, ...] = ("mascope_backend.api.new.auth",)
+#: ``payload``. And the config loader, which walks the settings as ``key`` and
+#: ``value``: on an agent's ``access_token`` the token is the bare string
+#: ``value``. A package and the modules under it.
+_SENTRY_NO_VARIABLES_MODULES: tuple[str, ...] = (
+    "mascope_backend.api.new.auth",
+    "mascope_runtime.config",
+)
 
 #: The names sentry-sdk 3 deems sensitive by itself, on top of the terms it is
 #: given (``_SENSITIVE_DENYLIST`` in ``sentry_sdk.data_collection``, which a
@@ -613,7 +618,8 @@ def _filter_frame_variables(event: dict, hint: dict) -> dict:
     - inside variables whose names say nothing of it (``values``,
     ``solved_result``), which the SDK's filter by name cannot reach. Their
     variables are rarely what explains a Mascope error, so they are dropped,
-    and so are those of the auth package (``_SENTRY_NO_VARIABLES_MODULES``).
+    and so are those of the auth package and the config loader
+    (``_SENTRY_NO_VARIABLES_MODULES``).
     Each frame keeps its file, line and source.
 
     The SDK filters a Mascope frame's variable by its name alone, so a dict
