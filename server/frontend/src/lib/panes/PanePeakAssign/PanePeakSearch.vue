@@ -292,8 +292,13 @@ app.ui.notification.on('match_compositions_by_mz', async (payload) => {
   // the search is over either way. One with no process id is the http layer
   // reporting a launch that failed, which the launch's own catch has handled,
   // and only if that launch was still the latest.
+  // Forgetting its parameters, as a failed rows fetch does below, lets the
+  // button search the same peak again.
   if (payload.status !== 'success') {
-    if (payload.process_id && isOwnSearch(payload)) loading.value = false
+    if (payload.process_id && isOwnSearch(payload)) {
+      loading.value = false
+      lastRequestParams.value = null
+    }
     return
   }
   // Asked before anything is downloaded: a result for a peak the user has left
@@ -402,6 +407,8 @@ function clearResults() {
   supersedePending()
   results.value = []
   resultsPeakId.value = null
+  totalMatches.value = 0
+  displayedMatches.value = 0
   loading.value = false
   lastRequestParams.value = null
 }
@@ -461,8 +468,11 @@ async function runSearch(deps) {
     else if (processId) superseded.add(processId)
   } catch {
     // The http layer has reported the failure. A search that never started
-    // is not running.
-    if (request === searchRequest) loading.value = false
+    // is not running, and may be asked for again.
+    if (request === searchRequest) {
+      loading.value = false
+      lastRequestParams.value = null
+    }
   }
 }
 
