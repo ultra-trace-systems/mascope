@@ -6,6 +6,7 @@ import { useConfirm } from 'primevue/useconfirm'
 import { api } from '@/api'
 import { INGESTED_SAMPLE_TYPE } from '@/lib/constants'
 import { canCalibrateInstrument } from '@/lib/permissions'
+import { processEntry } from '@/lib/processActions'
 import { useApp } from '@/stores'
 
 import { useBatchContextMenu } from './batchContextMenu.js'
@@ -235,26 +236,20 @@ export const useSampleContextMenu = defineStore('browser.sample.sampleCtxMenu', 
         icon: 'pi ph ph-arrow-counter-clockwise',
         visible: !multiselecting && sampleContext.value,
         items: [
-          {
-            label: `Recalibrate`,
-            icon: 'pi ph ph-scales',
+          processEntry('recalibrate', {
             command: () => {
               dialog.calibration = true
             },
             disabled: !canCalibrate.value,
             visible: !multiselecting
-          },
-          {
-            label: `Refresh matches`,
-            icon: 'pi ph ph-arrow-counter-clockwise',
+          }),
+          processEntry('refresh', {
             command: async () => {
               await app.data.sample.rematch(row.value)
             },
             visible: !multiselecting
-          },
-          {
-            label: `Rematch`,
-            icon: 'pi ph ph-list-magnifying-glass',
+          }),
+          processEntry('rematch', {
             command: async () => {
               await app.data.sample.rematch({
                 sample_item_id: row.value.sample_item_id,
@@ -262,15 +257,13 @@ export const useSampleContextMenu = defineStore('browser.sample.sampleCtxMenu', 
               })
             },
             visible: !multiselecting
-          },
-          {
-            label: `Detect peaks`,
-            icon: 'pi pi-wave-pulse',
+          }),
+          processEntry('detectPeaks', {
             command: async () => {
               await app.data.peak.computeAll(row.value)
             },
             visible: !multiselecting
-          }
+          })
         ]
       }
     ]

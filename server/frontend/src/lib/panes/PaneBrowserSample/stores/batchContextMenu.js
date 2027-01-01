@@ -8,6 +8,7 @@ import { useApp } from '@/stores'
 import { useBatchDeleteDialog } from '@/lib/dialogs'
 import { generateCopyName } from '@/api/utils'
 import { batchInstruments, canCalibrateInstruments, canEditWorkspace } from '@/lib/permissions'
+import { processEntry } from '@/lib/processActions'
 import { ROLES } from '@/lib/roles'
 
 import { useSampleContextMenu } from './sampleContextMenu.js'
@@ -135,6 +136,57 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
     )
   )
 
+  // What of a batch can be downloaded: the menu's Download entries, and the
+  // sample table's for the open batch.
+  const downloadEntries = (batch) => [
+    {
+      label: 'Batch data',
+      icon: 'pi ph ph-table',
+      command: async () => {
+        await app.data.batch.exportSpreadsheet(batch)
+      }
+    },
+    {
+      // The server finds the batch's raw files itself: the sample table
+      // may not hold every sample of the batch.
+      label: 'Raw files',
+      icon: 'pi ph ph-test-tube',
+      command: () => {
+        api.http.post(
+          `/file/download/batch`,
+          { sample_batch_id: batch.sample_batch_id },
+          {
+            use: 'process',
+            type: 'download_sample_files'
+          }
+        )
+      }
+    },
+    {
+      label: 'Peak data',
+      icon: 'pi pi-wave-pulse',
+      command: () => {
+        confirm.require({
+          icon: 'pi pi-info-circle',
+          header: 'Export batch peak data',
+          message: `Export peak data for batch "${batch.sample_batch_name}"?`,
+          accept: () => {
+            app.data.batch.exportPeaks(batch)
+          },
+          acceptProps: {
+            icon: 'pi pi-file-export',
+            label: 'Export'
+          },
+          rejectProps: {
+            icon: 'pi pi-times',
+            label: 'Cancel',
+            severity: 'secondary'
+          }
+        })
+      }
+    }
+  ]
+
   // context menu entries
   const entries = computed(() => [
     {
@@ -246,82 +298,25 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
       label: `Download`,
       icon: 'pi pi-file-export',
       visible: row.value !== null,
-      items: [
-        {
-          label: 'Batch data',
-
-          icon: 'pi ph ph-table',
-          command: async () => {
-            await app.data.batch.exportSpreadsheet(row.value)
-          },
-          visible: row.value !== null
-        },
-        {
-          // The server finds the batch's raw files itself: the sample table
-          // may not hold every sample of the batch.
-          label: 'Raw files',
-          icon: 'pi ph ph-test-tube',
-          command: () => {
-            api.http.post(
-              `/file/download/batch`,
-              { sample_batch_id: row.value.sample_batch_id },
-              {
-                use: 'process',
-                type: 'download_sample_files'
-              }
-            )
-          },
-          visible: row.value !== null
-        },
-        {
-          label: 'Peak data',
-          icon: 'pi pi-wave-pulse',
-          command: () => {
-            confirm.require({
-              icon: 'pi pi-info-circle',
-              header: 'Export batch peak data',
-              message: `Export peak data for batch "${row.value.sample_batch_name}"?`,
-              accept: () => {
-                app.data.batch.exportPeaks(row.value)
-              },
-              acceptProps: {
-                icon: 'pi pi-file-export',
-                label: 'Export'
-              },
-              rejectProps: {
-                icon: 'pi pi-times',
-                label: 'Cancel',
-                severity: 'secondary'
-              }
-            })
-          },
-          visible: row.value !== null
-        }
-      ]
+      items: downloadEntries(row.value)
     },
     {
       label: 'Process',
       icon: 'pi ph ph-hourglass-medium',
       visible: row.value !== null,
       items: [
-        {
-          label: `Recalibrate`,
-          icon: 'pi ph ph-scales',
+        processEntry('recalibrate', {
           command: () => {
             dialog.calibration = true
           },
           disabled: !canCalibrate.value,
           visible: row.value !== null
-        },
-        {
-          label: `Refresh matches`,
-          icon: 'pi ph ph-arrow-counter-clockwise',
+        }),
+        processEntry('refresh', {
           command: () => app.data.batch.rematch(row.value),
           visible: row.value !== null
-        },
-        {
-          label: `Rematch`,
-          icon: 'pi ph ph-list-magnifying-glass',
+        }),
+        processEntry('rematch', {
           command: async () => {
             await app.data.batch.rematch({
               sample_batch_id: row.value.sample_batch_id,
@@ -330,7 +325,7 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
             })
           },
           visible: row.value !== null
-        }
+        })
       ]
     }
   ])
@@ -344,6 +339,7 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
     selection,
     clear,
     entries,
+    downloadEntries,
     dialog
   }
 })

@@ -2894,7 +2894,7 @@ mascope prod db script run rebuild_stale_peak_stores
   "keeps no peak ids"), and how many samples and batches hold it.
 - **A rebuild keeps every sample.** It detects the file's peaks again by the
   decision its `.props` records, whole or per stream, on the m/z calibration
-  it has, as *Detect peaks* does. No sample is deleted or made anew, in any
+  it has, as *Re-detect peaks* does. No sample is deleted or made anew, in any
   workspace, so a file copied into a workspace's batch, which a
   re-processing refuses, is rebuilt like any other. No calibration is refit.
 - Once the file's peaks are detected, and before the store is written, each
@@ -2909,7 +2909,7 @@ mascope prod db script run rebuild_stale_peak_stores
   matches**, or a dataset's rematch, which takes each of its batches in
   turn. Until then their samples show no matches.
 - Files are rebuilt one at a time, on a server that keeps serving: a
-  detection takes as long as *Detect peaks* on the same file.
+  detection takes as long as *Re-detect peaks* on the same file.
   `REBUILD_LIMIT=<n>` caps how many one run rebuilds; run it again
   until it reports nothing to rebuild. A file whose rebuild fails, or whose
   rebuilt store still disagrees with its file, is named at the end and tried
@@ -2952,7 +2952,7 @@ mascope prod db script run rebuild_stale_peak_stores
   start.
 - The `pg_dump` taken before it covers the batch statuses, the matches and
   the TICs. The stores are in the filestore.
-- *Detect peaks* on one file does the same for that file alone, and
+- *Re-detect peaks* on one file does the same for that file alone, and
   rematches its samples at once.
 
 **Stores without scan counts.** A raw Orbitrap file's store also keeps, per
@@ -2976,7 +2976,7 @@ FILL_SCAN_COUNTS=1 mascope prod db script run rebuild_stale_peak_stores
   rematch them afterwards. `REBUILD_LIMIT` bounds it the same way.
 - A store whose rebuild still keeps no counts is named at the end with those
   that still disagree with their files.
-- *Detect peaks*, a re-processing and every new file write the counts
+- *Re-detect peaks*, a re-processing and every new file write the counts
   anyway: the command is only for the stores detected before.
 
 ### Raw files an earlier reader misread
@@ -3061,7 +3061,7 @@ BLANK_CENTROID=1 mascope prod db script run reconvert_raw_files
   not all be put back, is named apart from the rest with the ids to convert
   again.
 - Files are converted one at a time, on a server that keeps serving: each
-  takes about as long as *Detect peaks* on it. `RECONVERT_LIMIT=<n>` caps how
+  takes about as long as *Re-detect peaks* on it. `RECONVERT_LIMIT=<n>` caps how
   many one run converts, and the run says what it left. A file that is
   refused, fails or stays blank does not count against the cap.
 - **Ctrl+C does not stop a run.** The script runs in the backend container
@@ -3146,7 +3146,7 @@ mascope prod db script run reflag_orbitrap_weak_peaks
   samples again on the new peak list.
 - **The calibration is not refit.** Each file keeps the fit it had, made
   on the peaks it had then. To fit a batch's files again on the new peak
-  list, use **Recalibrate** in the batch's context menu.
+  list, use **Recalibrate m/z** in the batch's context menu.
 - Each file read is recorded in its `.props`, so a later run moves past it.
   `REFLAG_LIMIT=<n>` caps the files one run reads: run it again until it
   reports nothing left to do. A file it could not read is recorded too, and
@@ -3233,7 +3233,7 @@ mascope prod db script run reflag_tof_weak_peaks
   samples again on the new peak list.
 - **The calibration is not refit.** Each file keeps the fit it had, made on
   the peaks it had then. To fit a batch's files again on the new peak list,
-  use **Recalibrate** in the batch's context menu, or re-calibrate the
+  use **Recalibrate m/z** in the batch's context menu, or re-calibrate the
   instrument's files (below).
 - Each file read is recorded in its `.props`, so a later run moves past it.
   `REFLAG_LIMIT=<n>` caps the files one run reads: run it again until it
@@ -3700,7 +3700,7 @@ is what undoes a run (step 3).
   that was at `recalibrate` there: it may owe the recalibration for files
   the run does not reach. Before each rematch, the run takes such a batch to
   `rematch`, and rematches it with the others, when the pass did the
-  recalibration it waits on, as a batch **Recalibrate** does for the other
+  recalibration it waits on, as a batch **Recalibrate m/z** does for the other
   batches it refits every file of. That is, every sample of the batch is a
   sample of a file whose last refit the ledger applied, and:
   - the file's record is still that fit, on its mode's collection as it is

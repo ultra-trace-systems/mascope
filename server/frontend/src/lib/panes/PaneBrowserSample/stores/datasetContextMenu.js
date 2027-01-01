@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 
 import { useConfirm } from 'primevue/useconfirm'
 
+import { processEntry } from '@/lib/processActions'
 import { useApp } from '@/stores'
 
 import { useClipboard } from './clipboard.js'
@@ -128,9 +129,7 @@ export const useDatasetContextMenu = defineStore('browser.sample.datasetCtxMenu'
       icon: 'pi ph ph-hourglass-medium',
       visible: row.value !== null,
       items: [
-        {
-          label: 'Refresh matches',
-          icon: 'pi ph ph-arrow-counter-clockwise',
+        processEntry('refresh', {
           visible: row.value !== null,
           // The batch-level refresh for every batch in the dataset at once,
           // which is what saves the clicking this exists for. It runs one
@@ -161,7 +160,7 @@ export const useDatasetContextMenu = defineStore('browser.sample.datasetCtxMenu'
               }
             })
           }
-        }
+        })
       ]
     },
     {
