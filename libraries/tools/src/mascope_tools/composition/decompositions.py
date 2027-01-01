@@ -79,6 +79,7 @@ __all__ = [
     "TEST_ODD_ELECTRON",
     "TEST_OXYGEN_CAP",
     "TEST_SENIOR_CAP",
+    "VALENCE_TESTS",
     "WINDOW_ISOBAR",
     "WINDOW_ONLY",
     "SplitSpace",
@@ -111,6 +112,9 @@ TEST_DBE_NEGATIVE = "dbe_negative"
 TEST_ODD_ELECTRON = "odd_electron"
 #: DBE over Senior's cap, C + Si + N/2 + 1.
 TEST_SENIOR_CAP = "senior_cap"
+#: The tests only a neutral that is no closed-shell molecule fails
+#: (:func:`valence_test`).
+VALENCE_TESTS = frozenset({TEST_DBE_NEGATIVE, TEST_ODD_ELECTRON, TEST_SENIOR_CAP})
 #: More oxygens than the skeleton bonds: O over 2 (C + N + S + P) + 4.
 TEST_OXYGEN_CAP = "oxygen_cap"
 #: An element outside the run's element space, or a count outside its range.

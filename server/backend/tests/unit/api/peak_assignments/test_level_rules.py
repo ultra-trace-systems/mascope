@@ -366,12 +366,41 @@ def test_the_x_plus_reagent_isobar_stays_live_over_the_window():
     assert "X+reagent isobar admitted over the context window" in split.how
 
 
-def test_the_widened_space_admits_a_reading_failing_the_committed_ones_window():
+def test_a_committed_reading_outside_the_windows_leaves_the_split_open():
+    # The space widened to count its competitors is not the one its split is
+    # asked in: the committed neutral is no plausible reading there.
     own = replace(OWN, outside=("O/C",))
-    readings = (own, Reading("C10H17NO7", "[M-H]-", outside=("O/C",)))
-    assert not pin(pair(readings=readings)).pinned
-    other = (own, Reading("C10H17NO7", "[M-H]-", outside=("H/C",)))
-    assert pin(pair(readings=other)).pinned
+    split = pin(pair(readings=(own,)))
+    assert not split.pinned
+    assert split.how == (
+        "committed neutral not plausible (outside the context's O/C); 0 plausible"
+    )
+    # Another reading outside the same window joins nothing.
+    both = (own, Reading("C10H17NO7", "[M-H]-", outside=("O/C",)))
+    assert "0 plausible" in pin(pair(readings=both)).how
+
+
+def test_a_tof_keeps_the_isobar_over_any_rule_but_a_valence_test():
+    # On a TOF the HNO3 twins are readings of the split (§1.3): one the space
+    # refuses stays, one that is no closed-shell molecule goes.
+    refused = Reading(
+        "C10H17NO7", "[M-H]-", plausible=False, isobar="HNO3", fails="element_space"
+    )
+    readings = (OWN, refused)
+    on_tof = pin(pair(readings=readings, instrument="tof"))
+    assert not on_tof.pinned
+    assert "X+reagent isobar admitted over the space" in on_tof.how
+    assert pin(pair(readings=readings)).pinned
+    for test in ("dbe_negative", "odd_electron", "senior_cap"):
+        alien = (OWN, replace(refused, fails=test))
+        assert pin(pair(readings=alien, instrument="tof")).pinned
+
+
+def test_the_split_says_what_the_readings_own_line_did():
+    said = "element opened by its own line: Cl1 (own 37Cl line in band)"
+    split = pin(pair(own_line=said))
+    assert split.pinned
+    assert split.how == f"only decomposition [{said}]"
 
 
 def test_the_15n_label_pins_the_split():
@@ -429,6 +458,23 @@ def test_a_labelled_ion_on_an_unlabelled_channel_points_to_the_cluster():
     split = pin(facts)
     assert not split.pinned
     assert split.how.startswith("label points to the cluster reading")
+
+
+def test_the_label_points_to_no_reading_outside_the_windows():
+    facts = pair(
+        neutral="C10H17^NO7",
+        adduct="[M-H]-",
+        readings=(
+            Reading("C10H17^NO7", "[M-H]-", committed=True),
+            Reading("C10H16O4", "[M+^NO3]-", outside=("O/C",)),
+        ),
+        labelled=True,
+        label_ion=True,
+        label_neutral=True,
+    )
+    assert pin(facts).how == (
+        "the ion carries the label but no plausible cluster reading"
+    )
 
 
 # --- the amine gate (§6.5) -----------------------------------------------------------
@@ -498,6 +544,26 @@ def test_an_inadmissible_nh4_reading_leaves_the_set():
     split = pin(facts)
     assert split.pinned
     assert "NH4 reading inadmissible" in split.how
+
+
+def test_an_nh4_reading_outside_the_windows_contests_no_amine():
+    call = AmineCall("C6H10O3", True, False, "default", admissible=True)
+    facts = replace(
+        uronium(amine=(call,)), readings=(MH, replace(NH4, outside=("H/C",)))
+    )
+    split = pin(facts)
+    assert split.pinned
+    assert "pinned only by the context window" in split.how
+
+
+def test_an_nh4_reading_the_gate_drops_is_not_disclosed_as_a_windows():
+    # The amine gate leaves it out first, whatever window it lies outside.
+    call = AmineCall("C6H10O3", False, False, "parent channels absent")
+    facts = replace(
+        uronium(amine=(call,)), readings=(MH, replace(NH4, outside=("H/C",)))
+    )
+    split = pin(facts)
+    assert split.pinned and "context window" not in split.how
 
 
 # --- the rungs: 4a, 4b, 2c, 3c ---------------------------------------------------------

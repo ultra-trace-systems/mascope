@@ -42,6 +42,20 @@ ORBITRAP = {
 }
 
 
+#: The run's level space as its run recorded it: a chamber nitrate run's, no
+#: family open.
+LEVEL_SPACE = {
+    "profile": "NO3",
+    "context": "chamber",
+    "base": "C0-40 H0-60 N0-3 O0-25 S0-2",
+    "open": [],
+    "shadow": [],
+    "nox_skeleton": False,
+    "positive": False,
+    "curated_formulas": [],
+}
+
+
 def model(**changes) -> dict:
     out = copy.deepcopy(ORBITRAP)
     for key, value in changes.items():
@@ -142,7 +156,7 @@ def row(
 CONFIG = {
     "measurement_model": ORBITRAP,
     "resolved_profile": {"profile": "NO3"},
-    "level_space": {"nox_skeleton": False},
+    "level_space": LEVEL_SPACE,
 }
 
 
@@ -171,7 +185,11 @@ def test_a_stored_run_is_levelled_again_from_its_facts():
 def test_a_rule_changed_re_levels_stored_rows_without_a_new_run(monkeypatch):
     rows = [stored()]
     apply_levels(
-        rows, notation_by_id=NOTATIONS, measurement_model=ORBITRAP, profile_name="NO3"
+        rows,
+        notation_by_id=NOTATIONS,
+        measurement_model=ORBITRAP,
+        level_space=LEVEL_SPACE,
+        profile_name="NO3",
     )
     assert rows[0]["level"] == scale.LEVEL_4A
     config = {

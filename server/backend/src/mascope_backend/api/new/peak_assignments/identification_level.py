@@ -249,7 +249,7 @@ def apply_levels(
     notation_by_id: Optional[Mapping[str, str]] = None,
     measurement_model: Optional[dict] = None,
     profile_name: Optional[str] = None,
-    nox_skeleton: bool = False,
+    level_space: Optional[dict] = None,
     options: Options = FINAL_RUN,
 ) -> dict:
     """Give every committed row of a sample's run its identification level.
@@ -265,7 +265,8 @@ def apply_levels(
     :param measurement_model: The run's measurement model record: its
         ``instrument_class`` and its ``calibrated_window``.
     :param profile_name: The run's reagent profile's name.
-    :param nox_skeleton: Whether the run reads organonitrate skeletons.
+    :param level_space: The run's level space record, which its splits are
+        judged in (``level_competitors.record_level_space``).
     :param options: The level options.
     :return: What the run records: the rules' version and the scale, the
         options, the count per level and bucket of the monoisotopic rows and
@@ -281,7 +282,7 @@ def apply_levels(
         notation_by_id=notation_by_id,
         measurement_model=measurement_model,
         profile_name=profile_name,
-        nox_skeleton=nox_skeleton,
+        level_space=level_space,
     )
     return level_rows(rows, run, options=options, m0=m0)
 

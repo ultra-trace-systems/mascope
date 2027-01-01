@@ -13,15 +13,27 @@ A sample's row is one file alone (every file-count minimum 1, the contract's
 "adapted" mode, §10.1): no time series, so the amine gate takes its
 no-time-series path; no batch checks, so no veto; no route fact and no series
 exclusion, which a batch reads.
+
+**The split's space.** A row's split record lists every decomposition of its
+ion, each judged in the run's search grid (``split_facts``). The contract asks
+which of them are plausible in the space the row's competitors are counted in
+(§6.2), so each is judged again here, in the run's recorded level space
+(:func:`split_space`, :func:`split_readings`): a family open on evidence and a
+listed formula are in it, and a stored run is read the same way.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from mascope_backend.api.new.peak_assignments import level_scale as scale
+from mascope_backend.api.new.peak_assignments.level_competitors import (
+    batch_spaces,
+    opened_space,
+    space_of_row,
+)
 from mascope_backend.api.new.peak_assignments.level_rules import (
     LOWCONF_EVIDENCE,
     AmineCall,
@@ -35,15 +47,19 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
     COMPETITORS,
     FORMULA_STRUCTURES,
     NAME_UNIVERSE,
+    OWN_LINE_OPEN,
     PEAK_FACTS,
     SPLIT,
 )
 from mascope_backend.api.new.peak_assignments.row_sources import named_by_a_list
+from mascope_backend.api.new.peak_assignments.row_terms import LEVEL_SPACE_KEY
 from mascope_tools.composition.decompositions import (
-    WINDOW_ISOBAR,
+    TEST_ELEMENT_SPACE,
     is_ion_only,
+    reagent_isobar,
     same_channel,
 )
+from mascope_tools.composition.level_space import OUT, WINDOWS, LevelSpace, counts_of
 
 
 #: The per-row facts a sample's level reads, each a key of
@@ -76,6 +92,9 @@ class RunFacts:
     :ivar calibrated_alone: Whether the sample calibrated alone
         (``measurement_model.calibrated_window``), or None where unrecorded.
     :ivar nox_skeleton: Whether the run reads organonitrate skeletons.
+    :ivar spaces: The run's level space and its shadow
+        (``level_competitors.batch_spaces``), which its splits are judged in;
+        None where it recorded no level space.
     :ivar committed: The run's committed monoisotopic readings, as
         ``(formula, mechanism notation)``.
     """
@@ -87,6 +106,7 @@ class RunFacts:
     instrument_class: Optional[dict] = None
     calibrated_alone: Optional[bool] = None
     nox_skeleton: bool = False
+    spaces: Optional[tuple[LevelSpace, Optional[LevelSpace]]] = None
     committed: frozenset[tuple[str, str]] = frozenset()
 
 
@@ -96,7 +116,7 @@ def run_facts(
     notation_by_id: Mapping[str, str],
     measurement_model: Optional[dict],
     profile_name: Optional[str],
-    nox_skeleton: bool = False,
+    level_space: Optional[dict],
 ) -> RunFacts:
     """A run's :class:`RunFacts`, from its rows and its records.
 
@@ -105,9 +125,12 @@ def run_facts(
     :param measurement_model: Its ``measurement_model`` record (the instrument
         class and the calibrated window under it).
     :param profile_name: Its reagent profile's name (``NO3``, ``UR``, ...).
-    :param nox_skeleton: Whether it reads organonitrate skeletons.
+    :param level_space: Its level space record (``row_terms.LEVEL_SPACE_KEY``):
+        the space its splits are judged in, and whether it reads
+        organonitrate skeletons.
     """
     rows = list(rows)
+    space = level_space if isinstance(level_space, dict) else {}
     model = measurement_model if isinstance(measurement_model, dict) else {}
     window = model.get("calibrated_window")
     committed = frozenset(
@@ -129,7 +152,8 @@ def run_facts(
         calibrated_alone=window.get("calibrated_alone")
         if isinstance(window, dict)
         else None,
-        nox_skeleton=nox_skeleton,
+        nox_skeleton=bool(space.get("nox_skeleton")),
+        spaces=batch_spaces(space) if space.get("base") else None,
         committed=committed,
     )
 
@@ -192,9 +216,11 @@ def missing_facts(row: dict, run: RunFacts) -> list[str]:
         return missing
     if not run.calibrated_alone:
         return missing
+    if run.spaces is None:
+        missing.append(LEVEL_SPACE_KEY)
     facts = facts_of(row)
     if not facts:
-        return [PEAK_FACTS]
+        return [*missing, PEAK_FACTS]
     missing.extend(key for key in ROW_FACTS if key not in facts)
     return missing
 
@@ -291,33 +317,94 @@ def _contradicted(facts: dict) -> tuple[tuple[str, str], ...]:
     return tuple(found)
 
 
-def _readings(split: dict) -> tuple[Optional[tuple[Reading, ...]], tuple[Reading, ...]]:
-    """The decompositions of a row's split record, and the locked ones."""
+def split_space(
+    formula: Optional[str],
+    spaces: tuple[LevelSpace, Optional[LevelSpace]],
+    own_line: Optional[dict] = None,
+) -> LevelSpace:
+    """The space a reading's decompositions are judged in (§6.2): the level
+    space where it admits the committed neutral, else the shadow. Never the
+    space widened for its competitors: a neutral outside both is no plausible
+    one, and its split stays open.
+
+    :param formula: The committed neutral.
+    :param spaces: The level space and its shadow.
+    :param own_line: The reading's own-line opening (``level_competitors.
+        own_line_open``), whose halogens are open for it alone (§7.0).
+    """
+    level, shadow = spaces
+    _name, space, widened = space_of_row(counts_of(formula), formula, level, shadow)
+    if widened is not None:
+        space = shadow or level
+    if own_line and own_line.get("opened"):
+        return opened_space(space, own_line["elements"])
+    return space
+
+
+def _judged(entry: dict, space: Optional[LevelSpace], own: Optional[str]) -> Reading:
+    """One recorded decomposition as the split reads it: a count test's
+    failure stands; the element space and the windows are asked of ``space``
+    (as recorded where there is none)."""
+    neutral = str(entry.get("formula") or "")
+    adduct = str(entry.get("mechanism") or "")
+    fails, outside = entry.get("fails"), tuple(entry.get("outside") or ())
+    if space is not None and fails in (None, TEST_ELEMENT_SPACE):
+        status, detail = space.verdict(counts_of(neutral) or {}, neutral)
+        fails = detail if status == OUT else None
+        outside = tuple(detail) if status == WINDOWS else ()
+    return Reading(
+        neutral=neutral,
+        adduct=adduct,
+        committed=bool(entry.get("committed")),
+        plausible=fails is None,
+        outside=outside,
+        isobar=reagent_isobar(own, adduct, "+" if "]+" in adduct else "-"),
+        fails=fails,
+    )
+
+
+def split_readings(
+    split: dict, space: Optional[LevelSpace], twins: Sequence[dict] = ()
+) -> tuple[Optional[tuple[Reading, ...]], tuple[Reading, ...]]:
+    """The decompositions of a reading's split record, each judged in the
+    space its level reads, and the locked side channels' that would open it.
+
+    :param split: The record (``split_facts``), a row's or a batch peak's.
+    :param space: The space (:func:`split_space`).
+    :param twins: The HNO3 twins' readings, which a TOF's split holds too
+        (§1.3, ``tof_facts.twins_record``).
+    :return: The readings, None where none was recorded; and the locked ones.
+    """
     if not split or split.get("unread"):
         return None, ()
-
-    def reading(entry: dict) -> Reading:
-        return Reading(
-            neutral=str(entry.get("formula") or ""),
-            adduct=str(entry.get("mechanism") or ""),
-            committed=bool(entry.get("committed")),
-            plausible=bool(entry.get("plausible")) and bool(entry.get("formula")),
-            outside=tuple(entry.get("outside") or ()),
-            isobar=entry.get("reagent")
-            if entry.get("window") == WINDOW_ISOBAR
-            else None,
-            fails=entry.get("fails"),
-        )
-
+    own = split.get("channel")
     readings = tuple(
-        reading(e) for e in split.get("readings") or [] if isinstance(e, dict)
+        _judged(entry, space, own)
+        for entry in [*(split.get("readings") or []), *twins]
+        if isinstance(entry, dict)
     )
-    locked = tuple(
-        reading(e)
-        for e in split.get("locked") or []
-        if isinstance(e, dict) and e.get("plausible")
+    locked = (
+        _judged(entry, space, own)
+        for entry in split.get("locked") or []
+        if isinstance(entry, dict)
     )
-    return readings, locked
+    return readings, tuple(r for r in locked if r.plausible and not r.outside)
+
+
+def own_line_note(record: Optional[dict]) -> str:
+    """What a split says of its reading's own-line opening (§7.0): what its
+    own line opened, or why it stayed shut; empty where none was asked."""
+    if not isinstance(record, dict):
+        return ""
+    if not record.get("opened"):
+        return f"own line: {record.get('closed')}"
+    named = "".join(f"{e}{n}" for e, n in (record.get("elements") or {}).items())
+    lines = "; ".join(
+        f"own {line.get('line')} line in band"
+        + (f", {line['unverified']}" if line.get("unverified") else "")
+        for line in (record.get("lines") or {}).values()
+    )
+    return f"element opened by its own line: {named} ({lines})"
 
 
 def _ion_only(adduct: str, split: dict, *, record_made: bool) -> str:
@@ -527,7 +614,9 @@ def sample_pair(row: dict, run: RunFacts, *, record_made: bool = False) -> PairF
             "there is no calibrated window to enumerate competitors in"
         )
     split = facts.get(SPLIT) or {}
-    readings, locked = _readings(split)
+    own_line = facts.get(OWN_LINE_OPEN)
+    space = split_space(neutral, run.spaces, own_line) if run.spaces else None
+    readings, locked = split_readings(split, space)
     label = split.get("label") or {}
     competitors = facts.get(COMPETITORS) or {}
     widened = competitors.get("widened") or {}
@@ -567,6 +656,7 @@ def sample_pair(row: dict, run: RunFacts, *, record_made: bool = False) -> PairF
         ion_only=_ion_only(adduct, split, record_made=record_made),
         readings=readings,
         locked=locked,
+        own_line=own_line_note(own_line),
         label_ion=bool(label.get("ion")),
         label_channel=bool(label.get("adduct")),
         label_neutral=bool(label.get("neutral")),
@@ -585,7 +675,10 @@ __all__ = [
     "facts_of",
     "missing_facts",
     "not_assessed",
+    "own_line_note",
     "run_facts",
     "sample_pair",
+    "split_readings",
+    "split_space",
     "universe_of",
 ]

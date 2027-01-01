@@ -41,6 +41,7 @@ from mascope_backend.api.new.peak_assignments.level_rules import (
     RULES_VERSION,
     Options,
 )
+from mascope_backend.api.new.peak_assignments.row_terms import LEVEL_SPACE_KEY
 from mascope_backend.db import IonizationMechanism, PeakAssignment, PeakAssignmentRun
 
 
@@ -99,15 +100,12 @@ def relevel_rows(
         if isinstance(record, dict) and record.get("rules_version") != RULES_VERSION:
             before[id(row)] = record
     resolved = config.get("resolved_profile") or {}
-    space = config.get("level_space") or {}
     run = run_facts(
         rows,
         notation_by_id=notation_by_id,
         measurement_model=config.get("measurement_model"),
         profile_name=resolved.get("profile") if isinstance(resolved, dict) else None,
-        nox_skeleton=bool(space.get("nox_skeleton"))
-        if isinstance(space, dict)
-        else False,
+        level_space=config.get(LEVEL_SPACE_KEY),
     )
     summary = level_rows(rows, run, options=options)
     for row in rows:

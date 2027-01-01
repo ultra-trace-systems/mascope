@@ -19,8 +19,9 @@ the run measured:
   no siloxane chain.
 - **4c** &mdash; the ion's formula only: the ion is established, but which
   molecule and which reagent make it is open, or the channel reads the ion
-  only. Its **why** says which; the SDK's ledger carries it as
-  `ion_only_why`.
+  only. A compound seen only as its bromide cluster is usually here: the
+  molecule with one more HBr, deprotonated, is the same ion. Its **why** says
+  which; the SDK's ledger carries it as `ion_only_why`.
 - **4b** &mdash; the neutral formula by exclusion: the split into molecule and
   reagent is pinned, with no positive fact.
 - **4a** &mdash; the split is pinned and a positive fact supports the formula:

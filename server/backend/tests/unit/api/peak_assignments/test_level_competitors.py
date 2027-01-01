@@ -742,6 +742,21 @@ class TestTheOwnLineOpening:
         assert self.opened(reading, profile="NO3") is None
         assert self.opened(row("C6H10O5", "m-h+")) is None
 
+    def test_a_listed_formula_is_in_the_space_and_asks_nothing(self):
+        reading = self.chloro(lines=[self.line("37Cl")])
+        listed = build_spaces(
+            P.resolve_element_ranges(P.UR, URONIUM),
+            URONIUM.ratio_windows(),
+            families=[],
+            opened=[],
+            curated=["C6H5ClO"],
+            positive=True,
+        )[0]
+        found = LC.own_line_open(
+            reading, listed, "[M+H]+", profile="UR", instrument_type="orbi"
+        )
+        assert found is None
+
     def test_the_level_stage_records_it_on_the_row(self):
         reading = self.chloro(lines=[self.line("37Cl")])
         record = LC.record_level_space(

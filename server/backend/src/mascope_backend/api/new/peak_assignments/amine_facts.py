@@ -82,7 +82,11 @@ from mascope_tools.composition.amine_gate import (
     tracking,
     uronium_parents,
 )
-from mascope_tools.composition.decompositions import is_uronium, same_channel
+from mascope_tools.composition.decompositions import (
+    TEST_ELEMENT_SPACE,
+    is_uronium,
+    same_channel,
+)
 from mascope_tools.composition.profiles import get_reagent_profile
 from mascope_tools.composition.utils import formula_identity
 
@@ -100,13 +104,16 @@ PROTECTED_HAND = "hand"
 
 def nh4_readings(split: Mapping | None) -> list[tuple[str, bool]]:
     """``(Y, committed)`` of each ``[M+NH4]+`` reading of a split record: the
-    plausible ones, and the committed one whatever its plausibility."""
+    plausible ones, those only the search grid's elements refuse, which the
+    level's space may hold (``level_inputs.split_space``), and the committed
+    one whatever its plausibility."""
     out = []
     for entry in (split or {}).get("readings") or []:
         if not same_channel(entry.get("mechanism"), NH4) or not entry.get("formula"):
             continue
         committed = bool(entry.get("committed"))
-        if entry.get("plausible") or committed:
+        held = entry.get("plausible") or entry.get("fails") == TEST_ELEMENT_SPACE
+        if held or committed:
             out.append((str(entry["formula"]), committed))
     return out
 

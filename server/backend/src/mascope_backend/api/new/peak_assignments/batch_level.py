@@ -31,6 +31,11 @@ sample's evidence against the lowconf bar, asked again of the members and
 never taken from a stored fact, which names the bar it was made at. The other
 pooled facts are the facts modules' own (``pair_facts``).
 
+**Its split's space** is its own ionization mode's level space, the one its
+competitors are counted in (``level_inputs.split_space``), with the halogen
+its own lines open over the batch's files; on a TOF the HNO3 twins' readings
+join the decompositions (``tof_facts``).
+
 The record names the reading it was read for and stands while the consensus
 names it (``standing_batch_level_record``). Nothing moves: no tier, role,
 member or per-sample run.
@@ -42,7 +47,7 @@ import asyncio
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -88,9 +93,16 @@ from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
 from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
     Member as LineMember,
 )
+from mascope_backend.api.new.peak_assignments.level_competitors import (
+    batch_spaces,
+    pooled_own_line_open,
+)
 from mascope_backend.api.new.peak_assignments.level_inputs import (
     ACID_CLUSTERS,
     amine_calls,
+    own_line_note,
+    split_readings,
+    split_space,
     universe_of,
 )
 from mascope_backend.api.new.peak_assignments.level_rules import (
@@ -102,7 +114,6 @@ from mascope_backend.api.new.peak_assignments.level_rules import (
     Options,
     PairFacts,
     PartnerFacts,
-    Reading,
     Veto,
     decide_source,
     with_partner,
@@ -124,11 +135,8 @@ from mascope_backend.db import (
     PeakAssignment,
     async_session,
 )
-from mascope_tools.composition.decompositions import (
-    WINDOW_ISOBAR,
-    is_ion_only,
-    same_channel,
-)
+from mascope_tools.composition.decompositions import is_ion_only, same_channel
+from mascope_tools.composition.level_space import LevelSpace
 from mascope_tools.composition.route_fact import common_trend_residuals, route_r
 from mascope_tools.composition.utils import parse_composition
 
@@ -479,12 +487,19 @@ class BatchContext:
         of the mode calibrated alone and its pooled core fell short. The
         windows are stated per mode (``batch_window``, MAS-1736), so a batch
         peak reads its own mode's.
+    :ivar spaces: Each ionization mode's level space and its shadow
+        (``level_competitors.batch_spaces``), which its batch peaks' splits
+        are judged in; a mode none of whose samples recorded one is left out,
+        and its batch peaks, with no competitors read, state no level.
     :ivar labelled: Whether the batch reads the labelled nitrate.
     :ivar uronium: Whether its reagent is uronium.
     """
 
     instrument: Optional[dict] = None
     no_window_modes: frozenset = frozenset()
+    spaces: Mapping[Optional[str], tuple[LevelSpace, Optional[LevelSpace]]] = field(
+        default_factory=dict
+    )
     labelled: bool = False
     uronium: bool = False
 
@@ -629,32 +644,29 @@ def _name(entry: dict) -> str:
     return str(entry.get("ion") or "?")
 
 
-def _readings(split: dict) -> tuple[Optional[tuple[Reading, ...]], tuple[Reading, ...]]:
-    if not split or split.get("unread"):
-        return None, ()
-
-    def reading(entry: dict) -> Reading:
-        return Reading(
-            neutral=str(entry.get("formula") or ""),
-            adduct=str(entry.get("mechanism") or ""),
-            committed=bool(entry.get("committed")),
-            plausible=bool(entry.get("plausible")) and bool(entry.get("formula")),
-            outside=tuple(entry.get("outside") or ()),
-            isobar=entry.get("reagent")
-            if entry.get("window") == WINDOW_ISOBAR
-            else None,
-            fails=entry.get("fails"),
-        )
-
-    readings = tuple(
-        reading(e) for e in split.get("readings") or [] if isinstance(e, dict)
-    )
-    locked = tuple(
-        reading(e)
-        for e in split.get("locked") or []
-        if isinstance(e, dict) and e.get("plausible")
-    )
-    return readings, locked
+def _split_of(
+    neutral: str, split: dict, tests: dict, tof_set: dict, ctx: BatchContext, mode: Any
+) -> dict:
+    """A batch peak's decompositions as its pair reads them (``PairFacts``'
+    ``readings``, ``locked`` and ``own_line``), each judged in its ionization
+    mode's level space (``level_inputs.split_space``); on a TOF with its HNO3
+    twins' readings among them (§1.3)."""
+    spaces = ctx.spaces.get(mode)
+    space, own_line = None, None
+    if spaces is not None:
+        space = split_space(neutral, spaces)
+        if (ctx.instrument or {}).get("class") == "orbitrap":
+            own_line = pooled_own_line_open(
+                neutral,
+                space,
+                split.get("channel"),
+                tests,
+                profile=(split.get("space") or {}).get("profile"),
+            )
+            space = split_space(neutral, spaces, own_line)
+    twins = (tof_set.get("twins") or {}).get("readings") or ()
+    readings, locked = split_readings(split, space, twins)
+    return {"readings": readings, "locked": locked, "own_line": own_line_note(own_line)}
 
 
 def _lines(
@@ -773,7 +785,6 @@ def batch_pair(
     neutral = str(anchor.consensus_formula or "")
     adduct = str(split.get("channel") or "")
     competitors, names = _competitors(window, tests)
-    readings, locked = _readings(split)
     label = split.get("label") or {}
     fluorine = pooled.get("fluorine") or {}
     lifted = set(fluorine.get("ladder_lifts_in") or [])
@@ -813,8 +824,7 @@ def batch_pair(
         untestable=_untestable(split, window),
         competitors=competitors,
         ion_only=_ion_only(adduct, split, tof_set),
-        readings=readings,
-        locked=locked,
+        **_split_of(neutral, split, tests, tof_set, ctx, anchor.ionization_mode_id),
         label_ion=bool(label.get("ion")),
         label_channel=bool(label.get("adduct")),
         label_neutral=bool(label.get("neutral")),
@@ -1220,10 +1230,11 @@ def batch_context(
     instrument: Optional[dict],
     no_window_modes: Iterable[Optional[str]],
     records: Mapping[str, dict],
+    level_spaces: Iterable[dict] = (),
 ) -> BatchContext:
     """A batch's context, from its pass's records: the instrument class
-    record, the ionization modes with no run window, and the reagent its
-    batch peaks' split spaces name."""
+    record, the ionization modes with no run window, each mode's level space,
+    and the reagent its batch peaks' split spaces name."""
     profiles = {
         str((record.get(BATCH_SPLIT) or {}).get("space", {}).get("profile") or "")
         for record in records.values()
@@ -1231,6 +1242,10 @@ def batch_context(
     return BatchContext(
         instrument=instrument,
         no_window_modes=frozenset(no_window_modes),
+        spaces={
+            record.get("ionization_mode_id"): batch_spaces(record)
+            for record in level_spaces
+        },
         labelled="NO3_15N" in profiles,
         uronium="UR" in profiles,
     )
@@ -1242,6 +1257,7 @@ async def run_batch_levels(
     *,
     instrument: Optional[dict] = None,
     no_window_modes: Iterable[Optional[str]] = (),
+    level_spaces: Iterable[dict] = (),
     options: Options = FINAL_RUN,
 ) -> dict:
     """Record every batch peak's pooled facts and state its level.
@@ -1250,6 +1266,8 @@ async def run_batch_levels(
         stage's TOF test set recorded it (``tof_facts``).
     :param no_window_modes: The ionization modes with no run window, as the
         level stage's window sets recorded them (``batch_window``).
+    :param level_spaces: Each ionization mode's level space, as the same step
+        recorded it (``level_competitors.batch_level_spaces``).
     :return: The run's summary.
     """
     async with async_session() as session:
@@ -1277,7 +1295,7 @@ async def run_batch_levels(
         summary["amine_facts"] = await record_batch_amine(
             session, sample_batch_id, anchors, records
         )
-    ctx = batch_context(instrument, no_window_modes, records)
+    ctx = batch_context(instrument, no_window_modes, records, level_spaces)
     summary.update(read_levels(anchors, members, records, ctx, options=options))
     summary["level_rules"] = {
         "level_rules_version": RULES_VERSION,
@@ -1319,6 +1337,7 @@ async def read_batch_levels(
     batch_peak_run_id: str | None = None,
     instrument: dict | None = None,
     no_window_modes: list[str | None] | None = None,
+    level_spaces: list[dict] | None = None,
 ) -> dict:
     """State the batch's identification levels, inside the pass's batch run
     (``batch_peak_run_id``), which every record names. Writes no member and
@@ -1329,6 +1348,7 @@ async def read_batch_levels(
         batch_peak_run_id=batch_peak_run_id,
         instrument=instrument,
         no_window_modes=no_window_modes or (),
+        level_spaces=level_spaces or (),
     )
     return levels_outcome(counts, sample_batch_id)
 

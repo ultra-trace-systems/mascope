@@ -32,7 +32,10 @@ from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
 
 from mascope_backend.api.new.peak_assignments import amine_facts, series_line_facts
 from mascope_backend.api.new.peak_assignments.batch_checks import run_batch_checks
-from mascope_backend.api.new.peak_assignments.batch_level import run_batch_levels
+from mascope_backend.api.new.peak_assignments.batch_level import (
+    read_batch_levels,
+    run_batch_levels,
+)
 from mascope_backend.api.new.peak_assignments.batch_peaks import is_stale
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     recompute_batch_consensus,
@@ -207,8 +210,9 @@ async def test_each_batch_peak_is_levelled_as_one_pooled_pair(
         key: (_level(anchors[key]) or {}).get("level")
         for key in ("p", "x", "x14", "y", "h", "u", "line")
     }
-    # The bromide cluster's split is pinned, its one other reading outside
-    # the element space, and no positive fact supports it: 4b. The labelled
+    # No level space is handed on here, so each split reads as the runs
+    # recorded it: the bromide cluster's is pinned, its one other reading
+    # outside the element space, with no positive fact: 4b. The labelled
     # reading with no twin is rejected by its label veto. Every other reading
     # recorded no decompositions, so its split is open: 4c. A batch peak that
     # reads no formula states none.
@@ -303,6 +307,45 @@ async def test_a_pass_reads_each_samples_evidence_against_the_bar(
     lifted = _level(anchors["p"])
     assert lifted["level"] == "4b"
     assert lifted["pair_facts"]["lowconf"]["lifted_by"] == [sample]
+
+
+#: The batch's level space, as the pass's window step records it for the one
+#: ionization mode its peaks name, none: the reagent's own bromine is open.
+BROMIDE_SPACE = {
+    "ionization_mode_id": None,
+    "base": "C0-40 H0-80 N0-3 O0-18 S0-2",
+    "context": "ambient-air",
+    "open": ["Br"],
+    "shadow": ["Br"],
+    "nox_skeleton": False,
+    "positive": False,
+    "curated_formulas": [],
+}
+
+
+async def test_the_pass_judges_each_split_in_its_modes_level_space(
+    async_session_factory, checks_batch
+):
+    # Acetic acid's bromide cluster is C2H5BrO2 deprotonated as well: the same
+    # ion. The run's search grid holds no bromine and refused that reading;
+    # the level's space, handed on by the pass, holds the reagent's own.
+    batch_id = checks_batch["batch_id"]
+    _, anchors = await _assessed(async_session_factory, checks_batch)
+    assert _level(anchors["p"])["level"] == "4b"
+
+    outcome = await read_batch_levels(
+        batch_id,
+        batch_peak_run_id="run-level",
+        instrument=ORBITRAP,
+        level_spaces=[BROMIDE_SPACE],
+    )
+
+    assert outcome["status"] == "success"
+    anchors = await _anchors(async_session_factory, batch_id)
+    bromide = _level(anchors["p"])
+    assert (bromide["level"], bromide["claim"]) == ("4c", "ion")
+    assert bromide["split"]["how"].startswith("2 decompositions: C2H4O2 ")
+    assert "C2H5BrO2" in bromide["split"]["how"]
 
 
 async def test_a_batch_veto_rejects_the_pooled_pair_until_it_lifts(
