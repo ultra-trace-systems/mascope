@@ -928,8 +928,9 @@ def get_upload_handler(
     """
 
     async def handler(file_path: str, metadata: dict):
-        # Sanitize filenames to prevent path traversal
-        uploaded_name = os.path.basename(metadata["filename"])
+        # Sanitize filenames to prevent path traversal. The name comes under
+        # either key `_reject_incomplete_metadata` lets an upload in with.
+        uploaded_name = os.path.basename(metadata.get("filename") or metadata["name"])
         source_filename = os.path.basename(
             metadata.get("source_filename") or uploaded_name
         )
@@ -1055,6 +1056,51 @@ def _sweep_abandoned_partials() -> None:
             runtime.logger.info(f"Removed abandoned tus partial: {entry.name}")
 
 
+#: The Upload-Metadata fields tuspyserver insists on, each under either of two
+#: keys: the field's name and the keys the library takes for it, first the one
+#: this repository's clients send.
+_TUS_REQUIRED_METADATA = (
+    ("file name", ("filename", "name")),
+    ("file type", ("filetype", "type")),
+)
+
+
+def _reject_incomplete_metadata(metadata: dict) -> None:
+    """Refuse a tus upload whose metadata lacks a field the library needs.
+
+    tuspyserver takes any metadata at creation, and only its HEAD route
+    insists on a file name (``filename`` or ``name``) and a file type
+    (``filetype`` or ``type``), answering 400 there and logging an error that
+    carries the upload's id. A client that resumes with HEAD, as the SDK
+    does, therefore creates the upload, is refused at the next step, and
+    leaves a stranded partial behind, one error report per file. Refused
+    here instead, the upload never exists and the client reads which field
+    to send. An empty value counts as missing under every key. That is
+    stricter than the library, which lets an empty ``name`` or ``type`` pass.
+
+    A partial upload of the concatenation extension would be exempt at HEAD,
+    but its final upload declares no Upload-Length and is refused by
+    `_reject_oversized_upload`, so no partial can come to anything here.
+
+    :param metadata: The upload's decoded metadata.
+    :type metadata: dict
+    :raises HTTPException: 400, naming each missing field and its key.
+    """
+    missing = [
+        f"the {field} ('{keys[0]}')"
+        for field, keys in _TUS_REQUIRED_METADATA
+        if not any(metadata.get(key) for key in keys)
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Upload-Metadata must carry {' and '.join(missing)}. "
+                "mascope-sdk's upload sends both."
+            ),
+        )
+
+
 def _reject_oversized_upload(metadata: dict, upload_info: dict) -> None:
     """Refuse to create a tus upload that would exceed, or could evade, the cap.
 
@@ -1137,13 +1183,14 @@ async def _tus_pre_create_hook(metadata: dict, upload_info: dict) -> None:
     only then runs the completion hook, so a refusal at completion cannot
     un-accept the transfer: the client reads the recreated file's offset as done
     and reports success while the bytes are stranded. Every admission check
-    therefore runs here, at creation - the per-upload size cap, the free-space
-    floor (with a sweep of abandoned partials first, so reclaimed space counts
-    toward it), an acquisition record that cannot be kept, and converter
-    availability, so an upload started while no
-    converter is connected is turned away up front instead of transferred in
-    full and then dropped.
+    therefore runs here, at creation - the metadata fields an upload needs
+    later, the per-upload size cap, the free-space floor (with a sweep of
+    abandoned partials first, so reclaimed space counts toward it), an
+    acquisition record that cannot be kept, and converter availability, so an
+    upload started while no converter is connected is turned away up front
+    instead of transferred in full and then dropped.
     """
+    _reject_incomplete_metadata(metadata)
     _reject_oversized_upload(metadata, upload_info)
     _reject_unusable_acquisition_record(metadata)
     _sweep_abandoned_partials()

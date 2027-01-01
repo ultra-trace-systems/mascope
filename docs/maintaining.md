@@ -4237,6 +4237,21 @@ finished it are deleted once they have gone 24 hours without progress, checked
 whenever a new upload is admitted. Only untouched entries are swept, so a slow
 multi-hour transfer is never reaped.
 
+### Upload metadata
+
+A resumable upload names its file in the tus `Upload-Metadata` header, and
+the server needs two fields there: the file's name (`filename`, or `name`)
+and its type (`filetype`, or `type`). The type is not used for processing,
+but the upload library will not resume an upload without it. An upload
+missing either field, or sending it empty, is refused at creation with HTTP
+400, before any bytes move. The refusal names the missing field and its key,
+for example `Upload-Metadata must carry the file type ('filetype')`.
+
+The SDK's upload, and so the File Agent, sends `filename` and `filetype`,
+and so does the web app. A refusal of this kind comes from another client,
+such as a hand-written script. Fix it by sending the missing field;
+`application/octet-stream` is a fine type for any raw file.
+
 ### Raw file download budget
 
 `GET /api/sample/files/{id}/raw` serves a sample file's source data file, the
