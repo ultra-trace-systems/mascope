@@ -4641,8 +4641,11 @@ member of both), and *Export ledger (CSV)* writes it on every member as
 principal and a batch peak whose reading no other carries leave them empty. The mark
 is only a flag: nothing is joined, and no tier, level or batch stage reads it, so a
 count of species or of assigned rows still counts such a reading twice. A known
-species split over two batch peaks keeps its own mark, the m/z of the batch peak that
-claims it (*Deciding known species*, above), and gets no second one. An isotope line
+species split over two batch peaks has its own mark where one of them claims it: each
+other one is held as its twin, with the m/z of the batch peak that claims it
+(*Deciding known species*, above), and gets no second mark. A batch peak of a known
+species that is not held as a twin, such as one decided in too few samples to pool,
+is marked like any other. An isotope line
 is its owner's line and shares no reading: its ion is another, such as a 13C or 81Br
 ion, even where its members name the owner's formula. The mark is read again with every
 consensus, so it follows each fold and each stage run. An earlier run's snapshot

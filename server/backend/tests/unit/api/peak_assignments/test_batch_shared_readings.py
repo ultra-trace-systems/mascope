@@ -10,7 +10,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from mascope_backend.api.new.peak_assignments import (
+    batch_known_species,
+    batch_shared_readings,
+)
 from mascope_backend.api.new.peak_assignments.batch_shared_readings import (
+    HELD_TWIN,
     KIND_RESOLVED,
     KIND_SAME_LINE,
     KIND_UNKNOWN_WIDTH,
@@ -148,7 +153,20 @@ def test_another_formula_mechanism_or_partition_shares_nothing(other):
     )
 
 
-def test_a_known_species_gets_no_mark_but_can_be_the_principal():
+def test_shared_samples_counts_only_the_samples_both_hold():
+    marks = shared_reading_marks(
+        [
+            _reading("a", 200.0, n=3, samples=("x", "y", "z")),
+            _reading("b", 200.0, n=2, samples=("z", "w")),
+            _reading("c", 200.0, n=1, samples=("v",)),
+        ]
+    )
+
+    assert marks["b"]["shared_samples"] == 1
+    assert marks["c"]["shared_samples"] == 0
+
+
+def test_a_known_species_held_twin_gets_no_mark_but_can_be_the_principal():
     twin = shared_reading_marks(
         [_reading("a", 200.0), _reading("b", 200.0, n=1, markable=False)]
     )
@@ -182,3 +200,47 @@ def test_the_mark_is_read_written_and_flattened():
     bare = SimpleNamespace(provenance={"n_winner": 2})
     assert shared_reading_of(bare) is None
     assert set(shared_reading_columns(bare).values()) == {None}
+
+
+def _anchor(record):
+    provenance = {} if record is None else {"known_species": record}
+    return SimpleNamespace(
+        batch_peak_id="a",
+        mz=200.0,
+        sample_batch_id="batch",
+        ionization_mode_id="pos",
+        intensity_variable="sum_peak_heights",
+        consensus_formula="C6H12O6",
+        ionization_mechanism_id="mech-h",
+        consensus_ion_formula="C6H13O6+",
+        n_present=1,
+        mz_tol_ppm=5.0,
+        provenance=provenance,
+    )
+
+
+def _record(verdict, held=None):
+    return {"verdict": verdict, "reads": {}, "held": held, "twin_of": None}
+
+
+@pytest.mark.parametrize(
+    "record, markable",
+    [
+        (None, True),
+        (_record("present"), True),
+        (_record("absent"), True),
+        (_record("unpooled"), True),
+        (_record("present", held="moved"), True),
+        (_record("present", held=HELD_TWIN), False),
+    ],
+)
+def test_only_a_twin_the_known_species_stage_holds_is_left_unmarked(record, markable):
+    """Any other record, of any verdict, leaves the batch peak to be marked:
+    only a held twin carries its principal already (``twin_of``)."""
+    reading = batch_shared_readings._reading(_anchor(record), [("x", 0.0)])
+
+    assert reading.markable is markable
+
+
+def test_the_held_twin_is_the_one_the_known_species_stage_writes():
+    assert HELD_TWIN == batch_known_species.HELD_TWIN
