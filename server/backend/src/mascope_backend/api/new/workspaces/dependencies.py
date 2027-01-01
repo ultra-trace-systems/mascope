@@ -705,13 +705,15 @@ async def check_instrument_workspace_access(
     :param instrument: Instrument name (e.g. ``"Orbion"``).
     :param user: The authenticated user.
     :param min_role: Minimum workspace role required (e.g. ``"editor"``).
-    :param allow_new: If ``True``, allow access when no workspace exists yet
-        (used by upload routes where auto-processing will create the workspace
-        and assign the uploading user as owner).  Callers should validate the
-        instrument name before setting this flag.
+    :param allow_new: If ``True``, an instrument with no workspace yet asks
+        for *min_role* as the user's global role instead (used by upload
+        routes, where auto-processing will create the workspace and make the
+        uploading user its owner).  Callers should validate the instrument
+        name before setting this flag.
     :raises ForbiddenAccessException: If the workspace exists and the user
-        lacks the required role, or if no workspace exists and *allow_new*
-        is ``False``.
+        lacks the required role in it, or if no workspace exists and either
+        *allow_new* is ``False`` or the user's global role is below
+        *min_role*.
     :return: The user's WorkspaceMember record (synthetic for superusers,
         global admins/owners, or when *allow_new* applies).
     """
@@ -727,7 +729,11 @@ async def check_instrument_workspace_access(
 
     workspace_id = await _get_workspace_id_from_instrument(instrument)
     if workspace_id is None:
-        if allow_new:
+        if (
+            allow_new
+            and user.role_id is not None
+            and user.role_id >= _role_levels[min_role]
+        ):
             return WorkspaceMember(
                 workspace_member_id="__new_instrument__",
                 workspace_id="__new_instrument__",

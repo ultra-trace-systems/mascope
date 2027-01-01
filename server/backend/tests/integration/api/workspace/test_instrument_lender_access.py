@@ -4,8 +4,7 @@ Tests: ``GET /api/instrument_configs/lender`` asks for a role in the instrument.
 The answer names one of the instrument's files, its id and its filename, so
 the caller must be a guest of the instrument's workspace. An instrument with
 no workspace yet is let through (``allow_new``): the converter asks while it
-converts such an instrument's first file, which has nothing to lend, and its
-upload is let through the same way. Which file lends is the lender's own
+converts such an instrument's first file, which has nothing to lend. Which file lends is the lender's own
 tests' (``integration/api/instrument_configs/test_instrument_function_lender.py``).
 
 Fixtures used:
@@ -73,14 +72,16 @@ async def test_the_workspace_is_found_whatever_the_names_case(
 
 @pytest.mark.asyncio
 async def test_a_new_instruments_first_file_finds_no_lender_and_goes_on(
-    editor_client,
+    editor_client, guest_client
 ):
     """No workspace for the instrument yet: the converter's question is
-    answered, with no lender, and the conversion goes on."""
-    resp = await editor_client.get(_LENDER, params=_params(f"new-{gen_id(6)}"))
+    answered, with no lender, and the conversion goes on. Asking takes only a
+    guest, unlike the upload itself."""
+    for client in (editor_client, guest_client):
+        resp = await client.get(_LENDER, params=_params(f"new-{gen_id(6)}"))
 
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["data"] is None
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["data"] is None
 
 
 @pytest.mark.asyncio

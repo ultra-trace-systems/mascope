@@ -172,6 +172,7 @@ function makeApp() {
     uppy: {
       get: () => mocks.uppy,
       invalidFiles: [],
+      blockedReason: null,
       addFromDialog: vi.fn()
     }
   })
@@ -190,6 +191,25 @@ describe('PaneTabAcquisitions', () => {
     mocks.app = makeApp()
     mocks.confirm = { require: vi.fn() }
     mocks.peakAssignment = false
+  })
+
+  describe('the Upload button', () => {
+    const uploadButton = (wrapper) =>
+      wrapper.findAllComponents({ name: 'Button' }).find((b) => b.props('label') === 'Upload')
+
+    it('invites an account that may upload', () => {
+      const wrapper = mountPane()
+      expect(wrapper.text()).toContain('Drag sample files here')
+      expect(uploadButton(wrapper).props('disabled')).toBe(false)
+    })
+
+    it('tells one that may not why, in place of the invitation', () => {
+      mocks.app.uppy.blockedReason = 'Guests cannot upload files.'
+      const wrapper = mountPane()
+      expect(wrapper.text()).toContain('Guests cannot upload files.')
+      expect(wrapper.text()).not.toContain('Drag sample files here')
+      expect(uploadButton(wrapper).props('disabled')).toBe(true)
+    })
   })
 
   describe('the instrument column', () => {
