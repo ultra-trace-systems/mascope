@@ -12,7 +12,6 @@ import IconField from 'primevue/iconfield'
 import InputIcon from 'primevue/inputicon'
 import InputText from 'primevue/inputtext'
 import FloatLabel from 'primevue/floatlabel'
-import ContextMenu from 'primevue/contextmenu'
 import ProgressSpinner from 'primevue/progressspinner'
 import { useConfirm } from 'primevue/useconfirm'
 
@@ -31,6 +30,7 @@ import {
   DialogFileUpload,
   DialogIonizationOp
 } from '@/lib/dialogs'
+import BaseContextMenu from '@/lib/base/BaseContextMenu.vue'
 import { InstrumentSelector } from '@/lib/toolbars'
 
 import { api } from '@/api'
@@ -43,6 +43,7 @@ import {
   processingStatus
 } from '@/lib/processingStatus'
 import { peakAssignmentEnabled } from '@/lib/features'
+import { rawFileBlockedReason } from '@/lib/permissions'
 import { useApp } from '@/stores'
 
 const app = useApp()
@@ -195,7 +196,18 @@ const REPROCESS_ASSIGNMENT_LOSS =
 const reprocessMessage = () =>
   peakAssignmentEnabled ? `${REPROCESS_MESSAGE}${REPROCESS_ASSIGNMENT_LOSS}` : REPROCESS_MESSAGE
 
-const contextMenuItems = ref([
+// The list also holds files the user reaches only through a sample, which are
+// theirs to read and not to change. The server refuses the whole selection
+// over one such file, so the reason covers every file selected.
+const changeBlockedReason = computed(() =>
+  rawFileBlockedReason(
+    app.data.workspace.list,
+    app.auth.user,
+    app.data.acquisition.selected.map(({ instrument }) => instrument)
+  )
+)
+
+const contextMenuItems = computed(() => [
   {
     label: 'Choose chemistry',
     icon: 'pi ph ph-flask',
@@ -223,7 +235,11 @@ const contextMenuItems = ref([
   {
     label: 'Delete',
     icon: 'pi pi-trash',
+    disabled: changeBlockedReason.value !== null,
+    disabledReason: changeBlockedReason.value,
     command: () => {
+      // PrimeVue's Enter key runs a disabled entry the pointer is on.
+      if (changeBlockedReason.value) return
       const sample_file_ids = app.data.acquisition.selected.map(
         ({ sample_file_id }) => sample_file_id
       )
@@ -259,7 +275,11 @@ const contextMenuItems = ref([
   {
     label: 'Re-process',
     icon: 'pi pi-refresh',
+    disabled: changeBlockedReason.value !== null,
+    disabledReason: changeBlockedReason.value,
     command: () => {
+      // PrimeVue's Enter key runs a disabled entry the pointer is on.
+      if (changeBlockedReason.value) return
       const sample_file_ids = app.data.acquisition.selected.map(
         ({ sample_file_id }) => sample_file_id
       )
@@ -777,7 +797,7 @@ const currentPageReportTemplate =
         @configure="configureChemistry"
         @submit="app.data.acquisition.unfocus()"
       />
-      <ContextMenu :model="contextMenuItems" ref="contextMenuRef" />
+      <BaseContextMenu :model="contextMenuItems" ref="contextMenuRef" />
     </div>
   </div>
 </template>

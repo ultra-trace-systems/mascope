@@ -121,7 +121,9 @@ function makeApp() {
     removePlugin: vi.fn()
   }
   return reactive({
+    auth: { user: { role_id: 200, is_superuser: false } },
     data: {
+      workspace: { list: [] },
       acquisition: {
         list: [file('a', 'Orbi-Lab1'), file('b', 'Tof-Lab2')],
         selected: [],
@@ -733,6 +735,72 @@ describe('PaneTabAcquisitions', () => {
 
       expect(asShown(message)).toBe(TODAY)
       expect(message).not.toContain('batch peak')
+    })
+  })
+
+  // The list also holds files the user reaches only through a sample, which
+  // are theirs to read and not to change.
+  describe('a file the user may only read', () => {
+    const acquisitions = (instrument, my_role) => ({
+      workspace_name: `Acquisitions ${instrument}`,
+      instrument,
+      is_system: true,
+      my_role
+    })
+    const own = { workspace_name: 'Project', is_system: false, my_role: 'owner' }
+    const entry = (wrapper, label) =>
+      wrapper
+        .findComponent({ name: 'ContextMenu' })
+        .props('model')
+        .find((item) => item.label === label)
+
+    it.each(['Delete', 'Re-process'])('disables %s and names the role it needs', (label) => {
+      mocks.app.data.workspace.list = [own]
+      mocks.app.data.acquisition.selected = [file('a', 'Orbi-Lab1')]
+      const wrapper = mountPane()
+
+      expect(entry(wrapper, label).disabled).toBe(true)
+      expect(entry(wrapper, label).disabledReason).toContain(
+        'admin role in the workspace Acquisitions Orbi-Lab1'
+      )
+
+      entry(wrapper, label).command()
+      expect(mocks.confirm.require).not.toHaveBeenCalled()
+    })
+
+    it.each(['Delete', 'Re-process'])('offers %s to an admin of the instrument', (label) => {
+      mocks.app.data.workspace.list = [own, acquisitions('Orbi-Lab1', 'admin')]
+      mocks.app.data.acquisition.selected = [file('a', 'Orbi-Lab1')]
+      const wrapper = mountPane()
+
+      expect(entry(wrapper, label).disabled).toBe(false)
+      expect(entry(wrapper, label).disabledReason).toBe(null)
+
+      entry(wrapper, label).command()
+      expect(mocks.confirm.require).toHaveBeenCalledOnce()
+    })
+
+    // The server refuses the whole selection over one such file.
+    it('disables both once one file of the selection is such a file', async () => {
+      mocks.app.data.workspace.list = [acquisitions('Orbi-Lab1', 'admin')]
+      mocks.app.data.acquisition.selected = [file('a', 'Orbi-Lab1')]
+      const wrapper = mountPane()
+      expect(entry(wrapper, 'Delete').disabled).toBe(false)
+
+      mocks.app.data.acquisition.selected = [file('a', 'Orbi-Lab1'), file('b', 'Tof-Lab2')]
+      await wrapper.vm.$nextTick()
+
+      expect(entry(wrapper, 'Delete').disabled).toBe(true)
+      expect(entry(wrapper, 'Re-process').disabledReason).toContain(
+        'the workspace Acquisitions Tof-Lab2.'
+      )
+    })
+
+    it('still offers the download', () => {
+      mocks.app.data.workspace.list = [own]
+      mocks.app.data.acquisition.selected = [file('a', 'Orbi-Lab1')]
+
+      expect(entry(mountPane(), 'Download').disabled).toBeFalsy()
     })
   })
 

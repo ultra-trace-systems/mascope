@@ -100,6 +100,30 @@ export const canCalibrateInstruments = (workspaces, user, instruments) => {
   return instruments.every((instrument) => canCalibrateInstrument(workspaces, user, instrument))
 }
 
+/**
+ * Why `user` may not delete, re-process or re-detect raw files from
+ * `instruments`, or null when they may.
+ *
+ * The bar is the calibration one, for the same reason: every sample of the
+ * file sees the change. A file the user reaches only through a sample is
+ * theirs to read, so the reason names the workspace whose role is missing. A
+ * non-member has no record of it, and is given the name the backend derives.
+ */
+export const rawFileBlockedReason = (workspaces, user, instruments) => {
+  const blocked = (instruments ?? []).filter(
+    (instrument) => !canCalibrateInstrument(workspaces, user, instrument)
+  )
+  if (!blocked.length) return null
+  const names = new Set(
+    blocked.map(
+      (instrument) =>
+        instrumentWorkspace(workspaces, instrument)?.workspace_name ??
+        `${ACQUISITION_PREFIX} ${instrument}`
+    )
+  )
+  return `This changes the raw file for every sample made from it, so it needs the admin role in the workspace${names.size > 1 ? 's' : ''} ${[...names].join(', ')}.`
+}
+
 /** The distinct instruments among `samples` belonging to `sample_batch_id`. */
 export const batchInstruments = (samples, sample_batch_id) => [
   ...new Set(

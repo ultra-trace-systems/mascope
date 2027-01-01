@@ -532,6 +532,11 @@ batch has samples, you can go straight to analysis:
   decided by hand on them goes with them: assignments made by hand, verdicts on
   the samples, and a pin on a batch peak that only this file had. A verdict on
   such a batch peak stays in the batch's list of verdicts, marked stale.
+- **"Delete", "Re-process" or "Detect peaks" is greyed out.** They change the
+  raw file for every sample made from it, in every workspace, so they take the
+  *admin* role in the instrument's own workspace, `Acquisitions <instrument>`.
+  Hover the entry to see which workspace. A sample of the file in a workspace
+  of yours lets you read and download the file and make more samples from it.
 - **A fragmentation (MS2) file shows no MS2 data.** Its sample was made
   before v1.8.0, when a sample's time window ended with its last MS1 scan
   and so before fragment scans recorded after them. Re-process the file, or
