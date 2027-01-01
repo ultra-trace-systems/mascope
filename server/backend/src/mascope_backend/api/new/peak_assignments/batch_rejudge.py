@@ -352,6 +352,9 @@ async def rejudge_sample(
     async def keep(ctx: RunContext) -> list[dict]:
         return ctx.judged.rows
 
+    if kept is not None:
+        # The counts are this judging's, not a propagation's before it.
+        kept.counts.pop(sample_item_id, None)
     ctx = await run_stages(
         RunContext(
             path=PROPAGATION,

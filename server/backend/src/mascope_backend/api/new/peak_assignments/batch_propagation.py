@@ -39,6 +39,7 @@ from mascope_backend.api.new.peak_assignments.engine import (
     formula_identity,
 )
 from mascope_backend.api.new.peak_assignments.fold_view import fold_run_id
+from mascope_backend.api.new.peak_assignments.kept_measurement import PASS_KEPT
 from mascope_backend.api.new.peak_assignments.pipeline import (
     PROPAGATION,
     AssignmentPath,
@@ -91,11 +92,11 @@ async def _propagate_to_sample(
     judges that row - the mass gate at the sample's recorded calibration, the
     partner gate, the cross-channel pass, the tiering rules, the claims - so a
     member takes the tier a run of its sample gives the same reading
-    (MAS-858). A member whose peak the reading's envelope did not take keeps
-    what it reads, and so does one whose reading the judging read another way.
-    A reagent member names its ion's registry entry, so it is not an
-    unassigned member here, and the search does not write over the claim.
-    Runs outside the fold lock, writes inside.
+    (MAS-858). A member the reading's envelope did not take, or whose reading
+    the judging read another way, keeps what it reads. A reagent member names
+    its ion's registry entry, so it is not an unassigned member here, and the
+    search does not write over the claim. Runs outside the fold lock, writes
+    inside; in a pass, measures through its store (``kept_measurement``).
 
     The batch curation measures a pinned identity the same way, over every
     member rather than the unassigned ones (``only_unassigned=False``),
@@ -111,15 +112,14 @@ async def _propagate_to_sample(
     with ``prefer_better``: a member that already reads its peak another way
     takes the new reading only where its evidence is at least the member's
     own, one that already reads the same formula is left as it is, and one a
-    pre-pass claimed or read as another peak's isotope line is not touched. A
-    homologue is a reason to measure a formula, not to overrule a better
-    measured reading. It hands over its records (``series``, anchor id -> the
-    record of the series that proposed the reading): a member's row that reads
-    its anchor's proposal carries the record, as a run of the sample reads it
-    off the batch once the anchor's consensus names the formula
-    (``batch_lines.stamp_series``), since the series is the second observation a
-    proposal rests on. While the proposals are measured the batch serves no
-    reader the record yet (``batch_peaks.standing_series_record``).
+    pre-pass claimed or read as another peak's isotope line is not touched: a
+    homologue is a reason to measure a formula, not to overrule a better one.
+    It hands over its records (``series``, anchor id -> the record of the
+    series that proposed the reading): a member's row that reads its anchor's
+    proposal carries the record, as a run of the sample reads it off the batch
+    once the anchor's consensus names the formula (``batch_lines.stamp_series``),
+    the series being the second observation a proposal rests on. Meanwhile the
+    batch serves no reader the record (``batch_peaks.standing_series_record``).
 
     A batch import names its engine (``engine``): a member it re-points is
     counted as that engine's on its batch peak, as a member folded from a run
@@ -174,6 +174,7 @@ async def _propagate_to_sample(
             series_by_peak={
                 str(peak): records[anchor] for anchor, peak in held if anchor in records
             },
+            kept=PASS_KEPT.get(),
         )
     )
     return ctx.result
