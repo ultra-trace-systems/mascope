@@ -83,8 +83,17 @@ describe('LEVELS', () => {
     }
   })
 
-  // Colour follows the number, never the letter: 4a and 4b are two kinds of
-  // evidence for a formula, not two ranks, and must not wear two colours.
+  // 5a has two causes: another ion is left, or a ceiling holds the row. A name
+  // that gives one of them would contradict the why of a row the other holds.
+  it('names no single cause for 5a, and both in its hover', () => {
+    expect(LEVEL_META['5a'].name).toBe('mass, formula open')
+    expect(LEVEL_META['5a'].description).toBe(
+      'Level 5a: a measured mass; another ion fits it too, or the evidence falls short'
+    )
+  })
+
+  // Colour follows the number, never the letter: two letters of one number say
+  // different things of one kind of claim, and the chip writes the letter.
   it('bands by the number: a mass, a formula, a claim about structure', () => {
     const bands = Object.fromEntries(LEVELS.map((level) => [level, LEVEL_META[level].band]))
     expect(bands).toEqual({

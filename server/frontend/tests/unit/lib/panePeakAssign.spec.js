@@ -2188,7 +2188,7 @@ describe('PanePeakAssign identification level', () => {
     const wrapper = await mountPane()
 
     expect(section(wrapper).find('.level-tag').attributes('data-level')).toBe('4a')
-    expect(section(wrapper).text()).toContain('neutral formula')
+    expect(section(wrapper).text()).toContain("molecule's formula, supported")
     const evidence = wrapper.find('[data-testid="level-evidence"]')
     expect(evidence.find('.level-key').text()).toBe('why')
     expect(evidence.find('.level-value').text()).toBe(M0.level_evidence)
