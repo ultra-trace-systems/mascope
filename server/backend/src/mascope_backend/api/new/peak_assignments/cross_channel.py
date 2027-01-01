@@ -724,7 +724,9 @@ def neutral_counts(formula: str | None) -> dict[str, int] | None:
 
 
 def channels_by_neutral(
-    assignments: list[dict], notation_by_id: dict[str, str]
+    assignments: list[dict],
+    notation_by_id: dict[str, str],
+    minor_channels: frozenset[str] = frozenset(),
 ) -> dict[str, dict[str, str | None]]:
     """Which channels each committed neutral was seen through, and how well.
 
@@ -754,12 +756,14 @@ def channels_by_neutral(
 
     :param assignments: Every row built for this sample.
     :param notation_by_id: The run's mechanisms, by the id the rows carry.
+    :param minor_channels: The run's opportunistic channels, which the rule
+        does not count (MAS-1891 measurement); none by default.
     :return: Per normalized neutral, the best tier committed on each channel
         (None where a row carried a tier this module does not rank).
     """
     seen: dict[str, dict[str, str | None]] = {}
     for row in assignments:
-        if not CORROBORATION_RULE.is_partner(row, notation_by_id, frozenset()):
+        if not CORROBORATION_RULE.is_partner(row, notation_by_id, minor_channels):
             continue
         notation = notation_by_id[str(row.get("ionization_mechanism_id"))]
         by_channel = seen.setdefault(formula_identity(row.get("assigned_formula")), {})
@@ -1199,7 +1203,10 @@ def _as_the_row_counts(
     ]
     notation_by_id = ledger.notation_by_id
     return ledger._replace(
-        channels={**ledger.channels, **channels_by_neutral(counted, notation_by_id)},
+        channels={
+            **ledger.channels,
+            **channels_by_neutral(counted, notation_by_id, minor_channels),
+        },
         partners={
             **ledger.partners,
             neutral: partner_heights(counted, notation_by_id, minor_channels).get(
@@ -1246,7 +1253,7 @@ def _ledger(
     brightest = brightest_by_channel(assignments, notation_by_id)
     return _Ledger(
         notation_by_id,
-        channels_by_neutral(assignments, notation_by_id),
+        channels_by_neutral(assignments, notation_by_id, minor_channels),
         partner_heights(assignments, notation_by_id, minor_channels),
         *intensity_consistency(brightest),
         *in_source_fragments(brightest),
