@@ -15,6 +15,7 @@ members = [
     "mascope-chem",
     "mascope-cli",
     "mascope-file",
+    "mascope-ionicon",
     "mascope-match",
     "mascope-reference",
     "mascope-runtime",
@@ -1511,6 +1512,7 @@ dependencies = [
     { name = "mascope-backend" },
     { name = "mascope-chem" },
     { name = "mascope-cli", extra = ["demo"] },
+    { name = "mascope-ionicon" },
     { name = "mascope-match" },
     { name = "mascope-reference" },
     { name = "mascope-runtime" },
@@ -1555,6 +1557,7 @@ requires-dist = [
     { name = "mascope-backend", editable = "server/backend" },
     { name = "mascope-chem", editable = "libraries/chem" },
     { name = "mascope-cli", extras = ["demo"], editable = "tooling/cli" },
+    { name = "mascope-ionicon", editable = "libraries/ionicon" },
     { name = "mascope-match", editable = "libraries/match" },
     { name = "mascope-reference", editable = "libraries/reference" },
     { name = "mascope-runtime", editable = "libraries/runtime" },
@@ -1772,6 +1775,21 @@ requires-dist = [
     { name = "numpy", specifier = "~=2.5" },
     { name = "xarray", specifier = ">=2026.7.0" },
     { name = "zarr" },
+]
+
+[[package]]
+name = "mascope-ionicon"
+version = "0.0.0"
+source = { editable = "libraries/ionicon" }
+dependencies = [
+    { name = "h5py" },
+    { name = "numpy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "h5py", specifier = "~=3.11" },
+    { name = "numpy", specifier = "~=2.5" },
 ]
 
 [[package]]
