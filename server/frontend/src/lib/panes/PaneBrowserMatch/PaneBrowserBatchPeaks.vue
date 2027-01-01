@@ -84,6 +84,7 @@ import { runLabel } from '@/stores/data/modules/batchPeak/run.js'
 import { useBatchAssign } from './stores/batchAssign.js'
 import { useBatchChartSelection } from './stores/batchChartSelection.js'
 import { useBatchLedgerReturn } from './stores/batchLedgerReturn.js'
+import { useOpenMatch } from './stores/openMatch.js'
 import BatchAcrossPopover from './BatchAcrossPopover.vue'
 import BatchPeakContinuityPopover from './BatchPeakContinuityPopover.vue'
 
@@ -1183,9 +1184,15 @@ const tierCap = (row) => holdingCap(row.tier_reasons, row.consensus_tier)
 // The bars of the intensity column are drawn over every batch peak shown.
 const intensities = computed(() => shown.value.map((bp) => bp.max_intensity))
 
-// The m/z opens the batch peak's own card, in the detail column.
+// The m/z opens the batch peak's own card, in the detail column. An Open match
+// showed the Match view there in the card's place: the click closes it, or the
+// card would open unseen behind it.
 const peakCard = useBatchPeakCard()
-const openPeakCard = (row) => peakCard.open(row.batch_peak_id)
+const openMatch = useOpenMatch()
+const openPeakCard = (row) => {
+  openMatch.close()
+  peakCard.open(row.batch_peak_id)
+}
 
 // The row's action opens the batch peak in its brightest sample, with the
 // peak in focus in the inspector.
