@@ -12,9 +12,10 @@ Exports:
 
 import asyncio
 import os
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import AsyncGenerator, AsyncIterator, cast
 
+from fastapi import Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -174,7 +175,7 @@ async def owned_session(
         await asyncio.shield(own.close())
 
 
-async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
+async def get_async_session(request: Request) -> AsyncGenerator[AsyncSession, None]:
     """
     Dependency-injected session for FastAPI route handlers.
 
@@ -200,6 +201,9 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     refuses a request-scoped ``yield`` dependency that depends on a
     function-scoped one.
 
+    A route that waits long inside the endpoint itself, and needs nothing more
+    of the sign-in, gives both back sooner with ``release_request_session``.
+
     Example usage in a FastAPI route:
         from fastapi import Depends
 
@@ -209,6 +213,7 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
         ):
             # Perform operations within the session
 
+    :param request: The request the session is opened for.
     :yield: Yields an active SQLAlchemy session for database interactions.
     :rtype: AsyncGenerator[AsyncSession, None]
     """
@@ -216,9 +221,33 @@ async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
         raise RuntimeError(
             "Database engine is not configured. Call configure_database_engine() first."
         )
-    async with db_semaphore:
-        async with ASYNC_SESSION_MAKER() as session:
-            yield session
+    async with AsyncExitStack() as held:
+        await held.enter_async_context(db_semaphore)
+        session = await held.enter_async_context(ASYNC_SESSION_MAKER())
+        # Closing the stack empties it, so an early release leaves nothing to
+        # close, or to give back twice, on the way out.
+        request.state.release_db_session = held.aclose
+        yield session
+
+
+async def release_request_session(request: Request) -> None:
+    """
+    Close a request's injected session and give back its permit now.
+
+    For a route whose endpoint waits long on something other than the
+    database: until the endpoint returns, the request would otherwise keep one
+    of the worker's few ``db_semaphore`` permits, and a few such requests
+    would leave every other signed-in request on the worker waiting. The
+    signed-in user stays readable, its columns being loaded; the injected
+    session must not be used again. A session the route opens itself
+    (``async_session``) is unaffected.
+
+    :param request: The request whose sign-in opened the session. One that
+        opened none, or released it already, is left as it is.
+    """
+    release = getattr(request.state, "release_db_session", None)
+    if release is not None:
+        await release()
 
 
 # Initialization and main interface functions
