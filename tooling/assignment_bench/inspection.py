@@ -327,6 +327,9 @@ class Inspect:
         (``DevInstance.checkout_revisions``).
     """
 
+    #: The command's name, as its first line and its errors give it.
+    command = "inspect"
+
     home: object
     instance: object
     reader: Reader
@@ -639,7 +642,7 @@ class Inspect:
             self.gather()
             deny = self.deny()
         except InspectError as error:
-            print(f"bench inspect: {error}", file=out)
+            print(f"bench {self.command}: {error}", file=out)
             return 2
         own = set()
         for line in self.lines:
@@ -663,7 +666,7 @@ class Inspect:
         cr = bench_run._compare_module()
         denied = matcher(tokens)
         held_back = 0
-        print("bench inspect: read-only; names scrubbed", file=out)
+        print(f"bench {self.command}: read-only; names scrubbed", file=out)
         for line in self.lines:
             text = line.render()
             try:

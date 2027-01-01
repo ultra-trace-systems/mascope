@@ -8,6 +8,7 @@
     bench.py post <ref> --pr N
     bench.py status
     bench.py inspect
+    bench.py mass-scatter [--card PATH]
 
 ``init`` builds the bench instance (env ``bench``) from a sets manifest
 (``manifest.py``; ``manifests/demo.json`` is the public one): it binds the env
@@ -40,6 +41,10 @@ ref's current head without running anything.
 the newest card's runs, the tables' sizes, the schema's revision, the env's
 settings and filestore, every line scrubbed as a card is, read in read-only
 database sessions and without the lock (``inspection.py``).
+
+``mass-scatter`` reads a card's committed rows the same way: their mass errors
+against the width they were scored at, by S/N and instrument class
+(``mass_scatter.py``).
 
 Everything the bench keeps lives in its home, ``$MASCOPE_PATH/.runtime/bench``
 (``--home`` or ``MASCOPE_BENCH_HOME`` elsewhere): a copy of the manifest with
@@ -2493,11 +2498,19 @@ def _no_writes(*_args, **_kwargs):
     raise BenchError("bench inspect writes nothing")
 
 
-def inspect_bench(home: Home, instance: Instance, out=None) -> int:
+def inspect_bench(
+    home: Home,
+    instance: Instance,
+    out=None,
+    look=bench_inspection.Inspect,
+    reader=bench_inspection.Reader,
+    **options,
+) -> int:
     """``bench inspect``: the bench's runs, sizes, schema and settings,
     scrubbed (``inspection.py``). It reads the state as it is on disk, takes
     no lock, and gives the scrub's ``BenchRun`` nothing that writes or signs
-    in."""
+    in. ``look`` and ``reader`` are another command's that reads the same way
+    (``mass_scatter.py``), with its own ``options``."""
     out = out or sys.stdout
     if not home.state.exists():
         print("no bench here: run `bench.py init <manifest>`", file=out)
@@ -2514,15 +2527,34 @@ def inspect_bench(home: Home, instance: Instance, out=None) -> int:
         env_dir = instance.env_dir
     except BenchError:
         env_dir = None
-    return bench_inspection.Inspect(
+    return look(
         home=home,
         instance=instance,
-        reader=bench_inspection.Reader(instance._query),
+        reader=reader(instance._query),
         runner=runner,
         state=state,
         env_dir=env_dir,
         checkout=instance.checkout_revisions,
+        **options,
     ).print(out)
+
+
+def mass_scatter(home: Home, instance: Instance, card=None, out=None) -> int:
+    """``bench mass-scatter``: the committed rows' mass errors against the
+    width they were scored at (``mass_scatter.py``), read as ``inspect``
+    reads."""
+    # Here, not above: it loads the composition library, which would slow the
+    # start of every other command.
+    import mass_scatter as bench_mass_scatter
+
+    return inspect_bench(
+        home,
+        instance,
+        out,
+        look=bench_mass_scatter.MassScatter,
+        reader=bench_mass_scatter.Reader,
+        card_path=card,
+    )
 
 
 # ---------------------------------------------------------------------- cli
@@ -2765,6 +2797,17 @@ def main(argv: list[str] | None = None) -> int:
         "status, the newest card's runs, table sizes, the schema's revision, "
         "the env's settings and filestore; names scrubbed",
     )
+    p_scatter = sub.add_parser(
+        "mass-scatter",
+        help="the mass errors of a card's committed rows against the width they "
+        "were scored at, by S/N and instrument class; read-only and without the "
+        "lock, names scrubbed",
+    )
+    p_scatter.add_argument(
+        "--card",
+        metavar="PATH",
+        help="the card to read, as `status` names it; develop's baseline if left out",
+    )
     args = parser.parse_args(argv)
 
     # A signal or a starter that goes away ends the command through its
@@ -2799,7 +2842,7 @@ def _main(args) -> int:
     try:
         home = Home(args.home or default_home())
         instance = DevInstance(home, env=args.env)
-        if args.command == "inspect":
+        if args.command in ("inspect", "mass-scatter"):
             # Every session it opens read-only: the server refuses a write.
             instance.read_only = True
 
@@ -2814,6 +2857,8 @@ def _main(args) -> int:
             return bench.status()
         if args.command == "inspect":
             return inspect_bench(home, instance)
+        if args.command == "mass-scatter":
+            return mass_scatter(home, instance, args.card)
         if args.command == "post":
             runner = bench_run.BenchRun(
                 home=home,
