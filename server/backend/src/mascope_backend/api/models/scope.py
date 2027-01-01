@@ -186,7 +186,9 @@ class Scope(BaseModel):
             return value
         try:
             zoneinfo.ZoneInfo(value)
-        except (zoneinfo.ZoneInfoNotFoundError, ValueError) as e:
+        # A zone area (Europe) is a directory, IsADirectoryError, and a
+        # very long name OSError: neither is a ValueError pydantic wraps
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError) as e:
             raise ValueError(
                 f"tz {value!r} is no time zone: give 'instrument' or an IANA "
                 "name such as 'Europe/Helsinki' or 'UTC'."
