@@ -162,7 +162,8 @@ export const useChartData = defineStore('chart.batch.overview', () => {
    * Reload the series of all currently selected ions for the focused batch,
    * replacing the record set. A response that comes back after the focused
    * batch changed again is discarded (the reload triggered by that later
-   * change owns the record set).
+   * change owns the record set), and so are the records of ions deselected
+   * while it was in flight.
    */
   const reloadSelectedIons = async () => {
     const batchId = app.data.batch.focusedId
@@ -186,7 +187,7 @@ export const useChartData = defineStore('chart.batch.overview', () => {
     }
     if (app.data.batch.focusedId !== batchId) return
     console.debug(`🔄 [chart.batch.overview] reloaded series for ${reloaded.length} ions`)
-    records.value = reloaded
+    records.value = onlySelected(reloaded)
   }
 
   /**

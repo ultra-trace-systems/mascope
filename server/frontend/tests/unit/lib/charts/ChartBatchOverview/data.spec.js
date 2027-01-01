@@ -416,6 +416,22 @@ describe('chart.batch.overview data store', () => {
       expect(store.traces[0].y).toEqual([5, 7, null])
     })
 
+    it('leaves out an ion deselected while a rematch reloads the series', async () => {
+      api.http.post.mockResolvedValueOnce([oneSample('ion-1'), oneSample('ion-2')])
+      mockApp.data.match.ion.selectedIds = ['ion-1', 'ion-2']
+      await flushAsync()
+
+      const held = holdRequest()
+      emit('batch_match_created', { record: { sample_batch_id: 'batch-1' } })
+      mockApp.data.match.ion.selectedIds = ['ion-2']
+      await nextTick()
+      held.resolve([oneSample('ion-1', 's1', 8), oneSample('ion-2', 's1', 8)])
+      await flushAsync()
+
+      expect(ionTraceIds(store)).toEqual(['ion-2'])
+      expect(store.traces[0].y).toEqual([8, null, null])
+    })
+
     it('drops the series of the previous batch, and asks for no more of them', async () => {
       const held = holdRequest()
       const ids = Array.from({ length: 150 }, (_, i) => `ion-${i}`)
