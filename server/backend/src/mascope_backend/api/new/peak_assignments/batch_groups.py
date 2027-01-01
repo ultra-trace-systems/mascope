@@ -13,7 +13,8 @@ from collections import defaultdict
 from types import SimpleNamespace
 from typing import Any, Iterable, Mapping, Optional
 
-from sqlalchemy import select
+from sqlalchemy import Text, any_, cast, or_, select
+from sqlalchemy.dialects.postgresql import array
 
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     BATCH_CHECK_FACTS,
@@ -169,6 +170,49 @@ def _distinct(groups: list[dict], key) -> list[dict]:
     return kept
 
 
+def _series_keys(rows: Iterable[Mapping]) -> dict[tuple, Mapping]:
+    """Each series the rows' standing records name - its root, unit and
+    mechanism - and the first record that names it."""
+    keys: dict[tuple, Mapping] = {}
+    for row in rows:
+        key = _series_key(row)
+        if key is not None:
+            keys.setdefault(key, row["series"])
+    return keys
+
+
+def _series_key(row: Mapping) -> Optional[tuple]:
+    """The series a row's standing record names, or None."""
+    record = row.get("series")
+    if not isinstance(record, dict) or not record.get("unit"):
+        return None
+    return (
+        record.get("root_batch_peak_id"),
+        record["unit"],
+        record.get("ionization_mechanism_id"),
+    )
+
+
+def _reads_a_molecule(row: Mapping) -> bool:
+    """Whether a row can be a series' step: a formula, unclaimed, and no
+    isotope line."""
+    return bool(
+        row.get("consensus_formula")
+        and not row.get("consensus_role")
+        and not _is_line(row)
+    )
+
+
+def _series_root_key(unit: str, record: Mapping) -> Optional[tuple[frozenset, int]]:
+    """Where a series' root sits on its unit's lattice, or None."""
+    root_formula = record.get("root_formula")
+    if not root_formula:
+        return None
+    return series_lattice_key(
+        parse_formula_tokens(unit), parse_formula_tokens(root_formula)
+    )
+
+
 def _series_groups(by_id: dict[str, Mapping]) -> list[dict]:
     """One group per series a standing record names: the root, and every
     batch peak whose formula is the root's plus or minus whole units through
@@ -178,26 +222,15 @@ def _series_groups(by_id: dict[str, Mapping]) -> list[dict]:
     or an isotope line is none, as the walk reaches neither
     (:func:`series_anchors`); the root is one by its id.
     """
-    keys: dict[tuple, Mapping] = {}
-    for row in by_id.values():
-        record = row.get("series")
-        if not isinstance(record, dict) or not record.get("unit"):
-            continue
-        key = (
-            record.get("root_batch_peak_id"),
-            record["unit"],
-            record.get("ionization_mechanism_id"),
-        )
-        keys.setdefault(key, record)
+    keys = _series_keys(by_id.values())
     # Each candidate's formula is parsed once, and its members are found by
     # one lookup per series in an index of the candidates by mechanism, unit
     # and lattice residual (:func:`series_lattice_key`).
     by_mechanism: dict[Any, list[tuple[Mapping, dict[str, int]]]] = defaultdict(list)
     for row in by_id.values():
-        formula = row.get("consensus_formula")
-        if formula and not row.get("consensus_role") and not _is_line(row):
+        if _reads_a_molecule(row):
             by_mechanism[row.get("ionization_mechanism_id")].append(
-                (row, parse_formula_tokens(formula))
+                (row, parse_formula_tokens(row["consensus_formula"]))
             )
     lattices: dict[tuple, dict[frozenset, list[tuple[int, Mapping]]]] = {}
 
@@ -215,13 +248,8 @@ def _series_groups(by_id: dict[str, Mapping]) -> list[dict]:
 
     groups = []
     for (root_id, unit, mechanism_id), record in keys.items():
-        root_formula = record.get("root_formula")
         root_row = by_id.get(root_id or "")
-        if not root_formula:
-            continue
-        root_key = series_lattice_key(
-            parse_formula_tokens(unit), parse_formula_tokens(root_formula)
-        )
+        root_key = _series_root_key(unit, record)
         if root_key is None:
             continue
         residual, root_index = root_key
@@ -240,7 +268,7 @@ def _series_groups(by_id: dict[str, Mapping]) -> list[dict]:
                 "unit": unit,
                 "ionization_mechanism_id": mechanism_id,
                 "root_batch_peak_id": root_id,
-                "root_formula": root_formula,
+                "root_formula": record["root_formula"],
                 "members": [(row, {"step": step}) for step, row in members],
             }
         )
@@ -443,27 +471,156 @@ async def mechanism_notations(session, mechanism_ids: Iterable[str]) -> dict[str
     }
 
 
-async def live_group_rows(session, sample_batch_id: str) -> list[dict]:
-    """Every live anchor of a batch as :func:`batch_groups` reads it, in one
-    read of the columns and records it needs rather than whole rows."""
-    result = await session.execute(
+def _group_row_of(found: Mapping, record_keys: Iterable[str]) -> dict:
+    """:func:`group_row` of a fetched row: the group columns, and the records
+    under ``record_keys``, each fetched as a column of its key's name."""
+    return group_row(
+        SimpleNamespace(
+            **{column: found[column] for column in _GROUP_COLUMNS},
+            provenance={
+                key: found[key] for key in record_keys if found[key] is not None
+            },
+        )
+    )
+
+
+def _select_group_rows(sample_batch_id: str, record_keys: Iterable[str]):
+    """A batch's anchors in m/z order: the group columns and the records under
+    ``record_keys``, rather than whole rows."""
+    return (
         select(
             *(getattr(BatchPeak, column) for column in _GROUP_COLUMNS),
-            *(BatchPeak.provenance[key].label(key) for key in _GROUP_RECORD_KEYS),
+            *(BatchPeak.provenance[key].label(key) for key in record_keys),
         )
         .where(BatchPeak.sample_batch_id == sample_batch_id)
         .order_by(BatchPeak.mz)
     )
-    rows = []
-    for found in result.mappings():
-        anchor = SimpleNamespace(
-            **{column: found[column] for column in _GROUP_COLUMNS},
-            provenance={
-                key: found[key] for key in _GROUP_RECORD_KEYS if found[key] is not None
-            },
+
+
+async def live_group_rows(session, sample_batch_id: str) -> list[dict]:
+    """Every live anchor of a batch as :func:`batch_groups` reads it, in one
+    read of the columns and records it needs rather than whole rows."""
+    result = await session.execute(
+        _select_group_rows(sample_batch_id, _GROUP_RECORD_KEYS)
+    )
+    return [_group_row_of(found, _GROUP_RECORD_KEYS) for found in result.mappings()]
+
+
+def _series_through(rows: list[dict], own: Mapping) -> dict[tuple, Mapping]:
+    """The series of ``rows``' records a batch peak can be a member of: the
+    ones it is the root of, and the ones through its own mechanism whose root
+    its formula is whole units from."""
+    counts = (
+        parse_formula_tokens(own["consensus_formula"])
+        if _reads_a_molecule(own)
+        else None
+    )
+    through = {}
+    for key, record in _series_keys(rows).items():
+        root_id, unit, mechanism_id = key
+        if root_id != own["batch_peak_id"]:
+            if counts is None or mechanism_id != own["ionization_mechanism_id"]:
+                continue
+            root_key = _series_root_key(unit, record)
+            own_key = series_lattice_key(parse_formula_tokens(unit), counts)
+            if root_key is None or own_key is None or root_key[0] != own_key[0]:
+                continue
+        through[key] = record
+    return through
+
+
+async def member_group_rows(
+    session, sample_batch_id: str, batch_peak_id: str
+) -> list[dict]:
+    """The live anchors that decide the groups one batch peak is a member of,
+    so that :func:`batch_groups` over them and over the whole batch gives
+    :func:`groups_of` the same groups.
+
+    A batch peak is in a group through its own records, a record of another
+    that names it, a series its formula is a step of, or a channel of its
+    formula. Three reads, whatever the batch holds:
+
+    1. The rows whose records name it or a series, and its own. A record that
+       names a batch peak holds its id verbatim, so the provenance is matched
+       as text. Parsing each record of every row is what a read of the whole
+       batch spends its time on.
+    2. Of those, every record of the rows that name it or one of its series.
+    3. The rows those records and the formula lead to, without their records:
+       no group of this batch peak rests on one.
+    """
+    text = cast(BatchPeak.provenance, Text)
+    names_it = text.contains(batch_peak_id, autoescape=True)
+    found = (
+        (
+            await session.execute(
+                _select_group_rows(sample_batch_id, (SERIES_KEY,))
+                .add_columns(names_it.label("names_it"))
+                .where(
+                    or_(
+                        BatchPeak.batch_peak_id == batch_peak_id,
+                        # One test against both patterns, so each row's
+                        # provenance is decompressed once.
+                        text.like(
+                            any_(array([f"%{batch_peak_id}%", f'%"{SERIES_KEY}"%']))
+                        ),
+                    )
+                )
+            )
         )
-        rows.append(group_row(anchor))
-    return rows
+        .mappings()
+        .all()
+    )
+    rows = [_group_row_of(row, (SERIES_KEY,)) for row in found]
+    own = next((row for row in rows if row["batch_peak_id"] == batch_peak_id), None)
+    if own is None:
+        return []
+    series = _series_through(rows, own)
+    recorded = {
+        row["batch_peak_id"]
+        for row, read in zip(rows, found)
+        if row is own or read["names_it"] or _series_key(row) in series
+    }
+    by_id = {
+        read["batch_peak_id"]: _group_row_of(read, _GROUP_RECORD_KEYS)
+        for read in (
+            await session.execute(
+                _select_group_rows(sample_batch_id, _GROUP_RECORD_KEYS).where(
+                    BatchPeak.batch_peak_id.in_(sorted(recorded))
+                )
+            )
+        ).mappings()
+    }
+    named = {root_id for root_id, _, _ in series if root_id}
+    for row in by_id.values():
+        named.update(_named_by(row))
+    wanted = [BatchPeak.batch_peak_id.in_(sorted(named))]
+    if own["consensus_formula"]:
+        wanted.append(BatchPeak.consensus_formula == own["consensus_formula"])
+    for mechanism_id in {mechanism_id for _, _, mechanism_id in series}:
+        # ``== None`` is ``IS NULL``: a record without a mechanism.
+        wanted.append(BatchPeak.ionization_mechanism_id == mechanism_id)
+    for read in (
+        await session.execute(
+            _select_group_rows(sample_batch_id, ()).where(or_(*wanted))
+        )
+    ).mappings():
+        by_id.setdefault(read["batch_peak_id"], _group_row_of(read, ()))
+    return sorted(by_id.values(), key=lambda row: row["mz"])
+
+
+def _named_by(row: Mapping) -> set[str]:
+    """The batch peaks a row's standing co-variation and batch checks records
+    name."""
+    named = {
+        (partner or {}).get("batch_peak_id")
+        for partner in (row.get("co_variation") or {}).get("partners") or []
+    }
+    checks = row.get("batch_checks") or {}
+    for check in BATCH_CHECK_FACTS:
+        fact = checks.get(check)
+        if isinstance(fact, dict):
+            named.add(fact.get(CHECK_PARTNER_KEYS[check]))
+    return {batch_peak_id for batch_peak_id in named if batch_peak_id}
 
 
 async def with_sample_peaks(
@@ -511,10 +668,15 @@ async def read_batch_groups(
     mechanisms.
 
     :param member: Only the groups this batch peak is a member of
-        (:func:`groups_of`), as a sample's detail row serves them.
+        (:func:`groups_of`), as a sample's detail row serves them. Live, they
+        are read from the anchors that decide them (:func:`member_group_rows`).
     """
     if rows is None:
-        rows = await live_group_rows(session, sample_batch_id)
+        rows = (
+            await live_group_rows(session, sample_batch_id)
+            if member is None
+            else await member_group_rows(session, sample_batch_id, member)
+        )
     groups = batch_groups(rows, {})
     if member is not None:
         groups = groups_of(groups, member)
