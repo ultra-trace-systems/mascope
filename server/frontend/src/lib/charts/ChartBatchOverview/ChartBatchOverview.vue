@@ -49,6 +49,26 @@ const chartSubtitle = computed(() => {
   return `<i>${ions} selected ion${ions === 1 ? '' : 's'}</i>`
 })
 
+// The PNG export's file name names what the title leaves to the breadcrumb:
+// the batch, and the target collection when one is open, so charts saved from
+// several batches can be told apart. BaseChartPlotly merges `config` shallowly,
+// so the export's options go whole.
+const exportConfig = computed(() => {
+  const names = [
+    app.data.batch?.focused?.sample_batch_name,
+    app.data.match.collection.focused?.target_collection_name
+  ].filter(Boolean)
+  const filename = names
+    .join(' ')
+    .toLowerCase()
+    .replaceAll(/[\\/:*?"<>|]/g, '')
+    .trim()
+    .replaceAll(/[\s-]+/g, '_')
+  return {
+    toImageButtonOptions: { format: 'png', filename, height: 500, width: 700, scale: 1 }
+  }
+})
+
 const unit = computed(() =>
   // Adjust the y-axis unit based on "average / sum" toggle
   scale.value.mode == 'average' ? '[cps]' : '[counts]'
@@ -249,6 +269,7 @@ onUnmounted(() => {
       :data="traces"
       :selectedPoints="selectedPoints"
       :layout="layout"
+      :config="exportConfig"
       @click="onClick"
       @dragmode="
         (mode) => {
