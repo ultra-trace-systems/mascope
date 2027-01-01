@@ -355,9 +355,11 @@ instrument wrote.
   *"got through to the server"*, when it is uploaded. The same holds when the
   server, or a proxy in front of it, answers that it is unavailable, busy,
   out of disk space or limiting requests (HTTP 408, 425, 429, 502, 503, 504
-  or 507). Stopping the agent ends the wait at once. A file still waiting
-  then stays in the watched folder, the log says it was not uploaded, and
-  the agent uploads it when it starts again.
+  or 507), and when a CDN or tunnel in front of it answers that the server
+  is down or unreachable (HTTP 520, 521, 522, 523, 524 or 530). Stopping
+  the agent ends the wait at once. A file still waiting then stays in the
+  watched folder, the log says it was not uploaded, and the agent uploads
+  it when it starts again.
 - If an upload keeps failing for another reason, the file is copied to a
   `failed_uploads` subfolder inside the watched folder. That is a server
   error on the file (HTTP 500), tried 10 times 30 seconds apart, or a refusal

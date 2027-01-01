@@ -49,10 +49,18 @@ MAX_RETRY_DELAY = 5 * 60
 #: the upload just now, and will once it can: a gateway with no server behind
 #: it (502, 504), a server down for maintenance or overloaded (503), a disk
 #: nearly full (507), a rate limit (429) and the two "send it again" answers
-#: (408, 425). The SDK retries the same ones within one request. A 500 is not
-#: here: it can be the server failing on this one file, which waiting does
-#: not mend, so it keeps the counted attempts.
-OUTAGE_STATUSES = frozenset({408, 425, 429, 502, 503, 504, 507})
+#: (408, 425). The SDK retries the same ones within one request. A CDN or
+#: tunnel in front of the server answers with codes of its own when the
+#: server host is down or unreachable (520 to 524, 530), and these are waited
+#: out too; the SDK does not retry them. A 500 is not here: it can be the
+#: server failing on this one file, which waiting does not mend, so it keeps
+#: the counted attempts. 520 (an empty or odd answer from the server) and 524
+#: (the server took too long) could in principle come from that too, and
+#: stay in the set all the same: behind a CDN they are what a host that is
+#: down or overloaded gives, and waiting costs no disk.
+OUTAGE_STATUSES = frozenset(
+    {408, 425, 429, 502, 503, 504, 507, 520, 521, 522, 523, 524, 530}
+)
 
 #: How many files are uploaded at the same time.
 UPLOAD_WORKERS = 3
