@@ -10,12 +10,14 @@
 
 Status: **design, nothing built and nothing measured** (2027-01-01). Code anchors were read on
 `develop` at `faf1fba94`. This note says why and in what order. It does not yet say how: the
-design sections are step 4, and they wait for a measurement and two decisions.
+design sections are step 3, and they wait for a measurement and two decisions.
 
-The same wish has been declined twice as having no plan behind it: GitHub #714 ("design future
-architecture for scalability", 2024) and GitHub #1098 ("background jobs using Celery and Redis",
-2025). This note is the plan they lacked, and its first decision is whether the work is wanted
-at all.
+The same wish has been declined twice for want of a measurement: GitHub #714 ("design future
+architecture for scalability") and GitHub #1098 ("background jobs using Celery and Redis"), both
+closed on 2026-12-01. The first was told that no measurement tied a general slowdown to the
+application server, and to reopen with a number; the second, that nothing measured asked for a
+task queue. So this note's first step is that measurement, and its first decision is whether
+the work is wanted at all.
 
 ## 1. How it works today
 
@@ -40,12 +42,18 @@ first step does that.
 
 - **A worker that dies strands its work.** The startup resets do not run when one worker is
   replaced. A batch whose rematch died stays `processing`, and a rematch refuses such a batch
-  even when forced (GitHub #4244). Assignment runs had the same defect (GitHub #3626), which
-  MAS-1275 fixes with a sweep that probes a Postgres advisory claim.
-- **A restart fails what was in flight.** Files being processed are marked failed for a person
-  to process again.
-- **CPU work shares the event loop with requests.** GitHub #3468 and #3509 are two filed cases.
-  MAS-947 and MAS-1161 measured the same for assignment runs.
+  even when forced (GitHub #4244). Assignment runs have the same defect (GitHub #3626, open):
+  only the startup reaper releases a run today. MAS-1275, in progress, adds a sweep that probes
+  the run's Postgres advisory claim (`api/new/peak_assignments/admission.py`), and MAS-1751
+  decides what a live run does when it loses its claim. Neither is on `develop` yet.
+- **A restart fails what it cannot finish.** A graceful stop drains in-flight pipelines for up
+  to 60 s (`AUTO_PROCESS_DRAIN_TIMEOUT_S` in `process/service.py`). What the drain does not
+  finish, and everything in flight when the workers are killed, is marked failed at the next
+  start for a person to process again.
+- **CPU work shares the event loop with requests.** GitHub #3509 and #3468 are the two filed
+  cases; MAS-1161 is the second one's record in Linear. MAS-947 measured it for assignment runs
+  and took the worst of it out: after it, with five runs at once, no live read was slower than
+  0.56 s (MAS-1161). That number belongs on the decision MAS-1820.
 - **Connections are scarce.** The comment above `_DB_SEMAPHORE_PERMITS` in `db/__init__.py`
   explains that a signed-in request holds two pooled connections, so admission is
   `min(pool_size, max_overflow)`: three on production values. Several assignment runs on one
@@ -62,23 +70,23 @@ first step does that.
    with production pool sizes, with one worker and with the shipped count. The numbers go into
    this note as a "Measured" section and onto the decision below.
 2. **A batch left `processing` by a dead worker is released without a restart** (MAS-1840,
-   GitHub #4244, after MAS-1275). It uses MAS-1275's claim and sweep, not a second mechanism.
-   It stands alone: it is wanted whether or not a job model follows.
-3. **One pooled connection per request** (MAS-1842). End the auth transaction once the user is
-   loaded, so a request holds one connection and the admission semaphore can be re-derived or
-   removed. Also stands alone.
-4. **Decide, then design** (MAS-1820, MAS-1821, then MAS-1843). If a job model is wanted, this
+   GitHub #4244, after MAS-1275). It uses MAS-1275's claim and sweep once they are built, not
+   a second mechanism. It stands alone: it is wanted whether or not a job model follows.
+3. **Decide, then design** (MAS-1820, MAS-1821, then MAS-1843). If a job model is wanted, this
    note gains its design: what a job is, the claim and its lease, what a second run of a job
    must find, how progress reaches the browser from a process that serves no sockets, one
    deployment-wide limit, what a restart resumes, and the rollout.
-5. **Auto-processing becomes the first job kind** (MAS-1849).
-6. **Rematch and calibration apply, then assignment runs** (MAS-1862). Assignment runs go last:
+4. **Auto-processing becomes the first job kind** (MAS-1849).
+5. **Rematch and calibration apply, then assignment runs** (MAS-1862). Assignment runs go last:
    they already have run rows, a claim, a cancel and a reaper, and the assignment bench drives
    them through the API.
+6. **One pooled connection per request** (MAS-1842). End the auth transaction once the user is
+   loaded, so a request holds one connection and the admission semaphore can be re-derived or
+   removed. It stands alone and waits for nothing above.
 7. **Uploaded files are opened only in the job worker** (MAS-1863), with a structural test that
    fails when a module under `api/` imports a reader's file-opening entry point.
 
-Steps 5 to 7 are stubs until step 4 rewrites their briefs.
+Steps 4 and 5 are stubs until step 3 rewrites their briefs.
 
 ## 4. Decisions for the owner
 
