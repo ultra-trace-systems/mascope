@@ -129,16 +129,21 @@ LARGE_SAMPLE_SIZE_THRESHOLD = 5
 #: the one that predicts the calibrants better (:data:`TOF_MODE2_MIN_GAIN_PPM`);
 #: version 3 finds the calibrants on the axis most of them agree on rather
 #: than within the refine window of the file's own axis
-#: (``tof_calibrant_search``).
+#: (``tof_calibrant_search``); version 4 ranks those axes first by the ions
+#: they hold a candidate of that no other line of the ion contradicts
+#: (``tof_calibrant_search.contradicted``), and takes an axis of the wider
+#: search window only when it holds more such ions
+#: (:meth:`TofCalibrationHandler._match_isotopes`), so faint peaks taken for
+#: Br2- and Br3- no longer outnumber Br- and BrH2O- (MAS-1810). A search in
+#: which no candidate is contradicted, as on a set of single-line ions, is
+#: version 3's.
 #:
-#: Still 3 since the automatic calibration stopped retrying a TOF file at
-#: wider tolerances (``calibration_attempts``, MAS-1765), on purpose. A fit
-#: made at the first attempt is the same before and after that change; only
-#: a file whose fit needed a wider tolerance now gets none, and keeps the
-#: axis it has. A new version would put every file the TOF re-calibration
-#: has brought to this one off target (``recalibrate_tof``, about 67,000),
-#: and its next run would fit them all again to the same result.
-TOF_CALIBRATION_NODE_VERSION = 3
+#: The automatic calibration's single attempt on a TOF file
+#: (``calibration_attempts``, MAS-1765) made no version of its own, on
+#: purpose: a fit made at the first attempt is the same before and after
+#: that change, and only a file whose fit needed a wider tolerance now gets
+#: none, and keeps the axis it has.
+TOF_CALIBRATION_NODE_VERSION = 4
 
 #: The TOF models the node fits, by Tofwerk mode, as a TOF fit's record names
 #: its model (``quality.model``). ``tof_to_mass`` evaluates more of them.
@@ -1169,6 +1174,14 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         self.search: dict | None = None
 
     @property
+    def _marks_contradicted(self) -> bool:
+        """Whether the search weighs each candidate against the other lines
+        of its ion (``tof_calibrant_search.contradicted``), as the node does
+        since its version 4. The calibration audit turns it off to reproduce
+        a version-3 fit (``tof_calibration_audit``)."""
+        return True
+
+    @property
     def _search_window_ppm(self) -> float:
         """The TOF node looks for a calibrant this far from where the file's
         axis puts it: :data:`calibration_config.TOF_SEARCH_WINDOW_PPM`, not the
@@ -1213,21 +1226,31 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         :data:`calibration_config.TOF_SEARCH_CANDIDATES` most intense peaks
         within a window of where the file's axis puts it. The consensus
         (``tof_calibrant_search``) finds the mode-0 axis on which the most
-        ions have a candidate within the residual tolerance, and each line
-        takes its most intense candidate within the tolerance of that axis.
-        A line with none, a line below the floor, and every line when there
-        is no axis to be found (one ion, or none), is left unmatched, which
-        ends in "Not enough calibration peaks" when too few are left.
+        ions have a candidate within the residual tolerance that no other
+        line of the ion contradicts, then the most ions in all, and each line
+        takes its most intense candidate within the tolerance of that axis,
+        contradicted or not. A candidate is contradicted when another line
+        of its ion should show beside it at the same ppm offset, at the S/N
+        gate (``snr_threshold``) or above, and no peak the search was given
+        is there within the residual tolerance. A line with no candidate on
+        the axis, a line below the floor, and every line when there is no
+        axis to be found (one ion, or none), is left unmatched, which ends in
+        "Not enough calibration peaks" when too few are left.
 
         The consensus is looked for within
         :data:`calibration_config.TOF_SEARCH_NEAR_WINDOW_PPM` first, the
         largest drift seen, and the axis found there is taken when at least
-        :data:`calibration_config.TOF_SEARCH_NEAR_MIN_IONS` ions agree on it.
-        Only when fewer do is it looked for within the search window, and the
-        axis found there is taken only when it holds more ions: the wider the
-        window, the more axes peaks that are no calibrant's agree on by
-        chance, and one as far as the search window reaches has to hold more
-        than the one nearer the file's axis.
+        :data:`calibration_config.TOF_SEARCH_NEAR_MIN_IONS` ions agree on it,
+        contradicted or not. Only when fewer do is it looked for within the
+        search window, and the axis found there is taken only when it holds
+        more ions no line contradicts: the wider the window, the more axes
+        peaks that are no calibrant's agree on by chance, and one as far as
+        the search window reaches has to hold more than the one nearer the
+        file's axis. Both counts are the ones node version 3 took when no
+        candidate is contradicted. Had the near window counted only the
+        uncontradicted ions too, an axis of Br-, BrH2O- and a contradicted
+        Br2- would not settle it, and an axis 400 ppm off, on three chance
+        peaks, could win the wider one.
 
         The peak keeps its m/z on the file's axis, so ``match_mz_error`` and
         the record's pre-fit error still say how far that axis is off, and the
@@ -1256,11 +1279,11 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         reference_p1 = float(np.polyfit(np.sqrt(peak_mz), peak_tof, 1)[0])
         tolerance = float(self.params.mz_error_tolerance)
 
-        lines, ion = self._search_lines(match_df[offered])
+        lines, ion, abundance = self._search_lines(match_df[offered])
 
         def consensus_within(window: float):
             return tof_calibrant_search.search(
-                self._search_candidates(lines, ion, peaks, window),
+                self._search_candidates(lines, ion, abundance, peaks, window),
                 reference_p1=reference_p1,
                 tolerance_ppm=tolerance,
                 tight_ppm=tolerance * calibration_config.TOF_SEARCH_TIGHT_SHARE,
@@ -1270,8 +1293,11 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         consensus = consensus_within(near_window)
         near_ions = 0 if consensus is None else consensus.n_ions
         if near_ions < calibration_config.TOF_SEARCH_NEAR_MIN_IONS:
+            near_uncontradicted = (
+                0 if consensus is None else consensus.n_uncontradicted_ions
+            )
             wider = consensus_within(self._search_window_ppm)
-            if wider is not None and wider.n_ions > near_ions:
+            if wider is not None and wider.n_uncontradicted_ions > near_uncontradicted:
                 consensus = wider
                 self.search["window_ppm"] = _finite_or_none(self._search_window_ppm)
         if consensus is None:
@@ -1296,40 +1322,55 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         return match_df
 
     @staticmethod
-    def _search_lines(isotopes: pd.DataFrame) -> tuple[list[float], np.ndarray]:
-        """The lines the search looks for, and the ion of each.
+    def _search_lines(
+        isotopes: pd.DataFrame,
+    ) -> tuple[list[float], np.ndarray, np.ndarray]:
+        """The lines the search looks for, the ion of each, and its abundance.
 
         A line is an exact m/z: two isotope rows of one m/z, an ion reached
         through two mechanisms, are one line, of the first of their ions.
         Two ions of one formula offer the same lines, so they count as one.
 
         :param isotopes: The isotopes at the abundance floor or above.
-        :return: Each line's exact m/z rounded to 6 decimals, and its ion as
-            an index.
+        :return: Each line's exact m/z rounded to 6 decimals, its ion as an
+            index, and its relative abundance, that row's.
         """
         by_line = (
             pd.DataFrame(
                 {
                     "line": isotopes.mz.round(6),
                     "key": isotopes.target_ion_id.astype(str),
+                    "abundance": isotopes.relative_abundance.astype(np.float64),
                 }
             )
             .sort_values(["line", "key"])
             .drop_duplicates("line")
         )
-        return by_line.line.tolist(), pd.factorize(by_line.key, sort=True)[0]
+        return (
+            by_line.line.tolist(),
+            pd.factorize(by_line.key, sort=True)[0],
+            by_line.abundance.to_numpy(),
+        )
 
-    @staticmethod
     def _search_candidates(
-        lines: list[float], ion: np.ndarray, peaks: dict, window: float
+        self,
+        lines: list[float],
+        ion: np.ndarray,
+        abundance: np.ndarray,
+        peaks: dict,
+        window: float,
     ) -> tof_calibrant_search.Candidates:
-        """Each line's candidates: its most intense peaks within the window.
+        """Each line's candidates: its most intense peaks within the window,
+        each marked when the other lines of its ion contradict it.
 
         Candidates of equal intensity are ranked by their distance from the
-        line, then by m/z.
+        line, then by m/z. A candidate is weighed against every peak the
+        search was given, not only the other lines' candidates, with the
+        residual tolerance and the S/N gate those peaks passed.
 
         :param lines: The lines (:meth:`_search_lines`).
         :param ion: Each line's ion.
+        :param abundance: Each line's relative abundance.
         :param window: How far from the line a candidate may sit on the
             file's axis, in ppm.
         """
@@ -1347,12 +1388,30 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         held = chosen >= 0
         take = np.where(held, chosen, 0)
         tof = np.asarray(peaks["tof"], dtype=np.float64)
+        exact_mz = np.asarray(lines, dtype=np.float64)
+        ion = np.asarray(ion, dtype=int)
+        if self._marks_contradicted:
+            contradicted = tof_calibrant_search.contradicted(
+                exact_mz,
+                ion,
+                np.asarray(abundance, dtype=np.float64),
+                candidate_mz=np.where(held, peak_mz[take], np.nan),
+                candidate_snr=np.where(
+                    held, np.asarray(peaks["snr"], dtype=np.float64)[take], np.nan
+                ),
+                peak_mz=peak_mz,
+                tolerance_ppm=float(self.params.mz_error_tolerance),
+                snr_threshold=float(self.params.snr_threshold),
+            )
+        else:
+            contradicted = np.zeros(chosen.shape, dtype=bool)
         return tof_calibrant_search.Candidates(
-            exact_mz=np.asarray(lines, dtype=np.float64),
-            ion=np.asarray(ion, dtype=int),
+            exact_mz=exact_mz,
+            ion=ion,
             tof=np.where(held, tof[take], np.nan),
             intensity=np.where(held, intensity[take], np.nan),
             peak=chosen,
+            contradicted=contradicted,
         )
 
     @property

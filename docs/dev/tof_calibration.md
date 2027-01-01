@@ -1,7 +1,7 @@
 # TOF mass calibration
 
 - **Status:** building
-- **As of:** 2026-12-31
+- **As of:** 2027-01-01
 - **Tracked in:** [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142) (Linear, MAS-171 to MAS-197)
 - **What:** TOF mass calibration across the analysed range: measure, fix calibrants, model, re-calibrate.
 
@@ -675,17 +675,46 @@ trust the acquisition axis to find the calibrants:
   1 % from the file's own (`TOF_SEARCH_P1_PRIOR`, fitted through the candidates' stored m/z) is
   dropped. Each is refitted once by least squares to the lines it holds within the residual
   tolerance.
-- **Score.** Ions with a candidate within the tolerance, then ions within a third of it
-  (`TOF_SEARCH_TIGHT_SHARE`, 5 ppm), then the summed intensity of the lines held, then the smaller
-  mean residual.
-- **Matches.** Each line takes its most intense candidate within the tolerance of the winner; the
-  selection, the model choice and the quality bar are unchanged. One ion, or no hypothesis, ends in
-  "Not enough calibration peaks".
+- **Score.** Since version 4 (MAS-1810), ions with a candidate within the tolerance that no
+  other line of the ion contradicts (below); then ions with any candidate within the tolerance;
+  then ions within a third of it (`TOF_SEARCH_TIGHT_SHARE`, 5 ppm), then the summed intensity of
+  the lines held, then the smaller mean residual. Version 3 began at the second key.
+- **Contradicted candidates.** A candidate is contradicted when another line of its ion, at the
+  abundance floor or above, should be visible and is not: its S/N times the other line's
+  abundance over its own line's is at least the S/N gate (`TOF_SNR_THRESHOLD`, the fit's
+  `snr_threshold`), and no peak the search was given lies within the residual tolerance of the
+  same ppm offset from the other line, on the file's axis (`tof_calibrant_search.contradicted`).
+  An ion offered with one line is never contradicted, so a set of single-line ions, the nitrate
+  ones, is searched as by version 3. The two limits are the fit's own; the rule adds none. It was
+  made for B1 bromide: from 31 October to 7 December, with Br2- and Br3- all but gone and Br- and
+  BrH2O- thousands of times brighter, faint peaks in the Br2- and Br3- windows agreed with Br- on
+  an axis of their own, three ions in the 500 ppm window, where the right axis held Br- and
+  BrH2O-, two. B1's `recalibrate_tof` dry run on v1.18.2 gave 140 of 9,008 bromide fits that moved
+  the axis by more than 200 ppm at 300 to 500 Th, and 65 that moved it by 50 to 200 ppm. Run on the
+  same files, read-only: of 553 files over six days from 17 November, 106 took a wrong axis (one
+  that leaves out Br- or BrH2O-) under version 3 and 12 under this rule, and none of the 447 right
+  fits changed; on two normal days in July, 95 files, none changed. The 12 keep their version-3 fit:
+  their Br3- or Br2- candidates' lines agree by chance. Dropping contradicted candidates outright
+  left 2 wrong files of the 106, but on a normal day it moved 23 of 48 fits by more than 5 ppm at
+  400 Th, and the fits below the quality bar rose from 13 to 37: it takes real calibrants away. So
+  a contradicted candidate only counts for less, and is still taken on the axis that wins.
+- **The windows count differently.** The 250 ppm window is settled when its winner holds
+  `TOF_SEARCH_NEAR_MIN_IONS` ions counted as version 3 counted them, contradicted ones included;
+  the 500 ppm winner replaces it only when it holds more uncontradicted ions. Counting only the
+  uncontradicted ions in the first rule broke a right fit: an axis holding Br-, BrH2O- and a
+  contradicted Br2- no longer settled the 250 ppm window, and a wrong axis 406 ppm away won the
+  wider one. With no candidate contradicted, both rules are version 3's.
+- **Matches.** Each line takes its most intense candidate within the tolerance of the winner,
+  contradicted or not; the selection, the model choice and the quality bar are unchanged. One
+  ion, or no hypothesis, ends in "Not enough calibration peaks". A fit on Br- and BrH2O- alone
+  rests on two ions and is `poor` with an `ions` issue, as it should be.
 - **No reagent rule.** A hypothesis need not hold the reagent ion: the collection marks none, and a
   reagent line further than the tolerance from the axis the other ions agree on would be dropped by
   the residual rule anyway. In the feasibility check behind MAS-951, one TOF H file's winning axis
   held five lines of the upper set and left NO2- and NO3- out; that is the axis the most lines agree
-  on, which a reagent rule would have traded for one holding fewer.
+  on, which a reagent rule would have traded for one holding fewer. Version 4's contradiction rule
+  is no reagent rule either: it weighs every ion's candidates by the ion's own lines, and counts Br-
+  as it counts Br3-.
 - **The overlap drop looks 100 ppm.** It drops two peaks closer than one FWHM, which on a TOF is
   110 to about 430 ppm. Up to version 2 it only saw the peaks inside the 100 ppm refine window, so a
   neighbour further off never cost a calibrant. Over the 500 ppm search window it would have: on the
@@ -697,7 +726,8 @@ trust the acquisition axis to find the calibrants:
 The pre-fit error (`pre_fit_mz_error_ppm`) and the acquisition-drift warning are still measured
 against the file's own axis. The calibration audit subclasses the handler and searches the same
 way; it matches within the refine window where it reproduces a record of node version 2 or older,
-and for the cluster series, whose error under each fit is what it reads them for.
+and for the cluster series, whose error under each fit is what it reads them for, and it searches
+without marking contradicted candidates where it reproduces a record of version 3.
 
 A peak that sits beside an unresolved neighbour, or a ¹³C line closer than the overlap test
 catches, is matched like any other: nothing at this stage tells a clean calibrant from a
