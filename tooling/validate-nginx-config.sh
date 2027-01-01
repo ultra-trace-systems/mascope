@@ -19,8 +19,16 @@
 # locally the same way CI runs it: `bash tooling/validate-nginx-config.sh`.
 set -euo pipefail
 
-image="nginx:1.27-alpine"
 frontend_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../server/frontend" && pwd)"
+
+# The base the frontend image ships on, read from its Dockerfile, so a pull
+# request that moves the base is tested on the version it moves to.
+image="$(sed -n 's/^FROM \(nginx:[^ ]*\).*/\1/p' "${frontend_dir}/Dockerfile" | tail -n 1)"
+if [ -z "${image}" ]; then
+  echo "no nginx base image in ${frontend_dir}/Dockerfile" >&2
+  exit 1
+fi
+echo "base image: ${image}"
 
 # Two functions prepended to the container script in validate() below, which
 # runs as one `sh -c` string: origin_pull checks the refusals of
