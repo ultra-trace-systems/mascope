@@ -322,6 +322,16 @@ To add JavaScript dependencies, use `npm install` in the `server/frontend` folde
 
 Usually, `uv` will automatically sync dependencies. In rare cases such as modifying the `uv` workspace package interdependencies, you may need to fully reinstall the project with the `tooling` script for your platform.
 
+#### Container base images
+
+Dependabot moves the base images in `server/backend/Dockerfile` and `server/frontend/Dockerfile`: the `docker` entry in `.github/dependabot.yml` opens a weekly pull request into `develop` for each base with a newer tag. Renovate leaves both files alone (`renovate.json`). Dependabot reads its configuration from `master`, so a change to that file takes effect once a release carries it there.
+
+Some image versions still move by hand:
+
+- **uv** in the frontend Dockerfile's `COPY --from=` lines, which Dependabot does not read. Keep it at the version the workflows install.
+- **Python** is held at 3.12 for as long as the workspace's `requires-python` is.
+- **The backend's base**, `uv:python3.12-bookworm-slim`, has no version in its tag to compare. Each image build that pulls gets what the tag points to that day.
+
 ### Secrets
 
 Running Mascope in `prod` mode requires the following "secrets" to be present in the `.runtime/secrets` directory:

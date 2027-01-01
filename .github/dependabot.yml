@@ -52,6 +52,31 @@ updates:
       python-minor-and-patch:
         update-types: ["minor", "patch"]
 
+  # The base images: the FROM lines of the two Dockerfiles. Renovate is told
+  # to leave both files alone in renovate.json, so one bot moves them. Not
+  # grouped, so a base that breaks its build does not hold up the others.
+  #
+  # What this entry does not move:
+  #   * `COPY --from=ghcr.io/astral-sh/uv:...` in the frontend Dockerfile.
+  #     Dependabot reads FROM lines only; that uv moves by hand, together
+  #     with the version the workflows install.
+  #   * `uv:python3.12-bookworm-slim`, the backend's base. The tag carries no
+  #     version Dependabot can compare, and no digest it could refresh.
+  - package-ecosystem: docker
+    directories:
+      - /server/backend
+      - /server/frontend
+    target-branch: develop
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      # The workspace requires Python >=3.12,<3.13 (pyproject.toml), and the
+      # frontend's OpenAPI stage installs it on the image's own Python, so a
+      # newer base cannot build. Lift this together with that bound.
+      - dependency-name: "python"
+        versions: [">= 3.13"]
+
   - package-ecosystem: npm
     directory: /server/frontend
     target-branch: develop
