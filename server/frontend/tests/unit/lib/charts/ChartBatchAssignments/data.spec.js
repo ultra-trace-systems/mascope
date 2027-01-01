@@ -62,7 +62,7 @@ vi.mock('@/stores', () => ({ useApp: () => mockApp }))
 
 import { api } from '@/api'
 import { useChartAssignmentsData } from '@/lib/charts/ChartBatchAssignments/data'
-import { ink } from '@/lib/charts/colors.js'
+import { TIC_LEGEND_RANK, ink } from '@/lib/charts/colors.js'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
 
 /**
@@ -125,6 +125,32 @@ describe('chart.batch.assignments data store (selection-driven)', () => {
     expect(peak.assignmentData.batch_peak_id).toBe('bp1')
     expect(peak.marker.symbol).toBe('square') // assigned
     expect(tic.name).toBe('TIC')
+  })
+
+  it('lists the TIC first in the legend but keeps it the last trace (MAS-1720)', async () => {
+    // Plotly lists traces in array order at its default rank of 1000, so with
+    // many peaks the TIC's entry fell below the legend's fold. The rank moves
+    // only the entry: samplePeakIdAt reads traces[curveNumber] and the peak
+    // colours go by index, so the array order must stay as it was.
+    api.http.post.mockResolvedValue(
+      ['bp1', 'bp2', 'bp3'].map((id) =>
+        peakRecord(id, { sample_item_ids: ['s1'], intensities: [5], tiers: ['assigned'] })
+      )
+    )
+
+    mockApp.data.batchPeak.selectedIds = ['bp1', 'bp2', 'bp3']
+    await flushAsync()
+
+    expect(store.traces.map((t) => t.assignmentData?.batch_peak_id ?? t.name)).toEqual([
+      'bp1',
+      'bp2',
+      'bp3',
+      'TIC'
+    ])
+    const tic = store.traces.at(-1)
+    expect(tic.legendrank).toBe(TIC_LEGEND_RANK)
+    expect(TIC_LEGEND_RANK).toBeLessThan(1000)
+    for (const peak of store.traces.slice(0, -1)) expect(peak.legendrank).toBeUndefined()
   })
 
   it("draws the TIC in its theme's colour, and recolours it when the theme changes", async () => {
