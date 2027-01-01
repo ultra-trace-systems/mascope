@@ -255,17 +255,19 @@ each value as its type reads: a number with its unit in the header, a date and
 time in UTC, tags separated by commas. If you may write the file, a pencil
 appears when you point at a cell; press it, or double-click the cell. Type a
 date and time as `2026-06-01 12:00`, read as UTC. Press Enter to save, or
-Escape to leave the value as it was; a list or tags field saves when you pick.
-Empty the editor to remove the file's value, so that the sample inherits
+Escape to leave the value as it was. A list field saves when you pick one. A
+tags field saves when its list closes, and Escape closes it without saving.
+Saving an editor you left unchanged writes nothing. Empty the editor to remove the file's value, so that the sample inherits
 again. The change reaches every batch holding the file.
 
 The **Batch overview** chart offers the registry fields its samples carry as
 its **X-axis**: a number field is drawn on a numeric axis and a date-and-time
 field on a time axis, where a batch annotation is read as text.
 
-For a program, `/api/metadata/acquisition` reads and writes the values of
-files and parts, one at a time or many in one request, and each sample the
-samples listing returns carries its effective metadata as
+`/api/metadata/acquisition` reads and writes the values of files and parts,
+one at a time or many in one request. It takes a signed-in session, not an
+SDK token. A program with an SDK token reads the effective metadata through
+the samples listing: each sample it returns carries it as
 `acquisition_metadata`.
 
 ### Environments
