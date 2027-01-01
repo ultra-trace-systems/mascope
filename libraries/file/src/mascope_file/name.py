@@ -18,6 +18,14 @@ _INSTRUMENT_RE = re.compile(r"^[a-zA-Z0-9\-]{1,64}$")
 #: names that carry them.
 INSTRUMENT_TYPE_BY_EXTENSION = {".raw": "orbi", ".h5": "tof"}
 
+#: The source formats: which reader converted a file, as its processor records
+#: it in the props (``source_format``). It says nothing of the vendor.
+#: IoniTOF, the software of Ionicon's PTR-TOFs, writes ``.h5`` files of its
+#: own, so a ``.h5`` is not always TofDaq's.
+TOFWERK_H5 = "tofwerk_h5"
+IONICON_H5 = "ionicon_h5"
+THERMO_RAW = "thermo_raw"
+
 
 FILENAME_DATETIME_PATTERNS = [
     "*%Y.%m.%d*%Hh%Mm%Ss*",
@@ -168,7 +176,7 @@ def filename_to_datafile_path(base_filename):
 
     # Get path to the datafile and verify if it exists
     match sample_file_type:
-        case "tof_h5":
+        case "tof_h5" | "ionicon_h5":
             return os.path.join(sample_data_path, "data.h5")
         case "orbi_raw":
             return os.path.join(sample_data_path, "data.raw")
@@ -363,16 +371,40 @@ def get_instrument_type(filename: str) -> str:
     return _remember_instrument_type(filename, instrument_type)
 
 
-def get_sample_file_type(filename: str) -> str:
-    """Get sample file type based on the presence of a datafile
-    in sample_data_path.
-        *_h5 - h5 file is available
-        *_raw - raw file is available
-        *_zarr - no source data file.
+def _reads_as_ionicon(filename: str) -> bool:
+    """Whether the props say that the Ionicon reader converted the file.
+
+    A ``.h5`` whose props name no format, or that has no props, is TofDaq's:
+    only TofDaq files were converted before the field existed.
 
     :param filename: Sample file name
     :type filename: str
-    :return: Sample file type, one of [tof_h5, tof_zarr, orbi_raw, orbi_zarr]
+    :rtype: bool
+    """
+    from mascope_file.io import read_props  # noqa: PLC0415  (io imports name)
+
+    try:
+        return read_props(filename).get("source_format") == IONICON_H5
+    except (OSError, ValueError):
+        return False
+
+
+def get_sample_file_type(filename: str) -> str:
+    """Get sample file type based on the presence of a datafile
+    in sample_data_path, and for a h5 file on the reader that converted it.
+        tof_h5 - h5 file is available, TofDaq's
+        ionicon_h5 - h5 file is available, IoniTOF's
+        orbi_raw - raw file is available
+        *_zarr - no source data file.
+
+    An ``ionicon_h5`` file is of the instrument class "tof" as a ``tof_h5``
+    one is: the two differ in where their data is read from, and in nothing
+    that is done with it.
+
+    :param filename: Sample file name
+    :type filename: str
+    :return: Sample file type, one of
+        [tof_h5, ionicon_h5, tof_zarr, orbi_raw, orbi_zarr]
     :rtype: str
     """
     sample_data_path = parse_path_from_item_filename(filename)
@@ -383,7 +415,9 @@ def get_sample_file_type(filename: str) -> str:
 
     match instrument_type:
         case "tof":
-            return "tof_h5" if is_h5 else "tof_zarr"
+            if not is_h5:
+                return "tof_zarr"
+            return "ionicon_h5" if _reads_as_ionicon(filename) else "tof_h5"
         case "orbi":
             return "orbi_raw" if is_raw else "orbi_zarr"
     raise ValueError(f"Failed to determine sample file type for {filename}")

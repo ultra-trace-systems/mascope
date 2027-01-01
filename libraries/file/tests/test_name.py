@@ -140,6 +140,56 @@ def test_a_name_with_no_acquisition_time_still_answers_from_the_name():
     assert m_name.get_instrument_type("tof3") == "tof"
 
 
+# --- Which reader reads a stored file again ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "extension,props,expected",
+    [
+        (".h5", {"source_format": "ionicon_h5"}, "ionicon_h5"),
+        (".h5", {"source_format": "tofwerk_h5"}, "tof_h5"),
+        # Converted before the field existed: the extension says
+        (".h5", {}, "tof_h5"),
+        (".raw", {"source_format": "thermo_raw"}, "orbi_raw"),
+        (".raw", {}, "orbi_raw"),
+        # Only a .h5 has two readers
+        (".raw", {"source_format": "ionicon_h5"}, "orbi_raw"),
+    ],
+)
+def test_the_source_format_says_which_reader_an_h5_file_has(extension, props, expected):
+    filename = f"Lab_2026.09.07-10h12m01s_{expected}-{len(props)}"
+    _converted(filename, data=extension, **props)
+
+    assert m_name.get_sample_file_type(filename) == expected
+    assert m_name.filename_to_datafile_path(filename) == os.path.join(
+        m_name.parse_path_from_item_filename(filename), f"data{extension}"
+    )
+
+
+def test_an_h5_file_without_props_is_read_as_tofdaqs():
+    filename = "Lab_2026.09.07-11h12m01s_bare"
+    _converted(filename, data=".h5")
+    os.remove(os.path.join(m_name.parse_path_from_item_filename(filename), ".props"))
+
+    assert m_name.get_sample_file_type(filename) == "tof_h5"
+
+
+def test_an_ionicon_file_is_a_tof():
+    filename = "Lab_2026.09.07-12h12m01s_ptr"
+    _converted(filename, data=".h5", source_format="ionicon_h5", instrument_type="tof")
+
+    assert m_name.get_instrument_type(filename) == "tof"
+
+
+def test_an_ionicon_file_whose_source_is_gone_is_a_zarr_like_any_tof():
+    filename = "Lab_2026.09.07-13h12m01s_zarronly"
+    _converted(filename, source_format="ionicon_h5", instrument_type="tof")
+
+    assert m_name.get_sample_file_type(filename) == "tof_zarr"
+    with pytest.raises(FileNotFoundError):
+        m_name.filename_to_datafile_path(filename)
+
+
 # --- A stored name stays inside its own instrument's folder -----------------
 
 
