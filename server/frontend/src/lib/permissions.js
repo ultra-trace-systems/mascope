@@ -33,14 +33,15 @@ const matchesInstrument = (workspace, instrument) => {
  * The system workspace holding raw files for `instrument`, if it is loaded.
  *
  * Matches on the record's own `instrument` field, falling back to the
- * `Acquisitions <instrument>` name the backend derives it from. Compared
- * case-insensitively while the backend's lookup is exact: being the looser of
- * the two can only over-report a capability, which the backend then refuses,
- * rather than hide a real one.
+ * `Acquisitions <instrument>` name the backend derives it from. Files record
+ * one instrument with inconsistent case and stray whitespace, and one workspace
+ * serves every variant, so the name is trimmed and compared case-insensitively,
+ * as the backend's lookup does.
  */
 export const instrumentWorkspace = (workspaces, instrument) => {
   if (!instrument) return undefined
-  return (workspaces ?? []).find((ws) => ws?.is_system && matchesInstrument(ws, instrument))
+  const name = instrument.trim()
+  return (workspaces ?? []).find((ws) => ws?.is_system && matchesInstrument(ws, name))
 }
 
 /** The caller's own level in a workspace record; 0 when not a member. */
@@ -118,7 +119,7 @@ export const rawFileBlockedReason = (workspaces, user, instruments) => {
     blocked.map(
       (instrument) =>
         instrumentWorkspace(workspaces, instrument)?.workspace_name ??
-        `${ACQUISITION_PREFIX} ${instrument}`
+        `${ACQUISITION_PREFIX} ${instrument.trim()}`
     )
   )
   return `This changes the raw file for every sample made from it, so it needs the admin role in the workspace${names.size > 1 ? 's' : ''} ${[...names].join(', ')}.`
