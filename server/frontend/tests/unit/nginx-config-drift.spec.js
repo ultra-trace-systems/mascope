@@ -199,4 +199,16 @@ describe('nginx twin configs', () => {
     // would otherwise let the comparison above pass vacuously.
     expect(prod.directives.length).toBeGreaterThan(20)
   })
+
+  it('open a new backend connection per request', () => {
+    // Since nginx 1.29.7 an upstream keeps idle connections unless told not to,
+    // and uvicorn closes them sooner than nginx does: a POST that meets the
+    // close is answered 502. nginx -t passes without the line, so pin it here.
+    for (const name of ['nginx.conf', 'nginx.http.conf']) {
+      const { directives } = parseConfig(configPath(name))
+      const start = directives.indexOf('upstream backend {')
+      const upstream = directives.slice(start, directives.indexOf('}', start))
+      expect(upstream, name).toContain('keepalive 0;')
+    }
+  })
 })
