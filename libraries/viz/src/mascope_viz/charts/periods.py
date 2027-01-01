@@ -100,10 +100,7 @@ def period_boxes(
     with common.refused():
         frame = views.periods(store, resolved.keys, period, **read)
     if not frame["n"].sum():
-        raise InvalidChart(
-            "No values to draw: no sample in the window holds a value of "
-            + ", ".join(s.name for s in resolved.species)
-        )
+        raise common.no_values(frame.attrs, resolved)
     return _figure(store, frame, resolved, period, y)
 
 
@@ -241,6 +238,7 @@ KIND = registry.register(
             "normalise_name",
             "normalise_members",
             "normalise_complete",
+            "normalise_present",
             "same_ion",
             "tz",
             "start",

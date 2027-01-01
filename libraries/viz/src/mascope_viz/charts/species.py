@@ -274,7 +274,7 @@ def _top(
     :return: The keys, best first, and for each that reads an ion other
         candidates read too, those others' keys.
     :raises InvalidChart: No species is left to rank, none has a value in
-        the window, or none is detected there in at least :data:`PRESENT`
+        the window (the normaliser's note when it has none there), or none is detected there in at least :data:`PRESENT`
         of the samples that could hold it.
     """
     ion_of = dict(zip(table["series_key"], table["ion_formula"]))
@@ -306,6 +306,12 @@ def _top(
         end=end,
     )
     if ranked.empty:
+        # common imports this module for Resolved, so not at the top
+        from .common import absent_notes
+
+        absent = absent_notes(ranked.attrs)
+        if absent:
+            raise InvalidChart(f"top:{n}: nothing to rank. {absent[0]}")
         raise InvalidChart(f"top:{n}: no species has a value in the window to rank")
     ranked = ranked[ranked["presence"] >= PRESENT]
     if ranked.empty:

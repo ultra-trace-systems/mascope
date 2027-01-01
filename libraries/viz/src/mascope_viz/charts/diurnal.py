@@ -252,10 +252,7 @@ def diurnal(
     with common.refused():
         whole = views.diurnal(store, resolved.keys, **read)
     if not whole["n"].sum():
-        raise InvalidChart(
-            "No values to draw: no sample in the window holds a value of "
-            + ", ".join(s.name for s in resolved.species)
-        )
+        raise common.no_values(whole.attrs, resolved)
     split = by if by != "none" else None
     frame = whole
     if split:
@@ -442,6 +439,7 @@ KIND = registry.register(
             "normalise_name",
             "normalise_members",
             "normalise_complete",
+            "normalise_present",
             "same_ion",
             "tz",
             "start",

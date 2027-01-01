@@ -216,7 +216,10 @@ What every view does the same way:
   the reagent is spread over: `normalise=["ion:<bare>", "ion:<cluster>"]`.
   A sample's sum is that of the ions with a value in it, so where one is
   below detection the others divide; `attrs["normalise_complete"]` is the
-  share of the samples in which every ion had a value. A list of one key
+  share of the samples in which every ion had a value, and
+  `attrs["normalise_present"]` the share of the window's samples in which
+  the sum had any value: 0 when the normaliser has no value in the window,
+  so nothing is divided and nothing is drawn. A list of one key
   is that key. A key twice, a key the store does not hold, or ions read in
   two polarities are refused: a normalisation never spans chemistries.
 - **A sum is a series too.** A tuple among the keys, such as
@@ -237,7 +240,12 @@ What every view does the same way:
 - **Every frame says what it is** in its `attrs`: `view`, `tz`, `cadence`,
   `normalise` and `normalise_name` (a list of keys and their names joined
   with ` + ` for a sum), `normalise_members` (the keys divided by: none for
-  `none` and `tic`) and `normalise_complete`, `keys`, the window, the
+  `none` and `tic`), `normalise_complete`, `normalise_present` (the share
+  of the window's samples in which the divisor has a value: 0 when it has
+  none there, None for `none` or a window without a sample; `spectrum`
+  gives it for each of its two windows as well, as
+  `period_normalise_present` and `other_normalise_present`), `keys`, the
+  window, the
   store's `provenance`, and `mixed_runs` and `run_changes`: whether the
   window's formulas, the keys', a sum's or the ones normalised by, come
   from more than one engine run, and where the run changes. They are over the batches whose
@@ -587,9 +595,19 @@ What every chart kind does the same way:
 - **Nothing to draw is said.** A spectrogram, a period spectrum or a Van
   Krevelen with no assigned peak to draw leads its notes with why. Either
   the store holds none, because no batch has a ledger (no assignment pass
-  has run, as on the stock demo stack) or its runs left none, or the
+  has run, as on the stock demo stack) or its runs left none; or the
+  normaliser has no value in the window, so nothing is divided ("I- has
+  no value in ...: nothing is divided, so nothing is drawn"); or the
   window holds none, named. The period spectrum names the one period of
-  two that holds none.
+  two that holds none, or that its normaliser is missing from. A window
+  open at one end is named "from <time>" or "until <time>".
+- **A normaliser missing from the window is said.** Every chart that
+  normalises notes a normaliser with no value in its window, by name, and
+  its summary gives `normalise_present` beside `normalise_complete`: 0
+  then, 1 for a normaliser in every sample. A species chart that has
+  nothing to draw for that reason says so when it refuses, rather than
+  that the species have no value. A normaliser missing from part of the
+  window divides the rest, as the partial-sum note says.
 - **Summaries are JSON**: times as ISO 8601 with the display zone's offset,
   NaN as null, a species as `{key, name, formula}`. Every summary has
   `normalise`, `normalise_name`, `cadence`, `tz`, `start`, `end`,
@@ -761,7 +779,7 @@ Besides what every chart kind does the same way (above), the three:
 - **Name the species seldom detected.** Each species' `presence` is in
   the summary, and a note names those detected in under 90 % of the
   samples that could have held a value. The summary also gives a sum's
-  `normalise_members` and `normalise_complete`.
+  `normalise_members`, `normalise_complete` and `normalise_present`.
 - **Raise `InvalidChart`** for a parameter a chart cannot draw, or a window
   without a value of any of its species, with a message that says what to
   change. That includes what the views refuse (`normalise`, `tz`, `start`,

@@ -86,8 +86,8 @@ def spectrogram(
         )
     notes += common.run_notes(attrs, zone) + common.normalise_notes(attrs)
     if grid.cells.empty:
-        window = common.window_name([attrs["start"], attrs["end"]], zone)
-        notes = common.empty_notes(store, [window]) + notes
+        window = {common.PRESENT: [attrs["start"], attrs["end"]]}
+        notes = common.lead_with(common.empty_notes(store, attrs, window), notes)
     context = Context.from_attrs(attrs)
     figure = Figure(
         "spectrogram",

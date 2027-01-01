@@ -162,8 +162,8 @@ def van_krevelen(
             )
     notes += common.run_notes(attrs, attrs["tz"]) + common.normalise_notes(attrs)
     if formulas.empty:
-        window = common.window_name([attrs["start"], attrs["end"]], attrs["tz"])
-        notes = common.empty_notes(store, [window]) + notes
+        window = {common.PRESENT: [attrs["start"], attrs["end"]]}
+        notes = common.lead_with(common.empty_notes(store, attrs, window), notes)
     # One point per formula over the whole window
     attrs = dict(attrs, cadence="window")
     context = Context.from_attrs(dict(attrs, stat="median"))

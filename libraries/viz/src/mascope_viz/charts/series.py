@@ -223,10 +223,7 @@ def species_series(
             _span(event, ("time", frame.attrs["tz"]), f"events[{i}]")
     attrs = dict(frame.attrs)
     if not frame["n"].sum():
-        raise InvalidChart(
-            "No values to draw: no sample in the window holds a value of "
-            + ", ".join(s.name for s in resolved.species)
-        )
+        raise common.no_values(attrs, resolved)
     # A band of bins of one value each, as every sample's are, is the line
     if not (frame["n"] > 1).any():
         attrs["band"] = None
@@ -375,6 +372,7 @@ KIND = registry.register(
             "normalise_name",
             "normalise_members",
             "normalise_complete",
+            "normalise_present",
             "same_ion",
             "tz",
             "start",

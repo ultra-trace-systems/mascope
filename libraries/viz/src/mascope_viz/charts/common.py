@@ -327,7 +327,48 @@ def pooled_note(attrs: Mapping[str, Any], what: str) -> list[str]:
     ]
 
 
-def normalise_notes(attrs: Mapping[str, Any]) -> list[str]:
+#: The attr that says whether a view's normaliser has a value in its
+#: window (:func:`absent_notes`).
+PRESENT = "normalise_present"
+
+
+def absent_notes(
+    attrs: Mapping[str, Any], windows: Mapping[str, Any] | None = None
+) -> list[str]:
+    """A note per window in which the normaliser has no value at all, so
+    that nothing is divided and nothing is drawn there.
+
+    :param windows: The chart's windows, each ``[start, end]``, by the attr
+        that says the share of its samples in which the normaliser has a
+        value (``period_normalise_present``); None for the view's one
+        window, ``start`` to ``end``, by :data:`PRESENT`.
+    """
+    if windows is None:
+        windows = {PRESENT: [attrs.get("start"), attrs.get("end")]}
+    name = normaliser_name(attrs)
+    return [
+        f"{name} has no value "
+        f"{window_phrase(window, attrs.get('tz'), whole='in any sample')}: "
+        "nothing is divided, so nothing is drawn."
+        for attr, window in windows.items()
+        if attrs.get(attr) == 0
+    ]
+
+
+def normalise_notes(
+    attrs: Mapping[str, Any], windows: Mapping[str, Any] | None = None
+) -> list[str]:
+    """A note per window in which the normaliser has no value
+    (:func:`absent_notes`, of *windows*), then one when the denominator was
+    not whole in every sample (:func:`partial_notes`); a chart whose every
+    window lacks the normaliser says only that."""
+    absent = absent_notes(attrs, windows)
+    if len(absent) == len(windows or [PRESENT]):
+        return absent
+    return absent + partial_notes(attrs)
+
+
+def partial_notes(attrs: Mapping[str, Any]) -> list[str]:
     """A note when the denominator was not whole in every sample: for a
     sum, the share of the samples in which it summed only some of its
     members; for one key, which is no sum, the share in which it had no
@@ -374,17 +415,20 @@ def face(
 
 #: The fields :func:`normaliser_fields` adds to a summary's
 #: :data:`FACE_FIELDS`.
-NORMALISER_FIELDS = ("normalise_members", "normalise_complete")
+NORMALISER_FIELDS = ("normalise_members", "normalise_complete", "normalise_present")
 
 
 def normaliser_fields(attrs: Mapping[str, Any]) -> dict[str, Any]:
     """What a view's normaliser is made of, for a summary beside
     :func:`face`: the keys divided by (one for a single key, a sum's
-    members, none for ``none`` and ``tic``), and the share of the samples
-    in which every one of them had a value."""
+    members, none for ``none`` and ``tic``), the share of the samples
+    in which every one of them had a value, and the share of the window's
+    samples in which the divisor had one (0 when it had none, and nothing
+    was drawn; None for ``none``)."""
     return {
         "normalise_members": list(attrs.get("normalise_members") or []),
         "normalise_complete": number(attrs.get("normalise_complete")),
+        "normalise_present": number(attrs.get("normalise_present")),
     }
 
 
@@ -585,6 +629,19 @@ def notes(
     return [line for line in lines if line]
 
 
+def no_values(attrs: Mapping[str, Any], resolved: Resolved) -> InvalidChart:
+    """The refusal of a species chart with no value to draw: that the
+    normaliser has no value in the window (:func:`absent_notes`), so nothing
+    is divided, else that no sample there holds a value of the species."""
+    absent = absent_notes(attrs)
+    if absent:
+        return InvalidChart(f"No values to draw. {absent[0]}")
+    return InvalidChart(
+        "No values to draw: no sample in the window holds a value of "
+        + ", ".join(s.name for s in resolved.species)
+    )
+
+
 def named(frame: pd.DataFrame, resolved: Resolved) -> pd.DataFrame:
     """*frame* with each row's species' display name, ``name``, beside its
     ``key``."""
@@ -628,6 +685,20 @@ def window_name(window: Any, zone: str | None) -> str:
     return "every sample"
 
 
+def window_phrase(
+    window: Any, zone: str | None, *, whole: str = "in every sample"
+) -> str:
+    """A window as a note says where something is: ``in <start> to <end>``,
+    ``from <start>``, ``until <end>``, and *whole* for a window open at
+    both ends."""
+    start, end = window or (None, None)
+    if start and end:
+        return f"in {window_name(window, zone)}"
+    if start or end:
+        return window_name(window, zone)
+    return whole
+
+
 #: The note of a store that holds no assigned peak, none of whose batches
 #: has a ledger.
 NO_LEDGER = (
@@ -643,12 +714,19 @@ NO_ASSIGNED_PEAK = (
 )
 
 
-def empty_notes(store: CampaignStore, empty: list[str]) -> list[str]:
+def empty_notes(
+    store: CampaignStore, attrs: Mapping[str, Any], empty: Mapping[str, Any]
+) -> list[str]:
     """Why a chart of the assigned peaks draws nothing, or nothing for a
-    window: the store holds none at all, and why, or a window holds none.
+    window: the store holds none at all, and why; the window's normaliser
+    has no value in it (:func:`absent_notes`), so nothing is divided; or
+    the window holds no assigned peak.
 
-    :param empty: The windows, by name (:func:`window_name`), in which no
-        assigned peak has a value; none when the chart draws them all.
+    :param attrs: The view's attrs, in whose ``tz`` the windows are named.
+    :param empty: The windows in which no assigned peak has a value, each
+        ``[start, end]``, by the attr that says the share of its samples in
+        which the normaliser has a value (as :func:`absent_notes` takes
+        them); none when the chart draws them all.
     :return: One note when the store holds no assigned peak; else one per
         window of *empty*.
     """
@@ -658,10 +736,21 @@ def empty_notes(store: CampaignStore, empty: list[str]) -> list[str]:
     if not keys.str.startswith("formula:").any():
         readings = store.status().batches["reading"]
         return [NO_ASSIGNED_PEAK if readings.notna().any() else NO_LEDGER]
-    return [
-        f"No assigned peak has a value in {name}: the store holds some outside it."
-        for name in empty
-    ]
+    zone = attrs.get("tz")
+    lines = []
+    for attr, window in empty.items():
+        # A window whose normaliser is missing is empty for want of it
+        lines += absent_notes(attrs, {attr: window}) or [
+            f"No assigned peak has a value {window_phrase(window, zone)}: the "
+            "store holds some outside it."
+        ]
+    return lines
+
+
+def lead_with(lead: list[str], notes: list[str]) -> list[str]:
+    """*notes* after *lead*, which says why a chart is empty, without
+    saying a line of it twice."""
+    return lead + [line for line in notes if line not in lead]
 
 
 def species(key: Any, name: Any, formula: Any) -> dict[str, Any]:

@@ -59,7 +59,10 @@ What the views share:
   the order given: one for a single key, none for ``none`` and ``tic``),
   ``normalise_complete`` (the fraction of the window's samples, of the
   batches that read a member, in which every member has a value; None
-  without a member or such a sample), ``keys``, ``start`` and ``end`` (the
+  without a member or such a sample), ``normalise_present`` (the fraction
+  of the window's samples in which the divisor has a value: 0.0 when it
+  has none there, so that nothing is divided and nothing drawn; None for
+  ``none`` or a window without a sample), ``keys``, ``start`` and ``end`` (the
   window, ISO in UTC), ``mixed_runs`` and ``run_changes`` (whether the
   batches of the window's samples carry more than one ledger reading in a
   polarity the formulas are read in, and where the reading changes between
@@ -711,12 +714,14 @@ class _Divisor:
     :ivar complete: The samples of the batches that read a member in which
         every member has a value,
     :ivar reading: and all those batches' samples, in the window.
+    :ivar present: The samples in which it has a value.
     """
 
     value: np.ndarray
     formula: np.ndarray | None = None
     complete: int = 0
     reading: int = 0
+    present: int = 0
 
 
 def _normaliser(
@@ -733,7 +738,7 @@ def _normaliser(
     if normalise == TIC:
         divisor = samples["tic"].to_numpy("float64").copy()
         divisor[divisor == 0] = np.nan
-        return _Divisor(divisor)
+        return _Divisor(divisor, present=int(np.isfinite(divisor).sum()))
     members = _members(normalise)
     pos, member, value = _key_rows(store, list(members), samples, index)
     _one_polarity(
@@ -766,6 +771,7 @@ def _normaliser(
         divided,
         complete=int((has.all(axis=0) & reading).sum()),
         reading=int(reading.sum()),
+        present=int(np.isfinite(divisor).sum()),
     )
 
 
@@ -847,6 +853,7 @@ def _attrs(
         if normalise in ("none", TIC)
         else list(_members(normalise)),
         "normalise_complete": None,
+        "normalise_present": None,
         "keys": list(keys),
         "start": None if start is None else start.isoformat(),
         "end": None if end is None else end.isoformat(),
@@ -882,6 +889,8 @@ class _Values:
     :ivar complete: Of the window's samples of the batches that read a
         member of the normaliser: those in which every member has a value,
         and all of them.
+    :ivar divisor_present: Of the window's samples: those in which the normaliser
+        has a value, and all of them; (0, 0) for ``none``.
     """
 
     zone: str
@@ -900,6 +909,7 @@ class _Values:
     members: tuple[tuple[str, ...], ...] = ()
     normalise: Normaliser = "none"
     complete: tuple[int, int] = (0, 0)
+    divisor_present: tuple[int, int] = (0, 0)
 
     @property
     def items(self) -> list[Key]:
@@ -1069,7 +1079,9 @@ def _with_rows(store: CampaignStore, values: _Values) -> _Values:
             reads |= divisor.formula
         # None for the TIC, which no batch reads as a member
         complete = divisor.complete / divisor.reading if divisor.reading else None
-        attrs = dict(attrs, normalise_complete=complete)
+        # 0.0 when the divisor has no value in the window: nothing is divided
+        share = divisor.present / len(samples) if len(samples) else None
+        attrs = dict(attrs, normalise_complete=complete, normalise_present=share)
     values = replace(
         values,
         pos=pos,
@@ -1077,6 +1089,7 @@ def _with_rows(store: CampaignStore, values: _Values) -> _Values:
         value=value,
         attrs=attrs,
         complete=(divisor.complete, divisor.reading) if divisor else (0, 0),
+        divisor_present=(divisor.present, len(samples)) if divisor else (0, 0),
     )
     return _with_present(store, values, present, reads)
 
@@ -2281,7 +2294,11 @@ def spectrum(
         ``period`` and ``other``, ISO in UTC, and ``period_drawn`` and
         ``other_drawn``, the times of the first and the last sample each
         draws from (of a batch that reads a key), ISO in UTC, None without
-        one; its ``mixed_runs`` and ``run_changes`` are over the batches
+        one, and ``period_normalise_present`` and
+        ``other_normalise_present``, each window's ``normalise_present``,
+        since a normaliser can be missing from one of them (its
+        ``normalise_present`` and ``normalise_complete`` are over the
+        samples of both); its ``mixed_runs`` and ``run_changes`` are over the batches
         both windows draw and those between them, so a change between them
         is flagged at the batch where the run changed.
     """
@@ -2313,6 +2330,7 @@ def spectrum(
         normalise_name=_normaliser_name(store, normalise),
     )
     attrs.update(cadence="period", other=None, period_drawn=None, other_drawn=None)
+    attrs.update(period_normalise_present=None, other_normalise_present=None)
     for name, window in windows.items():
         attrs[name] = [None if w is None else w.isoformat() for w in window]
     if not keys:
@@ -2326,6 +2344,7 @@ def spectrum(
 
     means = {}
     complete = [0, 0]
+    present = [0, 0]
     reading: dict[str, frozenset[str]] = {}
     drawn: set[str] = set()
     for name, window in windows.items():
@@ -2340,6 +2359,8 @@ def spectrum(
             window=window,
         )
         complete = [a + b for a, b in zip(complete, values.complete)]
+        present = [a + b for a, b in zip(present, values.divisor_present)]
+        attrs[f"{name}_normalise_present"] = values.attrs["normalise_present"]
         for batch, signs in values.reading.items():
             reading[batch] = reading.get(batch, frozenset()) | signs
         drawn.update(values.batch_ids)
@@ -2383,6 +2404,8 @@ def spectrum(
     if complete[1]:
         # Over the samples of both windows
         attrs["normalise_complete"] = complete[0] / complete[1]
+    if present[1]:
+        attrs["normalise_present"] = present[0] / present[1]
     return _stamp(frame, attrs)
 
 
