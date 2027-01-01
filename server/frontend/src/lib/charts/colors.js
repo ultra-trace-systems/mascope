@@ -592,17 +592,31 @@ export const glasbey = Object.freeze({
 // Each colour is measured against its theme's `chartGrounds` there, a grid's
 // over each ground at its alpha, against `GRID_CONTRAST`.
 //
-// The light set is the colours the charts drew before they moved here, kept
-// as they were but for the grid, the Sum line and the matched peak (#3874).
-// Three of them read below 3:1 on the light grounds and are named in that
-// spec: the candidate and below-assignability tiers with the focused peak
-// (#4105).
+// Every colour of both sets but the grid reads at 3:1 or more on all of its
+// theme's grounds. The ratios in the comments below are the lowest and highest
+// over those grounds.
+
+// The sample spectrum's peaks by assignment tier (ChartSampleSpectrum). The
+// themes share the assigned, reagent and unassigned colours and differ in the
+// other two, whose dark values are too faint on light (#4105).
 const tiersLight = Object.freeze({
   assigned: '#1f9d63',
-  candidate: '#d99a2b',
-  below_assignability: '#8a94a6',
+  // `--state-warning` of the light theme (style.css), 4.85 to 5.49:1. The dark
+  // theme's #d99a2b is 2.16 to 2.44:1 here, and this one 2.90:1 there.
+  candidate: '#8a6200',
+  // A slate, 3.39 to 3.84:1, bluer than the dark theme's #8a94a6 (2.70 to
+  // 3.06:1 here) so that it stays apart from the unassigned grey.
+  below_assignability: '#6f83a6',
   reagent: '#8a5ed0',
   unassigned: '#808080'
+})
+
+const tiersDark = Object.freeze({
+  ...tiersLight,
+  // 6.53 to 7.75:1.
+  candidate: '#d99a2b',
+  // 5.21 to 6.18:1.
+  below_assignability: '#8a94a6'
 })
 
 export const ink = Object.freeze({
@@ -623,12 +637,18 @@ export const ink = Object.freeze({
     matchedPeak: '#222222',
     // The sample spectrum's peaks before an assignment run colours them.
     peak: '#808080',
-    // The sample spectrum's focused peak, and the peak a preview draws.
-    focusedPeak: '#fb8f74',
+    // The sample spectrum's focused peak, and the batch chart's line at the
+    // focused sample: a coral, 3.15 to 3.56:1. The dark theme's #fb8f74 is 2.00
+    // to 2.26:1 here.
+    focusedPeak: '#cf6b59',
+    // The peak a preview draws.
     previewPeak: '#ff0000',
     // The theoretical and not-found peaks of a match or an assignment.
     theoretical: '#d1345b',
-    // The sample spectrum's peaks by assignment tier (ChartSampleSpectrum).
+    // The dotted line where two scan ranges of a stitched spectrum meet
+    // (lib/segments.js): 3.13 to 3.54:1 here, 4.50 to 5.33:1 on dark. At the
+    // 60 % it was drawn at until #4105 it was 1.9 to 2.0:1 and 2.5 to 2.7:1.
+    boundary: '#888888',
     tiers: tiersLight
   }),
   dark: Object.freeze({
@@ -640,11 +660,12 @@ export const ink = Object.freeze({
     // White, as the backend sends it.
     matchedPeak: '#ffffff',
     peak: '#808080',
+    // 7.04 to 8.36:1.
     focusedPeak: '#fb8f74',
     previewPeak: '#ff0000',
     theoretical: '#d1345b',
-    // Every tier colour reads at 3:1 or more on the dark grounds as it is.
-    tiers: tiersLight
+    boundary: '#888888',
+    tiers: tiersDark
   })
 })
 

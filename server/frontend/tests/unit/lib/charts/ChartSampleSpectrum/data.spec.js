@@ -127,6 +127,15 @@ describe('the signal of a stitched spectrum', () => {
 
     expect(chart.shapes.map((shape) => shape.x0)).toEqual([67, 122])
   })
+
+  it("draws the boundary lines in the charts' boundary colour", async () => {
+    await open(stitched)
+
+    expect(chart.shapes.map((shape) => shape.line.color)).toEqual([
+      ink.light.boundary,
+      ink.light.boundary
+    ])
+  })
 })
 
 describe('the signal of a spectrum of one range', () => {

@@ -165,8 +165,9 @@ export function runBoundaries(runs) {
   return [...edges].sort((a, b) => a - b)
 }
 
-// The boundaries as Plotly layout shapes: dotted lines the height of the plot.
-export function boundaryShapes(runs) {
+// The boundaries as Plotly layout shapes: dotted lines the height of the plot,
+// in `color`, the theme's `ink.boundary` (charts/colors.js).
+export function boundaryShapes(runs, color) {
   return runBoundaries(runs).map((mz) => ({
     type: 'line',
     xref: 'x',
@@ -176,6 +177,6 @@ export function boundaryShapes(runs) {
     y0: 0,
     y1: 1,
     layer: 'below',
-    line: { color: '#88888899', width: 1, dash: 'dot' }
+    line: { color, width: 1, dash: 'dot' }
   }))
 }
