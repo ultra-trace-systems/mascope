@@ -379,6 +379,55 @@ def test_a_record_is_set_aside_with_its_file(build, sample, sidecar):
     assert (failed / "x.raw.mascope.json").read_bytes() == sidecar.read_bytes()
 
 
+def test_files_of_one_name_are_set_aside_in_their_own_subfolders(build, tmp_path):
+    """Each keeps its place in the watched folder, and its record with it."""
+    refused = NotFoundError("gone", status_code=404, url=URL)
+    file_uploader, _, _ = build(True, refused, refused, refused)
+    places = ("a", "b", os.path.join("b", "2026"))
+    for place in places:
+        folder = tmp_path / place
+        folder.mkdir()
+        (folder / "run.raw").write_bytes(f"raw of {place}".encode())
+        record = {**RECORD, "source_filename": "run.raw", "ionization": place}
+        (folder / "run.raw.mascope.json").write_text(json.dumps(record))
+
+    for place in places:
+        file_uploader.process_file_upload(str(tmp_path / place / "run.raw"))
+
+    failed = tmp_path / FAILED_UPLOADS_DIR
+    for place in places:
+        for name in ("run.raw", "run.raw.mascope.json"):
+            original = tmp_path / place / name
+            assert (failed / place / name).read_bytes() == original.read_bytes()
+    assert len([path for path in failed.rglob("*") if path.is_file()]) == 6
+    # The log names the folder the copy is in, not only the one above it.
+    gave_up = [line for line in file_uploader.logger.said("error") if "Gave up" in line]
+    for place, line in zip(places, gave_up, strict=True):
+        assert f"A copy is in {failed / place} - " in line
+
+
+@pytest.mark.parametrize("another_drive", [False, True])
+def test_a_file_from_outside_the_watched_folder_is_set_aside_at_the_top(
+    build, make_settings, sample, tmp_path, monkeypatch, another_drive
+):
+    """The copy never lands outside failed_uploads, and is still made."""
+    file_uploader, _, _ = build(True, NotFoundError("gone", status_code=404, url=URL))
+    watched = tmp_path / "watched"
+    watched.mkdir()
+    file_uploader.settings = make_settings(source=str(watched))
+    if another_drive:
+
+        def relpath(path, start=None):
+            # What Windows raises for two paths on different drives.
+            raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+        monkeypatch.setattr(uploader.os.path, "relpath", relpath)
+
+    file_uploader.process_file_upload(str(sample))
+
+    assert (watched / FAILED_UPLOADS_DIR / "x.raw").read_bytes() == b"raw-bytes"
+
+
 def test_a_file_with_no_record_is_set_aside_alone(build, sample):
     file_uploader, _, _ = build(True, NotFoundError("gone", status_code=404, url=URL))
 
@@ -386,6 +435,10 @@ def test_a_file_with_no_record_is_set_aside_alone(build, sample):
 
     failed = sample.parent / FAILED_UPLOADS_DIR
     assert [path.name for path in failed.iterdir()] == ["x.raw"]
+    (gave_up,) = [
+        line for line in file_uploader.logger.said("error") if "Gave up" in line
+    ]
+    assert f"A copy is in {failed} - " in gave_up
 
 
 @pytest.mark.parametrize("mask", ["*.raw", "*", "*.json"])
