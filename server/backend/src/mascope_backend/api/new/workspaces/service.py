@@ -278,14 +278,25 @@ async def update_workspace(
 
 
 @api_controller()
-async def delete_workspace(workspace_id: str, deleted_by: str | None = None) -> dict:
+async def delete_workspace(
+    workspace_id: str,
+    deleted_by: str | None = None,
+    caller_is_global_owner: bool = False,
+) -> dict:
     """Delete a workspace and all its datasets (cascading).
 
     The cascade bypasses the dataset controller, so the datasets' tombstones
     are written here, in the same transaction as the delete.
 
+    A system (instrument) workspace holds the acquisition datasets every
+    member reads, and its owner may be no more than the first uploader, so
+    only a global owner may delete one.
+
     :param workspace_id: The workspace to delete.
     :param deleted_by: The acting user's email, kept on the tombstones.
+    :param caller_is_global_owner: Whether the caller holds the global owner
+        role. Required to delete a system workspace.
+    :raises HTTPException: 403 for a system workspace and any other caller.
     """
     async with async_session() as session:
         result = await session.execute(
@@ -294,6 +305,12 @@ async def delete_workspace(workspace_id: str, deleted_by: str | None = None) -> 
         workspace = result.scalar_one_or_none()
         if workspace is None:
             raise WorkspaceNotFoundException(workspace_id)
+
+        if workspace.is_system and not caller_is_global_owner:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only a global owner can delete a system workspace.",
+            )
 
         datasets = await session.execute(
             select(Dataset).where(Dataset.workspace_id == workspace_id)
@@ -410,8 +427,8 @@ async def update_workspace_member(
     :param workspace_role: The new role to assign.
     :param caller_role: The workspace role of the authenticated user. Used to
         enforce role ceiling — the new role must not exceed the caller's own level.
-    :raises HTTPException: 403 if the new role exceeds the caller's level, or if
-        demoting the last owner.
+    :raises HTTPException: 403 if the new role or the member's current role
+        exceeds the caller's level, or if demoting the last owner.
     :raises WorkspaceMemberNotFoundException: If the user is not a member.
     """
     _enforce_role_ceiling(caller_role, workspace_role)
@@ -432,6 +449,10 @@ async def update_workspace_member(
             raise WorkspaceMemberNotFoundException(
                 f"User {user_id} is not a member of workspace {workspace_id}."
             )
+
+        # Enforce role ceiling on the member's current role too: an admin
+        # cannot demote an owner (and then remove them).
+        _enforce_role_ceiling(caller_role, member.workspace_role)
 
         # Prevent demoting the last owner
         if member.workspace_role == "owner" and workspace_role != "owner":

@@ -241,6 +241,66 @@ async def test_admin_cannot_promote_to_owner(admin_client, outsider_user, ws_alp
 
 
 @pytest.mark.asyncio
+async def test_admin_cannot_demote_owner(
+    admin_client, owner_client, outsider_user, ws_alpha
+):
+    """Admin cannot demote an owner, even when another owner remains.
+
+    The ceiling applies to the member's current role as well as the new one,
+    so an admin cannot turn an owner into a guest and then remove them.
+    """
+    ws_id = ws_alpha["workspace_id"]
+    # Add outsider as a second owner, so the last-owner check does not apply
+    await owner_client.post(
+        _members_url(ws_id),
+        json={"user_id": outsider_user.id, "workspace_role": "owner"},
+    )
+
+    try:
+        resp = await admin_client.patch(
+            _members_url(ws_id, outsider_user.id),
+            json={"workspace_role": "guest"},
+        )
+        assert resp.status_code == 403
+
+        members = await owner_client.get(_members_url(ws_id))
+        role = next(
+            m["workspace_role"]
+            for m in members.json()["data"]
+            if m["user_id"] == outsider_user.id
+        )
+        assert role == "owner"
+
+        # So the follow-up removal is still refused too
+        resp = await admin_client.delete(_members_url(ws_id, outsider_user.id))
+        assert resp.status_code == 403
+    finally:
+        await owner_client.delete(_members_url(ws_id, outsider_user.id))
+
+
+@pytest.mark.asyncio
+async def test_admin_can_change_admin_role(
+    admin_client, owner_client, outsider_user, ws_alpha
+):
+    """The current-role ceiling lets an admin change a member at their level."""
+    ws_id = ws_alpha["workspace_id"]
+    await owner_client.post(
+        _members_url(ws_id),
+        json={"user_id": outsider_user.id, "workspace_role": "admin"},
+    )
+
+    try:
+        resp = await admin_client.patch(
+            _members_url(ws_id, outsider_user.id),
+            json={"workspace_role": "editor"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["workspace_role"] == "editor"
+    finally:
+        await owner_client.delete(_members_url(ws_id, outsider_user.id))
+
+
+@pytest.mark.asyncio
 async def test_owner_can_assign_owner(owner_client, outsider_user, ws_alpha):
     """Owner can assign the owner role to another member."""
     # Add outsider as guest first
