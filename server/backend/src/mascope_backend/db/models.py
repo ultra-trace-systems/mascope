@@ -3626,6 +3626,59 @@ class Environment(Base):
     )
 
 
+class AcquisitionMetadata(Base):
+    """The acquisition metadata written on one raw file, or on one part of it.
+
+    What was physically measured - site, environment, inlet, campaign - keyed
+    to the file and not to a sample row (decision 8 of ``docs/dev/
+    sample_filters_and_metadata.md``, section 4.4): it survives re-processing,
+    which recreates the file's acquisition samples; a file acquired in two
+    polarities is one measurement; and writing it leaves the locked
+    acquisition samples alone. Every sample of the file, in every batch,
+    reads it through, live (decision 9).
+
+    ``part_key`` names one part of the file, once recipes cut time windows
+    (the ingest design's phase 6); the empty key is the whole file, and is
+    the only one anything writes until then. ``values`` maps a registry
+    field's key to its value. A JSON null is a value: it clears what a less
+    specific source gives the field, where a key left out inherits it
+    (``api.new.metadata.acquisition_service.effective_values``).
+    """
+
+    __tablename__ = "acquisition_metadata"
+
+    acquisition_metadata_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    sample_file_id: Mapped[str] = mapped_column(
+        String(16),
+        ForeignKey("sample_file.sample_file_id", ondelete="CASCADE"),
+    )
+    part_key: Mapped[str] = mapped_column(
+        String(128), default="", server_default=text("''"), nullable=False
+    )
+    values: Mapped[dict] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False
+    )
+    created_utc: Mapped[dt] = mapped_column(
+        TIMESTAMP(timezone=True), default=lambda: dt.now(timezone.utc)
+    )
+    modified_utc: Mapped[dt] = mapped_column(
+        TIMESTAMP(timezone=True), default=lambda: dt.now(timezone.utc)
+    )
+    # Who wrote the row last. SET NULL keeps the values when the account goes.
+    modified_by_user_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("sample_file_id", "part_key"),
+        Index(
+            "ix_acquisition_metadata_values",
+            "values",
+            postgresql_using="gin",
+        ),
+    )
+
+
 class InstrumentFunction(Base):
     """Instrument function parameters."""
 
@@ -4452,6 +4505,7 @@ __all__ = [
     "AttributeTemplateField",
     "MetadataField",
     "Environment",
+    "AcquisitionMetadata",
     "Instrument",
     "InstrumentFunction",
     "ReferenceSource",
