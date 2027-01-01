@@ -535,6 +535,104 @@ leave is MAS-1956: keep the score and say so on the method page, or change it,
 and to which scorer. A change moves every band the level reads, so it would
 wait for MAS-1634 and MAS-1636.
 
+### The mass scatter against the scoring width, measured
+
+The fit score reads a mass error through a Gaussian as wide as the run's fitted
+width, with 0.5 ppm (`PRED_SIGMA_PPM`) and 2.36 / S/N ppm (`MASS_SNR_K`) added in
+quadrature. Where that width equals the true scatter, one line of a right formula
+falls under the assigned band (0.75) past 0.76 widths, 44.8 % of the time, and
+under the candidate band (0.45) past 1.26 widths, 20.6 % of the time. MAS-1889
+measured how wide the width is, on the 185 control runs of develop's baseline
+card of 2026-12-31 (c58b11cbb), with `bench.py mass-scatter --card
+origin-develop/20261231-013003`.
+
+A row is **confirmed** where the reference commits the same formula through the
+same adduct on the same peak. No set on the bench carries an authors' list yet.
+Spreads are robust ones (scaled MAD), the plain standard deviation in brackets.
+
+| | Db | Du | Nq | Nm | Nc | Na |
+|---|---|---|---|---|---|---|
+| class | Orbitrap | Orbitrap | Orbitrap | TOF | TOF | TOF |
+| fitted width, ppm, median of the runs | 0.28 | 0.21 | 1.12 | 5.26 | 2.84 | 2.73 |
+| run's scoring width, ppm | 0.57 | 0.54 | 1.23 | 5.28 | 3.04 | 3.04 |
+| confirmed M0 rows | 15,792 | 80,137 | 1,183 | 376 | 313 | 842 |
+| their scatter, ppm | 0.25 | 0.21 | 0.67 | 1.68 | 1.47 | 1.24 |
+| in widths, S/N term included | 0.40 (0.42) | 0.37 (0.35) | 0.56 (0.48) | 0.43 (0.42) | 0.48 (0.41) | 0.40 (0.38) |
+| all committed M0 rows, in the same widths | 0.70 (1.09) | 0.45 (0.67) | 1.12 (0.93) | 0.40 (0.74) | 0.73 (0.91) | 0.40 (0.60) |
+| all committed rows, isotope lines too, in the run's width | 0.77 (1.25) | 0.53 (0.97) | 1.10 (0.92) | 0.41 (0.78) | 0.75 (0.97) | 0.41 (0.63) |
+| confirmed past 0.76, % | 7.3 | 2.4 | 6.5 | 33.8 | 15.7 | 5.2 |
+| confirmed past 1.26, % | 0.3 | 0.1 | 0 | 9.6 | 0 | 0 |
+| past 0.76 with only the 0.5 ppm taken off, % | 28.4 | 30.9 | 15.0 | 34.3 | 17.3 | 5.3 |
+
+The confirmed rows' scatter by S/N, in ppm, beside the two laws. *Score law* is
+the whole scoring width. *Gate law* is the mass gate's 1.15 / sqrt(S/N). The gate
+does not follow it all the way: it allows the class's width, 0.3 ppm on an
+Orbitrap and 3 ppm on a TOF, and widens that by the law below S/N 15 only. The
+*gate* columns are what it allows. The law was measured on an isotope line's error
+less its parent's, not on one line's error as here. The TOF sets are given apart,
+since their centres differ.
+
+| S/N | Db + Du + Nq | score law | gate law | gate, Orbitrap | Nm | Nc | Na | score law, Nm / Nc, Na | gate, TOF |
+|---|---|---|---|---|---|---|---|---|---|
+| under 5 | 0.33 | 0.80 | 0.57 | 0.58 | - | - | - | - | - |
+| 5 to 10 | 0.28 | 0.63 | 0.42 | 0.42 | 1.56 | - | - | 5.28 / - | 4.29 |
+| 10 to 20 | 0.23 | 0.57 | 0.31 | 0.32 | 1.47 | 1.53 | 1.12 | 5.30 / 3.04 | 3.0 |
+| 20 to 50 | 0.21 | 0.55 | 0.21 | 0.30 | 1.50 | 1.33 | 1.18 | 5.27 / 3.04 | 3.0 |
+| 50 to 100 | 0.18 | 0.54 | 0.14 | 0.30 | 1.25 | 1.65 | 1.17 | 5.30 / 3.04 | 3.0 |
+| 100 to 300 | 0.18 | 0.54 | 0.09 | 0.30 | 1.79 | 1.56 | 1.39 | 5.27 / 3.04 | 3.0 |
+| 300 to 1000 | 0.13 | 0.54 | 0.05 | 0.30 | 2.00 | 1.29 | 1.22 | 5.30 / 3.04 | 3.0 |
+| over 1000 | 0.12 | 0.54 | 0.03 | 0.30 | 1.23 | - | 1.82 | 5.30 / 3.04 | 3.0 |
+
+A bin of fewer than ten rows is left out.
+
+Anchors behind a width:
+
+| | Orbitrap, 170 runs | TOF, 15 runs |
+|---|---|---|
+| fitted on fewer than 20 anchors | 0 | 3 (Nc 2, Na 1) |
+| fitted on exactly the minimum, 8 | 0 | 0 |
+| median anchors | 216 | 25 |
+| search ranked at the class's width, its own fit refused | 9 (Nq) | 15 |
+| fitted width under that class width, which then stands | 0 | 8 (Nm 1, Nc 4, Na 3) |
+
+What they show:
+
+- **Does 0.5 ppm match the Orbitrap scatter?** No: on Db and Du the confirmed rows
+  scatter 0.25 and 0.21 ppm, which is the fitted width alone, and the 0.5 makes
+  the scoring width two and a half times that.
+- **Does a TOF need its own S/N law?** These sets show none to fit: from S/N 10 to
+  1,000 the confirmed rows scatter 1.1 to 2.0 ppm with no narrowing, and the 2.36
+  / S/N term adds under 0.01 ppm to a 3 ppm width at S/N 10.
+- **How many right formulas does a TOF lose to the bands?** By their mass alone
+  220 of 1,531 confirmed rows (14.4 %) fall under assigned and 36 (2.4 %) under
+  candidate, against 3.2 % and 0.1 % on the Orbitrap sets.
+
+Read with them:
+
+- **The 0.5 ppm pays for the bands on an Orbitrap.** Without it 30.3 % of the
+  confirmed Orbitrap rows would sit past 0.76 widths, not 3.2 %. On a TOF it does
+  next to nothing: 14.9 % without it, 14.4 % with it. It cannot be changed apart
+  from the form of the bands (MAS-1828), and a narrower width also moves the score
+  under the level's 0.80 bar, which MAS-1956 keeps the score for.
+- **The TOF loss is mostly one set's centre.** All 36 rows past 1.26 and 127 of
+  the 220 past 0.76 are Nm's, whose confirmed rows sit 0.59 widths off their
+  run's centre, about 3 ppm.
+- **The bands cost more than the mass term.** 38.5 % of the confirmed TOF rows
+  and 9.6 % of the Orbitrap ones have a fit under 0.75. Their isotope lines do
+  the rest.
+- **Both S/N laws are too wide at the bottom** on Db and Du: under S/N 5 they say
+  about 0.80 and 0.57 ppm where the confirmed rows scatter 0.33. On Nq those rows
+  scatter 0.57, as the gate's law says, but Nq has 73 of the 8,145 rows there.
+- **Confirmed rows are chosen, so their scatter is a lower bound.** Both engines
+  pick a formula by its mass, in a window. All committed M0 rows, wrong ones
+  included, give the other side: 0.45 and 0.26 ppm on Db and Du. On a TOF,
+  where several formulas fit one peak, the pull towards zero is stronger.
+- **The rows repeat.** The same ions come back in every sample of a set: the
+  97,112 confirmed Orbitrap rows hold 2,676 different ions, the TOF ones 1,181.
+  An ion that two sets share counts once.
+- **No constant changes here.** The width is the level's window, so a change
+  waits for MAS-1634. The choice is MAS-1985.
+
 ## The fact map
 
 Every input of peaky's level rules, against the fact Mascope records for it
@@ -1254,6 +1352,7 @@ review are kept here only so that older text can be followed.
 | | a peak without a formula says why: MAS-1656 | |
 | **6 · What the card still shows** | TOF, the assignment reads its calibration's span: MAS-1638 | 10.9 |
 | | MS/MS levels: MAS-942; the same air on two instruments: MAS-944 | 5.8e, 5.8g |
+| | the mass scatter of committed rows against the width they were scored at, measured: MAS-1889, decision MAS-1985 | |
 | | two batch peaks with one consensus reading counted, then each marked with its principal (`shared_reading`): MAS-1732 | 12.8, item 25 |
 | | the fit score measured three ways on real and decoy rows ("The fit score three ways"): MAS-1888; the choice it leaves, a decision: MAS-1956 | |
 
