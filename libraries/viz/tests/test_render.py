@@ -2212,6 +2212,45 @@ def test_a_point_label_on_log_axes_is_placed_by_the_logarithm():
     assert ax.get_ylim() == pytest.approx((10**low, 10**high))
 
 
+@pytest.mark.parametrize(
+    ("gap", "lines"),
+    [(common.MARK_GAP / 2, [0, 1, 1]), (common.MARK_GAP * 1.5, [0, 0, 0])],
+)
+def test_labels_side_by_side_keep_the_mark_gap_on_either_side(gap, lines):
+    """Three labels at one height on one line, the middle mark the
+    largest: a neighbour whose box would stand less than
+    :data:`~mascope_viz.render.common.MARK_GAP` from the middle one, on
+    its left or its right, moves a line out though the boxes do not
+    touch; one further off keeps its line."""
+    texts = ["left", "middle", "right"]
+
+    def figure(x: list[float]) -> Figure:
+        data = pd.DataFrame({"x": x, "y": [10.0, 10.001, 10.0], "name": texts})
+        panel = Panel(
+            "scatter",
+            axes={"x": {"range": (0, 1)}, "y": {"range": (0, 20)}},
+            encodings={"x": "x", "y": "y", "label": "name"},
+            options={"top_n": 3},
+        )
+        return Figure("gap", "Gap", panels=[panel], data=data)
+
+    fig = figure([0.0] * 3)
+    low, scale, _ = common._x_pixels(fig, fig.panels[0], theme.LIGHT, [])
+    half = [common.text_width(t, theme.LIGHT.type.small) / 2 for t in texts]
+    middle = 0.5
+    fig = figure(
+        [
+            middle - (half[1] + gap + half[0]) / scale,
+            middle,
+            middle + (half[1] + gap + half[2]) / scale,
+        ]
+    )
+    places = common.label_places(fig, fig.panels[0], theme.LIGHT).labels
+    assert dict(zip(places["text"], places["line"])) == dict(
+        zip(["middle", "left", "right"], lines)
+    )
+
+
 def test_a_spec_range_is_kept_and_labels_are_placed_on_it():
     fig = specs.crowded()
     panel = fig.panels[0]

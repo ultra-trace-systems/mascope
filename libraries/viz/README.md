@@ -404,7 +404,8 @@ encoding takes and each option's default. What every figure shares:
   further from its mark, up to two lines: up, or down for a stick under
   the axis. If it still would, it is dropped, so the weaker mark gives
   way. A dropped name is still in the figure's data, and on plotly in its
-  mark's hover text. A panel where a label moved grows its y range to
+  mark's hover text: a scatter point's always, a stick's where the panel
+  has a `hover` encoding. A panel where a label moved grows its y range to
   leave room for two more lines beyond its outermost labelled mark, unless
   its `y` axis sets a range. Which line a label takes is decided once from
   the same estimate of widths as the span labels, so both renderers draw
