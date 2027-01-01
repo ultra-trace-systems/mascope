@@ -69,19 +69,20 @@ function makeApp({
   ion = null,
   destination = null
 } = {}) {
-  return reactive({
+  const app = reactive({
     data: {
       batch: { focused: batch },
       sample: { list: samples, focused: sample },
       match: { visualized: { ion } }
     },
     ui: {
-      tab: { active: 'batch' },
+      tab: { active: 'batch', moved: null, pick: vi.fn((tab) => (app.ui.tab.active = tab)) },
       destination: { active: destination },
       split: { left: 50, right: 50, top: 50, bottom: 50 },
       help: { docUrl: (path = '') => `/docs/${path}`, bottom: () => ({}) }
     }
   })
+  return app
 }
 
 // The layout around the tabs is not under test; the tabs themselves are the
@@ -247,6 +248,26 @@ describe('the enabled dashboard tabs', () => {
 
     await tab(wrapper, 'Sample').find('span').trigger('click')
     expect(mocks.app.ui.tab.active).toBe('sample')
+    // As the user's own pick, which the tab store keeps for a moment.
+    expect(mocks.app.ui.tab.pick.mock.calls).toEqual([['sample']])
+  })
+
+  it('open when the store moves, which is no pick, and flash the one moved to', async () => {
+    wrapper = mountDashboard()
+    const flashing = () => wrapper.findAll('.tab-moved').map((element) => element.text())
+    expect(flashing()).toEqual([])
+
+    mocks.app.ui.tab.active = 'match'
+    mocks.app.ui.tab.moved = 'match'
+    await nextTick()
+
+    expect(tab(wrapper, 'Match').attributes('aria-selected')).toBe('true')
+    expect(flashing()).toEqual(['Match'])
+    expect(mocks.app.ui.tab.pick).not.toHaveBeenCalled()
+
+    mocks.app.ui.tab.moved = 'batch'
+    await nextTick()
+    expect(flashing()).toEqual(['Batch'])
   })
 
   it('gain their tooltip back when disabled again', async () => {

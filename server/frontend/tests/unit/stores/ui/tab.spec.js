@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { reactive, nextTick, watch } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
@@ -16,7 +16,7 @@ vi.mock('@/lib/features', () => ({
   }
 }))
 
-import { useTab } from '@/stores/ui/tab'
+import { useTab, MOVED_FLASH_MS, PICK_GRACE_MS } from '@/stores/ui/tab'
 
 const makeData = () =>
   reactive({
@@ -399,5 +399,224 @@ describe('tab store: watchers follow the shared rules', () => {
     state.data.batch.focused = null
     await nextTick()
     expect(tab.active).toBe('batch')
+  })
+})
+
+describe('tab store: a tab picked by hand is kept for a moment', () => {
+  const ion = { target_ion_id: 'i1' }
+  const batch = { sample_batch_id: 'b1' }
+  const sample = { sample_item_id: 's1' }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    state.data = makeData()
+    flags.peakAssignment = false
+    vi.useFakeTimers()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('opens the picked tab, with no flash', () => {
+    const tab = useTab()
+    tab.pick('sample')
+    expect(tab.active).toBe('sample')
+    expect(tab.moved).toBe(null)
+  })
+
+  // Open match, then a click on Batch while the match still loads.
+  it('does not follow a visualized ion inside the window', async () => {
+    const tab = useTab()
+    tab.active = 'match'
+    tab.pick('batch')
+    vi.advanceTimersByTime(PICK_GRACE_MS - 1)
+
+    state.data.match.visualized.ion = ion
+    await nextTick()
+
+    expect(tab.active).toBe('batch')
+    expect(tab.moved).toBe(null)
+  })
+
+  it('follows a visualized ion once the window is over', async () => {
+    const tab = useTab()
+    tab.pick('batch')
+    vi.advanceTimersByTime(PICK_GRACE_MS)
+
+    state.data.match.visualized.ion = ion
+    await nextTick()
+
+    expect(tab.active).toBe('match')
+  })
+
+  it.each([false, true])(
+    'keeps Sample as the samples first load inside the window only (flag %s)',
+    async (on) => {
+      flags.peakAssignment = on
+      state.data.batch.focused = batch
+      state.data.sample.focused = sample
+      const tab = useTab()
+      tab.pick('sample')
+
+      state.data.sample.list = [sample]
+      await nextTick()
+      expect(tab.active).toBe('sample')
+
+      state.data.sample.list = []
+      await nextTick()
+      vi.advanceTimersByTime(PICK_GRACE_MS)
+      state.data.sample.list = [sample]
+      await nextTick()
+      expect(tab.active).toBe('batch')
+    }
+  )
+
+  it.each([false, true])(
+    'leaves a picked Sample at once when it is disabled (flag %s)',
+    async (on) => {
+      flags.peakAssignment = on
+      state.data.sample.focused = sample
+      const tab = useTab()
+      tab.pick('sample')
+
+      state.data.sample.focused = null
+      await nextTick()
+
+      expect(tab.active).toBe('batch')
+    }
+  )
+
+  it('leaves a picked Match at once when it is disabled', async () => {
+    state.data.match.visualized.ion = ion
+    const tab = useTab()
+    tab.pick('match')
+
+    state.data.match.visualized.ion = null
+    await nextTick()
+
+    expect(tab.active).toBe('batch')
+  })
+
+  // Sample with no sample focused: the samples' watcher finds a picked tab
+  // that is disabled, and does not keep it.
+  it('does not hold a picked tab that has nothing to show', async () => {
+    state.data.batch.focused = batch
+    const tab = useTab()
+    tab.pick('sample')
+
+    state.data.sample.list = [sample]
+    await nextTick()
+
+    expect(tab.active).toBe('batch')
+  })
+
+  it('holds the picked tab only, not one an action opened after it', async () => {
+    state.data.batch.focused = batch
+    state.data.match.visualized.ion = ion
+    const tab = useTab()
+    tab.pick('batch')
+    tab.active = 'match'
+
+    state.data.sample.list = [sample]
+    await nextTick()
+
+    expect(tab.active).toBe('batch')
+  })
+
+  it('forgets the pick when told to', async () => {
+    const tab = useTab()
+    tab.pick('batch')
+    tab.forgetPick()
+
+    state.data.match.visualized.ion = ion
+    await nextTick()
+
+    expect(tab.active).toBe('match')
+  })
+
+  it('forgets the pick at a location restore', async () => {
+    const tab = useTab()
+    tab.pick('batch')
+    tab.hydrate('batch')
+    tab.endHydrate()
+
+    state.data.match.visualized.ion = ion
+    await nextTick()
+
+    expect(tab.active).toBe('match')
+  })
+
+  it('keeps a pick made during a hold past the end of the hold', async () => {
+    const tab = useTab()
+    tab.hydrate('batch')
+    tab.pick('batch')
+    tab.endHydrate()
+
+    state.data.match.visualized.ion = ion
+    await nextTick()
+
+    expect(tab.active).toBe('batch')
+  })
+})
+
+describe('tab store: an automatic switch marks the tab it moved to', () => {
+  const ion = { target_ion_id: 'i1' }
+  const batch = { sample_batch_id: 'b1' }
+  const sample = { sample_item_id: 's1' }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    state.data = makeData()
+    flags.peakAssignment = false
+    vi.useFakeTimers()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('marks Match for the length of the flash', async () => {
+    const tab = useTab()
+    state.data.match.visualized.ion = ion
+    await nextTick()
+    expect(tab.moved).toBe('match')
+
+    vi.advanceTimersByTime(MOVED_FLASH_MS - 1)
+    expect(tab.moved).toBe('match')
+    vi.advanceTimersByTime(1)
+    expect(tab.moved).toBe(null)
+  })
+
+  it('gives a second move its whole flash', async () => {
+    const tab = useTab()
+    state.data.match.visualized.ion = ion
+    await nextTick()
+    vi.advanceTimersByTime(MOVED_FLASH_MS - 1)
+    state.data.match.visualized.ion = null
+    await nextTick()
+
+    vi.advanceTimersByTime(1)
+    expect(tab.moved).toBe('batch')
+  })
+
+  it('marks Batch when the samples first load over another tab', async () => {
+    state.data.batch.focused = batch
+    state.data.sample.focused = sample
+    const tab = useTab()
+    tab.active = 'sample'
+    state.data.sample.list = [sample]
+    await nextTick()
+    expect(tab.moved).toBe('batch')
+  })
+
+  it('marks the tab the end of a hold moved to', async () => {
+    const tab = useTab()
+    tab.hydrate('sample')
+    expect(tab.moved).toBe(null)
+    tab.endHydrate()
+    expect(tab.moved).toBe('batch')
+  })
+
+  it('marks nothing when the tab was already open', async () => {
+    state.data.batch.focused = batch
+    const tab = useTab()
+    state.data.sample.list = [sample]
+    await nextTick()
+    expect(tab.moved).toBe(null)
   })
 })

@@ -482,6 +482,9 @@ export const useLocation = defineStore('app.location', () => {
     const { ui } = useApp()
     const token = ++tabToken
     if (!loc.tab || loc.tab === 'match') {
+      // A tab picked just before would keep the visualization from opening
+      // Match: this place is the newer choice.
+      ui.tab.forgetPick?.()
       ui.tab.endHydrate?.()
       return
     }

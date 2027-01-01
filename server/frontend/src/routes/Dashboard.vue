@@ -209,7 +209,9 @@ const tabs = computed(() => [
         </SplitterPanel>
         <SplitterPanel :size="app.ui.split.right" :minSize="10">
           <Panel id="charts">
-            <Tabs v-model:value="app.ui.tab.active">
+            <!-- A tab picked here is the user's own pick, which the tab
+                 store's watchers leave alone for a moment. -->
+            <Tabs :value="app.ui.tab.active" @update:value="app.ui.tab.pick">
               <TabList
                 @click.capture="guardDisabledTab"
                 @mousedown.capture="guardDisabledTab"
@@ -226,6 +228,9 @@ const tabs = computed(() => [
                   v-for="tab in tabs"
                   :value="tab.value ?? tab.label.toLowerCase()"
                   :key="tab.label"
+                  :class="{
+                    'tab-moved': app.ui.tab.moved === (tab.value ?? tab.label.toLowerCase())
+                  }"
                   :disabled="tab.disabled"
                   as="div"
                   :aria-disabled="tab.disabled || undefined"

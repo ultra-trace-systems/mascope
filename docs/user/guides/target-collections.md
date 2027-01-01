@@ -298,6 +298,10 @@ up to date.
   least one sample, and open otherwise. Its title counts the samples and the
   selected ions; the batch and the collection are named in the breadcrumb.
   Click an ion's data point to jump to that sample's match.
+- **Tabs that open by themselves** — when a match has loaded, or a batch's
+  samples have, the app can switch to that tab, whose name then flashes once. A
+  tab you clicked yourself stays open for the next five seconds, unless what it
+  shows is gone.
 
 !!! note "Matching and peak assignment coexist"
 
