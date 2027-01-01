@@ -1,0 +1,279 @@
+"""The fit score three ways on a bench's rows: reading them and reporting
+(MAS-1888).
+
+``tooling/score_eval/fit_rows.py`` reads each committed row's lines out of the
+frame the engine's own chain scores them in, and ``fit_report.py`` turns the
+re-scored rows into the readings. Here:
+
+- the reader's "as shipped" score of a frame is the engine's
+  (``match_score_v2.ion_scores_v2``, which ``fit_scoring.score_frame_at``
+  calls), at a model with one width and at one whose width follows m/z;
+- on rows sampled from a bench run (``data/fit_rows_sample.json``), the
+  reader's shipped score of the lines the run's chain read is the fit the run
+  stored;
+- the report's separation, band and crossing readings.
+
+Hermetic: no database, no filestore.
+"""
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mascope_backend.api.controllers.match.lib.match_score_v2 import ion_scores_v2
+from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
+
+
+FOLDER = Path(__file__).resolve().parents[2] / "score_eval"
+SAMPLE = Path(__file__).resolve().parent / "data" / "fit_rows_sample.json"
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, FOLDER / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+fit_rows = _load("fit_rows")
+fit_report = _load("fit_report")
+
+
+def _frame(rng, ions=40):
+    rows = []
+    for ion in range(ions):
+        n = int(rng.integers(1, 7))
+        shares = np.concatenate([[1.0], rng.uniform(0.002, 0.7, n - 1)])
+        rng.shuffle(shares)
+        for share in shares:
+            present = share == shares.max() or rng.random() > 0.3
+            height = share * rng.uniform(0.6, 1.5) * 1e5 if present else 0.0
+            rows.append(
+                {
+                    "target_ion_id": f"ion{ion}",
+                    "relative_abundance": share * 40.0,
+                    "sample_peak_intensity": height,
+                    "match_mz_error": rng.normal(0.3, 0.7),
+                    "signal_to_noise": height / 1e5 * 400 if present else np.nan,
+                    "is_satellite": bool(present and rng.random() < 0.05),
+                    "sample_peak_mz": 100.0 + 10 * ion + rng.random(),
+                    "n_scans": float(rng.integers(1, 11)),
+                    "n_scans_total": 10.0,
+                    "sample_peak_id": f"p{ion}-{len(rows)}",
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+TOLERANCE = EnvelopeTolerance(floor=0.06, detect_snr=4.0)
+
+
+def test_the_readers_shipped_score_is_the_engines_at_one_width():
+    frame = _frame(np.random.default_rng(1888))
+    model = SimpleNamespace(
+        trend=None, fit_sigma_ppm=0.35, scoring_mu_ppm=0.3, envelope_tolerance=TOLERANCE
+    )
+    engine = ion_scores_v2(
+        frame, "target_ion_id", sigma_ppm=0.35, mu=0.3, tolerance=TOLERANCE
+    )
+    ions = fit_rows.ion_frames(frame, model)
+    for ion, fit in (
+        frame.assign(fit=engine).groupby("target_ion_id")["fit"].first().items()
+    ):
+        terms, _counts = ions[ion]
+        assert fit_rows.ftw.score_as_shipped(terms) == pytest.approx(fit, abs=1e-12)
+
+
+def test_the_readers_shipped_score_is_the_engines_where_the_width_follows_mz():
+    frame = _frame(np.random.default_rng(7))
+    model = SimpleNamespace(
+        trend=object(),
+        fit_sigmas_ppm=lambda mz: 0.2 + np.asarray(mz) / 1000,
+        centres_ppm=lambda mz: -0.5 + np.asarray(mz) / 500,
+        envelope_tolerance=None,
+    )
+    mz = frame["sample_peak_mz"].to_numpy(float)
+    engine = ion_scores_v2(
+        frame,
+        "target_ion_id",
+        sigma_ppm=model.fit_sigmas_ppm(mz),
+        mu=model.centres_ppm(mz),
+        tolerance=None,
+    )
+    ions = fit_rows.ion_frames(frame, model)
+    for ion, fit in (
+        frame.assign(fit=engine).groupby("target_ion_id")["fit"].first().items()
+    ):
+        assert fit_rows.ftw.score_as_shipped(ions[ion][0]) == pytest.approx(
+            fit, abs=1e-12
+        )
+
+
+def test_a_model_without_a_width_scores_at_the_fallback_unwidened():
+    frame = _frame(np.random.default_rng(3), ions=10)
+    model = SimpleNamespace(
+        trend=None, fit_sigma_ppm=None, scoring_mu_ppm=None, envelope_tolerance=None
+    )
+    engine = ion_scores_v2(frame, "target_ion_id", sigma_ppm=None, mu=None)
+    ions = fit_rows.ion_frames(frame, model)
+    for ion, fit in (
+        frame.assign(fit=engine).groupby("target_ion_id")["fit"].first().items()
+    ):
+        assert fit_rows.ftw.score_as_shipped(ions[ion][0]) == pytest.approx(
+            fit, abs=1e-12
+        )
+
+
+def test_the_reader_counts_an_ions_lines_and_names_its_anchors_peak():
+    frame = pd.DataFrame(
+        {
+            "target_ion_id": ["a", "a", "a"],
+            "relative_abundance": [10.0, 100.0, 1.0],
+            "sample_peak_intensity": [100.0, 1000.0, 0.0],
+            "match_mz_error": [0.1, 0.0, np.nan],
+            "signal_to_noise": [10.0, 100.0, np.nan],
+            "sample_peak_id": ["p2", "p1", "nan"],
+        }
+    )
+    model = SimpleNamespace(
+        trend=None, fit_sigma_ppm=0.3, scoring_mu_ppm=0.0, envelope_tolerance=None
+    )
+    terms, counts = fit_rows.ion_frames(frame, model)["a"]
+    assert {k: counts[k] for k in ("n_lines", "n_matched", "anchor_peak")} == {
+        "n_lines": 3,
+        "n_matched": 2,
+        "anchor_peak": "p1",
+    }
+    assert counts["lines"]["share"] == pytest.approx([1.0, 0.1, 0.01])
+    assert counts["lines"]["error"][2] is None
+    assert list(terms.share) == pytest.approx([1.0, 0.1, 0.01])
+
+
+def _sample():
+    return json.loads(SAMPLE.read_text(encoding="utf-8"))
+
+
+def test_the_shipped_score_of_the_lines_a_run_read_is_the_fit_it_stored():
+    sample = _sample()
+    assert len(sample["rows"]) >= 20
+    classes = {row["instrument_class"] for row in sample["rows"]}
+    arms = {row["arm"] for row in sample["rows"]}
+    assert classes == {"orbitrap", "tof"}
+    assert "control" in arms and len(arms) > 1
+    for row in sample["rows"]:
+        tolerance = EnvelopeTolerance(**row["tolerance"]) if row["tolerance"] else None
+        lines = row["lines"]
+        terms = fit_rows.ftw.line_terms(
+            lines["error"],
+            lines["intensity"],
+            lines["snr"],
+            lines["share"],
+            sigma_ppm=np.asarray(lines["sigma"], float),
+            tolerance=tolerance,
+            n_scans=lines.get("n_scans"),
+            n_scans_total=lines.get("n_scans_total"),
+        )
+        assert fit_rows.ftw.score_as_shipped(terms) == pytest.approx(
+            row["stored"], abs=fit_rows.STORED_ROUNDING
+        ), row["formula"]
+
+
+def test_auc_counts_ties_as_half():
+    assert fit_report.auc([0.9, 0.8], [0.1, 0.2]) == 1.0
+    assert fit_report.auc([0.1], [0.9]) == 0.0
+    assert fit_report.auc([0.5, 0.5], [0.5]) == 0.5
+    assert fit_report.auc([0.9, 0.4], [0.5, 0.1]) == 0.75
+    assert np.isnan(fit_report.auc([], [0.5]))
+
+
+def test_share_above_median_and_under_a_band():
+    assert fit_report.share_above_median([0.2, 0.4, 0.6], [0.3, 0.5, 0.7, 0.4]) == 0.5
+    assert fit_report.share_under([0.1, 0.5, 0.75, 0.8], 0.75) == 0.5
+    assert np.isnan(fit_report.share_under([], 0.45))
+
+
+def _rows():
+    return pd.DataFrame(
+        {
+            "set": ["A"] * 6,
+            "instrument_class": ["orbitrap"] * 6,
+            "arm": ["control"] * 4 + ["swap_adducts"] * 2,
+            "formula": ["C1", "C2", "C3", "C4", "C5", "C6"],
+            "as_shipped": [0.9, 0.8, 0.5, 0.3, 0.9, 0.2],
+            "summed": [0.7, 0.8, 0.4, 0.5, 0.1, 0.1],
+            "censored": [0.9, 0.8, 0.5, 0.3, 0.9, 0.2],
+            "confirmed": [True, False, True, False, False, False],
+            "confirmed_by": ["reference", "", "reference", "", "", ""],
+        }
+    )
+
+
+def test_crossings_name_each_row_and_band_it_moves_across():
+    rows = _rows()
+    moved = fit_report.crossings(rows[rows["arm"] == "control"], "summed")
+    found = sorted(zip(moved["formula"], moved["band"], moved["direction"]))
+    assert found == [("C1", 0.75, "down"), ("C3", 0.45, "down"), ("C4", 0.45, "up")]
+    assert fit_report.crossings(rows, "censored").empty
+
+
+def test_separation_and_bands_read_per_set_arm_and_scorer():
+    rows = _rows()
+    sep = fit_report.separation(rows).set_index("scorer")
+    # 0.9 ties 0.9 (a half) and beats 0.2; each other control row beats 0.2 only
+    assert sep.loc["as_shipped", "auc"] == pytest.approx(4.5 / 8)
+    assert sep.loc["summed", "auc"] == 1.0
+    assert sep.loc["as_shipped", "above_median"] == 0.5
+    # Confirmed control rows 0.9 and 0.5 against decoys 0.9 and 0.2.
+    assert sep.loc["as_shipped", "auc_confirmed"] == pytest.approx(2.5 / 4)
+    assert (sep["control"] == 4).all() and (sep["decoy"] == 2).all()
+    bands = fit_report.bands(rows).set_index("scorer")
+    assert bands.loc["as_shipped", "under_0.75"] == 0.5
+    assert bands.loc["summed", "under_0.45"] == 0.25
+    assert bands.loc["summed", "confirmed"] == 2
+    assert bands.loc["summed", "confirmed_under_0.45"] == 0.5
+    text = fit_report.report(rows)
+    assert "Separation of control and decoy rows" in text
+    assert "| A | 0.75 | down | C1 |" in text.replace("0.750", "0.75")
+
+
+def test_the_report_lists_crossing_formulas_of_every_set(tmp_path):
+    """Ten formulas a set and band, those with the most rows first, so a large
+    set does not push the others out; ``--all-crossings`` lists every one."""
+    big = [f"C{n}" for n in range(1, 13)]
+    formulas = big + ["C12", "C99"]
+    rows = pd.DataFrame(
+        {
+            "set": ["Z"] * 13 + ["A"],
+            "instrument_class": "orbitrap",
+            "arm": "control",
+            "formula": formulas,
+            "as_shipped": 0.9,
+            "summed": 0.5,
+            "censored": 0.9,
+            "confirmed": False,
+            "confirmed_by": "",
+        }
+    )
+    source = tmp_path / "rows.parquet"
+    rows.to_parquet(source)
+
+    def listed(*extra):
+        out = tmp_path / "report.md"
+        assert fit_report.main([str(source), "--out", str(out), *extra]) == 0
+        cells = [
+            [c.strip() for c in line.split("|")[1:-1]]
+            for line in out.read_text(encoding="utf-8").splitlines()
+        ]
+        return [(c[0], c[3]) for c in cells if len(c) == 8 and c[2] == "down"]
+
+    short = listed()
+    assert short[:2] == [("A", "C99"), ("Z", "C12")]
+    assert len(short) == 11
+    assert set(listed("--all-crossings")) == {("A", "C99"), *(("Z", f) for f in big)}
