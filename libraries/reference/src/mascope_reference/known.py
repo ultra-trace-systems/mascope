@@ -18,7 +18,10 @@ isotopologues per sample:
 - **its radical allowance**: an odd-electron formula is matched only from a
   source whose row allows radicals;
 - **its polarity**: a source detected in one polarity is not matched against a
-  sample measured in the other.
+  sample measured in the other;
+- **its regimes**: a list that declares regimes is read only for a run whose
+  environments name one of them, or for a run under no environment at all
+  (:meth:`mascope_reference.selection.SourceSelection.read_for`).
 """
 
 import json
@@ -37,6 +40,7 @@ from mascope_reference.schema import (
     reference_source,
 )
 from mascope_reference.scope import SourceScope
+from mascope_reference.selection import SourceSelection
 from mascope_tools.composition.known_window import KnownWindow
 
 
@@ -65,6 +69,8 @@ _SCOPE_COLUMNS = (
     reference_source.c.known_window,
     reference_source.c.allow_radicals,
     reference_source.c.polarity,
+    reference_source.c.applies_to_contexts,
+    reference_source.c.always_active,
 )
 
 # Cap identities kept per formula so provenance JSON stays bounded even when a
@@ -112,7 +118,7 @@ async def known_state_fingerprint(session: AsyncSession) -> tuple:
 
     :param session: Active async session.
     :return: Sorted tuple of (source id, ingestion timestamp, window, radical
-        allowance, polarity), one per active compound source.
+        allowance, polarity, selection), one per active compound source.
     """
     rows = (
         await session.execute(
@@ -122,6 +128,8 @@ async def known_state_fingerprint(session: AsyncSession) -> tuple:
                 reference_source.c.known_window,
                 reference_source.c.allow_radicals,
                 reference_source.c.polarity,
+                reference_source.c.applies_to_contexts,
+                reference_source.c.always_active,
             )
             .where(reference_source.c.is_active.is_(True))
             .where(
@@ -137,6 +145,7 @@ async def known_state_fingerprint(session: AsyncSession) -> tuple:
             json.dumps(row.known_window, sort_keys=True),
             bool(row.allow_radicals),
             row.polarity,
+            SourceSelection.from_row(row),
         )
         for row in rows
     )
@@ -190,37 +199,51 @@ def _admitted_statement(
 class _Admission:
     """Whether a row's source admits its formula.
 
-    Its window under the ceiling, and whether its radicals may be matched: what
-    each source admits is read once, and each (source, formula) decided once -
-    a formula repeats within a source only as isomers, and across sources each
-    has its own window to answer to.
+    Whether the run's regimes read the source at all, its window under the
+    ceiling, and whether its radicals may be matched: what each source admits
+    is read once, and each (source, formula) decided once - a formula repeats
+    within a source only as isomers, and across sources each has its own
+    window to answer to. A source the regimes leave out is a curated list of a
+    few hundred rows, so its rows are passed over here rather than in SQL: one
+    rule, :meth:`SourceSelection.read_for`, decides it everywhere.
 
     :param ceiling: The chemistry context's ceiling, or None.
+    :param regimes: The regimes the run's environments name, or None where no
+        environment is in play.
     """
 
-    def __init__(self, ceiling: KnownWindow | None) -> None:
+    def __init__(
+        self, ceiling: KnownWindow | None, regimes: frozenset[str] | None = None
+    ) -> None:
         self._ceiling = ceiling
-        self._by_source: dict[int, tuple[KnownWindow, bool]] = {}
+        self._regimes = regimes
+        self._by_source: dict[int, tuple[KnownWindow, bool] | None] = {}
         self._decided: dict[tuple[int, str], bool] = {}
 
     def __call__(self, row) -> bool:
         key = (row.source_id, row.formula)
         admitted = self._decided.get(key)
         if admitted is None:
-            scope = self._by_source.get(row.source_id)
+            if row.source_id not in self._by_source:
+                self._by_source[row.source_id] = self._scope(row)
+            scope = self._by_source[row.source_id]
             if scope is None:
-                source = SourceScope.from_row(row)
-                scope = (
-                    source.known_window.intersect(self._ceiling),
-                    source.allow_radicals,
+                admitted = False
+            else:
+                window, allow_radicals = scope
+                admitted = window.admits(row.formula, row.monoisotopic_mass) and (
+                    allow_radicals or not is_odd_electron(row.formula)
                 )
-                self._by_source[row.source_id] = scope
-            window, allow_radicals = scope
-            admitted = window.admits(row.formula, row.monoisotopic_mass) and (
-                allow_radicals or not is_odd_electron(row.formula)
-            )
             self._decided[key] = admitted
         return admitted
+
+    def _scope(self, row) -> tuple[KnownWindow, bool] | None:
+        """The source's window and radical allowance; None where the run's
+        regimes do not read it."""
+        if not SourceSelection.from_row(row).read_for(self._regimes):
+            return None
+        source = SourceScope.from_row(row)
+        return source.known_window.intersect(self._ceiling), source.allow_radicals
 
 
 def _identity(row) -> KnownIdentity:
@@ -240,6 +263,7 @@ async def iter_known_compositions(
     licenses: set[str] | None = None,
     ceiling: KnownWindow | None = None,
     polarity: str | None = None,
+    regimes: frozenset[str] | None = None,
     max_identities: int = DEFAULT_MAX_IDENTITIES,
 ) -> list[KnownComposition]:
     """Return the active known-composition set, deduplicated on canonical formula.
@@ -258,11 +282,15 @@ async def iter_known_compositions(
     :param polarity: The sample's polarity, ``positive`` or ``negative``. A
         source whose row records the other polarity contributes nothing;
         ``None`` matches every source.
+    :param regimes: The regimes the run's environments name: a source that
+        declares regimes none of which is among them contributes nothing
+        (:meth:`SourceSelection.read_for`). ``None``, no environment in play,
+        reads every source.
     :param max_identities: Cap on identities retained per formula.
     :return: Known compositions, one per unique formula, ascending by formula.
     """
     stmt = _admitted_statement(licenses=licenses, ceiling=ceiling, polarity=polarity)
-    admits = _Admission(ceiling)
+    admits = _Admission(ceiling, regimes)
     by_formula: dict[str, KnownComposition] = {}
     # Streamed, not materialized: only the kept set and the decisions stay in
     # memory, so an off-domain mirror costs a scan rather than the whole table
@@ -304,6 +332,7 @@ async def known_listings(
     licenses: set[str] | None = None,
     ceiling: KnownWindow | None = None,
     polarity: str | None = None,
+    regimes: frozenset[str] | None = None,
     max_identities: int = DEFAULT_MAX_IDENTITIES,
 ) -> dict[str, KnownListing]:
     """The identities the known set holds for each of these formulas.
@@ -321,6 +350,7 @@ async def known_listings(
     :param licenses: As :func:`iter_known_compositions`.
     :param ceiling: As :func:`iter_known_compositions`.
     :param polarity: As :func:`iter_known_compositions`.
+    :param regimes: As :func:`iter_known_compositions`.
     :param max_identities: Cap on the identities kept per formula; ``total``
         counts past it.
     :return: A listing per given formula the known set names; a formula it does
@@ -336,7 +366,7 @@ async def known_listings(
     stmt = _admitted_statement(
         licenses=licenses, ceiling=ceiling, polarity=polarity
     ).where(reference_compound.c.formula.in_(canon_to_inputs.keys()))
-    admits = _Admission(ceiling)
+    admits = _Admission(ceiling, regimes)
     by_canon: dict[str, KnownListing] = {}
     for row in (await session.execute(stmt)).all():
         if not admits(row):
@@ -350,3 +380,76 @@ async def known_listings(
         for canon, listing in by_canon.items()
         for raw in canon_to_inputs[canon]
     }
+
+
+@dataclass(frozen=True)
+class SourceRead:
+    """One active compound source, and whether a run's regimes read it.
+
+    :param reference_source_id: The source row's id, which names the load.
+    :param name: The source's name.
+    :param version: The load's version.
+    :param read: Whether the run reads it (:meth:`SourceSelection.read_for`).
+    :param selection: What the row records of the samples that read it.
+    """
+
+    reference_source_id: int
+    name: str
+    version: str
+    read: bool
+    selection: SourceSelection
+
+    def record(self) -> dict:
+        """The source as a run's snapshot and the launcher's preview name it."""
+        return {
+            "reference_source_id": self.reference_source_id,
+            "name": self.name,
+            "version": self.version,
+            **self.selection.row_values(),
+        }
+
+
+async def sources_read(
+    session: AsyncSession, regimes: frozenset[str] | None
+) -> list[SourceRead]:
+    """Every active compound source, and whether a run under *regimes* reads it.
+
+    The sources :func:`iter_known_compositions` reads from under the same
+    regimes, before any window, polarity or licence narrows what each gives:
+    what a run records as the lists it read, and what the launcher shows it
+    will read. A spectral library's or a universe-only load holds no compound
+    Stage A matches, so neither is named.
+
+    :param session: Active async session.
+    :param regimes: The regimes the run's environments name, or None.
+    :return: One entry per source, by name and then id.
+    """
+    rows = (
+        await session.execute(
+            select(
+                reference_source.c.reference_source_id,
+                reference_source.c.name,
+                reference_source.c.version,
+                reference_source.c.applies_to_contexts,
+                reference_source.c.always_active,
+            )
+            .where(reference_source.c.is_active.is_(True))
+            .where(
+                func.coalesce(reference_source.c.kind, COMPOUND_KIND) == COMPOUND_KIND
+            )
+            .order_by(reference_source.c.name, reference_source.c.reference_source_id)
+        )
+    ).all()
+    reads = []
+    for row in rows:
+        selection = SourceSelection.from_row(row)
+        reads.append(
+            SourceRead(
+                reference_source_id=row.reference_source_id,
+                name=row.name,
+                version=row.version,
+                read=selection.read_for(regimes),
+                selection=selection,
+            )
+        )
+    return reads

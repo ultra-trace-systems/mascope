@@ -21,9 +21,11 @@ from mascope_reference.known import (
     KnownComposition,
     KnownIdentity,
     KnownListing,
+    SourceRead,
     iter_known_compositions,
     known_listings,
     known_state_fingerprint,
+    sources_read,
 )
 from mascope_reference.normalize import (
     canonical_formula,
@@ -99,6 +101,8 @@ __all__ = [
     "iter_known_compositions",
     "known_listings",
     "known_state_fingerprint",
+    "sources_read",
+    "SourceRead",
     "KnownComposition",
     "KnownIdentity",
     "KnownListing",

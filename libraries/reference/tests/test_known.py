@@ -46,6 +46,8 @@ def _seed(sync_engine, source_rows):
                     ),
                     allow_radicals=source.get("allow_radicals", False),
                     polarity=source.get("polarity"),
+                    applies_to_contexts=source.get("regimes"),
+                    always_active=source.get("always_active"),
                 )
                 .returning(reference_source.c.reference_source_id)
             ).scalar_one()
@@ -386,7 +388,23 @@ async def test_known_state_fingerprint_tracks_active_sources(sync_engine, db_pat
                 .where(reference_source.c.name == "src-a")
                 .values(polarity="negative")
             )
-            assert await known_state_fingerprint(s) != refreshed
+            polarized = await known_state_fingerprint(s)
+            assert polarized != refreshed
+            # So does writing the header's selection onto the row, which
+            # decides whether a run under some regimes reads the source.
+            await s.execute(
+                update(reference_source)
+                .where(reference_source.c.name == "src-a")
+                .values(applies_to_contexts=["monoterpene_ox"])
+            )
+            selected = await known_state_fingerprint(s)
+            assert selected != polarized
+            await s.execute(
+                update(reference_source)
+                .where(reference_source.c.name == "src-a")
+                .values(always_active=True)
+            )
+            assert await known_state_fingerprint(s) != selected
             # Deactivating everything empties it - the no-mirror fast path.
             await s.execute(update(reference_source).values(is_active=False))
             assert await known_state_fingerprint(s) == ()
@@ -548,3 +566,103 @@ async def test_a_listing_counts_past_its_cap(sync_engine, db_path):
 async def test_nothing_to_look_up_asks_nothing(sync_engine, db_path):
     assert await _listings(db_path, []) == {}
     assert await _listings(db_path, ["not a formula"]) == {}
+
+
+# --- regimes: which lists a run's environments read ---------------------------
+
+
+def _seed_regime_lists(sync_engine):
+    """A mirror, a list for two regimes, one for another, and an always-active
+    list that declares a regime too: one formula each, all in window."""
+    _seed(
+        sync_engine,
+        [
+            ({"name": "mirror"}, [{"formula": "C2H6O", "mass": 46.04}]),
+            (
+                {"name": "terpenes", "regimes": ["monoterpene_ox", "biogenic_soa"]},
+                [{"formula": "C10H16O3", "mass": 184.11}],
+            ),
+            (
+                {"name": "isoprene", "regimes": ["isoprene_ox"]},
+                [{"formula": "C5H8O3", "mass": 116.05}],
+            ),
+            (
+                {
+                    "name": "contaminants",
+                    "regimes": ["isoprene_ox"],
+                    "always_active": True,
+                    "window": UNBOUNDED,
+                },
+                [{"formula": "C6H18OSi2", "mass": 162.09}],
+            ),
+        ],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("regimes", "expected"),
+    [
+        # No environment in play: every source, as before environments.
+        (None, {"C2H6O", "C10H16O3", "C5H8O3", "C6H18OSi2"}),
+        # A regime one list declares: that list, the mirror (it declares
+        # none) and the always-active one; the other list is left out.
+        (frozenset({"monoterpene_ox"}), {"C2H6O", "C10H16O3", "C6H18OSi2"}),
+        (frozenset({"isoprene_ox"}), {"C2H6O", "C5H8O3", "C6H18OSi2"}),
+        # Tagged, with regimes no list declares: only what is always read.
+        (frozenset(), {"C2H6O", "C6H18OSi2"}),
+        (
+            frozenset({"biogenic_soa", "isoprene_ox"}),
+            {"C2H6O", "C10H16O3", "C5H8O3", "C6H18OSi2"},
+        ),
+    ],
+)
+async def test_the_runs_regimes_select_the_lists(
+    sync_engine, db_path, regimes, expected
+):
+    _seed_regime_lists(sync_engine)
+    known = await _known(db_path, ceiling=UNBOUNDED, regimes=regimes)
+    assert {k.formula for k in known} == expected
+    listed = await _listings(
+        db_path,
+        ["C2H6O", "C10H16O3", "C5H8O3", "C6H18OSi2"],
+        ceiling=UNBOUNDED,
+        regimes=regimes,
+    )
+    assert set(listed) == expected
+
+
+@pytest.mark.asyncio
+async def test_sources_read_names_every_list_and_whether_it_is_read(
+    sync_engine, db_path
+):
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from mascope_reference.known import sources_read
+
+    _seed_regime_lists(sync_engine)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    try:
+        async with async_sessionmaker(engine)() as s:
+            every = await sources_read(s, None)
+            tagged = await sources_read(s, frozenset({"monoterpene_ox"}))
+    finally:
+        await engine.dispose()
+    assert [read.name for read in every] == [
+        "contaminants",
+        "isoprene",
+        "mirror",
+        "terpenes",
+    ]
+    assert all(read.read for read in every)
+    assert {read.name: read.read for read in tagged} == {
+        "contaminants": True,
+        "isoprene": False,
+        "mirror": True,
+        "terpenes": True,
+    }
+    record = tagged[-1].record()
+    assert record["name"] == "terpenes"
+    assert record["version"] == "v1"
+    assert record["applies_to_contexts"] == ["monoterpene_ox", "biogenic_soa"]
+    assert record["always_active"] is None
