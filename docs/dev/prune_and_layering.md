@@ -43,8 +43,9 @@ caller, so the fixture needs another way to see a copy finish before the route c
 
 ### Maintenance scripts accumulate
 
-`server/backend/src/mascope_backend/db/scripts` holds 43 scripts, 19,236 lines.
-`mascope prod db script list` lists every one, and `run` takes any of their names. Many are one-off repairs for a past defect.
+`server/backend/src/mascope_backend/db/scripts` holds 42 scripts and a helper two of them share
+(`_reflag_weak_peaks.py`), 19,236 lines in all. `mascope prod db script list` lists the 42, and
+`run` takes any of their names. Many are one-off repairs for a past defect.
 
 - **Nothing records that a script has run on a deployment.** So nobody can say a one-off is
   finished everywhere, and deployments upgrade at different times.
