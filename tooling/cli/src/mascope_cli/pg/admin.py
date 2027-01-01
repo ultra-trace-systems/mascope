@@ -11,8 +11,9 @@ Design constraints:
   overridden via `mount` for alternative directories (e.g. `/transfer`
   for cross-server sync staging)
 - All functions raise RuntimeError on failure with stderr included — callers decide
-  whether to abort or warn. A Ctrl-C is not a failure to decide on: `pg_restore`
-  stops what it left in the container, logs it and lets the interrupt through.
+  whether to abort or warn. A Ctrl-C is not a failure to decide on: `pg_dump` and
+  `pg_restore` stop what they left in the container, log it and let the interrupt
+  through.
 - No application runtime context is accepted as parameters — callers resolve
   container names, paths, and credentials from config before calling.
 """
@@ -236,6 +237,11 @@ def pg_dump(
     must be bind-mounted from `target_dir` on the host. The returned path
     points to the file on the host.
 
+    A dump that ends early leaves no file behind: a partial one can still list
+    its contents, so it would pass for a dump until somebody restores it. On
+    `timeout` and on Ctrl-C `pg_dump` is stopped inside the container first,
+    where Docker would leave it running.
+
     Filename format: `{database}_{timestamp}_{label}.dump`
     or `{database}_{timestamp}.dump` when label is empty.
 
@@ -268,6 +274,10 @@ def pg_dump(
     :raises RuntimeError: If pg_dump exits non-zero, exceeds `timeout`, or the
                           output file is not found on the host after the dump
                           completes.
+    :raises KeyboardInterrupt: Re-raised on Ctrl-C, after the dump inside the
+                               container has been stopped and its file removed
+                               (or that failed) and an error saying so has
+                               been logged.
     :return: Absolute path to the created `.dump` file on the host.
     :rtype: Path
     """
@@ -306,10 +316,25 @@ def pg_dump(
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as e:
+        _discard_running_dump(container, database, container_path)
         raise RuntimeError(
-            f"pg_dump for database '{database}' exceeded the {timeout}s timeout. "
+            f"pg_dump for database '{database}' exceeded the {timeout}s timeout "
+            f"and was stopped. "
             f"For very large databases, increase the timeout or skip the backup."
         ) from e
+    except KeyboardInterrupt:
+        # Passed on for the reason pg_restore gives: a caller that goes on past
+        # a RuntimeError must not go on past this.
+        try:
+            _discard_running_dump(container, database, container_path)
+        except RuntimeError as discard_failed:
+            runtime.logger.error(str(discard_failed))
+        else:
+            runtime.logger.error(
+                f"pg_dump of '{database}' was interrupted and stopped. "
+                "Its partial file was removed."
+            )
+        raise
 
     if result.returncode != 0:
         # What it wrote is no dump, and on a full disk it is what filled it.
@@ -338,6 +363,47 @@ def pg_dump(
         )
 
     return host_path
+
+
+def _discard_running_dump(container: str, database: str, container_path: str) -> None:
+    """
+    Stop a `pg_dump` its `docker exec` client has left running, and drop its file.
+
+    Matched by the path it writes to, which is on its command line and on no
+    other dump's: one the backup cron is taking of the same database goes on.
+    The file is removed even if the stop failed, so that what is left has no
+    name to be restored by.
+
+    :param container: PostgreSQL container name.
+    :type container: str
+    :param database: Database being dumped, for the message of a failure.
+    :type database: str
+    :param container_path: Path inside the container the dump is written to.
+    :type container_path: str
+    :raises RuntimeError: If the dump could not be stopped or its file could
+                          not be removed.
+    :rtype: None
+    """
+    failures = []
+    # pkill exits 1 when nothing matches: the dump had just ended by itself.
+    for cmd, passes in (
+        (["pkill", "-f", container_path], (0, 1)),
+        (["rm", "-f", container_path], (0,)),
+    ):
+        try:
+            result = _docker_exec(container, cmd, timeout=60)
+        except subprocess.TimeoutExpired:
+            failures.append(f"{cmd[0]} timed out after 60s")
+            continue
+        if result.returncode not in passes:
+            failures.append(f"{cmd[0]}: {result.stderr.strip()}")
+    if failures:
+        raise RuntimeError(
+            f"pg_dump of '{database}' ended early, and cleaning up after it in "
+            f"'{container}' failed: it may still be running there. Do not "
+            f"restore '{container_path}', which is incomplete: delete it.\n"
+            f"stderr: {'; '.join(failures)}"
+        )
 
 
 def check_archive(container: str, dump_file: Path, mount: str) -> None:

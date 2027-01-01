@@ -4,8 +4,9 @@ What stands between a restore and the database it drops.
 Every restore drops its target first, so the checks here run before that:
 `check_restore` refuses a dump `pg_restore` cannot read and, in prod, a
 database the running app serves; `take_safety_dump` then dumps the prod
-database about to go. `mascope prod db restore`, `mascope dev db restore` and
-`mascope env sync` share them.
+database about to go; `check_app_stopped` looks at the app once more, as the
+prompt and the dump can take hours. `mascope prod db restore`, `mascope dev db
+restore` and `mascope env sync` share them.
 
 Design constraints, as in `pg.utils`: no Typer imports, `mode` is explicit,
 and a refusal is a `RuntimeError` whose message says what to do about it.
@@ -117,8 +118,7 @@ def check_restore(
     Refuse a restore that should not drop its target. Changes nothing.
 
     In both modes the dump must be one `pg_restore` can read. In prod the app
-    must not be running on the target: it would write into the database while
-    it loads.
+    must not be running on the target (`check_app_stopped`).
 
     :param mode: Mode of the server to restore into, `"dev"` or `"prod"`.
     :type mode: str
@@ -138,9 +138,42 @@ def check_restore(
     container = db_cfg.get_postgres_container_name(mode=mode)
     _, mount = dirs(transfer, mode)
     check_archive(container, dump_file, mount)
+    check_app_stopped(mode, env, dump_file, transfer=transfer, live=live)
+
+
+def check_app_stopped(
+    mode: str,
+    env: str,
+    dump_file: Path,
+    transfer: bool = False,
+    live: bool = False,
+) -> None:
+    """
+    Refuse to drop a prod database the app is running on.
+
+    The app would write into the database while it loads. Called twice: by
+    `check_restore`, before the operator is asked and a dump is taken, and
+    right before the drop, as the app may have been started since - by the
+    update timer, for one.
+
+    :param mode: Mode of the server to restore into, `"dev"` or `"prod"`.
+    :type mode: str
+    :param env: Environment whose database is to be replaced.
+    :type env: str
+    :param dump_file: The dump to be restored, for the message of a refusal.
+    :type dump_file: Path
+    :param transfer: Whether that dump is in the transfer directory.
+    :type transfer: bool
+    :param live: Warn about a running app instead of refusing.
+    :type live: bool
+    :raises RuntimeError: If the app runs on the target, or Docker could not
+                          be asked.
+    :rtype: None
+    """
     if mode != "prod":
         return
 
+    db_cfg = runtime.full_config.backend.database
     database = db_cfg.get_postgres_database_name(env)
     services = {
         "backend": runtime.full_config.backend.get_backend_container_name(mode),

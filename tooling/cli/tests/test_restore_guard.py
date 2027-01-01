@@ -29,8 +29,11 @@ DUMP = f"{DATABASE}_20270101_040000_cron.dump"
 BACKEND = "mascope_prod_backend"
 FILE_CONVERTER = "mascope_prod_file_converter"
 
+#: One look at the two app containers.
+APP = ["inspect", "inspect"]
+REPLACE = ["drop", "create", "restore"]
 #: What a restore of an existing database runs, in order.
-GUARDED = ["check", "inspect", "inspect", "exists", "dump", "drop", "create", "restore"]
+GUARDED = ["check", *APP, "exists", "dump", *APP, *REPLACE]
 
 
 class FakeDocker:
@@ -40,6 +43,8 @@ class FakeDocker:
         self.backups = backups
         self.steps = []
         self.calls = []
+        #: Time limit of the last call of each program.
+        self.timeouts = {}
         #: Env served by each running app container; None names no env.
         self.running = {}
         self.stopped = {}
@@ -49,13 +54,20 @@ class FakeDocker:
         self.databases = {DATABASE}
         self.lookup_error = None
         self.dump_error = None
+        #: Raised by the docker exec client of a dump, which goes on without it.
+        self.dump_raises = None
+        #: What else happens while the dump is taken.
+        self.during_dump = lambda: None
+        #: Programs that fail in the container: an exit code, or an exception.
+        self.failing = {}
 
-    def __call__(self, cmd, **_kwargs):
+    def __call__(self, cmd, timeout=None, **_kwargs):
         self.calls.append(cmd)
         assert cmd[0] == "docker", cmd
         if cmd[1] == "inspect":
             return self._inspect(cmd)
         inner = cmd[4:] if cmd[2] == "-i" else cmd[3:]
+        self.timeouts[inner[0]] = timeout
         return getattr(self, f"_{inner[0]}")(cmd, inner)
 
     def _done(self, cmd, step=None, code=0, out="", err=""):
@@ -101,6 +113,11 @@ class FakeDocker:
 
     def _pg_dump(self, cmd, inner):
         name = inner[inner.index("--file") + 1].rsplit("/", 1)[-1]
+        self.during_dump()
+        if self.dump_raises:
+            (self.backups / name).write_bytes(b"partial")
+            self.steps.append("dump")
+            raise self.dump_raises
         if self.dump_error:
             return self._done(cmd, "dump", 1, err=self.dump_error)
         (self.backups / name).write_bytes(b"safety")
@@ -109,8 +126,21 @@ class FakeDocker:
     def _chown(self, cmd, _inner):
         return self._done(cmd)
 
-    def _rm(self, cmd, _inner):
-        return self._done(cmd, "remove")
+    def _pkill(self, cmd, _inner):
+        return self._cleanup(cmd, "stop")
+
+    def _rm(self, cmd, inner):
+        done = self._cleanup(cmd, "remove")
+        if done.returncode == 0:
+            (self.backups / inner[-1].rsplit("/", 1)[-1]).unlink(missing_ok=True)
+        return done
+
+    def _cleanup(self, cmd, step):
+        outcome = self.failing.get(step, 0)
+        if isinstance(outcome, BaseException):
+            self.steps.append(step)
+            raise outcome
+        return self._done(cmd, step, outcome, err=f"{step} refused")
 
     def _dropdb(self, cmd, _inner):
         return self._done(cmd, "drop")
@@ -288,7 +318,8 @@ def test_live_restores_under_a_running_app_and_warns(docker, said):
     result = _restore(DUMP, "--live", "--yes")
 
     assert result.exit_code == 0, result.output
-    assert docker.steps == GUARDED
+    # Warned about once: the second look is for an app nobody knew was up.
+    assert docker.steps == ["check", *APP, "exists", "dump", *REPLACE]
     [warning] = [message for level, message in said if level == "WARNING"]
     assert f"The backend is running on '{DATABASE}' (--live)" in warning
 
@@ -343,6 +374,32 @@ def test_a_docker_that_hangs_is_a_refusal(docker, said, monkeypatch):
     assert "timed out after 30s" in _errors(said)
 
 
+def test_an_app_started_during_the_safety_dump_is_a_refusal(docker, said):
+    docker.during_dump = lambda: docker.running.update({BACKEND: "default"})
+
+    result = _restore(DUMP, "--transfer", "--yes")
+
+    assert result.exit_code == 1, result.output
+    assert docker.steps == ["check", *APP, "exists", "dump", *APP]
+    assert f"The backend is running on '{DATABASE}'" in _errors(said)
+    assert _errors(said).endswith("--env default --transfer --live")
+    # What was dumped is a whole database, and stays.
+    assert len(_safety_dumps(docker)) == 1
+
+
+def test_an_app_started_while_the_question_waits_is_a_refusal(docker, monkeypatch):
+    def answer(*_args, **_kwargs):
+        docker.running[BACKEND] = "default"
+        return True
+
+    monkeypatch.setattr(prod_db.typer, "confirm", answer)
+
+    result = _restore(DUMP, "--skip-backup")
+
+    assert result.exit_code == 1, result.output
+    assert docker.steps == ["check", *APP, *APP]
+
+
 # --- the safety dump ------------------------------------------------------
 
 
@@ -386,6 +443,85 @@ def test_the_way_past_a_failed_dump_keeps_the_transfer_directory(docker, said):
     assert _errors(said).endswith("--env default --transfer --skip-backup")
 
 
+def _assert_dump_discarded(docker):
+    """This dump was stopped by the path it writes to, and then its file removed."""
+    assert docker.steps == ["check", *APP, "exists", "dump", "stop", "remove"]
+    [dumped] = docker.of("pg_dump")
+    path = dumped[dumped.index("--file") + 1]
+    assert docker.of("pkill") == [
+        ["docker", "exec", "mascope_prod_postgres", "pkill", "-f", path]
+    ]
+    assert docker.of("rm") == [
+        ["docker", "exec", "mascope_prod_postgres", "rm", "-f", path]
+    ]
+    assert _safety_dumps(docker) == []
+    # An operator who pressed Ctrl-C is waiting for these.
+    assert docker.timeouts["pkill"] == docker.timeouts["rm"] == 60
+
+
+# pkill exits 1 when the dump had already ended: nothing was left to stop.
+@pytest.mark.parametrize("stop_code", [0, 1])
+def test_a_safety_dump_that_times_out_is_stopped_and_removed(docker, said, stop_code):
+    docker.dump_raises = subprocess.TimeoutExpired(["docker"], 7200)
+    docker.failing = {"stop": stop_code}
+
+    result = _restore(DUMP, "--yes")
+
+    assert result.exit_code == 1, result.output
+    _assert_dump_discarded(docker)
+    assert "exceeded the 7200s timeout and was stopped" in _errors(said)
+    assert _errors(said).endswith("--env default --skip-backup")
+
+
+def test_an_interrupted_safety_dump_is_stopped_and_removed(docker, said):
+    docker.dump_raises = KeyboardInterrupt()
+
+    result = _restore(DUMP, "--yes")
+
+    # Click ends an interrupted command with 128 + SIGINT, not a traceback.
+    assert result.exit_code == 130, result.output
+    _assert_dump_discarded(docker)
+    assert _errors(said) == (
+        f"pg_dump of '{DATABASE}' was interrupted and stopped. "
+        "Its partial file was removed."
+    )
+
+
+@pytest.mark.parametrize(
+    ("failing", "reason"),
+    [
+        ({"stop": 2}, "pkill: stop refused"),
+        ({"remove": 1}, "rm: remove refused"),
+        (
+            {"stop": subprocess.TimeoutExpired(["docker"], 60)},
+            "pkill timed out after 60s",
+        ),
+    ],
+    ids=["stop", "remove", "hang"],
+)
+@pytest.mark.parametrize(
+    ("raised", "exit_code"),
+    [(subprocess.TimeoutExpired(["docker"], 7200), 1), (KeyboardInterrupt(), 130)],
+    ids=["timeout", "ctrl-c"],
+)
+def test_a_dump_that_cannot_be_cleaned_up_is_named(
+    docker, said, failing, reason, raised, exit_code
+):
+    docker.dump_raises = raised
+    docker.failing = failing
+
+    result = _restore(DUMP, "--yes")
+
+    assert result.exit_code == exit_code, result.output
+    # The file goes even when the stop failed.
+    assert docker.steps[-2:] == ["stop", "remove"]
+    assert "it may still be running there" in _errors(said)
+    assert reason in _errors(said)
+    [dumped] = docker.of("pg_dump")
+    assert dumped[dumped.index("--file") + 1] in _errors(said)
+    assert "was removed" not in _errors(said)
+
+
 @pytest.mark.parametrize(
     ("flags", "level"), [(["--yes"], "INFO"), ([], "WARNING")], ids=["yes", "asked"]
 )
@@ -395,7 +531,7 @@ def test_skip_backup_drops_without_a_safety_dump_and_says_so(
     result = _restore(DUMP, "--skip-backup", *flags, input="y\n")
 
     assert result.exit_code == 0, result.output
-    assert docker.steps == ["check", "inspect", "inspect", "drop", "create", "restore"]
+    assert docker.steps == ["check", *APP, *APP, *REPLACE]
     [(logged_at, _)] = [s for s in said if "--skip-backup" in s[1]]
     assert logged_at == level
 
@@ -471,6 +607,16 @@ def test_a_sync_into_a_served_env_is_refused(docker, staged):
 
     assert "drop" not in docker.steps
     # The staged dump is kept, so the command past the refusal can use it.
+    assert str(refused.value).endswith("--env default --transfer --live")
+
+
+def test_an_app_started_during_a_sync_s_safety_dump_is_a_refusal(docker, staged):
+    docker.during_dump = lambda: docker.running.update({FILE_CONVERTER: "default"})
+
+    with pytest.raises(RuntimeError, match="The file converter is running") as refused:
+        _sync._restore_local("prod", "default", staged)
+
+    assert docker.steps == ["check", *APP, "exists", "dump", *APP]
     assert str(refused.value).endswith("--env default --transfer --live")
 
 

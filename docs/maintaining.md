@@ -1092,7 +1092,10 @@ database as it was:
    `mascope prod down` does not do: it stops Postgres too. File Agents
    retry the uploads that fail meanwhile. `--live` restores with the app
    running all the same. An app that serves another environment is no
-   obstacle.
+   obstacle. The command looks again right before the drop, as the safety dump
+   can take hours. It does not look while the dump loads, so stop
+   [the update timer](#unattended-updates-the-timer) if it is on: an update
+   starts the app.
 3. **A safety dump of the database is taken** into
    `.runtime/database/backups/prod/`, and its path is printed. It needs as much
    free disk as any dump of that database, and the time of one. On a disk with
@@ -1109,9 +1112,10 @@ dropped SSH session does not cut it short. `--jobs N` (`-j N`) runs
 `pg_restore` with `N` parallel jobs, which loads the data and builds the
 indexes in parallel; keep `N` at or below the server's CPU core count.
 
-Interrupting a restore with Ctrl-C stops `pg_restore` inside the Postgres
-container too, and the command says so. After an interrupted or a failed
-restore the target database is incomplete: restore it again, or restore the
+Ctrl-C during the safety dump stops the dump and removes its partial file, and
+the database is as it was. Ctrl-C after that stops `pg_restore` inside the
+Postgres container too, and the command says so. After a restore that was
+interrupted or failed there, the target database is incomplete: restore it again, or restore the
 safety dump, before starting the stack. Pass `--skip-backup` then, as the
 incomplete database is not worth a dump. The read-only role's grants are
 issued only after a restore that finished.

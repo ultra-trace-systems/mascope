@@ -63,6 +63,7 @@ from mascope_cli.cmd.env._paths import (
 )
 from mascope_cli.cmd.env._ssh import cygwin_bin, get_identity_args, ssh_bash_args
 from mascope_cli.pg import (
+    check_app_stopped,
     check_restore,
     dirs,
     drop_database,
@@ -500,6 +501,8 @@ def _restore_local(mode: str, env_name: str, dump_file: Path) -> None:
 
     check_restore(mode, env_name, dump_file, transfer=True)
     take_safety_dump(mode, env_name, dump_file, transfer=True)
+    # Again: the app may have been started while the dump was taken.
+    check_app_stopped(mode, env_name, dump_file, transfer=True)
 
     runtime.logger.info(f"Dropping '{database}' in local {mode} container...")
     drop_database(container, db_cfg.user, database)
