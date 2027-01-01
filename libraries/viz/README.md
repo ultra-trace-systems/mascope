@@ -514,7 +514,10 @@ figure returned by `render.plotly(fig)` and shown without that page keeps
 the ticks of its full range: plotly.js keeps a list of ticks as it is. Its
 layout's `meta` names its time axes and their zones
 (`{"mascope_time_axes": {"xaxis": "Europe/Helsinki"}}`), for a page that
-would tick them again.
+would tick them again, and the instants each axis' marks reach, in
+milliseconds since 1970 UTC (`{"mascope_time_reach": {"xaxis": [low,
+high]}}`): plotly pads an axis' range beyond its marks, and the days the
+page names under the first tick are those of the marks in view.
 
 **The theme** (`mascope_viz.render.theme`) has a light and a dark variant
 of the web app's look: its grounds, IBM Plex Sans (DejaVu Sans where it is
