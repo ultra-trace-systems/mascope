@@ -633,6 +633,41 @@ async def test_the_runs_regimes_select_the_lists(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("asked", "named"),
+    [
+        ({}, ["any", "gated", "negative"]),
+        ({"polarities": {"positive"}}, ["any", "gated"]),
+        ({"polarities": {"negative"}}, ["any", "gated", "negative"]),
+        ({"polarities": {"positive", "negative"}}, ["any", "gated", "negative"]),
+        ({"licenses": ["public-domain"]}, ["any", "negative"]),
+    ],
+)
+async def test_sources_read_names_only_what_the_samples_and_licences_allow(
+    sync_engine, db_path, asked, named
+):
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from mascope_reference.known import sources_read
+
+    _seed(
+        sync_engine,
+        [
+            ({"name": "any"}, []),
+            ({"name": "gated", "license": "restricted"}, []),
+            ({"name": "negative", "polarity": "negative"}, []),
+        ],
+    )
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    try:
+        async with async_sessionmaker(engine)() as s:
+            read = await sources_read(s, None, **asked)
+    finally:
+        await engine.dispose()
+    assert [source.name for source in read] == named
+
+
+@pytest.mark.asyncio
 async def test_sources_read_names_every_list_and_whether_it_is_read(
     sync_engine, db_path
 ):
