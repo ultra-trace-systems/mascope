@@ -28,7 +28,7 @@ per peak - which is bounded by construction, because a peak's window is narrow.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from math import ceil, floor
 
@@ -36,7 +36,10 @@ import numpy as np
 
 from mascope_tools.composition import utils
 from mascope_tools.composition.config import UNSATURATION_COEFFICIENTS
-from mascope_tools.composition.exceptions import CompositionFinderWarning
+from mascope_tools.composition.exceptions import (
+    CompositionFinderWarning,
+    CompositionSearchStopped,
+)
 from mascope_tools.composition.models import Atom, CompositionSearchConfig
 
 
@@ -129,6 +132,7 @@ def build_neutral_grid(
     mass_max: float,
     max_rows: int = DEFAULT_MAX_GRID_ROWS,
     windows: Sequence[tuple[float, float]] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> NeutralGrid | None:
     """Enumerate every allowed composition whose mass falls in a range.
 
@@ -143,6 +147,10 @@ def build_neutral_grid(
         mechanism and per isotopologue line, spread over a range many daltons
         wide; the tree is walked once for them all, and the grid holds the rows
         of the windows instead of every row between them.
+    :param should_stop: Asked at every node of the walk, from the thread the
+        walk runs in. Only the rows kept are bounded, not the nodes visited, so
+        a caller that may lose interest passes this to end the walk.
+    :raises CompositionSearchStopped: When ``should_stop`` answered True.
     :return: The grid, or None when the box is too wide to hold at this range.
     """
     if windows is not None:
@@ -174,6 +182,7 @@ def build_neutral_grid(
         only_integer_unsaturation=config.only_integer_unsaturation,
         max_rows=max_rows,
         windows=windows,
+        should_stop=should_stop,
     )
     if enumerated is None:
         return None
@@ -266,6 +275,22 @@ def _unsaturation_coefficients(atoms: list[Atom]) -> list[int]:
     return coefficients
 
 
+def _tail_bounds(atoms: list[Atom]) -> tuple[list[float], list[float]]:
+    """Lightest and heaviest the atoms after each position can still contribute.
+
+    The bounds that let a branch be abandoned before its leaves are reached.
+    """
+    tail_min = [0.0] * len(atoms)
+    tail_max = [0.0] * len(atoms)
+    running_min = running_max = 0.0
+    for i in range(len(atoms) - 1, -1, -1):
+        tail_min[i] = running_min
+        tail_max[i] = running_max
+        running_min += atoms[i].min_count * atoms[i].mass
+        running_max += atoms[i].max_count * atoms[i].mass
+    return tail_min, tail_max
+
+
 def _enumerate(
     atoms: list[Atom],
     mass_min: float,
@@ -276,6 +301,7 @@ def _enumerate(
     only_integer_unsaturation: bool,
     max_rows: int,
     windows: Sequence[tuple[float, float]] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None] | None:
     """Depth-first walk of the count tree, keeping what lands in the mass range.
 
@@ -300,16 +326,7 @@ def _enumerate(
     minima = [atom.min_count for atom in atoms]
     maxima = [atom.max_count for atom in atoms]
     count_dtype = np.int16 if max(maxima, default=0) <= 32767 else np.int32
-    # Lightest and heaviest the atoms after position i can still contribute; the
-    # bounds that let a branch be abandoned before its leaves are reached.
-    tail_min = [0.0] * width
-    tail_max = [0.0] * width
-    running_min = running_max = 0.0
-    for i in range(width - 1, -1, -1):
-        tail_min[i] = running_min
-        tail_max[i] = running_max
-        running_min += minima[i] * masses[i]
-        running_max += maxima[i] * masses[i]
+    tail_min, tail_max = _tail_bounds(atoms)
 
     last = width - 1
     last_mass = masses[last]
@@ -375,6 +392,8 @@ def _enumerate(
                 flush()
 
     def walk(index: int, mass: float, unsaturation_sum: int) -> None:
+        if should_stop is not None and should_stop():
+            raise CompositionSearchStopped("The composition search was stopped")
         # The counts that could still reach the range, given what the atoms after
         # this one can add. The one-count slack on each side is the float margin
         # the finder has always carried here.

@@ -6,6 +6,8 @@ neutral grid's window: each read at its monoisotopic line, and with an
 isotopologue floor also at its other lines.
 """
 
+from collections.abc import Callable
+
 from mascope_tools.composition import isotopologues, utils
 from mascope_tools.composition.grid import NeutralGrid, build_neutral_grid
 from mascope_tools.composition.isotope_labels import get_ionization_mech_string_list
@@ -21,6 +23,7 @@ def find_compositions(
     config: CompositionSearchConfig,
     grid: NeutralGrid | None = None,
     isotopologue_floor: float | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[dict]:
     """Find molecular compositions whose ion lands on a target m/z.
 
@@ -47,6 +50,11 @@ def find_compositions(
         which is what a search walking a whole spectrum wants: there the
         isotopologues are claimed from the monoisotopic peak instead.
     :type isotopologue_floor: float, optional
+    :param should_stop: Asked throughout the search, from the thread it runs in:
+        once it answers True the search ends. Without it a search always runs to
+        its end.
+    :type should_stop: Callable[[], bool], optional
+    :raises CompositionSearchStopped: When ``should_stop`` answered True.
     :return: A list of dictionaries containing composition results, at most
         ``config.max_result_rows`` of them per ionization mechanism: the
         closest monoisotopic readings, and in the room they leave the closest
@@ -66,20 +74,8 @@ def find_compositions(
     )
 
     if grid is None:
-        windows = []
-        for index, mechanism in enumerate(mechanisms):
-            windows.append(_monoisotopic_window(target_mz, mechanism, mz_tolerance_da))
-            if offsets is not None:
-                windows.extend(
-                    isotopologues.isotopologue_windows(
-                        target_mz, mechanism, offsets[index], mz_tolerance_da
-                    )
-                )
-        grid = build_neutral_grid(
-            config,
-            0.0,
-            max((high for _, high in windows), default=-1.0),
-            windows=windows,
+        grid = _target_grid(
+            target_mz, config, mechanisms, offsets, mz_tolerance_da, should_stop
         )
     if grid is None:
         # Only reachable when a target's own windows - each a few ppm wide -
@@ -93,7 +89,12 @@ def find_compositions(
 
     for index, ionization_mechanism in enumerate(mechanisms):
         readings, rows = _monoisotopic_readings(
-            target_mz, mz_tolerance_da, ionization_mechanism, grid, config
+            target_mz,
+            mz_tolerance_da,
+            ionization_mechanism,
+            grid,
+            config,
+            should_stop,
         )
         # One cap for the mechanism, filled by the monoisotopic readings first.
         # A line reading is the weaker hypothesis - its ion's monoisotopic line
@@ -112,6 +113,7 @@ def find_compositions(
                     isotopologue_floor,
                     max_rows=room,
                     skip_rows=rows,
+                    should_stop=should_stop,
                 )
             )
         all_results.extend(readings)
@@ -119,6 +121,38 @@ def find_compositions(
     all_results.sort(key=lambda r: abs(r.composition_error_ppm))
 
     return [r.to_dict() for r in all_results]
+
+
+def _target_grid(
+    target_mz: float,
+    config: CompositionSearchConfig,
+    mechanisms: list[IonizationMechanism],
+    offsets: list[isotopologues.LineOffsets] | None,
+    tolerance_da: float,
+    should_stop: Callable[[], bool] | None,
+) -> NeutralGrid | None:
+    """The grid over one target's own windows, through every mechanism.
+
+    :param offsets: Each mechanism's line offsets, or None for a search that
+        reads the monoisotopic line alone.
+    :return: See :func:`grid.build_neutral_grid`.
+    """
+    windows = []
+    for index, mechanism in enumerate(mechanisms):
+        windows.append(_monoisotopic_window(target_mz, mechanism, tolerance_da))
+        if offsets is not None:
+            windows.extend(
+                isotopologues.isotopologue_windows(
+                    target_mz, mechanism, offsets[index], tolerance_da
+                )
+            )
+    return build_neutral_grid(
+        config,
+        0.0,
+        max((high for _, high in windows), default=-1.0),
+        windows=windows,
+        should_stop=should_stop,
+    )
 
 
 def _monoisotopic_window(
@@ -144,6 +178,7 @@ def _monoisotopic_readings(
     ionization_mechanism: IonizationMechanism,
     grid: NeutralGrid,
     config: CompositionSearchConfig,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[list[Result], range]:
     """The compositions whose ion's monoisotopic line lands on a target.
 
@@ -199,7 +234,7 @@ def _monoisotopic_readings(
             abs(ionization_mechanism.ion_mz(grid.mass[row]) - target_mz),
             row,
         )
-        for row in rows
+        for row in utils.until_stopped(rows, should_stop)
         if _makes_its_ion(grid.pyteomics_composition(row), ionization_mechanism)
     ]
     errors.sort()

@@ -1,12 +1,15 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import lru_cache
 
 from pyteomics.mass import Composition, calculate_mass
 
 from mascope_tools.composition.config import ELECTRON_MASS
 from mascope_tools.composition.custom_elements import CUSTOM_ELEMENTS
-from mascope_tools.composition.exceptions import CompositionFinderException
+from mascope_tools.composition.exceptions import (
+    CompositionFinderException,
+    CompositionSearchStopped,
+)
 from mascope_tools.composition.mechanism_notation import (
     AdductRow,
     MechanismNotationError,
@@ -772,3 +775,26 @@ def normalize_formula_with_isotopes(formula: str) -> str:
     normalized_formula = re.sub(r"\[\d+([A-Za-z]+)\]", r"\1", formula)
     normalized_formula = re.sub(r"([A-Z][a-z]?)\[\d+\]", r"\1", normalized_formula)
     return normalized_formula
+
+
+def until_stopped(
+    rows: Iterable[int], should_stop: Callable[[], bool] | None
+) -> Iterable[int]:
+    """The rows a search still has to read, for as long as it is wanted.
+
+    :param rows: The rows to hand on.
+    :param should_stop: Asked before each row; None never stops.
+    :raises CompositionSearchStopped: While iterating, once it answers True.
+    :return: The same rows, in the same order.
+    """
+    if should_stop is None:
+        return rows
+    return _checked(rows, should_stop)
+
+
+def _checked(rows: Iterable[int], should_stop: Callable[[], bool]) -> Iterable[int]:
+    """:func:`until_stopped` with a check to make."""
+    for row in rows:
+        if should_stop():
+            raise CompositionSearchStopped("The composition search was stopped")
+        yield row
