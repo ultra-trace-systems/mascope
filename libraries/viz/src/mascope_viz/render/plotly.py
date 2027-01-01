@@ -15,6 +15,7 @@ plotly is imported here alone, when a figure is drawn.
 """
 
 import html
+import math
 from importlib import resources
 from typing import Any
 
@@ -971,28 +972,61 @@ class _Drawing:
         self._labels(panel, row, column)
 
     def _labels(self, panel: Panel, row: int, column: int) -> None:
+        """The labels :func:`~.common.label_places` draws: those on their
+        first line as one text trace, a moved one as an annotation shifted
+        to its line, each with its mark's hover text; a panel where one
+        moved takes the y range that holds it."""
         import plotly.graph_objects as go
 
-        labelled = common.labelled(self.fig, panel)
-        if not len(labelled):
+        places = common.label_places(self.fig, panel, self.theme)
+        labels = places.labels
+        if not len(labels):
             return
-        hovers = list(labelled["hover"])
-        said = any(h is not None for h in hovers)
-        self._trace(
-            go.Scatter(
-                x=_values(labelled["x"].to_numpy()),
-                y=_values(labelled["y"].to_numpy()),
-                mode="text",
-                text=[escape(t) for t in labelled["text"]],
-                textposition="top center",
-                textfont={"size": self.theme.type.small, "color": self.theme.text},
-                showlegend=False,
-                hovertext=[escape(h or "") for h in hovers] if said else None,
-                hoverinfo="text" if said else "skip",
-            ),
-            row,
-            column,
-        )
+        first = labels[labels["line"] == 0]
+        if len(first):
+            hovers = list(first["hover"])
+            said = any(h is not None for h in hovers)
+            self._trace(
+                go.Scatter(
+                    x=_values(first["x"].to_numpy()),
+                    y=_values(first["y"].to_numpy()),
+                    mode="text",
+                    text=[escape(t) for t in first["text"]],
+                    textposition="top center",
+                    textfont={"size": self.theme.type.small, "color": self.theme.text},
+                    showlegend=False,
+                    hovertext=[escape(h or "") for h in hovers] if said else None,
+                    hoverinfo="text" if said else "skip",
+                ),
+                row,
+                column,
+            )
+        xref, yref = self._refs(row, column)
+        for point in labels[labels["line"] > 0].itertuples():
+            shift, edge = common.label_shift(point.line, point.down, self.theme)
+            x, y = float(point.x), float(point.y)
+            # An annotation on a log axis is placed by the logarithm
+            if panel.axes.x.scale == "log":
+                x = math.log10(x)
+            if panel.axes.y.scale == "log":
+                y = math.log10(y)
+            self.drawn.add_annotation(
+                text=escape(point.text),
+                xref=xref,
+                yref=yref,
+                x=x,
+                y=y,
+                xanchor="center",
+                yanchor=edge,
+                yshift=shift,
+                showarrow=False,
+                font={"size": self.theme.type.small, "color": self.theme.text},
+                hovertext=escape(point.hover) if point.hover is not None else None,
+            )
+        if places.y_range is not None:
+            self.drawn.update_yaxes(
+                row=row, col=column, range=[float(end) for end in places.y_range]
+            )
 
     def _sticks(self, panel: Panel, row: int, column: int) -> None:
         import plotly.graph_objects as go

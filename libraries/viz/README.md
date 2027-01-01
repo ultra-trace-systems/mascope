@@ -398,6 +398,18 @@ encoding takes and each option's default. What every figure shares:
   the whole panel.
 - **`hover`** on sticks is what plotly's hover text says of a stick and of
   its label, such as how often a peak was seen; matplotlib draws no hover.
+- **Crowded labels.** `top_n` labels a scatter's or a sticks panel's
+  largest marks, each just above its mark. They are placed largest mark
+  first. A label that would print over one already placed moves a line
+  further from its mark, up to two lines: up, or down for a stick under
+  the axis. If it still would, it is dropped, so the weaker mark gives
+  way. A dropped name is still in the figure's data, and on plotly in its
+  mark's hover text. A panel where a label moved grows its y range to
+  leave room for two more lines beyond its outermost labelled mark, unless
+  its `y` axis sets a range. Which line a label takes is decided once from
+  the same estimate of widths as the span labels, so both renderers draw
+  the same labels on the same lines. A panel whose labels do not collide
+  draws as before.
 - **Axes.** Each plotted panel has its own scale, range and label on each
   axis. A bars or box panel's x and a strip's rows are categories whatever
   their column holds, as are a text or a boolean column; they take neither

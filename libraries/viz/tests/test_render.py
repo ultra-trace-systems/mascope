@@ -23,7 +23,14 @@ import numpy as np
 import pandas as pd
 import pytest
 from fixtures import specs
-from fixtures.drawn import label_clashes
+from fixtures.drawn import (
+    label_clashes,
+    panel_axes,
+    placed_lines,
+    plotly_point_label_lines,
+    point_label_clashes,
+    point_label_lines,
+)
 from matplotlib.collections import PolyCollection, QuadMesh
 from matplotlib.patches import PathPatch, Rectangle
 from matplotlib.path import Path as MplPath
@@ -2048,6 +2055,180 @@ def test_a_top_point_without_a_label_is_passed_over():
     assert list(common.labelled(fig, fig.panels[0])["text"]) == ["b"]
 
 
+# --- crowded labels (MAS-1127) ----------------------------------------------------------
+
+
+def test_a_label_that_would_print_over_a_larger_marks_moves_out_then_drops():
+    """Four sticks half an m/z apart at nearly one height: the tallest
+    keeps its place, the next two move one and two lines up, the fourth
+    is dropped. Three under the axis move down, and the far one stays."""
+    fig = specs.crowded()
+    places = common.label_places(fig, fig.panels[0], theme.LIGHT)
+    labels = places.labels
+    assert list(labels["text"]) == [
+        "peak-1",
+        "peak-2",
+        "peak-3",
+        "peak-4",
+        "neg-1",
+        "neg-2",
+        "neg-3",
+        "far",
+    ]
+    assert list(labels["line"]) == [0, 1, 2, common.DROPPED, 0, 1, 2, 0]
+    assert list(labels["down"]) == [False] * 4 + [True] * 3 + [False]
+    # The dropped mark is weaker than each whose label it met
+    dropped = labels[labels["line"] == common.DROPPED]
+    assert (dropped["y"].abs().max() < labels["y"].abs().iloc[:3]).all()
+    points = common.label_places(fig, fig.panels[1], theme.LIGHT).labels
+    assert list(points["line"]) == [0, 1, 2, 0]
+    assert not points["down"].any()
+
+
+def test_a_label_moves_out_from_its_mark_up_or_under_the_axis_down():
+    assert common.label_shift(0, False, theme.LIGHT) == (common.LABEL_OFFSET, "bottom")
+    # A stick under the axis keeps line 0 above its tip, as before
+    assert common.label_shift(0, True, theme.LIGHT) == (common.LABEL_OFFSET, "bottom")
+    line = theme.LIGHT.type.small * common.LINE_HEIGHT
+    assert common.label_shift(2, False, theme.LIGHT) == pytest.approx(
+        (common.LABEL_OFFSET + 2 * line, "bottom")
+    )
+    shift, edge = common.label_shift(1, True, theme.LIGHT)
+    assert (shift, edge) == (-common.LABEL_OFFSET, "top")
+    shift, edge = common.label_shift(2, True, theme.LIGHT)
+    assert (shift, edge) == (pytest.approx(-common.LABEL_OFFSET - line), "top")
+
+
+def test_crowded_labels_stand_on_the_same_lines_on_both_backends():
+    fig = specs.crowded()
+    drawn = render.matplotlib(fig)
+    plotted = render.plotly(fig)
+    for index in range(len(fig.panels)):
+        lines = placed_lines(fig, index)
+        assert max(line for _, line in lines) == common.LABEL_MOVES
+        assert point_label_lines(drawn.axes[index]) == lines
+        assert sorted(plotly_point_label_lines(plotted, index)) == sorted(lines)
+    # Under the axis, a moved label hangs below its stick's tip
+    ax = drawn.axes[0]
+    moved = {t.get_text(): t for t in ax.texts}
+    for name in ("neg-2", "neg-3"):
+        assert moved[name].xyann[1] < 0
+        assert moved[name].get_verticalalignment() == "top"
+    notes = {a.text: a for a in plotted.layout.annotations}
+    assert notes["neg-2"].yshift < 0 and notes["neg-2"].yanchor == "top"
+    assert notes["peak-2"].yshift > 0 and notes["peak-2"].yanchor == "bottom"
+
+
+def test_crowded_labels_neither_overlap_nor_are_cut_off():
+    fig = specs.crowded()
+    assert point_label_clashes(render.matplotlib(fig), fig) == (0, 0)
+    # Each panel makes room for two more lines beyond its outermost mark,
+    # and plotly takes the same range
+    plotted = render.plotly(fig)
+    for index, axis in enumerate(("yaxis", "yaxis2")):
+        y_range = common.label_places(fig, fig.panels[index], theme.LIGHT).y_range
+        assert tuple(plotted.layout[axis].range) == pytest.approx(y_range)
+        assert render.matplotlib(fig).axes[index].get_ylim() == pytest.approx(y_range)
+    low, high = common.label_places(fig, fig.panels[0], theme.LIGHT).y_range
+    plot = theme.LIGHT.layout.panel * common.PLOT_HEIGHT_SHARE
+    line = theme.LIGHT.type.small * common.LINE_HEIGHT
+    assert (high - 1000) / (high - low) * plot == pytest.approx(
+        common.LABEL_OFFSET + 3 * line
+    )
+    assert (-990 - low) / (high - low) * plot == pytest.approx(
+        common.LABEL_OFFSET + 2 * line
+    )
+
+
+def test_a_dropped_label_keeps_its_name_in_the_hover_and_the_data():
+    fig = specs.crowded()
+    plotted = render.plotly(fig)
+    drawn = [text for text, _ in plotly_point_label_lines(plotted, 0)]
+    assert "peak-4" not in drawn
+    assert "peak-4" not in {t.get_text() for t in render.matplotlib(fig).axes[0].texts}
+    (sticks,) = [t for t in plotted.data if t.mode == "lines"]
+    assert "the stick or point peak-4" in sticks.text
+    assert "peak-4" in set(fig.data["name"])
+    # A moved label keeps its mark's hover
+    notes = {a.text: a for a in plotted.layout.annotations}
+    assert notes["peak-2"].hovertext == "the stick or point peak-2"
+
+
+def test_labels_that_do_not_collide_are_drawn_as_before():
+    """Every label on its first line, as one plotly text trace 4 points
+    above its mark, and the axis' own range on both backends."""
+    for fig in (specs.sticks(), specs.scatter()):
+        drawn = panel_axes(render.matplotlib(fig))
+        plotted = render.plotly(fig)
+        for index, panel in enumerate(fig.panels):
+            places = common.label_places(fig, panel, theme.LIGHT)
+            assert (places.labels["line"] == 0).all()
+            assert places.y_range is None
+            assert drawn[index].get_autoscaley_on()
+            texts = [t for t in drawn[index].texts if t.get_text()]
+            assert all(t.xyann == (0, 4) for t in texts)
+            assert all(t.get_verticalalignment() == "bottom" for t in texts)
+        assert not [a for a in plotted.layout.annotations if a.yref != "paper"]
+        assert all(plotted.layout[a].range is None for a in ("yaxis", "yaxis2"))
+
+
+def test_a_crowded_figure_is_the_same_bytes_on_every_run():
+    fig = specs.crowded()
+    assert _png(fig) == _png(fig)
+    assert render.plotly(fig).to_json() == render.plotly(fig).to_json()
+
+
+def test_a_point_label_on_log_axes_is_placed_by_the_logarithm():
+    """On log axes the boxes are placed by the logarithm, the range is in
+    log units, and plotly's annotation by the logarithm of its mark."""
+    data = pd.DataFrame(
+        {"x": [100.0, 100.5, 101.0, 1000.0], "y": [1e4, 9.99e3, 9.98e3, 10.0]}
+    )
+    data["name"] = ["one", "two", "three", "four"]
+    fig = Figure(
+        "log",
+        "Log",
+        panels=[
+            Panel(
+                "scatter",
+                axes={"x": {"scale": "log"}, "y": {"scale": "log"}},
+                encodings={"x": "x", "y": "y", "label": "name"},
+                options={"top_n": 4},
+            )
+        ],
+        data=data,
+    )
+    places = common.label_places(fig, fig.panels[0], theme.LIGHT)
+    assert list(places.labels["line"]) == [0, 1, 2, 0]
+    low, high = places.y_range
+    assert low < 1 < 4 < high < 6
+    plotted = render.plotly(fig)
+    notes = {a.text: a for a in plotted.layout.annotations}
+    assert (notes["two"].x, notes["two"].y) == pytest.approx(
+        (np.log10(100.5), np.log10(9.99e3))
+    )
+    assert tuple(plotted.layout.yaxis.range) == pytest.approx((low, high))
+    ax = render.matplotlib(fig).axes[0]
+    assert ax.get_ylim() == pytest.approx((10**low, 10**high))
+
+
+def test_a_spec_range_is_kept_and_labels_are_placed_on_it():
+    fig = specs.crowded()
+    panel = fig.panels[0]
+    ranged = Panel(
+        panel.primitive,
+        axes={"y": {"range": (-2000, 2000)}},
+        encodings=panel.encodings,
+        options=panel.options,
+        where=panel.where,
+    )
+    fig = Figure("r", "R", panels=[ranged], data=fig.data)
+    places = common.label_places(fig, ranged, theme.LIGHT)
+    assert places.y_range is None
+    assert (places.labels["line"] > 0).any()
+    assert render.matplotlib(fig).axes[0].get_ylim() == (-2000, 2000)
+
+
 def test_the_first_panel_to_name_a_groups_colour_wins():
     data = pd.DataFrame({"x": ["a", "b"], "y": [1.0, 2.0]})
     panels = [
@@ -3456,3 +3637,19 @@ def test_a_time_panel_with_no_rows_keeps_far_labels_on_the_first_line(share_x):
     )
     for panel in fig.panels:
         assert common.mark_lines(fig, panel, theme.LIGHT) == ([], [0, 0])
+
+
+def test_a_sticks_panel_makes_room_from_zero_where_its_sticks_stand():
+    """Sticks all above the axis rise from zero: the range a moved label
+    makes room in holds zero, widened a twentieth as the renderers widen
+    it, and grows upwards only."""
+    fig = specs.crowded()
+    rows = fig.data[(fig.data["part"] == "mirror") & (fig.data["y"] > 0)]
+    fig = Figure("up", "Up", panels=[fig.panels[0]], data=rows)
+    low, high = common.label_places(fig, fig.panels[0], theme.LIGHT).y_range
+    assert low == pytest.approx(-1000 / 20)
+    plot = theme.LIGHT.layout.panel * common.PLOT_HEIGHT_SHARE
+    line = theme.LIGHT.type.small * common.LINE_HEIGHT
+    assert (high - 1000) / (high - low) * plot == pytest.approx(
+        common.LABEL_OFFSET + 3 * line
+    )

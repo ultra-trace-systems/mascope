@@ -902,6 +902,184 @@ def labelled(fig: Figure, panel: Panel) -> pd.DataFrame:
     )
 
 
+#: The lines a point's label may move out from its first place, when it
+#: would print over a label placed before it.
+LABEL_MOVES = 2
+
+#: The line of a label that is not drawn (:func:`label_places`).
+DROPPED = -1
+
+#: CSS pixels between a mark and its label's first line: 4 points.
+LABEL_OFFSET = 16 / 3
+
+#: CSS pixels two labels' line boxes may share upright: less than the
+#: leading a line's height keeps above its text.
+LABEL_SLACK = 1.0
+
+#: The share of a panel's height its plot is estimated to take: the rest
+#: goes to its title and its x axis' ticks and title. Low, so that two
+#: labels the estimate keeps apart are apart when drawn.
+PLOT_HEIGHT_SHARE = 0.7
+
+
+@dataclass(frozen=True)
+class LabelPlaces:
+    """Where a scatter or sticks panel's labels stand.
+
+    :ivar labels: :func:`labelled`'s rows in its order, each with its
+        ``line`` (0 at its mark, as far as :data:`LABEL_MOVES` out, or
+        :data:`DROPPED`) and whether it moves ``down``: a label of a stick
+        under the axis, whose further lines are below its tip.
+    :ivar y_range: The y range the panel takes so that a moved label is not
+        cut off, in the axis' units (``log10`` of them on a log axis), or
+        None to keep the renderer's own: no label moved, or the spec sets
+        the range.
+    """
+
+    labels: pd.DataFrame
+    y_range: tuple[float, float] | None
+
+
+def label_shift(line: int, down: bool, theme: themes.Theme) -> tuple[float, str]:
+    """How far a label on *line* stands from its mark, in CSS pixels up
+    (down when negative), and the edge of its text there, ``"bottom"`` or
+    ``"top"``. Line 0 stands :data:`LABEL_OFFSET` above its mark; each
+    further line a line's height further out: up, or for a label that
+    moves *down* below its mark."""
+    height = theme.type.small * LINE_HEIGHT
+    if not down or line == 0:
+        return LABEL_OFFSET + line * height, "bottom"
+    return -(LABEL_OFFSET + (line - 1) * height), "top"
+
+
+def label_places(fig: Figure, panel: Panel, theme: themes.Theme) -> LabelPlaces:
+    """The line each of :func:`labelled`'s labels is drawn on, or that it
+    is dropped, alike for both renderers.
+
+    Labels are placed in :func:`labelled`'s order, the largest mark first.
+    A label whose box would print over one already placed moves a line
+    further from its mark (:func:`label_shift`), up to :data:`LABEL_MOVES`
+    lines; if it still would, it is dropped: the weaker mark gives way. A
+    label keeps its mark's x. Its box is estimated as a span's label's is
+    (:func:`text_width`, the plot's width from :func:`_x_pixels`), and the
+    plot's height as :data:`PLOT_HEIGHT_SHARE` of the panel's.
+
+    The boxes are placed on the y range that leaves room for
+    :data:`LABEL_MOVES` more lines beyond the outermost labelled mark; a
+    panel where a label moves takes that range, one where none does keeps
+    its own, on which its labels stand further apart still."""
+    labels = labelled(fig, panel).reset_index(drop=True)
+    down = (
+        labels["y"].to_numpy(dtype=float) < 0
+        if panel.primitive == "sticks"
+        else np.zeros(len(labels), dtype=bool)
+    )
+    labels["down"] = down
+    labels["line"] = 0
+    if len(labels) < 2:
+        return LabelPlaces(labels, None)
+    size = theme.type.small
+    x = labels["x"].to_numpy(dtype=float)
+    y = labels["y"].to_numpy(dtype=float)
+    if panel.axes.x.scale == "log":
+        x = np.log10(x)
+    if panel.axes.y.scale == "log":
+        y = np.log10(y)
+    low, scale, _ = _x_pixels(fig, panel, theme, [])
+    height = theme.layout.panel * PLOT_HEIGHT_SHARE
+    spec = panel.axes.y.range
+    if spec is not None:
+        y_low, y_high = (float(end) for end in spec)
+        if panel.axes.y.scale == "log":
+            y_low, y_high = math.log10(y_low), math.log10(y_high)
+        room = None
+    else:
+        y_low, y_high = room = _label_room(fig, panel, y, down, height, theme)
+    y_scale = height / (y_high - y_low) if y_high > y_low else 0.0
+    placed: list[tuple[float, float, float, float]] = []
+    lines = []
+    for at, tip, text, lower in zip(x, y, labels["text"], down):
+        centre = (at - low) * scale
+        half = text_width(text, size) / 2
+        line = DROPPED
+        for move in range(LABEL_MOVES + 1):
+            box = _label_box(centre, half, (tip - y_low) * y_scale, move, lower, theme)
+            if not any(_overlap(box, other) for other in placed):
+                placed.append(box)
+                line = move
+                break
+        lines.append(line)
+    labels["line"] = lines
+    moved = any(line > 0 for line in lines)
+    return LabelPlaces(labels, room if moved else None)
+
+
+def _label_box(
+    centre: float, half: float, tip: float, line: int, down: bool, theme: themes.Theme
+) -> tuple[float, float, float, float]:
+    """A label's estimated box, ``(left, right, bottom, top)`` in CSS
+    pixels, centred on *centre*, on *line* from its mark at *tip*."""
+    height = theme.type.small * LINE_HEIGHT
+    shift, edge = label_shift(line, down, theme)
+    bottom = tip + shift if edge == "bottom" else tip + shift - height
+    return (centre - half, centre + half, bottom, bottom + height)
+
+
+def _overlap(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    """Whether two label boxes print over one another, or stand less than
+    :data:`MARK_GAP` apart side by side. Boxes a line's height tall that
+    share less than :data:`LABEL_SLACK` of it do not: a line's leading
+    holds no text, so two labels on neighbouring lines of marks of nearly
+    one height stand apart."""
+    return (
+        a[0] < b[1] + MARK_GAP
+        and b[0] < a[1] + MARK_GAP
+        and a[2] < b[3] - LABEL_SLACK
+        and b[2] < a[3] - LABEL_SLACK
+    )
+
+
+def _label_room(
+    fig: Figure,
+    panel: Panel,
+    tips: np.ndarray,
+    down: np.ndarray,
+    height: float,
+    theme: themes.Theme,
+) -> tuple[float, float]:
+    """The y range, in the axis' units, that holds *panel*'s marks as the
+    renderers widen them (a twentieth each side) and leaves room beyond
+    each labelled mark at *tips* for its label's first line and
+    :data:`LABEL_MOVES` more: above the mark, and below it too for one
+    that moves *down*, on a plot *height* CSS pixels tall."""
+    values = fig.frame(panel)[panel.encodings["y"]]
+    values = on_scale(numbers(values), panel.axes.y.scale)
+    if panel.axes.y.scale == "log":
+        values = np.log10(values)
+    values = values[np.isfinite(values)]
+    ends = [float(values.min()), float(values.max())] if values.size else []
+    if panel.primitive == "sticks":
+        ends.append(0.0)  # a stick stands on zero, on a linear axis
+    ends += [float(t) for t in tips]
+    low, high = min(ends), max(ends)
+    pad = (high - low) / 20 if high > low else 0.5
+    low, high = low - pad, high + pad
+    line = theme.type.small * LINE_HEIGHT
+    up_share = (LABEL_OFFSET + (LABEL_MOVES + 1) * line) / height
+    down_share = (LABEL_OFFSET + LABEL_MOVES * line) / height
+    ups, downs = tips[~down], tips[down]
+    if up_share + (down_share if downs.size else 0.0) >= 0.9:
+        return low, high  # a panel too short to make room in
+    span = high - low
+    for _ in range(200):
+        top = max([high, *(float(t) + up_share * span for t in ups)])
+        bottom = min([low, *(float(t) - down_share * span for t in downs)])
+        if top - bottom <= span * (1 + 1e-12):
+            break
+        span = top - bottom
+    return bottom, top
+
+
 # --- tables ---------------------------------------------------------------------------------
 
 
@@ -1122,14 +1300,12 @@ def _mark_places(
     )
     if not labelled:
         return places
-    low, high = _x_extent(fig, panel, [at for at, _, _ in marks])
-    plot = theme.layout.width * PLOT_SHARE / min(fig.columns, len(fig.panels))
-    scale = plot / (high - low) if high > low else 0.0
+    low, scale, plot = _x_pixels(fig, panel, theme, [at for at, _, _ in marks])
     size = theme.type.small
     drawn = []
     for at, text, key in labelled:
         start = (at - low) * scale
-        width = (len(text) + 1) * size * CHAR_WIDTH
+        width = text_width(" " + text, size)
         if plot < start + width and width <= plot:
             drawn.append((start - width, start, "right", key))
         else:
@@ -1147,6 +1323,25 @@ def _mark_places(
         ends[line] = right + MARK_GAP
         places[key] = (line, anchor)
     return places
+
+
+def text_width(text: str, size: float) -> float:
+    """The width *text* is estimated to take at type of *size*, in CSS
+    pixels: :data:`CHAR_WIDTH` a character, as plotly cannot measure
+    text."""
+    return len(text) * size * CHAR_WIDTH
+
+
+def _x_pixels(
+    fig: Figure, panel: Panel, theme: themes.Theme, marks: list[float]
+) -> tuple[float, float, float]:
+    """Where *panel*'s x axis is estimated to put a value, in CSS pixels
+    from the plot's left edge: the low end of :func:`_x_extent` and the
+    pixels per unit, with the plot's estimated width, :data:`PLOT_SHARE`
+    of the figure's divided among its columns."""
+    low, high = _x_extent(fig, panel, marks)
+    plot = theme.layout.width * PLOT_SHARE / min(fig.columns, len(fig.panels))
+    return low, (plot / (high - low) if high > low else 0.0), plot
 
 
 def _at(value: Any) -> float:
