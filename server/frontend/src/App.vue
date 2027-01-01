@@ -1,5 +1,6 @@
 <script setup>
-import BlockUI from 'primevue/blockui'
+import { watch } from 'vue'
+
 import ConfirmDialog from 'primevue/confirmdialog'
 import Message from 'primevue/message'
 import Panel from 'primevue/panel'
@@ -25,6 +26,12 @@ import {
 } from '@/lib/panes'
 
 const { connected } = api
+
+// The overlay below stops the pointer; letting go of the focused field stops
+// the keyboard too.
+watch(connected, (up) => {
+  if (!up) document.activeElement?.blur()
+})
 
 const app = useApp()
 const toaster = createToaster(useToast())
@@ -105,13 +112,18 @@ app.ui.notification.on('*', (notification) => {
   <BaseUpdateBanner />
   <BaseStaleBanner />
 
-  <!-- Disconnected - Block UI with an overlay and show an error message -->
-  <BlockUI :blocked="!connected" fullScreen />
-  <div v-if="!connected" class="connection-message">
-    <Message size="large" severity="error" icon="pi pi-times-circle"
-      >No connection to the server</Message
-    >
-  </div>
+  <!-- Disconnected - Cover the page and show an error message. Not PrimeVue's
+       BlockUI: it takes its mask away from a timer that the end of its own fade
+       can cancel, which leaves the page covered by an invisible mask after the
+       reconnect. -->
+  <template v-if="!connected">
+    <div class="connection-overlay" />
+    <div class="connection-message">
+      <Message size="large" severity="error" icon="pi pi-times-circle"
+        >No connection to the server</Message
+      >
+    </div>
+  </template>
 </template>
 
 <style>
@@ -128,6 +140,13 @@ app.ui.notification.on('*', (notification) => {
 }
 strong {
   opacity: 0.5;
+}
+/* Above every PrimeVue dialog and menu, which count up from about 1000 */
+.connection-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9997;
+  background: var(--p-mask-background);
 }
 .connection-message {
   position: fixed;
