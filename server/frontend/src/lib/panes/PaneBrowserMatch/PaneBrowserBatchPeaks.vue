@@ -273,12 +273,12 @@ const engineTierTooltip = (row) => {
         `consensus across the samples gives ${tierName(row.consensus_tier)}${said}`
 }
 
-// The batch peak's own level (`level`, step 5.8c): read off its members' runs
-// and the batch's isotope checks, with its two lines, and how the members
-// split (`member_levels`) in its hover. Where no level of the batch stands -
-// its level stage never ran, or the reading moved since - the level stated
-// of most of its members (`member_level`, a tie reading as the weaker), as
-// the hover says. Offered only where some batch peak shown carries one.
+// The batch peak's own level (`level`): its members read together as one
+// reading, with its two lines, and how the members split (`member_levels`) in
+// its hover. Where no level of the batch stands - its level stage never ran, or
+// the reading moved since - the level stated of most of its members
+// (`member_level`, a tie reading as the weaker), as the hover says. Offered
+// only where some batch peak shown carries one.
 //
 // Where the batch-level verdict on the row's present claim states a level of
 // its own, the column shows the claim's in its place (readerLevel), and the

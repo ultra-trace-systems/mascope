@@ -3528,7 +3528,7 @@ describe('PaneBrowserBatchPeaks identification level', () => {
         ? {
             ...bp,
             level: '4a',
-            level_evidence: "two rivals out: two by the batch's isotope checks",
+            level_evidence: 'the split is pinned; its own 13C count agrees over 12 files',
             level_lift: 'MS/MS'
           }
         : bp
@@ -3538,8 +3538,8 @@ describe('PaneBrowserBatchPeaks identification level', () => {
     const chip = cells['bp-2'].find('.level-tag')
     expect(chip.attributes('data-level')).toBe('4a')
     const tooltip = chip.attributes('data-tooltip')
-    expect(tooltip).toContain("Source: the batch - read off its members' runs")
-    expect(tooltip).toContain("Why: two rivals out: two by the batch's isotope checks")
+    expect(tooltip).toContain('Source: the batch - its samples read together')
+    expect(tooltip).toContain('Why: the split is pinned; its own 13C count agrees over 12 files')
     expect(tooltip).toContain('Stated of the members: 2 members at 5a')
     expect(tooltip).not.toContain("not the batch peak's own")
     // Where none stands, the members' level as before.
@@ -4016,7 +4016,7 @@ describe('PaneBrowserBatchPeaks identification level', () => {
       wrapper.findAll('.column-stub [data-tooltip]').map((span) => [span.text(), span])
     )
     expect(headers.Level.attributes('data-tooltip')).toMatch(/^Identification level/)
-    // The batch's own level, else the members' (step 5.8c).
+    // What the level is; where it comes from is behind the click.
     expect(headers.Level.attributes('data-tooltip')).toContain(
       'Identification level of the consensus formula across the batch'
     )

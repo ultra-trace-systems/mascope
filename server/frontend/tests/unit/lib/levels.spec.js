@@ -527,8 +527,10 @@ describe('levelTooltip source line', () => {
     expect(levelTooltip({ level: '4a', source: 'batch', fromBatch: true })).toContain(
       BATCH_SOURCE_LINE
     )
-    expect(BATCH_SOURCE_LINE).toContain(
-      "this row is the batch ledger's reading, not a run of this sample's"
+    expect(BATCH_SOURCE_LINE).toBe(
+      "Source: the batch - its batch peak's own level, its samples read together, with the " +
+        "facts only the batch has; this row is the batch ledger's reading, not a run of this " +
+        "sample's"
     )
   })
 })
@@ -588,10 +590,10 @@ describe("where a batch peak's level comes from", () => {
   })
 })
 
-describe("a batch peak's own level (step 5.8c)", () => {
+describe("a batch peak's own level", () => {
   const row = {
     level: '4a',
-    level_evidence: "two rivals out: one by the batch's isotope checks",
+    level_evidence: 'the split is pinned; its own 13C count agrees over 12 files',
     level_lift: 'MS/MS',
     member_level: '5a',
     member_levels: { '4a': 1, '5a': 3 }
@@ -600,7 +602,7 @@ describe("a batch peak's own level (step 5.8c)", () => {
   it('is the ledger row level with its two lines', () => {
     expect(batchLevelOf(row)).toEqual({
       level: '4a',
-      evidence: "two rivals out: one by the batch's isotope checks",
+      evidence: 'the split is pinned; its own 13C count agrees over 12 files',
       lift: 'MS/MS'
     })
   })
@@ -613,8 +615,10 @@ describe("a batch peak's own level (step 5.8c)", () => {
 
   it("names the batch as its source and keeps the members' split in its hover", () => {
     const text = batchLevelTooltip(row)
-    expect(text).toContain("Source: the batch - read off its members' runs")
-    expect(text).toContain("Why: two rivals out: one by the batch's isotope checks")
+    expect(text.split('\n')).toContain(
+      'Source: the batch - its samples read together, with the facts only the batch has'
+    )
+    expect(text).toContain('Why: the split is pinned; its own 13C count agrees over 12 files')
     expect(text).toContain('Would lift it: MS/MS')
     expect(text).toContain('Stated of the members: 1 member at 4a, 3 at 5a')
   })
@@ -644,23 +648,32 @@ describe('a bucket on the batch ledger (MAS-1634)', () => {
 describe("the batch's level on a sample's row", () => {
   const record = {
     level: '4a',
-    evidence: 'the lock puts out C4H9N2O3P',
+    evidence: 'the split is pinned; its own 13C count agrees over 12 files',
     lift: 'MS/MS',
-    stated: '5a',
     borrowed: true,
+    batch_peak_id: 'bp-1',
     batch_level: '4a'
   }
 
-  it("is marked as the batch's, with what the row's run stated", () => {
+  it("is marked as the batch's, and says the row's own reads its sample alone", () => {
     const shown = borrowedLevelOf(record)
-    expect(shown).toMatchObject({ level: '4a', stated: '5a', lift: 'MS/MS' })
-    expect(shown.name).toBe(levelMeta('4a').name)
-    expect(shown.tooltip).toContain("Source: the batch - its isotope checks read this row's")
-    expect(shown.tooltip).toContain("the row's run stated 5a")
-    expect(shown.tooltip).toContain('Why: the lock puts out C4H9N2O3P')
+    expect(shown).toEqual({
+      level: '4a',
+      name: levelMeta('4a').name,
+      evidence: record.evidence,
+      lift: 'MS/MS',
+      tooltip: shown.tooltip
+    })
+    expect(shown.tooltip.split('\n')).toContain(
+      'Source: the batch - its samples read together, with the facts only the batch has; ' +
+        "the row's own level reads this sample alone"
+    )
+    expect(shown.tooltip).toContain(
+      'Why: the split is pinned; its own 13C count agrees over 12 files'
+    )
   })
 
-  it('is none where the batch moves nothing or the record is no borrowed level', () => {
+  it('is none where the two agree or the record is no borrowed level', () => {
     expect(borrowedLevelOf(null)).toBeNull()
     expect(borrowedLevelOf({ ...record, borrowed: false })).toBeNull()
     expect(borrowedLevelOf({ ...record, level: 'x' })).toBeNull()

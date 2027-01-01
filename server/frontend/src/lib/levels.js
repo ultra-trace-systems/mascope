@@ -383,13 +383,19 @@ function sourceLine(source, engineLevel, fromBatch, about) {
 }
 
 /**
+ * How the batch reaches a level of its own: its members pooled as one reading,
+ * with the facts only a batch has (batch_level.py).
+ */
+const BATCH_READ = 'its samples read together, with the facts only the batch has'
+
+/**
  * Whose level a row shows where it is the batch peak's own: the row is the
  * batch's reading of this sample's peak, so the level the batch states of that
  * reading is about the same one.
  */
 export const BATCH_SOURCE_LINE =
-  "Source: the batch - its batch peak's own level, read off its members' runs and its " +
-  "isotope checks; this row is the batch ledger's reading, not a run of this sample's"
+  `Source: the batch - its batch peak's own level, ${BATCH_READ}; ` +
+  "this row is the batch ledger's reading, not a run of this sample's"
 
 /**
  * Whose level a row shows where the batch stated it of this sample's own peak,
@@ -748,10 +754,9 @@ export function unstatedLines(unstated) {
 }
 
 /**
- * The level a batch peak states of its own (step 5.8c), read off its members'
- * runs and the batch's isotope checks: the ledger's `level` with its two lines,
- * or null where no level of the batch stands and the members' level is all the
- * row has.
+ * The level a batch peak states of its own, its members pooled as one reading:
+ * the ledger's `level` with its two lines, or null where no level of the batch
+ * stands and the members' level is all the row has.
  *
  * @param {object} row a batch ledger row
  * @returns {?{level: string, evidence: ?string, lift: ?string}}
@@ -779,7 +784,7 @@ export function batchLevelTooltip(row) {
   const summary = memberLevelsSummary(row.member_levels)
   return [
     levelMeta(own.level).description,
-    "Source: the batch - read off its members' runs and its isotope checks",
+    `Source: the batch - ${BATCH_READ}`,
     own.evidence ? `Why: ${own.evidence}` : null,
     own.lift ? `Would lift it: ${own.lift}` : null,
     summary ? `Stated of the members: ${summary}` : null
@@ -841,28 +846,24 @@ export function batchShownLevelTooltip(row, shown) {
 }
 
 /**
- * The batch's level on a sample's row, where the batch's isotope checks move
- * the row's own (`batch_level` of the detail read): the level, marked as the
- * batch's, with the level the row's run stated. Null where the batch moves
- * nothing.
+ * The batch's level on a sample's row, where it differs from the row's own
+ * (`batch_level` of the detail read): the level of the batch peak the row's
+ * peak sits in, marked as the batch's. Null where the two agree.
  *
  * @param {?object} record the detail's `batch_level`
- * @returns {?{level: string, name: string, evidence: ?string, lift: ?string, stated: ?string, tooltip: string}}
+ * @returns {?{level: string, name: string, evidence: ?string, lift: ?string, tooltip: string}}
  */
 export function borrowedLevelOf(record) {
   const meta = levelMeta(record?.level)
   if (!meta || !record.borrowed) return null
-  const stated = isStated(record.stated) ? record.stated : null
   return {
     level: record.level,
     name: meta.name,
     evidence: record.evidence ?? null,
     lift: readableLift(record.lift ?? null),
-    stated,
     tooltip: [
       meta.description,
-      "Source: the batch - its isotope checks read this row's own rivals" +
-        (stated ? `; the row's run stated ${stated}` : ''),
+      `Source: the batch - ${BATCH_READ}; the row's own level reads this sample alone`,
       record.evidence ? `Why: ${record.evidence}` : null,
       record.lift ? `Would lift it: ${readableLift(record.lift)}` : null
     ]
