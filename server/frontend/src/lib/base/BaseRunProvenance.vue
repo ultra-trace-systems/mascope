@@ -180,7 +180,15 @@ const fromConfig = (source) => (source === 'config' ? ' (set for this run)' : ''
 // of it, and its context is the profile's.
 const AUTO_CONTEXT = {
   batch: ', the one set for the batch',
-  dataset: ', the one set for the dataset'
+  dataset: ', the one set for the dataset',
+  environment: ", the one set by the sample's environments"
+}
+// A run under environments read only the lists they select: it names them. A
+// run under none (regimes null) read every list, as before environments.
+const listsRead = (record) => {
+  if (!Array.isArray(record.regimes)) return null
+  const names = listed(record.lists_read).map((source) => source.name)
+  return `Reference lists its environments select: ${names.length ? names.join(', ') : 'none'}`
 }
 // A TOF's window the sample's own fitted width bounded says so, with the
 // instrument class's window it was bounded from (step 3.6).
@@ -218,6 +226,7 @@ const chemistryTooltip = computed(() => {
       ? `m/z window: ${record.mz_precision_ppm} ppm${windowFrom(record)}`
       : null,
     channels.length ? `Also searched through: ${channels.join(', ')}` : null,
+    listsRead(record),
     unconfigured.length
       ? `Seen in the spectrum, but no ionization mechanism is set up for them, so not searched: ${unconfigured.join(', ')}`
       : null

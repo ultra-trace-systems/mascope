@@ -29,6 +29,10 @@ from mascope_backend.api.new.peak_assignments.config import (
     DEFAULT_PROFILE,
     PeakAssignmentConfig,
 )
+from mascope_backend.api.new.peak_assignments.environments import (
+    UNTAGGED,
+    EnvironmentReading,
+)
 from mascope_tools.composition.formula_shape import graded_in
 from mascope_tools.composition.measurement_model import MeasurementModel
 from mascope_tools.composition.mechanism_notation import mechanism_key
@@ -84,6 +88,11 @@ SOURCE_FITTED_WIDTH = "fitted_width"
 #: and either before the reagent profile's default.
 SOURCE_BATCH = "batch"
 SOURCE_DATASET = "dataset"
+
+#: Where the context came from when a run on ``auto`` took the one context the
+#: sample's environments name (``docs/dev/sample_filters_and_metadata.md``,
+#: 4.6): after the batch's and the dataset's, before the profile's default.
+SOURCE_ENVIRONMENT = "environment"
 
 
 @dataclass(frozen=True)
@@ -147,8 +156,10 @@ class ResolvedProfile:
         through the mode's mechanism, and stays secondary.
     :param context_source: Where the context came from: :data:`SOURCE_CONFIG`
         when the run named it, :data:`SOURCE_BATCH` or :data:`SOURCE_DATASET`
-        when the run asked ``auto`` and the data named one, and
-        :data:`SOURCE_PROFILE` when it fell to the reagent profile's default.
+        when the run asked ``auto`` and the data named one,
+        :data:`SOURCE_ENVIRONMENT` when the sample's environments named one,
+        and :data:`SOURCE_PROFILE` when it fell to the reagent profile's
+        default.
     :param named_context: What the sample's batch and dataset named, whether
         or not the run took it.
     :param fitted_window: Where the sample's fitted width bounded the
@@ -162,6 +173,13 @@ class ResolvedProfile:
         (``sample_mechanisms.given_secondary_channels``). The pass that
         measures it judges such a reading as an opened channel's, as a run of
         the sample that opened the channel does (MAS-1039).
+    :param environments: What the environments of the sample's batch say
+        (``environments.EnvironmentReading``): the regimes Stage A reads the
+        lists under, and the contexts the sample's own name.
+    :param lists_read: Each active compound source and whether the run reads
+        it (``mascope_reference.known.sources_read``), as the snapshot names
+        them; None where the run did not read them, as a resolution outside a
+        run does not.
     """
 
     profile: ReagentProfile
@@ -181,6 +199,14 @@ class ResolvedProfile:
     fitted_window: dict | None = None
     nox_skeleton: bool = False
     given_channels: tuple[str, ...] = ()
+    environments: EnvironmentReading = UNTAGGED
+    lists_read: tuple[dict, ...] | None = None
+
+    @property
+    def regimes(self) -> frozenset[str] | None:
+        """The regimes Stage A reads the reference lists under; None reads
+        every list (``environments.EnvironmentReading.regime_set``)."""
+        return self.environments.regime_set
 
     @property
     def minor_channels(self) -> frozenset[str]:
@@ -350,6 +376,20 @@ class ResolvedProfile:
             "partner_gated_channels": sorted(self.partner_gated_channels),
             "channel_evidence": evidence_records(self.channel_evidence),
             "unavailable_channels": list(self.unavailable_channels),
+            # The environments of the sample and its batch, the regimes they
+            # read the lists under (null: every list), and the id and version
+            # of every active list with whether it was read (4.6).
+            "environments": self.environments.record(),
+            "regimes": (
+                None
+                if self.environments.regimes is None
+                else list(self.environments.regimes)
+            ),
+            "lists_read": (
+                None
+                if self.lists_read is None
+                else [dict(source) for source in self.lists_read]
+            ),
         }
 
 
@@ -464,6 +504,7 @@ def resolve_profile(
     instrument_type: str | None = None,
     polarity: str | None = None,
     named_context: NamedContext | None = None,
+    environments: EnvironmentReading | None = None,
 ) -> ResolvedProfile:
     """Resolve one run's assignment profile.
 
@@ -487,6 +528,12 @@ def resolve_profile(
         the identity profile keeps ``none``, since naming that profile is how
         a run switches the layer off. A name the library no longer knows is
         passed over for the profile's default rather than failing the run.
+    :param environments: What the environments of the sample's batch say. A
+        run on ``auto`` whose batch and dataset name no context takes the one
+        context the sample's own environments name, before the profile's
+        default; none, or several, fall to the default. The identity profile
+        keeps ``none`` here too. The regimes ride on the resolution for
+        Stage A whatever the context.
     :raises KeyError: The config names a profile or context that does not exist.
     :return: The resolution, ready to configure the search and be snapshotted.
     """
@@ -501,7 +548,10 @@ def resolve_profile(
         profile = get_reagent_profile(requested_profile)
 
     named_context = named_context or NamedContext()
+    environments = environments or UNTAGGED
     named = named_context.named()
+    if named is None and environments.context is not None:
+        named = (environments.context, SOURCE_ENVIRONMENT)
     context = None
     if requested_context.lower() != AUTO:
         context = get_chemistry_context(requested_context)
@@ -546,6 +596,7 @@ def resolve_profile(
         context_source=context_source,
         named_context=named_context,
         nox_skeleton=nox_skeleton_applies(profile, context, instrument_type),
+        environments=environments,
     )
 
 
@@ -559,12 +610,15 @@ class SampleChemistry:
     :param samples: How many samples carry this mode at this polarity.
     :param instrument_type: The samples' instrument class (``"orbi"`` or
         ``"tof"``), which decides the m/z window; None when it cannot be read.
+    :param environments: What the samples' environments say; the samples of
+        one group carry the same environments, so they name the same contexts.
     """
 
     mechanism_notations: tuple[str, ...]
     polarity: str | None
     samples: int = 1
     instrument_type: str | None = None
+    environments: EnvironmentReading = UNTAGGED
 
 
 def preview_resolutions(
@@ -595,12 +649,15 @@ def preview_resolutions(
             instrument_type=chemistry.instrument_type,
             polarity=chemistry.polarity,
             named_context=named_context,
+            environments=chemistry.environments,
         )
         key = (
             resolved.profile.name,
             resolved.context.name,
             chemistry.polarity or "",
             resolved.mz_precision_ppm,
+            resolved.context_source,
+            chemistry.environments.context_reading,
         )
         preview = previews.get(key)
         if preview is None:
@@ -613,6 +670,9 @@ def preview_resolutions(
                 "context_label": resolved.context.label,
                 "requested_context": resolved.requested_context,
                 "context_source": resolved.context_source,
+                # How the samples' environments named a context, whether or
+                # not the run takes it (environments.CONTEXT_*).
+                "environment_context": chemistry.environments.context_reading,
                 "element_ranges": resolved.element_ranges,
                 "mz_precision_ppm": resolved.mz_precision_ppm,
                 "polarity": chemistry.polarity,

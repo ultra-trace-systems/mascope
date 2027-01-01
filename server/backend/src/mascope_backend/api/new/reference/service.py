@@ -79,6 +79,7 @@ async def known_listings(
     licenses: list[str] | None = None,
     ceiling: KnownWindow | None = None,
     polarity: str | None = None,
+    regimes: frozenset[str] | None = None,
 ) -> dict[str, dict]:
     """What the reference lists name each formula as, where a run would match it.
 
@@ -91,6 +92,8 @@ async def known_listings(
     :param licenses: Keep only records under these licences; None keeps all.
     :param ceiling: The chemistry context's ceiling, or None for none.
     :param polarity: ``positive`` or ``negative``, or None for any.
+    :param regimes: The regimes the run read the lists under; None reads
+        every list (``mascope_reference.selection.SourceSelection.read_for``).
     :return: Per formula a list names, its identities as dicts and the count of
         records that name it, the ones past the identity cap included.
     """
@@ -101,6 +104,7 @@ async def known_listings(
             licenses=None if licenses is None else set(licenses),
             ceiling=ceiling,
             polarity=polarity,
+            regimes=regimes,
         )
     return {
         formula: {

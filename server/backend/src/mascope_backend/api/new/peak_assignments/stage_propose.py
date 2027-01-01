@@ -121,6 +121,7 @@ async def _propose_known_set(ctx: RunContext) -> None:
         inherited_model=None if plan is None else plan.model,
         inherited_envelope=None if plan is None else plan.envelope,
         resolution=ctx.resolution,
+        regimes=ctx.resolved_profile.regimes,
     )
     runtime.logger.info(
         f"Stage A assigned {len(ctx.stage_a)} of {len(ctx.peaks_df)} peaks from "
@@ -508,6 +509,7 @@ async def _listed_known(ctx: RunContext, mechanisms) -> pd.DataFrame:
         known_window=ctx.resolved_profile.context.known_window,
         resolution=ctx.resolution,
         lines=False,
+        regimes=ctx.resolved_profile.regimes,
     )
 
 

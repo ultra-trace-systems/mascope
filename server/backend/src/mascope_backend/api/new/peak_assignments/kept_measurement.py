@@ -191,7 +191,8 @@ async def kept_lists(
     (``stage_propose._propose_given``), read once for the whole of the batch's pass
     at the same inputs: the resolving power the lists' lines are resolved at,
     the mode's mechanisms and the ones the lists are read through, the
-    envelope floor, the known window and the purity.
+    envelope floor, the known window, the regimes the lists are read under and
+    the purity.
 
     :param ctx: The stage list's pass, its chemistry resolved.
     :param reader: Reads the lists at the pass's inputs.
@@ -205,6 +206,7 @@ async def kept_lists(
         tuple(ctx.mechanism_ids),
         tuple(m.ionization_mechanism_id for m in ctx.judged_mechanisms),
         ctx.resolved_profile.context.known_window,
+        ctx.resolved_profile.regimes,
         _purity(),
     )
     if key not in reads.lists:

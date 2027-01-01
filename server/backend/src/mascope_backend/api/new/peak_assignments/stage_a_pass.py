@@ -199,6 +199,7 @@ async def _read_known_set(
     *,
     known_window: KnownWindow | None,
     resolution: Callable[[float], float] | None | object,
+    regimes: frozenset[str] | None = None,
 ) -> StageAKnown:
     """The known set :func:`_stage_a_first_pass` matches, with the lines of
     only the reference ions that may reach one of the sample's peaks
@@ -207,6 +208,8 @@ async def _read_known_set(
     :param mechanisms: The mode's mechanism ids, which the target library is
         read through, and the mechanisms the reference lists are read through.
     :param excluded_peak_ids: The peaks another pass claimed, or None.
+    :param regimes: The regimes the run's environments read the reference
+        lists under; None reads every list.
     """
     mechanism_ids, reference_mechanisms = mechanisms
     return await _fetch_stage_a_known(
@@ -217,6 +220,7 @@ async def _read_known_set(
         known_window=known_window,
         reach=await match_reach(sample, match_params.mz_tolerance, excluded_peak_ids),
         resolution=resolution,
+        regimes=regimes,
     )
 
 
@@ -329,6 +333,24 @@ def _gate_and_fit(
     )
 
 
+async def _calibration_of(
+    instrument, ionization_setup: dict | None, reagent_profile: str | None
+) -> tuple:
+    """The instrument's confidence calibration and what the run records of it.
+
+    Loaded from the D6 store (active DB row, else the in-code provisional
+    curve, else None -> uncalibrated). Passing it in keeps the engine DB-free;
+    its corroboration_weights drive the P3 adduct fold-in.
+    """
+    calibration = await load_calibration(
+        instrument,
+        SCORE_VERSION,
+        ionization_setup=ionization_setup,
+        reagent_profile=reagent_profile,
+    )
+    return calibration, calibration_meta(calibration, ionization_setup, reagent_profile)
+
+
 async def _stage_a_first_pass(
     sample,
     config: PeakAssignmentConfig,
@@ -346,6 +368,7 @@ async def _stage_a_first_pass(
     inherited_model: MeasurementModel | None = None,
     inherited_envelope: RunEnvelopeFit | None = None,
     resolution: Callable[[float], float] | None | object = RESOLVE_RESOLUTION,
+    regimes: frozenset[str] | None = None,
 ) -> _StageAFirstPass:
     """Stage A's first pass, at today's numbers - or a decoy's control's
     tolerance - before any envelope tolerance is fitted.
@@ -365,6 +388,7 @@ async def _stage_a_first_pass(
         excluded_peak_ids,
         known_window=known_window,
         resolution=resolution,
+        regimes=regimes,
     )
     known_isotopes_df, listed_formulas = known.frame, _listed_formulas(known)
     if not known_isotopes_df.empty:
@@ -402,17 +426,8 @@ async def _stage_a_first_pass(
                 mass_accuracy=mass_accuracy,
             )
         instrument = get_instrument_type(sample.filename)
-        # Load this instrument's confidence calibration from the D6 store (active DB row,
-        # else the in-code provisional curve, else None -> uncalibrated). Passing it in keeps
-        # the engine DB-free; its corroboration_weights drive the P3 adduct fold-in.
-        calibration = await load_calibration(
-            instrument,
-            SCORE_VERSION,
-            ionization_setup=ionization_setup,
-            reagent_profile=reagent_profile,
-        )
-        confidence_calibration = calibration_meta(
-            calibration, ionization_setup, reagent_profile
+        calibration, confidence_calibration = await _calibration_of(
+            instrument, ionization_setup, reagent_profile
         )
 
         def assignments_of(scored_df: pd.DataFrame) -> list[dict]:

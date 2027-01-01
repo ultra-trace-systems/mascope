@@ -965,10 +965,34 @@ async def get_peak_assignment_detail(
         "results": 1,
         "data": [
             await with_known_compounds(
-                record, polarity=polarity, ceiling=_recorded_ceiling(run_config)
+                record, polarity=polarity, **_recorded_scope(run_config)
             )
         ],
     }
+
+
+def _recorded_scope(run_config) -> dict:
+    """The ceiling and the regimes a run read the reference lists under, as
+    :func:`with_known_compounds` takes them."""
+    return {
+        "ceiling": _recorded_ceiling(run_config),
+        "regimes": _recorded_regimes(run_config),
+    }
+
+
+def _recorded_regimes(run_config) -> frozenset[str] | None:
+    """The regimes a run read the reference lists under.
+
+    :param run_config: A run's stored config, or None.
+    :return: The regimes; None where the run recorded none - a run from
+        before environments, an imported run, or a run under no environment -
+        which read every list.
+    """
+    resolved = (run_config or {}).get(RESOLVED_PROFILE_KEY) or {}
+    regimes = resolved.get("regimes")
+    if not isinstance(regimes, list):
+        return None
+    return frozenset(str(regime) for regime in regimes)
 
 
 def _recorded_ceiling(run_config) -> KnownWindow | None:
@@ -993,6 +1017,7 @@ async def with_known_compounds(
     *,
     polarity: str | None = None,
     ceiling: KnownWindow | None = None,
+    regimes: frozenset[str] | None = None,
 ) -> dict:
     """Name the reference-list compounds a row's formulas are listed as.
 
@@ -1008,14 +1033,17 @@ async def with_known_compounds(
 
     Scoped as Stage A matches (``reference_service.known_listings``): the
     licences the deployment matches against (:func:`reference_license_gate`),
-    the sample's polarity, each source's window under the run's ceiling, and a
-    radical only from a source that allows radicals. A lookup that fails leaves
+    the sample's polarity, each source's window under the run's ceiling, a
+    radical only from a source that allows radicals, and only the lists the
+    run's regimes read. A lookup that fails leaves
     the row as it was: the names are a reading aid, and the row reads without
     them.
 
     :param record: One full assignment row, modified in place.
     :param polarity: The sample's polarity, ``positive`` or ``negative``.
     :param ceiling: The ceiling the run's chemistry context recorded, or None.
+    :param regimes: The regimes the run recorded reading the lists under, or
+        None for every list.
     :return: The row, with ``known_compounds`` and ``known_compounds_total`` on
         it, and on each alternative a list holds: the names, at most as many as a
         run keeps, and how many records name the formula in all.
@@ -1041,6 +1069,7 @@ async def with_known_compounds(
             licenses=reference_license_gate(),
             ceiling=ceiling,
             polarity=polarity,
+            regimes=regimes,
         )
     except Exception as error:  # noqa: BLE001 - a name lookup never fails a read
         runtime.logger.debug(f"Reference names skipped on an assignment read: {error}")

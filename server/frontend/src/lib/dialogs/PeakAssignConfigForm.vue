@@ -13,7 +13,7 @@ import { useApp } from '@/stores'
 import {
   AUTO_PRESET,
   PARAM_KEYS,
-  fetchProfilePreview,
+  fetchLaunchPreview,
   isFormulaRange,
   usePeakAssignParams
 } from '@/lib/peakAssignParams'
@@ -183,6 +183,7 @@ const contextModel = computed({
 // batch the launch is for, and asked again whenever either name changes. A
 // batch can hold more than one ionization mode, so the answer is a list.
 const preview = ref(null)
+const previewEnvironments = ref(null)
 const previewFailed = ref(false)
 let previewRequest = 0
 
@@ -192,21 +193,24 @@ watch(
     const request = ++previewRequest
     if (!sampleItemId && !sampleBatchId) {
       preview.value = null
+      previewEnvironments.value = null
       previewFailed.value = false
       return
     }
     try {
-      const records = await fetchProfilePreview(
+      const { records, environments } = await fetchLaunchPreview(
         { sampleItemId, sampleBatchId },
         { profile, context }
       )
       // A slower answer to an earlier question must not replace a later one.
       if (request !== previewRequest) return
       preview.value = records
+      previewEnvironments.value = environments
       previewFailed.value = false
     } catch {
       if (request !== previewRequest) return
       preview.value = null
+      previewEnvironments.value = null
       previewFailed.value = true
     }
   },
@@ -244,12 +248,19 @@ const profileOptions = computed(() => [
     label: profileName({ profile: preset.name, profile_label: preset.label })
   }))
 ])
+// Samples whose contexts differ take each profile's own, unless a sample's
+// environments named one: then they differ per sample.
+const severalContexts = computed(() =>
+  (preview.value ?? []).some((record) => record.context_source === 'environment')
+    ? 'per sample'
+    : "each profile's own"
+)
 const contextOptions = computed(() => [
   {
     value: AUTO_PRESET,
     label: autoLabel(
       contextIsAuto.value && shared('context') ? contextName(shared('context')) : null,
-      contextIsAuto.value && distinct('context') > 1 ? "each profile's own" : null
+      contextIsAuto.value && distinct('context') > 1 ? severalContexts.value : null
     )
   },
   ...store.presets.contexts.map((preset) => ({
@@ -262,14 +273,26 @@ const contextOptions = computed(() => [
 // Where the answer came from, said once beside it.
 // On Auto the context is the one the samples' batch or dataset names, where
 // either names one (step 3.6), and the profile's own otherwise.
+// After those, the one context the samples' environments name (4.6 of the
+// sample filters design); environments that name several fall to the profile's.
 const NAMED_BY = {
   batch: 'The context is the one set for the batch.',
   dataset: 'The context is the one set for the dataset.'
 }
 const contextFrom = computed(() => {
   if (!contextIsAuto.value) return null
-  const named = NAMED_BY[shared('context_source')?.context_source]
-  if (named) return named
+  const source = shared('context_source')?.context_source
+  const whose = forBatch.value ? "each sample's" : "the sample's"
+  if (source === 'environment') return `The context is the one set by ${whose} environments.`
+  if (NAMED_BY[source]) return NAMED_BY[source]
+  const disagree = (preview.value ?? []).some(
+    (record) => record.context_source === 'profile' && record.environment_context === 'disagree'
+  )
+  if (disagree) {
+    return forBatch.value
+      ? "Some samples' environments name different contexts: those take their profile's default."
+      : "The sample's environments name different contexts, so the profile's default is used."
+  }
   return profileIsAuto.value ? null : "The context is the profile's default."
 })
 const resolvedFrom = computed(() => {
@@ -286,6 +309,39 @@ const resolvedFrom = computed(() => {
 })
 
 const samplesText = (count) => `${count} sample${count === 1 ? '' : 's'}`
+
+// What the batch's environments make of the reference lists. Said only where
+// a sample carries one: an untagged batch reads every list, as before
+// environments, and needs no line. One untagged sample makes it every list.
+const environmentsText = computed(() => {
+  const env = previewEnvironments.value
+  if (!env?.environments?.length) return null
+  const parts = env.environments.map((entry) => `${entry.label} (${samplesText(entry.samples)})`)
+  if (env.untagged) parts.push(`no environment (${samplesText(env.untagged)})`)
+  return parts.join(', ')
+})
+const listsText = computed(() => {
+  const env = previewEnvironments.value
+  if (!env?.environments?.length) return null
+  if (env.regimes == null) {
+    return env.untagged
+      ? 'Every reference list is read: a sample has no environment.'
+      : 'Every reference list is read.'
+  }
+  const lists = env.lists ?? []
+  const read = lists.filter((entry) => entry.read)
+  const left = lists.filter((entry) => !entry.read)
+  if (!left.length) return 'Every reference list is read.'
+  const names = (entries) => entries.map((entry) => entry.name).join(', ')
+  return `Reads ${read.length} of ${lists.length} reference lists. Leaves out ${names(left)}.`
+})
+// A sample retagged since its last run: nothing re-runs by itself.
+const staleText = computed(() => {
+  const count = previewEnvironments.value?.stale_samples ?? 0
+  if (!count) return null
+  const verb = count === 1 ? 'has' : 'have'
+  return `${samplesText(count)} ${verb} other environments than at their last run. Assign again to read the lists they select now.`
+})
 
 // A named profile is applied as named: over samples of the other polarity it
 // searches reagent chemistry they were never measured with. Said rather than
@@ -443,7 +499,20 @@ const chemistryDoc = app.ui.help.docUrl(
         <small v-if="resolvedFrom">{{ resolvedFrom }}</small>
       </template>
       <small v-else>Could not look up the chemistry. The run works it out when it starts.</small>
+      <template v-if="environmentsText">
+        <span data-testid="chemistry-environments">Environments: {{ environmentsText }}</span>
+        <small data-testid="chemistry-lists">{{ listsText }}</small>
+      </template>
     </div>
+    <Message
+      v-if="staleText"
+      severity="warn"
+      size="small"
+      variant="simple"
+      data-testid="chemistry-stale"
+    >
+      {{ staleText }}
+    </Message>
     <Message
       v-if="mismatchText"
       severity="warn"

@@ -55,12 +55,17 @@ const PARAMS_RESPONSE = {
 // it answers is the test's to set: a list of records, or a function of the
 // request for an answer that depends on it, arrives late or fails.
 let previewAnswer
+// What the batch's environments make of the lists, sent beside the records;
+// undefined sends none, as a server from before environments.
+let previewEnvironments
 const previewCalls = []
 const get = vi.fn((url, config) => {
   if (url === '/params') return Promise.resolve(PARAMS_RESPONSE)
   previewCalls.push({ url, params: config?.params, errors: config?.errors })
   const answer = typeof previewAnswer === 'function' ? previewAnswer(url, config) : previewAnswer
-  return Promise.resolve(answer).then((records) => ({ data: { data: records } }))
+  return Promise.resolve(answer).then((records) => ({
+    data: { data: records, environments: previewEnvironments }
+  }))
 })
 vi.mock('@/api', () => ({ api: { http: { get: (...args) => get(...args) } } }))
 
@@ -145,6 +150,7 @@ beforeEach(() => {
   get.mockClear()
   previewCalls.length = 0
   previewAnswer = []
+  previewEnvironments = undefined
 })
 
 describe('PeakAssignConfigForm', () => {
@@ -513,6 +519,114 @@ describe('PeakAssignConfigForm chemistry', () => {
 
     expect(resolvedText(wrapper).text()).toContain('Uronium (urea) CIMS')
     expect(resolvedText(wrapper).text()).not.toContain('Bromide CIMS')
+  })
+
+  describe('environments', () => {
+    const LISTS = [
+      { reference_source_id: 1, name: 'Contaminants', version: 'v1', read: true },
+      { reference_source_id: 2, name: 'Isoprene oxidation', version: 'v1', read: false },
+      { reference_source_id: 3, name: 'Monoterpene oxidation', version: 'v1', read: true }
+    ]
+    const environments = (values = {}) => ({
+      environments: [
+        { key: 'boreal-forest', label: 'Boreal forest', samples: 62 },
+        { key: 'seaside', label: 'Seaside', samples: 3 }
+      ],
+      untagged: 0,
+      regimes: ['biogenic_soa', 'monoterpene_ox'],
+      lists: LISTS,
+      stale: false,
+      stale_samples: 0,
+      ...values
+    })
+
+    it("shows the batch's environments and the lists they leave out", async () => {
+      previewAnswer = [resolution({ samples: 65 })]
+      previewEnvironments = environments()
+      const wrapper = await mountForm({ sampleBatchId: 'sb-1' })
+
+      expect(wrapper.find('[data-testid="chemistry-environments"]').text()).toBe(
+        'Environments: Boreal forest (62 samples), Seaside (3 samples)'
+      )
+      expect(wrapper.find('[data-testid="chemistry-lists"]').text()).toBe(
+        'Reads 2 of 3 reference lists. Leaves out Isoprene oxidation.'
+      )
+      expect(wrapper.find('[data-testid="chemistry-stale"]').exists()).toBe(false)
+    })
+
+    it('says every list is read where one sample has no environment', async () => {
+      previewAnswer = [resolution({ samples: 66 })]
+      previewEnvironments = environments({
+        untagged: 1,
+        regimes: null,
+        lists: LISTS.map((entry) => ({ ...entry, read: true }))
+      })
+      const wrapper = await mountForm({ sampleBatchId: 'sb-1' })
+
+      expect(wrapper.find('[data-testid="chemistry-environments"]').text()).toBe(
+        'Environments: Boreal forest (62 samples), Seaside (3 samples), no environment (1 sample)'
+      )
+      expect(wrapper.find('[data-testid="chemistry-lists"]').text()).toBe(
+        'Every reference list is read: a sample has no environment.'
+      )
+    })
+
+    it('says nothing of environments where no sample carries one', async () => {
+      previewAnswer = [resolution({ samples: 4 })]
+      previewEnvironments = environments({ environments: [], untagged: 4, regimes: null })
+      const wrapper = await mountForm({ sampleBatchId: 'sb-1' })
+
+      expect(wrapper.find('[data-testid="chemistry-environments"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="chemistry-lists"]').exists()).toBe(false)
+    })
+
+    it('warns when samples were retagged since their last run', async () => {
+      previewAnswer = [resolution({ samples: 65 })]
+      previewEnvironments = environments({ stale: true, stale_samples: 3 })
+      const wrapper = await mountForm({ sampleBatchId: 'sb-1' })
+
+      expect(wrapper.find('[data-testid="chemistry-stale"]').text()).toBe(
+        '3 samples have other environments than at their last run. ' +
+          'Assign again to read the lists they select now.'
+      )
+    })
+
+    it('names the environments as where the context came from', async () => {
+      previewAnswer = [resolution({ context_source: 'environment', environment_context: 'one' })]
+      const wrapper = await mountForm({ sampleItemId: 'si-1' })
+
+      expect(resolvedText(wrapper).text()).toContain(
+        "The context is the one set by the sample's environments."
+      )
+    })
+
+    it("names auto's contexts per sample where environments named them", async () => {
+      previewAnswer = [
+        resolution({ context_source: 'environment', environment_context: 'one', samples: 61 }),
+        resolution({
+          context: 'chamber',
+          context_label: 'Chamber',
+          context_source: 'environment',
+          environment_context: 'one',
+          samples: 20
+        })
+      ]
+      const wrapper = await mountForm({ sampleBatchId: 'sb-1' })
+
+      expect(optionTexts(wrapper, 'assign_context')[0]).toBe('Auto (per sample)')
+      expect(resolvedText(wrapper).text()).toContain(
+        "The context is the one set by each sample's environments."
+      )
+    })
+
+    it('says so when the environments name different contexts', async () => {
+      previewAnswer = [resolution({ context_source: 'profile', environment_context: 'disagree' })]
+      const wrapper = await mountForm({ sampleItemId: 'si-1' })
+
+      expect(resolvedText(wrapper).text()).toContain(
+        "The sample's environments name different contexts, so the profile's default is used."
+      )
+    })
   })
 
   it('says so when the chemistry could not be looked up', async () => {
