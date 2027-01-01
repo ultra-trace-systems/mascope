@@ -447,8 +447,12 @@ def _found(frame: Frame) -> pd.DataFrame:
 
 
 def _datasets(kit: Surface) -> dict[str, int]:
+    """The datasets that hold batches, with their counts. A dataset with
+    none is left out: the app opens one for the current year in an
+    acquisition workspace, so an empty one appears every January."""
     datasets = _whole(kit.find("", kind="dataset"))
-    return {ref.name: kit.describe(ref)["n_batches"] for ref in datasets}
+    counts = {ref.name: kit.describe(ref)["n_batches"] for ref in datasets}
+    return {name: n for name, n in counts.items() if n}
 
 
 def _batches_of_2025(kit: Surface) -> list[str]:

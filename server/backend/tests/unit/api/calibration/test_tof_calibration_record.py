@@ -260,13 +260,13 @@ async def test_the_record_names_the_collection_the_model_and_the_node(filestore)
         "isotopes_sha256": calibration_isotopes_sha256(isotopes),
     }
     model = handler.fitted_on["model"]
-    assert {key: model[key] for key in ("mode", "equation", "min_gain_ppm")} == {
+    # Four ions: the two models were compared. The node keeps mode 0
+    # whatever they compare at, so the record names no gain to be had
+    assert model == {
         "mode": 0,
         "equation": "i = p1*sqrt(m) + p2",
-        "min_gain_ppm": 0.5,
+        "compared": model["compared"],
     }
-    # Four ions: the two models were compared, and mode 2 gained nothing on
-    # a square-root axis
     assert [entry["mode"] for entry in model["compared"]] == [0, 2]
     assert handler.fitted_on["search"] == {
         "window_ppm": 250.0,
@@ -274,7 +274,7 @@ async def test_the_record_names_the_collection_the_model_and_the_node(filestore)
         "n_ions": 4,
     }
     assert handler.fitted_on["node_version"] == TOF_CALIBRATION_NODE_VERSION
-    assert TOF_CALIBRATION_NODE_VERSION == 3
+    assert TOF_CALIBRATION_NODE_VERSION == 4
 
 
 @pytest.mark.asyncio
@@ -713,8 +713,11 @@ class _Session:
         )
 
 
-async def _fit_answer(filename, isotopes) -> tuple[dict, TofCalibrationHandler]:
-    """What ``calibration_mz_fit`` answers for the file, fitted by the node."""
+async def _fit_answer(
+    filename, isotopes, model: int | None = None
+) -> tuple[dict, TofCalibrationHandler]:
+    """What ``calibration_mz_fit`` answers for the file, fitted by the node,
+    or in one model alone."""
     sample = SimpleNamespace(
         sample_item_id="si-1",
         sample_item_name="tof",
@@ -722,7 +725,7 @@ async def _fit_answer(filename, isotopes) -> tuple[dict, TofCalibrationHandler]:
         filename=filename,
         ionization_mode_id="im-1",
     )
-    handler = TofCalibrationHandler(filename, support.params())
+    handler = TofCalibrationHandler(filename, support.params(), model=model)
     resolved, functions = _patched(isotopes)
     with (
         resolved,
@@ -857,23 +860,21 @@ async def test_a_record_with_or_without_the_keys_applies(filestore, named):
 
 @pytest.mark.asyncio
 async def test_a_mode_2_fit_is_sealed_judged_and_applied(filestore):
-    """A file on a bent axis is fitted in mode 2: the record carries its
-    three parameters and the comparison under the seal, clears the bar as a
+    """A file on a bent axis fitted in mode 2, as node versions 2 and 3
+    kept it and as the audit still fits one model alone: the record carries
+    its three parameters and its model under the seal, clears the bar as a
     mode-0 fit would, and is stored verified."""
     formulas = support.CALIBRANTS + support.MORE_CALIBRANTS
     filename = support.write_file(
         filestore, support.bent_peaks(formulas, support.bent_axis(0.49997))
     )
 
-    fit, _ = await _fit_answer(filename, support.isotopes(formulas))
+    fit, _ = await _fit_answer(filename, support.isotopes(formulas), model=2)
 
     assert fit["mode"] == 2
     assert len(fit["par"]) == 3
     assert fit["quality"]["model"]["mode"] == 2
-    compared = {
-        e["mode"]: e["held_out_ppm"] for e in fit["quality"]["model"]["compared"]
-    }
-    assert compared[0] - compared[2] > 0.5
+    assert fit["quality"]["model"]["equation"] == "i = p1*m^p3 + p2"
     assert fit["quality_issues"] == []
     sent_back = json.loads(json.dumps(fit))
     with patch.object(calibration_controller, "derive_token_secret", lambda _: "key"):

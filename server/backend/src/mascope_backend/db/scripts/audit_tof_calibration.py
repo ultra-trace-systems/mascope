@@ -18,9 +18,11 @@ per day), and for each ionization mode they were acquired in, it:
    calibration collection and every named set, in every model asked for;
 3. checks that the refit under the mode's collection, with the tolerance and
    refine window the record was fitted with, in the model the node then
-   fitted (mode 0 alone up to its version 1, its own choice since) and
+   fitted (mode 0 alone up to its version 1, mode 0 or mode 2 by their
+   held-out errors in versions 2 and 3, mode 0 since) and
    matching as it then matched (within the refine window up to its version 2,
-   by the search for the axis the calibrants agree on since), lands on the
+   by the search for the axis the calibrants agree on since, each candidate
+   weighed against the other lines of its ion since version 4), lands on the
    stored fit to 0.01 ppm, on every file the node fitted;
 4. evaluates every fit, and the stored record, on every ion any set or
    cluster series matched in the file, and on the file's strong peaks against
@@ -79,8 +81,8 @@ Configuration, all through the environment:
   ``{"proposed": ["C3H9N", "C6H18N2", "C13H25NO2"]}``
 - ``TOF_AUDIT_MODELS``: the models to fit, comma separated: a Tofwerk mode
   the node fits (``0``, ``2``) for that mode alone, its calibrants selected
-  under it too, or ``node`` for the node's own choice between them; default
-  ``0``. A fit is named by its set and model: ``collection/mode2``,
+  under it too, or ``node`` for the node's own fit: mode 0 since its version
+  4, the same fit as ``0``; default ``0``. A fit is named by its set and model: ``collection/mode2``,
   ``proposed/node``.
 - ``TOF_AUDIT_BANDS``: mass band edges in Th; default
   ``40,100,150,200,300,500``.
@@ -169,18 +171,27 @@ _FILE_CONCURRENCY = 4
 STORED = "stored"
 #: The calibrant set every mode is audited with: its calibration collection.
 COLLECTION = "collection"
-#: The model ``TOF_AUDIT_MODELS`` and the fit names call the node's own
-#: choice between the modes it fits (``audit.MODELS``' None).
+#: The model ``TOF_AUDIT_MODELS`` and the fit names call the node's own fit
+#: (``audit.MODELS``' None): mode 0, with mode 2 compared beside it.
 NODE = "node"
 #: The last node version that fitted mode 0 alone (``quality.node_version``;
-#: a record from before the key was, too). A later one chooses between mode
-#: 0 and mode 2, and its records are reproduced by that choice.
+#: a record from before the key was, too). A later one compares mode 2 with
+#: it, and its records are reproduced by the node's own fit.
 _MODE0_ONLY_NODE_VERSION = 1
+#: The last node version that kept mode 2 where its held-out error was the
+#: lower by more than ``audit.GAIN_RULE_MIN_GAIN_PPM``. Its records, and
+#: version 2's, are reproduced by that rule; a later one keeps mode 0.
+_GAIN_RULE_NODE_VERSION = 3
 #: The last node version that matched each calibrant within the refine
 #: window of where the file's axis put it (a record from before the key was,
 #: too). A later one searches for the axis the calibrants agree on, and its
 #: records are reproduced by that search.
 _WINDOWED_NODE_VERSION = 2
+#: The last node version whose search counted every candidate alike, a
+#: candidate the other lines of its ion contradict as any other. A later one
+#: ranks the axes by the ions they hold an uncontradicted candidate of first,
+#: and its records are reproduced that way.
+_UNMARKED_NODE_VERSION = 3
 
 #: The refit under the mode's collection must land within this of the stored
 #: fit, over the span of its calibrants, to count as the node's.
@@ -814,18 +825,34 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
         )
         isotopes = mode_audit.sets[COLLECTION]
         # The node that made the record fitted mode 0 alone up to version 1,
-        # and chose between mode 0 and mode 2 since; it matched within the
-        # refine window up to version 2, and searched for the axis since
+        # chose between mode 0 and mode 2 in versions 2 and 3, and keeps
+        # mode 0 since; it matched within the refine window up to version 2,
+        # and searched for the axis since, weighing each candidate against
+        # its ion's other lines since 4
         node_version = quality.get("node_version") or _MODE0_ONLY_NODE_VERSION
         model = 0 if node_version <= _MODE0_ONLY_NODE_VERSION else None
         windowed = node_version <= _WINDOWED_NODE_VERSION
+        mark_contradicted = node_version > _UNMARKED_NODE_VERSION
+        gain_rule = _MODE0_ONLY_NODE_VERSION < node_version <= _GAIN_RULE_NODE_VERSION
         # The usual record was fitted with the mode's own settings: then the
         # collection's refit in that model above is this refit already, if
-        # it matched as the record's node did
-        result = None if windowed else refits.get(f"{COLLECTION}/{model_name(model)}")
+        # it matched and chose as the record's node did: a record of version
+        # 4 or later, which weighs candidates and keeps mode 0 as it does
+        result = (
+            refits.get(f"{COLLECTION}/{model_name(model)}")
+            if mark_contradicted
+            else None
+        )
         if result is None or params != mode_audit.params:
             result = await _refit(
-                stored, params, isotopes, resolution, model=model, windowed=windowed
+                stored,
+                params,
+                isotopes,
+                resolution,
+                model=model,
+                windowed=windowed,
+                mark_contradicted=mark_contradicted,
+                gain_rule=gain_rule,
             )
         reproduction = reproduce(result, record, isotopes, params)
 
@@ -870,6 +897,8 @@ async def _refit(
     resolution,
     model: int | None = 0,
     windowed: bool = False,
+    mark_contradicted: bool = True,
+    gain_rule: bool = False,
 ) -> audit.Refit:
     """One refit, or a failed fit with the reason when the refit raises.
 
@@ -878,7 +907,14 @@ async def _refit(
     """
     try:
         return await audit.refit(
-            stored, params, isotopes, resolution, model=model, windowed=windowed
+            stored,
+            params,
+            isotopes,
+            resolution,
+            model=model,
+            windowed=windowed,
+            mark_contradicted=mark_contradicted,
+            gain_rule=gain_rule,
         )
     except Exception as error:  # noqa: BLE001 - recorded as this fit's failure
         runtime.logger.opt(exception=True).debug(f"Refit of {stored.filename} raised")

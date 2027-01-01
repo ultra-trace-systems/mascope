@@ -1,10 +1,12 @@
 """
 Unit tests for ``calibrate_with_retry``.
 
-The retry loop exists to widen the m/z error tolerance until a poor spectrum
-yields enough calibration peaks. Tests verify which failures it retries, and
-that giving up on a data condition stays below the error-monitoring threshold
-(records at WARNING and above are exported; see mascope_runtime.logging).
+On an Orbitrap file the retry loop widens the m/z error tolerance until a
+poor spectrum yields enough calibration peaks. A TOF file has one attempt, at
+its own tolerance (``calibration_attempts``). Tests verify which failures it
+retries, and that giving up on a data condition stays below the
+error-monitoring threshold (records at WARNING and above are exported; see
+mascope_runtime.logging).
 
 All external dependencies are mocked - no DB, file I/O, or Socket.IO required.
 """
@@ -18,6 +20,7 @@ from test_utils import captured_logs
 from mascope_backend.api.controllers.sample.files.process.service import (
     CALIBRATION_ITERATIONS,
     calibrate_with_retry,
+    calibration_attempts,
 )
 from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
 from mascope_backend.runtime import runtime
@@ -31,8 +34,19 @@ _SAMPLE = {
     "filename": "Orbion_2025.09.20_test_file.raw",
 }
 
+#: A TOF sample: its instrument's name says so, where no file on disk does.
+_TOF_SAMPLE = {**_SAMPLE, "filename": "RetryTof_2025.09.20_10h30m00s_test"}
 
-async def _run(side_effect, user_id: int | None = 1) -> tuple[AsyncMock, list]:
+_FEW_PEAKS = ApiException(
+    "m/z fitting sample '2025-09-20 10:30:00' warning: Not enough calibration peaks",
+    {"data": {"warning": "Not enough calibration peaks", "error": None}},
+    200,
+)
+
+
+async def _run(
+    side_effect, user_id: int | None = 1, sample: dict = _SAMPLE
+) -> tuple[AsyncMock, list]:
     """Run calibrate_with_retry against a mocked calibration, capturing logs.
 
     Also mocks the failure recorder and the notification emitter so neither a
@@ -54,7 +68,7 @@ async def _run(side_effect, user_id: int | None = 1) -> tuple[AsyncMock, list]:
         patch(f"{_SVC}.emit_user_notification", notifier),
     ):
         result = await calibrate_with_retry(
-            sample=_SAMPLE, sample_file_id="sf-001", user_id=user_id
+            sample=sample, sample_file_id="sf-001", user_id=user_id
         )
     calibrate.recorder = recorder
     calibrate.notifier = notifier
@@ -118,19 +132,98 @@ async def test_faults_stop_the_loop_and_are_monitored(status_code):
     assert "Database failed" in monitored[0]["message"]
 
 
-@pytest.mark.asyncio
-async def test_tolerance_doubles_between_attempts():
+def _tolerances(answer):
+    """A calibration that answers every attempt so, and the tolerance and
+    refine window of each attempt it was asked for."""
     calls = []
 
-    async def _record(**kwargs):
-        calls.append(kwargs["mz_calibration_params"].mz_error_tolerance)
-        raise ApiException("m/z fitting warning: few peaks", {}, 200)
+    async def calibrate(**kwargs):
+        params = kwargs["mz_calibration_params"]
+        calls.append((params.mz_error_tolerance, params.refine_window))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
-    await _run(_record)
+    return calibrate, calls
 
+
+@pytest.mark.asyncio
+async def test_tolerance_doubles_between_attempts():
+    """An Orbitrap file: 5 to 320 ppm, the refine window kept wider."""
+    calibrate, calls = _tolerances(
+        ApiException("m/z fitting warning: few peaks", {}, 200)
+    )
+
+    await _run(calibrate)
+
+    assert calls == [
+        (5.0, 50),
+        (10.0, 50),
+        (20.0, 50),
+        (40.0, 50),
+        (80.0, 81.0),
+        (160.0, 161.0),
+        (320.0, 321.0),
+    ]
     assert len(calls) == CALIBRATION_ITERATIONS
-    for previous, current in zip(calls, calls[1:]):
-        assert current == previous * 2
+
+
+def test_a_tof_file_has_one_attempt_and_an_orbitrap_file_seven():
+    assert calibration_attempts(_TOF_SAMPLE["filename"]) == 1
+    assert calibration_attempts(_SAMPLE["filename"]) == CALIBRATION_ITERATIONS == 7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [200, 207, 422])
+async def test_a_tof_file_is_fitted_at_its_own_tolerance_only(status_code):
+    """A wider tolerance would only let a wrong peak pass as a calibrant
+    (``calibration_attempts``): a TOF file that finds too few gives up at
+    once, at the 15 ppm it was fitted at."""
+    calibrate, calls = _tolerances(
+        ApiException("m/z fitting warning: few peaks", {}, status_code)
+    )
+
+    mock, records = await _run(calibrate, sample=_TOF_SAMPLE)
+
+    assert calls == [(15.0, 100)]
+    assert mock.result.verified is False
+    assert mock.result.fault is False
+    mock.recorder.assert_awaited_once()
+    assert mock.recorder.await_args.kwargs == {
+        "attempts": 1,
+        "mz_error_tolerance": 15.0,
+    }
+    assert not [r for r in records if "retrying" in r["message"]]
+    assert _monitored(records) == []
+
+
+@pytest.mark.asyncio
+async def test_a_tof_give_up_claims_no_attempts_and_no_wider_tolerance():
+    calibrate, records = await _run(_FEW_PEAKS, sample=_TOF_SAMPLE)
+
+    assert calibrate.result.reason == (
+        "The m/z calibration failed: Not enough calibration peaks."
+    )
+    notification = _emitted(calibrate.notifier)
+    assert notification.status == "warning"
+    assert notification.parent_id is None
+    assert notification.message == (
+        "Could not m/z calibrate sample '2025-09-20 10:30:00': Not enough "
+        "calibration peaks. Matching and peak assignment were skipped for it."
+    )
+    (give_up,) = [r for r in records if "Gave up m/z calibration" in r["message"]]
+    assert "at m/z error tolerance 15 for" in give_up["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_tof_fit_at_the_first_attempt_is_applied_as_before():
+    calibrate, calls = _tolerances({"data": {"verified": True}})
+
+    mock, _ = await _run(calibrate, sample=_TOF_SAMPLE)
+
+    assert calls == [(15.0, 100)]
+    assert mock.result.verified is True
+    mock.recorder.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -172,14 +265,7 @@ async def test_give_up_emits_one_summary_notification():
     the only notice the user gets - the pipeline's own notification reports
     plain success for the file.
     """
-    calibrate, _ = await _run(
-        ApiException(
-            "m/z fitting sample '2025-09-20 10:30:00' warning: "
-            "Not enough calibration peaks",
-            {"data": {"warning": "Not enough calibration peaks", "error": None}},
-            200,
-        )
-    )
+    calibrate, _ = await _run(_FEW_PEAKS)
 
     notification = _emitted(calibrate.notifier)
     assert notification.status == "warning"

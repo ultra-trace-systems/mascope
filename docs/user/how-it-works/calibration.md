@@ -36,7 +36,7 @@ A peak that overlaps a neighbour within one FWHM by the instrument's resolution 
 A TOF peak is 110 to about 430 ppm wide, so on a TOF file the overlap test looks for the neighbour no further than 100 ppm: as far as it looked when only the peaks within the 100 ppm refine window reached it.
 Each line keeps its eight strongest remaining peaks in the window, by time-averaged peak area, and the search below decides which of them is the calibrant.
 A fit needs at least three matched points; fewer leaves the file with the warning *Not enough calibration peaks*.
-The three-parameter model below is tried only where the points kept come from four ions or more.
+The three-parameter model below is compared with the square-root model only where the points kept come from four ions or more. The fit itself is always the square-root model's.
 The residual rule that keeps or drops a point in the fit below is 15 ppm, and a fit whose mean post-fit residual exceeds 15 ppm, or whose points all come from one ion, warns *Calibration inaccurate*.
 
 ### How a TOF file's calibrants are found
@@ -49,13 +49,14 @@ This is a random sample consensus ([Fischler and Bolles, 1981](https://doi.org/1
 
 ```mermaid
 flowchart TD
-  A["Each line: its 8 strongest peaks within 250 ppm"] --> B[Every two peaks of two ions: the axis through both]
+  A["Each line: its 8 strongest peaks within 250 ppm"] --> K["Mark a peak whose ion's other lines are missing beside it"]
+  K --> B[Every two peaks of two ions: the axis through both]
   B --> C{"Slope within 1 % of the file's own?"}
   C -- no --> X[Dropped]
   C -- yes --> D[Refit it to the lines within 15 ppm]
-  D --> E[Score it: the best axis]
-  E --> W{"Three ions or more on it?"}
-  W -- no --> V["The same within 500 ppm: taken if more ions agree"]
+  D --> E["Score it: ions on unmarked peaks first, then all ions"]
+  E --> W{"Three ions or more on it, marked or not?"}
+  W -- no --> V["The same within 500 ppm: taken if more ions on unmarked peaks"]
   W -- yes --> G
   V --> G["Each line: its strongest peak within 15 ppm of the axis"]
   G --> H[The fit, as for any file]
@@ -63,12 +64,14 @@ flowchart TD
 
 - Every two candidates of two different ions make a hypothesis: the square-root axis through both. A hypothesis whose slope $p_0$ is more than 1 % from the slope of the file's own axis is dropped: a drift of 300 ppm moves the slope by 0.015 %, and two candidates of nearby lines can make an axis of any slope.
 - Each hypothesis is refitted by least squares to the lines it puts a candidate within the 15 ppm residual tolerance of, since the axis through two candidates is only as good as those two.
-- The hypotheses are ranked by how many calibrant ions have a candidate within 15 ppm of them. Among those that hold as many, the one that holds the most ions within 5 ppm, a third of the tolerance, wins: real calibrants sit that close to a good fit, while peaks that line up by chance spread over the whole tolerance. After that, the brighter lines win, then the smaller mean error.
-- Each line then takes its strongest candidate within 15 ppm of the winning axis. A line with none is left out, and a collection of one ion finds no axis at all: both end in *Not enough calibration peaks* when too few lines are left. The fit, its residual rule and the verification below then run as for any file.
+- The hypotheses are ranked first by how many calibrant ions have a candidate within 15 ppm of them that the ion's other lines do not contradict (the next point), then by how many ions have any candidate within 15 ppm. Among those that hold as many, the one that holds the most ions within 5 ppm, a third of the tolerance, wins: real calibrants sit that close to a good fit, while peaks that line up by chance spread over the whole tolerance. After that, the brighter lines win, then the smaller mean error.
+- A candidate is *contradicted* when another line of its ion should show beside it and does not. An ion's lines keep their abundance ratio, and the file's axis is off by the same ppm at two lines a few Th apart. So the candidate's signal-to-noise ratio, times the other line's abundance over its own line's, is how strongly the other line should show, at the same ppm offset from its exact m/z. Where that is 10 or more, the signal-to-noise ratio every candidate needs, and none of the peaks that passed the filters above lies within 15 ppm of that place, the candidate is contradicted. A peak of signal-to-noise 169 taken for Br2-'s 159.835 line, for example, says that its 157.837 line, about half as abundant, shows at 87 at the same offset. An ion the collection offers with one line above the abundance floor is never contradicted, so a collection of such ions, as a nitrate one, is searched as before.
+- The rule is there for ions the reagent hardly forms. On one bromide TOF, Br2- and Br3- all but went for weeks, while Br- and BrH2O- stayed thousands of times brighter. Faint peaks by the Br2- and Br3- lines then agreed with Br- on an axis of their own: three ions, against the two on the right axis, and over six days 106 of 553 files were fitted on them. Ranked by the ions their lines do not contradict, 12 are, and none of the 447 right fits changes.
+- Each line then takes its strongest candidate within 15 ppm of the winning axis, contradicted or not. A contradicted candidate only counts for less: left out altogether, it took real calibrants away, and moved 23 of 48 fits of a normal day by more than 5 ppm at 400 Th. A line with no candidate is left out, and a collection of one ion finds no axis at all: both end in *Not enough calibration peaks* when too few lines are left. The fit, its residual rule and the verification below then run as for any file.
 - The winning axis need not hold the reagent ion. The collection marks no ion as the reagent, and agreement is the evidence: four or five ions within 15 ppm of one axis do not line up by chance. A reagent line further than the tolerance from the axis the others agree on would be dropped by the fit's residual rule anyway.
 - The pre-fit error the record keeps, and the acquisition-drift warning over 50 ppm, are still measured against the file's own axis, so an operator still sees the acquisition calibration drift.
-- The automatic pipeline retries a fit that warns at twice the tolerance, up to six times; the search then counts the lines within the wider tolerance.
-- The search looks within 250 ppm first, the largest drift measured on a TOF, and takes the best axis there when at least three ions agree on it: two ions always make an axis, so agreement starts at the third. Only when fewer do does it look within the whole search window, 500 ppm, and it takes the axis it finds there only when more ions agree on it than on the one within 250 ppm.
+- The automatic pipeline fits a TOF file at this tolerance only. When too few lines agree on one axis, the file ends with *Not enough calibration peaks* and keeps the axis it has. A wider tolerance would not reach a drifted axis: the search covers that, as below. It would only let lines count that agree less well. When TOF files were still retried at twice the tolerance, as Orbitrap files are, a peak 100 ppm from a labelled calibrant the files did not carry passed as that calibrant at 120 ppm, and the fit moved the axis by up to 137 ppm above 500 Th.
+- The search looks within 250 ppm first, the largest drift measured on a TOF, and takes the best axis there when at least three ions agree on it, contradicted or not: two ions always make an axis, so agreement starts at the third. Only when fewer do does it look within the whole search window, 500 ppm, and it takes the axis it finds there only when it holds more ions uncontradicted than the one within 250 ppm. Counted without the contradicted ions, three would not settle the 250 ppm window on a good bromide file whose Br2- shows one line alone, and chance peaks on an axis 400 ppm off could win the wider one.
 - The wider the window, the more axes peaks that are no calibrant's agree on by chance. On a dense spectrum with a collection of many ions, a window of 2,000 ppm found five ions agreeing on an axis 1,200 ppm off, where the right axis held three. On a drifting TOF's 814 nitrate files, searched within 500 ppm at once, five fits took peaks 380 to 475 ppm from where the file's earlier fit put its calibrants, where an axis within 250 ppm held as many ions, or one fewer. Searched within 250 ppm first, those five fit within 45 ppm of the earlier fit, as most files of their day did.
 - A file whose axis is further off than 250 ppm is fitted on its calibrants only where fewer than three ions agree on an axis within 250 ppm, and on a dense spectrum three may do so by chance. A file whose axis is further off than 500 ppm has none of its calibrants among the candidates. On a sparse spectrum it then ends in *Not enough calibration peaks*. On a dense one, three or more ions may still agree on an axis by chance, and the file gets a fit on peaks that are not its calibrants. The [verification](#verification)'s 40% share of the collection's lines may flag such a fit, but need not. The acquisition-drift warning flags a drift over 50 ppm long before either.
 - For a TOF sample, the calibration dialog's **Calibration Settings** have no **Min. match score** and no **Refine window**: a TOF fit reads neither. In their place the dialog shows two read-only values, **Search window [ppm]** (500 ppm, the whole window above) and **Residual tolerance [ppm]** (15 ppm by default), as the server gives them. Neither is a setting of the dialog. In a batch, the settings follow the sample picked in the list.
@@ -251,8 +254,11 @@ $$m = \left( \frac{\text{TOF} - p_1}{p_0} \right)^{1/p_2}$$
 The square-root model is this one at $p_2 = 0.5$.
 The fit starts from the square-root fit's coefficients and $p_2 = 0.5$, and uses the same soft $L_1$ loss.
 
+The pipeline fits it beside the square-root model and records how well each one predicts the calibrants.
+It keeps the square-root fit for every file.
+
 With a parameter more, the three-parameter model always fits the calibrants at least as closely, so its own residuals cannot say whether it reads the axis better.
-The pipeline judges it by leave-one-out cross-validation ([Stone, 1974](https://doi.org/10.1111/j.2517-6161.1974.tb00994.x)):
+The pipeline measures each model by leave-one-out cross-validation ([Stone, 1974](https://doi.org/10.1111/j.2517-6161.1974.tb00994.x)):
 
 ```mermaid
 flowchart TD
@@ -260,15 +266,22 @@ flowchart TD
   B -- no --> K0[Keep the square-root fit]
   B -- yes --> C[Fit each model without one ion, in turn]
   C --> D[Read each model's error at the ion left out]
-  D --> E{"Three-parameter error lower by more than 0.5 ppm?"}
-  E -- yes --> K2[Keep the three-parameter fit]
-  E -- no --> K0
+  D --> R[Record both errors]
+  R --> K0
 ```
 
 - The calibrants are those the square-root fit keeps, by the rules above.
 - Each model is fitted on the lines of every calibrant ion but one, in turn, and its error is read at the lines of the ion left out. An ion's lines are left out together: the two lines of a bromide ion lie 2 Th apart and read the axis at one place.
-- The three-parameter fit is kept when its mean held-out error is more than 0.5 ppm below the square-root model's. Otherwise the square-root fit is kept, as it is when the calibrants come from fewer than four ions.
-- A three-parameter fit whose offset $p_1$ lies at or past the first time-of-flight sample is not kept either: it would give the samples before the offset no mass.
+- The record keeps both mean held-out errors. The square-root fit is kept whatever they are.
+- A three-parameter fit whose offset $p_1$ lies at or past the first time-of-flight sample has no error in the record: it would give the samples before the offset no mass.
+
+**Why the square-root model is kept.** Versions 2 and 3 of the calibration step kept the three-parameter fit where its mean held-out error was more than 0.5 ppm below the square-root model's.
+That choice was made file by file, on the calibrants alone, and on most negative-ion TOFs the calibrants end at 188 to 240 Th.
+The model chosen then decided the axis far above them: on one instrument, 27 of one day's 48 files took the three-parameter model, and at 300 to 500 Th they sat 25 to 76 ppm from the files recorded beside them.
+Against known compounds on 102 such files, the square-root model does read high above 240 Th, by up to +38 ppm, so the curvature is real; the three-parameter fits overcorrected it, to about −19 ppm at 294 to 355 Th.
+So every file is now fitted with the same model, and the recorded errors are the evidence for a later rule per instrument.
+This gives back some accuracy at the low end: on one TOF, 41 to 58 Th reads about −8 ppm instead of −4 ppm, and on another, 108 to 125 Th reads about −6 ppm instead of +1 ppm.
+A file fitted in the three-parameter model keeps its record, which applies and lends to a [transfer](#modes-without-calibrants-a-calibration-transferred-from-neighbouring-files) as before, until it is fitted again.
 
 #### What a TOF record says
 
@@ -280,9 +293,9 @@ Beside its parameters and the counts and mean errors of its quality block, a TOF
 - **Strong peaks**: how far the file's strong peaks reach: those of the fit's polarity with a signal-to-noise ratio of 20 or more, read at the fifth lowest and the fifth highest, so that a stray peak at the end of the axis does not decide it. The record keeps their count beside it. The [verification](#verification) holds this reach against the span.
 - **Lines**: how many distinct lines the collection offered above the abundance floor, matched or not. A line two ions share counts once. A line of an optional anchor counts only where the fit kept it; the record keeps the count of those it left out beside it (`n_optional_lines`).
 - **Collection**: the calibration collection, and a hash of the isotopes it offered under the mode's ionization mechanisms: their formulas, exact m/z and abundances. Editing the collection's compounds changes the hash, so files fitted on different versions of one collection can be told apart. The hash is the same on every server.
-- **Model**: the model kept, by Tofwerk's number: 0 for the square-root model, 2 for the three-parameter one. Its equation is in Tofwerk's names, `i = p1*sqrt(m) + p2` or `i = p1*m^p3 + p2`: `i` is the time-of-flight index, `p1` and `p2` are $p_0$ and $p_1$ above, and `p3` is $p_2$. Beside it, `compared` lists each model's mean held-out error in ppm, and `min_gain_ppm` the 0.5 ppm the three-parameter model has to gain. `compared` is empty (`null`) when the calibrants came from fewer than four ions, and a model whose fits failed has no error in it.
+- **Model**: the model kept, by Tofwerk's number: 0 for the square-root model, which every fit keeps since node version 4; 2 for the three-parameter one, which a fit of version 2 or 3 could keep. Its equation is in Tofwerk's names, `i = p1*sqrt(m) + p2` or `i = p1*m^p3 + p2`: `i` is the time-of-flight index, `p1` and `p2` are $p_0$ and $p_1$ above, and `p3` is $p_2$. Beside it, `compared` lists each model's mean held-out error in ppm. `compared` is empty (`null`) when the calibrants came from fewer than four ions, and a model whose fits failed has no error in it. A record of version 2 or 3 also has `min_gain_ppm`, the 0.5 ppm the three-parameter model then had to gain to be kept.
 - **Search**: how the calibrants were found: the window the winning axis was found in, in ppm (`window_ppm`): 250, or 500 where the search had to look further, and how many lines, of how many ions, the winning axis held within the tolerance (`n_lines`, `n_ions`). The record keeps the refinement window it was given as well, which no longer limits a TOF search.
-- **Node version**: the version of the calibration step that made the fit. Version 1 fitted the square-root model alone; version 2 also tries the three-parameter one; version 3 finds the calibrants by the search above, where versions 1 and 2 matched each within the refinement window of where the file's axis put it.
+- **Node version**: the version of the calibration step that made the fit. Version 1 fitted the square-root model alone; version 2 also fits the three-parameter one, and keeps it where it predicts the calibrants better; version 3 finds the calibrants by the search above, where versions 1 and 2 matched each within the refinement window of where the file's axis put it; version 4 ranks the axes by the ions no other line contradicts first, counts those ions to take an axis from the 500 ppm window, and keeps the square-root model for every file, still recording the comparison. A [re-calibration](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#re-calibrating-a-tof-instruments-stored-files) fits again every file an earlier version fitted.
 - **Acquisition axis** (`acquisition_axis`): the axis the acquisition software wrote, as the file converter read it from the TofDaq file: its Tofwerk mode and parameters, and how many samples of the raw axis the stored one starts after (`raw_index_offset`; the converter leaves out the samples below 10 Th). A fit replaces the converter's record, and a refit observes its lines on the axis the fit before set, so without this a refitted file could no longer say how far off it was acquired. Every record a fit or a [transfer](#modes-without-calibrants-a-calibration-transferred-from-neighbouring-files) writes keeps it: from the record it replaces when that has it, from the converter's record on a file's first fit, and otherwise from the TofDaq file, read again (its calibration attributes and the length of its axis, a few milliseconds a file).
 - **Acquisition offsets** (`acquisition_offsets`): where neither gives the axis, a file fitted before records kept it and whose TofDaq file is not in the filestore, the per-line offsets its record knew, each line's exact m/z and its offset in ppm, kept and handed on from refit to refit. A record that was itself a refit's, one whose acquisition drift was carried from the fit before it, observed its lines on a moved axis: it hands on no offsets, and the new record carries its acquisition drift as records did before. A record never ends with less of the acquisition axis than the one it replaces.
 - **Fitted at** (`fitted_at`): when the record was written, in UTC.
@@ -410,7 +423,7 @@ A TOF fit must also keep at least 40% of the lines its calibration collection of
 Up to version 2 of the calibration step, when the axis the instrument wrote was further off than the refine window, a calibrant's own peak was not where matching looked for it.
 A line of a sample ion among dense peaks then found a neighbouring peak instead, and three such neighbours fitted the model with a small error.
 Kept on a few of many lines, such a fit can sit hundreds of ppm from the right axis.
-The search of version 3 finds the calibrants wherever that axis puts them, and the check still holds a fit to a share of its collection's lines.
+The search since version 3 finds the calibrants wherever that axis puts them, and the check still holds a fit to a share of its collection's lines.
 Most right fits keep most of their collection's lines: on production TOFs, three in four keep 60% or more.
 So a right fit on few of a long collection's lines can also be flagged.
 A collection of 7 lines or fewer is never caught by this check, since a TOF fit needs 3 points.
