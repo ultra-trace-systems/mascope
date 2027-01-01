@@ -419,7 +419,8 @@ KNOWN_WINDOW_CEILING = KnownWindow(
 #: assigned neutrals in the gate's nitrate batches, 2% in uronium and 22% on the
 #: TOF, in an alpha-pinene system with no sulfur source at all. Sulfur's mass
 #: defect lets a C/H/O/S formula absorb what a C/H/O/N one leaves, so the mass
-#: fit alone cannot tell the two apart; the 34S line, 4.2% of M0 per atom, can.
+#: fit alone cannot tell the two apart; the 34S line, 4.47% of M0 per atom
+#: (34S/32S, 4.25/94.99; 4.25% is 34S's share of all sulfur), can.
 PRIOR_SULFUR = "sulfur"
 
 #: The odd-nitrogen prior: a neutral with two or more nitrogens and fewer than
