@@ -571,7 +571,10 @@ What every chart kind does the same way:
   in what share of the samples the sum was partial, or a single key had no
   value, which leaves those samples without one.
 - **A run change is drawn**, never joined: a line in the notes, the
-  summary's `run_changes`, and a rule on a time axis at each change.
+  summary's `run_changes`, and a rule on a time axis at each change. A
+  formula is read in one polarity, so on a species chart the rule goes
+  only on the panels of formulas of the change's polarity, or divided by
+  one, and the note names the species the change moves.
 - **Both polarities are said.** When the window's samples are of both
   polarities, `instrument_signal` and `top_species` say in a note that
   they pool two chemistries, and their summary's `polarities` lists both.
@@ -746,7 +749,9 @@ Besides what every chart kind does the same way (above), the three:
   window and the zone, from the view's frame.
 - **Draw a run change on the panels it moves**: a `species_series` panel
   whose values the run moves (a formula's, or any divided by a formula)
-  has a rule at each.
+  has a rule at each change of its formulas' polarity, or of the
+  normaliser's. A change that carries no polarity is drawn on every such
+  panel.
 - **Say when their species are of both polarities.** A species is read in
   the polarity its mechanism's charge names (`[M+I]-`), else its ion
   formula's. Each species in the summary gives its `polarity`, and when

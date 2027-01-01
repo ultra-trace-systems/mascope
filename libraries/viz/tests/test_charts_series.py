@@ -911,6 +911,139 @@ def test_a_run_change_moves_every_panel_divided_by_a_formula(month):
     ]
 
 
+def _two_polarities(tmp_path, polarities: tuple[str, str, str], runs: tuple):
+    """The short campaign's three batches of *polarities*, read by *runs*
+    (1 or 2 each), with one formula read negative and another read
+    positive (its mechanism ``[M+H]+``), each only in the batches of its
+    polarity: the store and the two keys. The store's hourly rollups were
+    built before the rewrite, so a chart reads it at ``10min``."""
+    campaign = generate(SHORT, seed=2)
+    client = FakeClient(campaign)
+    for batch, polarity, run in zip(client.batch_ids, polarities, runs):
+        client.batch_polarity[batch] = polarity
+        client.runs[batch] = f"run-{run}:{batch}"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store_module, "_now", lambda: pd.Timestamp("2026-08-01T00:00Z"))
+        patch.setattr(store_module.time, "sleep", lambda seconds: None)
+        store = sync(client, SCOPE, root=tmp_path).store
+    renamed = {k for pair in campaign.truth.run_change.readings for k in pair}
+    negative, other = sorted(
+        k
+        for k in campaign.truth.cycles
+        if k.startswith("formula:") and k not in renamed
+    )[:2]
+    assert other.endswith("|[M+I]-")
+    positive = other.replace("|[M+I]-", "|[M+H]+")
+    for batch, polarity in zip(client.batch_ids, polarities):
+        for table in ("peak_series", "species"):
+            path = store.path / table / f"{batch}.parquet"
+            rows = store.table(table, batches=[batch])
+            keys = rows["series_key"].astype(str)
+            rows = rows[(keys != negative) | ("-" in polarity)]
+            keys = rows["series_key"].astype(str)
+            rows = rows[(keys != other) | ("+" in polarity)]
+            named = rows["series_key"].astype(str) == other
+            rows["series_key"] = rows["series_key"].astype(str).where(~named, positive)
+            if table == "species":
+                rows.loc[named, "mechanism"] = "[M+H]+"
+            store_module._write(path, rows, table, {"sample_batch_id": batch})
+    return store, negative, positive
+
+
+def test_a_run_change_is_marked_only_on_the_panels_of_its_polarity(tmp_path):
+    """A formula is read in one polarity: a change between the negative
+    batches moves the negative formula's values, never the positive's."""
+    store, negative, positive = _two_polarities(tmp_path, ("-", "+", "-"), (1, 1, 2))
+    (change,) = store.status().run_changes
+    assert change.polarity == "-"
+
+    fig = species_series(store, [negative, positive], cadence="10min")
+
+    # Each formula is drawn, in its own batches
+    assert all(_rows(fig, key)["n"].sum() for key in (negative, positive))
+    names = {e["key"]: e["name"] for e in fig.summary["species"]}
+    rules = {panel.title: panel.options["rules"] for panel in fig.panels}
+    assert [r["at"] for r in rules[names[negative]]] == [change.at]
+    assert rules[names[positive]] == []
+    # Overlaid, the one panel draws the negative formula too
+    overlay = species_series(
+        store, [negative, positive], layout="overlay", cadence="10min"
+    )
+    assert [r["at"] for r in overlay.panels[0].options["rules"]] == [change.at]
+    # The note names the formulas the change moves, and only those
+    (note,) = [note for note in fig.notes if "two readings" in note]
+    assert "(negative batches" in note
+    assert f"it moves {names[negative]};" in note
+    assert names[positive] not in note
+    # Divided by the negative formula, an ion moves with it
+    ion = sorted(k for k in _species(store)["series_key"] if k.startswith("ion:"))[0]
+    divided = species_series(store, ion, normalise=negative, cadence="10min")
+    assert [r["at"] for r in divided.panels[0].options["rules"]] == [change.at]
+    (note,) = [note for note in divided.notes if "two readings" in note]
+    assert "it moves every series divided by " in note
+    # On the positive formula alone, no change is its
+    alone = species_series(store, positive, cadence="10min")
+    assert alone.panels[0].options["rules"] == []
+
+
+def test_a_polarity_switching_batch_marks_the_panels_of_both(tmp_path):
+    """A ``+-`` batch reads both polarities: its change moves both
+    formulas, and each panel has its rule."""
+    store, negative, positive = _two_polarities(tmp_path, ("+-", "+-", "+-"), (1, 2, 2))
+    changes = store.status().run_changes
+    assert sorted(c.polarity for c in changes) == ["+", "-"]
+
+    fig = species_series(store, [negative, positive], cadence="10min")
+
+    names = {e["key"]: e["name"] for e in fig.summary["species"]}
+    rules = {panel.title: panel.options["rules"] for panel in fig.panels}
+    for key in (negative, positive):
+        assert [r["at"] for r in rules[names[key]]] == [changes[0].at]
+    notes = {
+        note.split("(")[1].split(" batches")[0]: note
+        for note in fig.notes
+        if "two readings" in note
+    }
+    assert f"it moves {names[negative]};" in notes["negative"]
+    assert f"it moves {names[positive]};" in notes["positive"]
+
+
+@pytest.mark.parametrize(
+    "keys, normalise, want",
+    [
+        (["formula:a|[M+I]-"], None, {"-"}),
+        (["formula:a|[M+H]+"], None, {"+"}),
+        # A mechanism that names no charge: either polarity's reading
+        (["formula:a|x"], None, {"+", "-"}),
+        # A sum, by its formula members
+        ([("formula:a|[M+H]+", "ion:b")], None, {"+"}),
+        (["ion:b", "tic"], None, set()),
+        (["ion:b"], ["formula:c|[M+I]-", "ion:d"], {"-"}),
+    ],
+)
+def test_a_run_moves_a_key_in_its_formula_members_polarities(keys, normalise, want):
+    assert common.run_polarities(keys, {"normalise_members": normalise}) == want
+
+
+def test_a_run_change_of_no_polarity_moves_every_formula_panel():
+    at = "2026-06-16T00:00:00+00:00"
+    changes = [
+        {
+            "at": at,
+            "sample_batch_id": "b",
+            "polarity": None,
+            "before": "1",
+            "after": "2",
+        }
+    ]
+    attrs = {"run_changes": changes}
+
+    rule = [{"at": at, "label": "engine run: 2"}]
+    assert common.run_rules(attrs, ["formula:a|[M+H]+"]) == rule
+    assert common.run_rules(attrs, ["formula:a|[M+I]-"]) == rule
+    assert common.run_rules(attrs, ["ion:b"]) == []
+
+
 def test_species_series_panels_or_overlay(month):
     campaign, store = month
     keys = _cycles(campaign, "day")[:3]

@@ -41,7 +41,7 @@ import numpy as np
 import pandas as pd
 
 from ..data import views
-from ..data.store import CampaignStore
+from ..data.store import CampaignStore, key_polarity
 from ..errors import InvalidChart, VizError
 from .registry import Param
 from .spec import Context
@@ -224,29 +224,89 @@ def run_changes(attrs: Mapping[str, Any], zone: str) -> list[dict[str, Any]]:
     ]
 
 
-def run_rules(attrs: Mapping[str, Any]) -> list[dict[str, Any]]:
+#: The polarities a formula is read in.
+SIGNS = ("+", "-")
+
+
+def run_polarities(keys: Sequence[Any], attrs: Mapping[str, Any]) -> set[str]:
+    """The polarities in which a run change moves the values of *keys*:
+    those of each formula member of a key or a sum
+    (:func:`~mascope_viz.data.store.key_polarity`), and of the formula
+    members of the normaliser, which divides every key; both for a formula
+    whose mechanism names no charge. An empty set for keys a run does
+    not read, which :func:`run_rules` reads as no change at all (``None``
+    there means every change).
+
+    A formula is read in one polarity only, so a change in the other
+    polarity's batches moves none of its values."""
+    members = [m for k in keys for m in _members(k)]
+    members += list(attrs.get("normalise_members") or [])
+    signs: set[str] = set()
+    for member in members:
+        if member.startswith("formula:"):
+            sign = key_polarity(member)
+            signs.update((sign,) if sign else SIGNS)
+    return signs
+
+
+def moves(change: Mapping[str, Any], signs: set[str]) -> bool:
+    """Whether a run *change* moves values read in *signs*
+    (:func:`run_polarities`): a change of their polarity, or one that
+    carries none."""
+    polarity = change.get("polarity")
+    return bool(signs) and (polarity not in SIGNS or polarity in signs)
+
+
+def run_rules(
+    attrs: Mapping[str, Any], keys: Sequence[Any] | None = None
+) -> list[dict[str, Any]]:
     """A rule on a time axis at each run change a view flags: two readings
-    are never joined silently."""
+    are never joined silently.
+
+    :param keys: The keys a panel draws, when it gets only the changes
+        that move them (:func:`run_polarities`); None for every change.
+    """
+    signs = None if keys is None else run_polarities(keys, attrs)
     rules = []
     seen = set()
     for change in attrs.get("run_changes") or []:
-        if change["at"] in seen:
+        if change["at"] in seen or (signs is not None and not moves(change, signs)):
             continue
         seen.add(change["at"])
         rules.append({"at": change["at"], "label": f"engine run: {change['after']}"})
     return rules
 
 
-def run_notes(attrs: Mapping[str, Any], zone: str) -> list[str]:
-    """A note for each run change a view flags."""
+def run_notes(
+    attrs: Mapping[str, Any],
+    zone: str,
+    entries: Sequence[Mapping[str, Any]] | None = None,
+) -> list[str]:
+    """A note for each run change a view flags.
+
+    :param entries: The species drawn, ``key`` and ``name`` each: the note
+        names the formulas a change moves (:func:`moves`), and says when it
+        moves every series through the normaliser.
+    """
+    divided = run_polarities([], attrs)
     notes = []
     for change in run_changes(attrs, zone):
         polarity = POLARITY_NAMES.get(change.get("polarity"), change.get("polarity"))
+        moved = [
+            entry["name"]
+            for entry in entries or []
+            if moves(change, run_polarities([entry["key"]], {}))
+        ]
+        if entries and moves(change, divided):
+            moved.append(
+                f"every series divided by {normaliser_name(attrs) or 'the normaliser'}"
+            )
+        what = f"it moves {', '.join(moved)}; " if moved else ""
         notes.append(
             f"The engine run that reads the formulas changes at "
             f"{change['at']:%Y-%m-%d %H:%M} ({polarity} batches: "
-            f"{change['before']} to {change['after']}): a formula before and "
-            "after it is two readings, not one series."
+            f"{change['before']} to {change['after']}): {what}a formula before "
+            "and after it is two readings, not one series."
         )
     return notes
 
@@ -385,13 +445,6 @@ def at(value: Any, zone: str) -> str | None:
     return None if when is None else when.isoformat()
 
 
-def depends_on_run(key: str, attrs: Mapping[str, Any]) -> bool:
-    """Whether a run change moves *key*'s values: a formula's, or any key's
-    divided by a formula's."""
-    members = attrs.get("normalise_members") or []
-    return key.startswith("formula:") or any(m.startswith("formula:") for m in members)
-
-
 def ratio(top: Any, bottom: Any) -> float | None:
     """*top* over *bottom*; None unless both are finite and *bottom* is
     positive."""
@@ -523,7 +576,7 @@ def notes(
 ) -> list[str]:
     """The notes every species chart prints, those that apply."""
     lines = [
-        *run_notes(attrs, attrs["tz"]),
+        *run_notes(attrs, attrs["tz"], entries),
         *normalise_notes(attrs),
         polarity_note(entries),
         same_ion_note(resolved) if resolved is not None else None,
