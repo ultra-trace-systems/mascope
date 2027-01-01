@@ -233,6 +233,19 @@ SDK's roll-ups.
 | `target_isotope_*`, `target_ion_*`, `target_compound_id`, `ionization_mechanism`, `ionization_mechanism_id` | The line, the ion and the compound Mascope **looked for**, on every row, matched or not; the category columns say whether each matched. A list of the tree's isotope formulas is the lines searched, not the lines found. |
 | `relative_abundance` | As in the peak list. |
 
+### Batch ledger
+
+The species table of a batch's ledger (`load_batch_ledger(..., members=False)`,
+or the SDK's `batch_peaks.list`): one row per batch peak, a species across
+the batch's samples, with the consensus its members vote for. Most of its
+columns are described in
+[Peak assignment](../how-it-works/peak-assignment.md); one is worth naming
+here.
+
+| Column | Meaning |
+| --- | --- |
+| `consensus_target_id` | The target compound the consensus names: the one every member reading the consensus formula that was matched to a target agrees on. It is set even for a compound with no name and no InChIKey, which `reference_listing` leaves out. `None` where no member names one, or where they disagree. |
+
 ## Rows that repeat, and rows that are missing
 
 **One peak, several rows.** With matches loaded, a peak that matched more

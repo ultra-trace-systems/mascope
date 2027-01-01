@@ -165,6 +165,12 @@ class BatchPeaksResource(BaseResource):
                  ``target`` the target compound a member was matched to, as
                  :meth:`~mascope_sdk.resources.peak_assignments.PeakAssignmentsResource.get`
                  gives it; null where neither names it),
+                 ``consensus_target_id`` (the target compound the consensus
+                 names, where the members reading the consensus formula that
+                 were matched to a target agree on one: set even where that
+                 compound declares no name or InChIKey, so
+                 ``reference_listing`` has no ``target``; null where none
+                 names one, and absent from a server that predates it),
                  ``engine_tier``, ``engine_claim`` and ``engine_level`` (what
                  an importing engine said of the consensus identity, its
                  identification level included; null on every batch peak no

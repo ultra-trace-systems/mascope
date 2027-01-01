@@ -113,6 +113,10 @@ COMMON: dict[str, str] = {
     "ionization_mechanism_id": (
         "the matched ion's ionization mechanism's ID; a peak list has the name only"
     ),
+    "consensus_target_id": (
+        "a batch ledger's: the target compound its consensus names, even one "
+        "with no name; null for none"
+    ),
     "target_collection_ids": "the target collections the matched compound is in",
     "target_collection_names": "their names, aligned with the IDs; group by the IDs",
     "time": (
