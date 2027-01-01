@@ -1865,8 +1865,8 @@ flowchart TD
   the peak. One is put out by its own isotope lines (a line absent, a line of another
   reading it cannot make, a carbon count off its formula, a labelled twin it lacks) or,
   on a batch, by an anchored CH2 or CF2 series whose shift it does not follow. A
-  competitor only a family with no evidence proposes is listed, not counted. Any
-  competitor left reads 5a.
+  competitor only a family with no evidence proposes is listed, not counted. A radical
+  is no competitor, even one a list names. Any competitor left reads 5a.
 - **The ceilings (5a).** A pooled reading under 0.80 evidence in every sample, a fluorine
   count of 4 or more no 34S, 37Cl or 81Br line confirms (or a CF2 ladder that lifts the
   refusal and is not full), and on a TOF a reading outside its axis window or silicon off

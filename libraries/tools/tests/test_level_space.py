@@ -197,7 +197,6 @@ class TestTheSpaces:
     @pytest.mark.parametrize(
         ("formula", "test"),
         [
-            ("HO2", "odd_electron"),
             ("C2H10O", "dbe_negative"),
             ("C2O2P2", "senior_cap"),
             ("CH4O7", "oxygen_cap"),
@@ -206,7 +205,7 @@ class TestTheSpaces:
     def test_a_curated_formula_passes_the_valence_tests_and_the_oxygen_cap(
         self, formula, test
     ):
-        # A list names a radical as itself: the contract asks it nothing.
+        # A list names what no rule of a molecule's shape refuses.
         listed, _ = build_spaces(
             BASE, WINDOWS_OF_AIR, families=[], opened=[], curated=[formula]
         )
@@ -216,6 +215,17 @@ class TestTheSpaces:
         # Of counts that are not a molecule's nothing is a name.
         assert listed.verdict({}, formula) == (OUT, "empty")
         assert listed.verdict({"^N": 1, "H": 3}, formula) == (OUT, "labelled_atom")
+
+    def test_a_list_makes_no_radical_another_ions_neutral(self):
+        # No radical is a rival to a molecule, named by a list or not
+        # (MAS-1465): a listed one is in the space as the reading levelled.
+        listed, _ = build_spaces(
+            BASE, WINDOWS_OF_AIR, families=[], opened=[], curated=["HO2", "C6H4ClO"]
+        )
+        for radical in ("HO2", "C6H4ClO"):
+            asked = counts_of(radical)
+            assert listed.verdict(asked, radical) == (OUT, "odd_electron")
+            assert listed.verdict(asked, radical, committed=True) == (IN, None)
 
     def test_a_committed_radical_is_refused_for_no_odd_electron(self):
         # One no list names, which the formula search chose (MAS-1710, 3A).
