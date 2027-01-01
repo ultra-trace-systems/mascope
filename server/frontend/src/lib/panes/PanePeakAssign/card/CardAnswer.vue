@@ -66,9 +66,9 @@ const batchConsensus = computed(() => {
 })
 const batchCount = computed(() => agreementLine(batchOpened.value?.batch ?? {}))
 const BATCH_COUNT_TOOLTIP =
-  "How many of the batch's samples hold this batch peak, and how many of those whose run " +
-  'reads a formula on it read the consensus. A sample whose run reads no formula there is ' +
-  'left out of the agreement'
+  "How many of the batch's samples have this batch peak, and how many of those with a " +
+  'formula for it have the consensus formula. A sample with no formula for the peak is ' +
+  'not counted as disagreeing.'
 // The hand's mark, beside the chips: a sample's row assigned by hand, or a
 // batch peak pinned by hand.
 const handMark = computed(() =>
@@ -76,7 +76,7 @@ const handMark = computed(() =>
 )
 const others = computed(() => {
   const { others = [], rest = 0 } = batchAnswer?.value ?? {}
-  const read = (n) => `${n} ${n === 1 ? 'reads' : 'read'}`
+  const read = (n) => `${n} ${n === 1 ? 'has' : 'have'}`
   return [
     ...others.map(({ formula, count }) => ({ lead: read(count), formula })),
     ...(rest ? [{ lead: `${read(rest)} other formulas`, formula: null }] : [])
@@ -105,13 +105,13 @@ const batchShowing = computed(() => {
 
 // Then whether that sample agrees: the formula under the line is its own run's.
 // Where it reads another, that formula is named in the mono face.
-const OWN_READS = "This sample's run reads "
+const OWN_READS = "This sample's run assigned "
 const agreement = computed(() => {
   const { state, formula } = batchAgreement.value ?? {}
   const own = formula ? { formula, end: '.' } : { formula: null, end: '' }
   if (state === 'agrees') return { lead: 'This sample agrees.', formula: null, end: '' }
   if (state === 'none') {
-    return { lead: "This sample's run reads no formula on this peak.", formula: null, end: '' }
+    return { lead: "This sample's run assigned no formula to this peak.", formula: null, end: '' }
   }
   if (state === 'unsettled') {
     const settled = "The batch's consensus is not settled."
@@ -138,7 +138,7 @@ const ionParts = computed(() => {
           key: 'mz',
           text: `m/z ${num.mz.format(row.sample_peak_mz)}`,
           tooltip: batchAnswer
-            ? "The batch peak's m/z, which its samples' peaks fold into"
+            ? "The batch peak's m/z, which groups the peaks of its samples"
             : 'Measured m/z'
         }
       : null,
@@ -146,7 +146,7 @@ const ionParts = computed(() => {
       ? {
           key: 'isotope',
           text: line,
-          tooltip: 'The isotope line of the ion this peak is; M0 is the monoisotopic line'
+          tooltip: 'Which isotope peak of the ion this is. M0 is the monoisotopic peak.'
         }
       : null,
     row.source
@@ -244,7 +244,7 @@ const provisional = TIERING_PROVISIONAL
           focusedAssignment.assigned_formula
             ? 'Neutral formula'
             : headlineIsIon
-              ? 'Ion formula: the peak names an ion, and no compound of the sample'
+              ? 'Ion formula: this peak is assigned an ion only, not a compound of the sample'
               : focusedAssignment.role === 'artifact'
                 ? 'A peak the detector made, not an ion'
                 : null
@@ -378,7 +378,7 @@ const provisional = TIERING_PROVISIONAL
           data-testid="batch-consensus"
           v-tooltip.top="
             batchConsensus.ion
-              ? 'The ion the batch names for this peak: no compound of the sample'
+              ? 'The ion the batch assigned to this peak, not a compound of the sample'
               : 'The formula the batch settled on for this peak, by a vote over its samples'
           "
           >{{ batchConsensus.formula }}</span><template v-else>no consensus formula</template>
@@ -415,7 +415,7 @@ const provisional = TIERING_PROVISIONAL
         icon-pos="right"
         class="batch-step"
         data-testid="batch-other-samples"
-        v-tooltip.top="`Open the next sample that holds this batch peak: ${batchOpened.next}`"
+        v-tooltip.top="`Open the next sample with this batch peak: ${batchOpened.next}`"
         @click="nextSample"
       />
       <Button

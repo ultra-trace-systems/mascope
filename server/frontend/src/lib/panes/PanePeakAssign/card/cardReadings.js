@@ -142,7 +142,7 @@ const capsOf = (reasons) =>
 // on, whose caps are the M0's and whose line in the Why box leaves them out,
 // since the M0's reasons are listed below it.
 function batchDecisionHold(where, { caps = [], viaM0 = false, m0Capped = false } = {}) {
-  const decision = `${where} on the batch's decision: the batch found this listed compound present over its files`
+  const decision = `${where} on the batch's decision: the batch found this listed compound present across its samples`
   const text = caps.length ? `${decision}; also held by ${caps.map(holdName).join(', ')}` : decision
   return { text, lead: viaM0 ? decision : text, caps, viaM0, m0Capped, band: false }
 }
@@ -172,7 +172,7 @@ function holdParts(reasons, evidence, bands) {
   return { caps, band, parts }
 }
 
-const NO_REASON = 'no reason recorded - the run names no rule that holds'
+const NO_REASON = 'no reason recorded for'
 
 /**
  * What holds a candidate row at candidate, in plain words: `lead` for the line
@@ -377,15 +377,12 @@ export const TILE_TITLES = Object.freeze({
 /** What a dash stands for on a tile with nothing to show. */
 export const EMPTY_REASONS = Object.freeze({
   mass: 'Not measured: the run recorded no m/z error for this row',
-  confidence:
-    'Not recorded: the run that wrote this row kept no confidence for it, so there is no ' +
-    "share of the evidence among the peak's candidates to show",
+  confidence: 'Not recorded: the run that made this assignment stored no confidence for it',
   noBatchPeak:
-    'No batch peak holds this peak: the batch pass has not run yet, or it gathered this ' +
-    'peak into none',
+    'This peak is in no batch peak: the batch has not been assigned yet, or its ' +
+    'assignment did not include this peak',
   samples:
-    "Not counted for this row: a batch peak's samples are counted on a row served from the " +
-    "batch ledger, or where the batch's persistence stage took the peak"
+    'Not available: the number of samples with this batch peak was not recorded for this peak'
 })
 
 /**
@@ -420,17 +417,17 @@ export function unrecordedConfidence({ source, runConfig }) {
   return {
     caption: `not measured: the run measured ${reach} winners only`,
     tooltip:
-      'Winner confidence was on for this run, but it measures the shortlists of ' +
-      `${reach} untargeted winners only, and this row was not among them.`
+      'Winner confidence was on for this run, but it covers only ' +
+      `${reach} assignments from the untargeted search, and this one was not among them.`
   }
 }
 
 /** Why an untargeted winner of a run with winner confidence off shows none. */
 export const CONFIDENCE_OFF_TOOLTIP =
-  'Not measured: the formula search keeps only the formulas it shortlisted for a peak, ' +
-  'with no fit, so there is no share of the evidence to take until the run measures them. ' +
-  'This run had winner confidence off, its default. It is a run setting of the API and ' +
-  "the Python SDK (stage_b_confidence); the app's run settings do not offer it."
+  'Not measured: a formula from the untargeted search gets a confidence only when the run ' +
+  'also measures the other formulas shortlisted for its peak, and this run had that option ' +
+  '(winner confidence) off, which is the default. It can be turned on through the API or ' +
+  'the Python SDK only.'
 
 /**
  * The isotope tile: the lines found of those predicted, from the family the
@@ -563,8 +560,8 @@ function headlessTile(label) {
     caption: 'its M0 has no row in this run',
     captionTooltip: null,
     tooltip:
-      'This peak is an isotope peak of the formula, not its main peak. The run holds no ' +
-      'main peak, M0, of the formula, so there is nothing to count isotope peaks against.',
+      'This peak is an isotope peak of the formula, not its main peak. The run assigned ' +
+      'the formula to no main peak (M0), so there is nothing to count isotope peaks against.',
     found: 0,
     predicted: null,
     headless: true
@@ -574,7 +571,7 @@ function headlessTile(label) {
 // Why a row with no record gives no total. It names no run of its own: a row
 // the batch ledger serves has none.
 const NO_RECORD_REASON =
-  'This row has no record of which isotopes a run asked for, so none can be listed as not found and the count is of no total.'
+  'There is no record of which isotopes a run asked for here, so none can be listed as not found and the count has no total.'
 
 // The isotope tile of a row with no record of the isotopes asked for, or whose
 // record is not known of yet: only the first gives the reason.
@@ -607,7 +604,11 @@ function elsewhereParts(elsewhere) {
   const held = elsewhere.filter((line) => line.holder).length
   const free = elsewhere.length - held
   return [
-    held === 1 ? "1 on another reading's peak" : held ? `${held} on other readings' peaks` : null,
+    held === 1
+      ? "1 on another assignment's peak"
+      : held
+        ? `${held} on other assignments' peaks`
+        : null,
     free ? `${free} on ${free === 1 ? 'an unassigned peak' : 'unassigned peaks'}` : null
   ].filter(Boolean)
 }
@@ -616,24 +617,24 @@ function elsewhereParts(elsewhere) {
 function elsewhereNote(elsewhere) {
   const n = elsewhere.length
   if (!n) return ''
-  return `\n${n} more ${n === 1 ? 'has a peak' : 'have peaks'} where the isotope is predicted, but this reading does not hold ${n === 1 ? 'it, so it is' : 'them, so they are'} not counted.`
+  return `\n${n} more ${n === 1 ? 'has a peak' : 'have peaks'} where the isotope is predicted, but ${n === 1 ? 'that peak is not part of this assignment, so it is' : 'those peaks are not part of this assignment, so they are'} not counted.`
 }
 
 // Why a peak a person assigned is not counted as found, for the tile's hover.
 function byHandNote(byHand) {
   if (!byHand) return ''
   return byHand === 1
-    ? "\nThe count is the run's: a person assigned the peak of 1 isotope it did not find."
-    : `\nThe count is the run's: a person assigned the peaks of ${byHand} isotopes it did not find.`
+    ? '\nThe count is what the run found: a person assigned the peak of 1 isotope it did not find.'
+    : `\nThe count is what the run found: a person assigned the peaks of ${byHand} isotopes it did not find.`
 }
 
 // The isotope tile of a row whose run recorded the lines it asked.
 function askedTile({ asked, missing, elsewhere, gate, unasked, byHand, parts, captionTooltip }) {
   const found = asked.length - missing.length - elsewhere.length
   const tofM2 = tofM2UnderGate(asked, gate)
-    ? " A TOF asks the reading's own M+2 isotope whatever its height."
+    ? ' On a TOF the run always asks for the M+2 isotope of a bromine or chlorine formula, whatever its height.'
     : bromineM2UnderGate(asked)
-      ? " A bromine reading's own 81Br isotope is asked wherever the peak list could hold it."
+      ? ' The run asks for the 81Br isotope of a bromine formula whenever it would be large enough to be in the peak list.'
       : ''
   const why = gateHasSnr(gate) ? ': this peak is too faint to show them.' : `. ${NO_SNR_REASON}`
   const under = `Isotopes predicted under ${gateText(gate)} were not asked${why} The run does not record how many there are.${tofM2}`

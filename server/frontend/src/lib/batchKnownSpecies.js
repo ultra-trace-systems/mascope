@@ -18,17 +18,17 @@ const moreSamples = (n) => `${n} more sample${n === 1 ? '' : 's'}`
 
 const KEPT = {
   hand_assigned: 'assigned by hand',
-  target_library: 'named by the target library',
-  line_of_another: "another ion's isotope line",
-  claimed_otherwise: "another source ion's claim",
-  carries_lines: 'a reading with isotope lines of its own',
-  reads_on_twin: 'reading it on another batch peak of its trace'
+  target_library: 'matched from the target library',
+  line_of_another: "assigned as another ion's isotope line",
+  claimed_otherwise: 'assigned as another source ion',
+  carries_lines: 'with isotope lines the species cannot have',
+  reads_on_twin: 'with this species on another batch peak at its mass'
 }
 
 const HELD = {
   curated: 'the batch peak is curated by hand',
-  vote_holds: "the samples it could claim would not turn the batch peak's reading",
-  moved: 'the batch peak moved while it was decided'
+  vote_holds: "the samples it could change are too few to change the batch peak's consensus",
+  moved: "the batch peak's assignments changed while the stage ran"
 }
 
 /** Why a species decided present was not claimed, in words; a twin's names
@@ -36,7 +36,7 @@ const HELD = {
 function heldPhrase(record) {
   if (record.held === 'twin') {
     const at = record.twin_of_mz != null ? `, at m/z ${num.mz.format(record.twin_of_mz)},` : ''
-    return `another batch peak of its trace${at} claims it`
+    return `another batch peak at this species' mass${at} carries the assignment`
   }
   return HELD[record.held] ?? record.held
 }
@@ -58,7 +58,7 @@ export function knownSpeciesSummary(record) {
   if (!record) return ''
   const name = speciesName(record)
   if (record.verdict === 'present') return `${name}: present across the batch`
-  if (record.verdict === 'absent') return `${name}: not decided present`
+  if (record.verdict === 'absent') return `${name}: not confirmed for the batch`
   return `${name}: in too few samples to decide for the batch`
 }
 
@@ -75,10 +75,14 @@ function readAgainstPhrases(record) {
   const byReason = record.files_by_reason ?? {}
   const parts = []
   if (byReason.own_claim) {
-    parts.push(`Each sample keeps its own reading: ${samples(byReason.own_claim)} claimed it.`)
+    parts.push(
+      `Each sample keeps its own assignment: ${samples(byReason.own_claim)} identified it as this species.`
+    )
   }
   if (byReason.batch_claim) {
-    parts.push(`Still claimed on an earlier batch decision: ${samples(byReason.batch_claim)}.`)
+    parts.push(
+      `Still assigned as this species from an earlier batch decision: ${samples(byReason.batch_claim)}.`
+    )
   }
   return parts
 }
@@ -89,17 +93,19 @@ export function knownSpeciesTooltip(record) {
   if (!record) return ''
   const kind = record.species?.kind === 'listed' ? 'listed as background' : 'a source ion'
   const evidence =
-    `Its peak is in ${samples(record.present ?? 0)} of ${record.files ?? 0}; ` +
-    `${samples(record.test_held ?? 0)} read it as the species on their own.`
+    `Its peak is in ${record.present ?? 0} of ${record.files ?? 0} samples, and in ` +
+    `${samples(record.test_held ?? 0)} the sample's own run identified it as this species.`
   const parts = [`${knownSpeciesSummary(record)} (${kind}).`, evidence]
   if (record.verdict === 'present') {
     if (record.held) {
-      parts.push(`Not claimed: ${heldPhrase(record)}.`)
+      parts.push(`Not assigned in the other samples: ${heldPhrase(record)}.`)
     } else if (record.members_rewritten) {
-      parts.push(`Claimed in ${moreSamples(record.members_rewritten)}.`)
+      parts.push(
+        `The batch assigned it as this species in ${moreSamples(record.members_rewritten)}.`
+      )
     }
     const kept = keptPhrase(record)
-    if (kept) parts.push(`Kept as they read: ${kept}.`)
+    if (kept) parts.push(`Left unchanged: ${kept}.`)
   } else {
     parts.push(...readAgainstPhrases(record))
   }

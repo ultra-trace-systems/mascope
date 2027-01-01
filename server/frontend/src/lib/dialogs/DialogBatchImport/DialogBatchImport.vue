@@ -232,7 +232,11 @@ const submit = () => {
               </li>
               </ul>
             `,
-              { doc: app.ui.help.docUrl('guides/import-files/#alternative-process-raw-files-by-hand') }
+              {
+                doc: app.ui.help.docUrl(
+                  'guides/import-files/#alternative-process-raw-files-by-hand'
+                )
+              }
             )
           "
         >
@@ -267,7 +271,7 @@ const submit = () => {
             </template>
             <p v-if="imported.type">
               Please check carefully the details of the samples parsed from the
-              {{ imported.type == 'autosampler' ? 'autosample report' : 'spreedsheet input:' }}
+              {{ imported.type == 'autosampler' ? 'autosampler report:' : 'spreadsheet input:' }}
             </p>
             <Panel v-if="imported.items.length > 0">
               <ScrollPanel style="height: 25vh; max-width: 80vw">

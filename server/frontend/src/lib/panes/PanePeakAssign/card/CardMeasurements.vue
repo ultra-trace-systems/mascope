@@ -56,7 +56,7 @@ const confidence = computed(() => {
   if (ledgerServed.value) {
     return {
       value: '—',
-      caption: 'none: served from the batch ledger, with no contest',
+      caption: 'none: the batch ledger compares no candidates',
       tie: false,
       tooltip: LEDGER_CONFIDENCE_TOOLTIP
     }

@@ -39,13 +39,13 @@ export function queueTooltip(entry) {
       return (
         `A ${verdict} verdict on ${stale.assigned_formula ?? 'another formula'} was given ` +
         'before this run, which assigns this peak another formula. That verdict stays; ' +
-        'judge what the run reads now.'
+        'judge the assignment the run gives now.'
       )
     }
     return (
-      `The ${verdict} verdict was given before this run, which reads this assignment ` +
-      'with other evidence. It counts at its old score until you judge the row again; ' +
-      'a new verdict replaces it.'
+      `The ${verdict} verdict was given before this run, which gives this assignment ` +
+      'a different evidence value. The verdict counts at the old value until you judge ' +
+      'the row again; a new verdict replaces it.'
     )
   }
   if (entry.reason === 'band_edge') {
@@ -55,8 +55,9 @@ export function queueTooltip(entry) {
         : `${entry.labels_near} ${entry.labels_near === 1 ? 'verdict' : 'verdicts'} so far`
     const band = entry.near_band === 'candidate' ? 'candidate' : 'assigned'
     return (
-      `Near the edge of the ${band} tier, where the instrument holds ${held} at evidence ` +
-      'like this one. A verdict here teaches the confidence curve the most.'
+      `Near the edge of the ${band} tier, where this instrument type and chemistry profile ` +
+      `have ${held} at similar evidence. A verdict here improves the confidence curve ` +
+      'the most.'
     )
   }
   if (entry.reason === 'spot_check') {

@@ -281,7 +281,7 @@ describe('BatchAssignDetails checklist', () => {
     )
     expect(stateOf('search')).toBe('stale')
     expect(stageRow('search').find('[data-testid="stage-reason"]').text()).toBe(
-      'Samples were folded in since'
+      'Samples were added to the batch peaks since'
     )
     expect(stateOf('co_variation')).toBe('not_run')
     expect(stageRow('series').find('[data-testid="stage-state"]').text()).toBe('Failed')
@@ -323,7 +323,7 @@ describe('BatchAssignDetails checklist', () => {
     })
     expect(stateOf('search')).toBe('stale')
     expect(stageRow('search').find('[data-testid="stage-reason"]').text()).toBe(
-      'A sample it skipped reads again'
+      'A sample it skipped can be read again'
     )
   })
 
@@ -413,21 +413,23 @@ describe('BatchAssignDetails checklist', () => {
     })
 
     const result = (stage) => stageRow(stage).find('[data-testid="stage-result"]').text()
-    expect(result('fold')).toBe('24 samples folded')
+    expect(result('fold')).toBe('24 samples gathered')
     expect(stageRow('fold').find('[data-testid="stage-reason"]').text()).toBe(
-      'Folded because a target collection or reference list changed; asked for: Re-assign from scratch'
+      'Gathered every sample because a target collection or reference list changed; asked for: Re-assign from scratch'
     )
-    expect(result('water_ladders')).toBe('4 of 6 rungs passed, 9 batch peaks claimed')
+    expect(result('water_ladders')).toBe(
+      '4 of 6 water-ladder rungs confirmed, sample peaks re-assigned in 9 batch peaks'
+    )
     expect(result('known_species')).toBe('3 of 5 known species present')
     expect(result('search')).toBe('52 of 80 batch peaks assigned a composition')
     expect(result('isotope_lines')).toBe(
-      '38 rows folded under their compound, 14 isotope lines stamped'
+      '38 rows moved under their compound as isotope lines, 14 isotope lines stamped'
     )
-    expect(result('series')).toBe('3 series families, 17 batch peaks in a series')
+    expect(result('series')).toBe('series kept for 3 repeat units, 17 batch peaks in a series')
     expect(result('co_variation')).toBe('4 pairs of channels co-vary, 1 do not')
     expect(result('continuity')).toBe('12 pairs graded, 2 unstable')
     expect(result('batch_checks')).toBe('Nothing was checked')
-    expect(result('blends')).toBe('120 batch peaks read again')
+    expect(result('blends')).toBe('consensus recomputed for 120 batch peaks')
     expect(result('level')).toBe(
       "90 batch peaks given a level, 6 lifted and 1 refuted by the batch's isotope checks"
     )
@@ -890,7 +892,7 @@ describe('batchPass helpers', () => {
     expect(staleWords('upstream:series', status)).toBe('Detect series ran again since')
     expect(staleWords('curation', status)).toBe('A batch peak was pinned or released since')
     expect(staleWords(null, status)).toBe('Out of date')
-    expect(staleWords('read_again', status)).toBe('A sample it skipped reads again')
+    expect(staleWords('read_again', status)).toBe('A sample it skipped can be read again')
   })
 
   it('names the skipped samples, the first few, and counts the rest', () => {
@@ -908,7 +910,7 @@ describe('batchPass helpers', () => {
   it('says how many samples the fold skipped', () => {
     expect(
       stageResult({ stage: 'fold', outcomes: [{ data: { samples_folded: 1, samples_failed: 2 } }] })
-    ).toBe('1 sample folded, 2 skipped')
+    ).toBe('1 sample gathered, 2 skipped')
   })
 
   it('counts the batch peaks the search did not search again', () => {

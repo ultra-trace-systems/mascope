@@ -242,7 +242,7 @@ describe('chart.batch.assignments data store (selection-driven)', () => {
     const [blended, plain] = store.traces
     expect(blended.name).toBe('C6H12O6 + C7H16O5 · 181.0707')
     expect(blended.hovertemplate).toContain(
-      'Probable blend of C6H12O6 and C7H16O5, parted by intensity<br>'
+      'Probable blend of C6H12O6 and C7H16O5, separated by intensity<br>'
     )
     expect(plain.name).toBe('C10H8O · 200.0500')
     expect(plain.hovertemplate).not.toContain('Probable blend')

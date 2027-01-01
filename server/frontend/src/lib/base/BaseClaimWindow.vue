@@ -66,7 +66,7 @@ watch(value, (next) => (model.value = next), { immediate: true })
     <span class="claim-hint">
       {{
         value.problem ??
-        'Outside it, a sample keeps the verdict on the formula, without the structure, and reads the engine’s level.'
+        'A sample acquired outside this window keeps the verdict on the formula, but not the structure, and shows the engine’s level.'
       }}
     </span>
   </div>

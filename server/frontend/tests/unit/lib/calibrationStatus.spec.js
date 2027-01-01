@@ -29,7 +29,7 @@ describe('calibrationStatus', () => {
     expect(status.severity).toBe('danger')
     expect(status.tooltip).toContain('after 7 attempts')
     expect(status.tooltip).toContain('No calibration peaks found')
-    expect(status.tooltip).toContain('match computation is skipped')
+    expect(status.tooltip).toContain('matching is skipped')
   })
 
   it('reports an applied fit with its quality details', () => {
@@ -225,7 +225,7 @@ describe('calibrationStatus', () => {
 
     expect(status.state).toBe('accepted')
     expect(status.severity).toBe('warn')
-    expect(status.tooltip).toContain('Accepted by an operator')
+    expect(status.tooltip).toContain('Accepted by a workspace admin')
     expect(status.tooltip).not.toContain('skipped')
   })
 

@@ -28,7 +28,7 @@ describe('batchKnownSpecies', () => {
   it('names the species and the verdict', () => {
     expect(knownSpeciesSummary(record())).toBe('[(CH4N2O)3+H]+: present across the batch')
     expect(knownSpeciesSummary(record({ verdict: 'absent' }))).toBe(
-      '[(CH4N2O)3+H]+: not decided present'
+      '[(CH4N2O)3+H]+: not confirmed for the batch'
     )
     expect(knownSpeciesSummary(record({ verdict: 'unpooled' }))).toBe(
       '[(CH4N2O)3+H]+: in too few samples to decide for the batch'
@@ -44,15 +44,15 @@ describe('batchKnownSpecies', () => {
     )
     expect(text).toBe(
       '[(CH4N2O)3+H]+: present across the batch (a source ion). ' +
-        'Its peak is in 5 samples of 6; 1 sample read it as the species on their own. ' +
-        'Claimed in 4 more samples. ' +
-        'Kept as they read: 1 sample assigned by hand, 2 samples a reading with isotope lines of its own.'
+        "Its peak is in 5 of 6 samples, and in 1 sample the sample's own run identified it as this species. " +
+        'The batch assigned it as this species in 4 more samples. ' +
+        'Left unchanged: 1 sample assigned by hand, 2 samples with isotope lines the species cannot have.'
     )
   })
 
   it('says why a present species was not claimed', () => {
     expect(knownSpeciesTooltip(record({ held: 'vote_holds', members_rewritten: 0 }))).toMatch(
-      /Not claimed: the samples it could claim would not turn the batch peak's reading\.$/
+      /Not assigned in the other samples: the samples it could change are too few to change the batch peak's consensus\.$/
     )
   })
 
@@ -66,17 +66,21 @@ describe('batchKnownSpecies', () => {
       })
     )
     expect(text).toMatch(/\(listed as background\)\./)
-    expect(text).toMatch(/Each sample keeps its own reading: 1 sample claimed it\.$/)
-    expect(text).not.toMatch(/Claimed in/)
+    expect(text).toMatch(
+      /Each sample keeps its own assignment: 1 sample identified it as this species\.$/
+    )
+    expect(text).not.toMatch(/The batch assigned it/)
   })
 
   it('says which samples an earlier batch decision claimed against the verdict', () => {
     const text = knownSpeciesTooltip(
       record({ verdict: 'absent', test_held: 0, files_by_reason: { batch_claim: 4 } })
     )
-    expect(text).toMatch(/0 samples read it as the species on their own\./)
-    expect(text).toMatch(/Still claimed on an earlier batch decision: 4 samples\.$/)
-    expect(text).not.toMatch(/its own reading/)
+    expect(text).toMatch(/in 0 samples the sample's own run identified it as this species\./)
+    expect(text).toMatch(
+      /Still assigned as this species from an earlier batch decision: 4 samples\.$/
+    )
+    expect(text).not.toMatch(/its own assignment/)
   })
 
   it('says apart the samples on their own claim and on an earlier decision', () => {
@@ -84,7 +88,7 @@ describe('batchKnownSpecies', () => {
       record({ verdict: 'absent', files_by_reason: { batch_claim: 2, own_claim: 1 } })
     )
     expect(text).toMatch(
-      /Each sample keeps its own reading: 1 sample claimed it\. Still claimed on an earlier batch decision: 2 samples\.$/
+      /Each sample keeps its own assignment: 1 sample identified it as this species\. Still assigned as this species from an earlier batch decision: 2 samples\.$/
     )
   })
 
@@ -93,14 +97,16 @@ describe('batchKnownSpecies', () => {
       record({ held: 'twin', twin_of_mz: 193.1044, members_rewritten: 0, files_by_reason: {} })
     )
     expect(text).toMatch(
-      /Not claimed: another batch peak of its trace, at m\/z 193\.1044, claims it\.$/
+      /Not assigned in the other samples: another batch peak at this species' mass, at m\/z 193\.1044, carries the assignment\.$/
     )
     // A record without the m/z still says another batch peak claims.
     expect(
       knownSpeciesTooltip(record({ held: 'twin', members_rewritten: 0, files_by_reason: {} }))
-    ).toMatch(/Not claimed: another batch peak of its trace claims it\.$/)
+    ).toMatch(
+      /Not assigned in the other samples: another batch peak at this species' mass carries the assignment\.$/
+    )
     expect(knownSpeciesTooltip(record({ files_by_reason: { reads_on_twin: 2 } }))).toMatch(
-      /Kept as they read: 2 samples reading it on another batch peak of its trace\.$/
+      /Left unchanged: 2 samples with this species on another batch peak at its mass\.$/
     )
   })
 

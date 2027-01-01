@@ -131,7 +131,7 @@ const tagsOf = (identity) =>
 /** What each tag a list may carry says of the compounds it names. */
 const TAG_READINGS = {
   background:
-    'commonly a background of laboratory air or of the instrument. It can still be in the sample: whether it is background in these data is for the batch and its blanks to say, and the tier does not weigh it'
+    'commonly a background of laboratory air or of the instrument. It can still be in the sample: the batch and its blanks show whether it is background in these data, and the tag does not affect the tier'
 }
 
 /**
@@ -166,14 +166,14 @@ export function listingTooltip(listing) {
       )
     ]
     const by = lists.length ? `The ${lists.join(', ')} list` : 'A list'
-    return `${by} tags it ${tag}: ${TAG_READINGS[tag] ?? 'a reading of the list'}.`
+    return `${by} tags it ${tag}: ${TAG_READINGS[tag] ?? "the list's own classification"}.`
   })
   return [
     listing.matched
       ? 'The run matched this formula from a reference list.'
-      : 'A reference list holds this formula. The run did not match it from the list, so the name is a lead to check.',
+      : 'A reference list contains this formula. The run did not match it from the list, so the name is a lead to check.',
     ...names,
-    ...(unlisted > 0 ? [`and ${unlisted} more the lists hold for it`] : []),
+    ...(unlisted > 0 ? [`and ${unlisted} more in the lists for this formula`] : []),
     ...readings,
     'A formula match names candidate compounds; it is not an identification.'
   ].join('\n')
@@ -245,15 +245,15 @@ export function targetTooltip(target) {
     'The target compound this row was matched to: what the target stands for, not what the peak is.',
     target.inchikey
       ? `${targetName(target)} (InChIKey ${target.inchikey})`
-      : `${targetName(target)}. The target declares no structure.`
+      : `${targetName(target)}. The target has no structure recorded.`
   ]
   if (target.identity) {
     const by = target.identity.source ? `The ${target.identity.source} list` : 'A reference list'
-    lines.push(`${by} names the same structure: one candidate, shown once.`)
+    lines.push(`${by} names the same structure, so the two are shown as one candidate.`)
   } else if (target.unlisted) {
-    lines.push('No reference list carries its InChIKey: a compound the lists do not know.')
+    lines.push('No reference list has its InChIKey: the lists do not include this compound.')
   } else if (target.listed) {
-    lines.push('A reference list carries its InChIKey.')
+    lines.push('A reference list has its InChIKey.')
   }
   lines.push('A formula match names candidate compounds; it is not an identification.')
   return lines.join('\n')

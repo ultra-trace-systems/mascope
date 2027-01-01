@@ -42,7 +42,7 @@ export function staleWords(reason, status) {
   }
   switch (reason) {
     case 'fold':
-      return 'Samples were folded in since'
+      return 'Samples were added to the batch peaks since'
     case 'rebuild':
       return 'The ledger was rebuilt since'
     case 'import':
@@ -50,11 +50,11 @@ export function staleWords(reason, status) {
     case 'curation':
       return 'A batch peak was pinned or released since'
     case 'consensus':
-      return 'The consensus was read again since'
+      return 'The consensus was recomputed since'
     case 'partial':
       return 'It could not read every sample'
     case 'read_again':
-      return 'A sample it skipped reads again'
+      return 'A sample it skipped can be read again'
     case 'interrupted':
       return 'It was interrupted'
     default:
@@ -86,9 +86,9 @@ export function skippedWords(skipped) {
 /** Why a pass folded every sample first, in words (batch_stages.fold_reasons). */
 const FOLD_REASONS = {
   no_batch_peaks: 'the batch had no batch peaks',
-  import: "an engine's import was the current run",
+  import: 'the current run was an imported result',
   library_changed: 'a target collection or reference list changed',
-  engine_changed: 'the last pass ran under another engine',
+  engine_changed: 'the last assignment ran under another engine version',
   asked: 'asked for: Re-assign from scratch'
 }
 
@@ -97,7 +97,7 @@ export function foldWords(reasons) {
   const words = (reasons ?? []).map((reason) => FOLD_REASONS[reason] ?? reason)
   if (!words.length) return null
   const line = words.join('; ')
-  return `Folded because ${line}`
+  return `Gathered every sample because ${line}`
 }
 
 // One line per stage, in the words its help card and section of the user page
@@ -107,13 +107,13 @@ export function foldWords(reasons) {
 const RESULTS = {
   [FOLD_STAGE]: (d) =>
     isCount(d.samples_folded)
-      ? `${plural(d.samples_folded, 'sample')} folded` +
+      ? `${plural(d.samples_folded, 'sample')} gathered` +
         (d.samples_failed ? `, ${d.samples_failed} skipped` : '')
       : null,
   water_ladders: (d) =>
     isCount(d.rungs_passed) && isCount(d.rungs_tested) && isCount(d.claimed)
-      ? `${d.rungs_passed} of ${plural(d.rungs_tested, 'rung')} passed, ` +
-        `${plural(d.claimed, 'batch peak')} claimed`
+      ? `${d.rungs_passed} of ${plural(d.rungs_tested, 'water-ladder rung')} confirmed, ` +
+        `sample peaks re-assigned in ${plural(d.claimed, 'batch peak')}`
       : null,
   known_species: (d) =>
     isCount(d.present) && isCount(d.species)
@@ -138,7 +138,7 @@ const RESULTS = {
     const stamp = all[1] ?? {}
     const parts = []
     if (isCount(strip.stripped)) {
-      parts.push(`${plural(strip.stripped, 'row')} folded under their compound`)
+      parts.push(`${plural(strip.stripped, 'row')} moved under their compound as isotope lines`)
     }
     if (isCount(stamp.lines_stamped)) {
       parts.push(`${plural(stamp.lines_stamped, 'isotope line')} stamped`)
@@ -147,7 +147,7 @@ const RESULTS = {
   },
   series: (d) =>
     isCount(d.families_committed) && isCount(d.anchors_in_series)
-      ? `${plural(d.families_committed, 'series family', 'series families')}, ` +
+      ? `series kept for ${plural(d.families_committed, 'repeat unit')}, ` +
         `${plural(d.anchors_in_series, 'batch peak')} in a series`
       : null,
   co_variation: (d) =>
@@ -164,7 +164,8 @@ const RESULTS = {
       ? `${plural(d.locked, 'halogen lock')}, ${d.twin_present} of ` +
         `${plural(d.labelled_ions, 'labelled ion')} with their 14N twin`
       : null,
-  blends: (d) => (isCount(d.anchors) ? `${plural(d.anchors, 'batch peak')} read again` : null),
+  blends: (d) =>
+    isCount(d.anchors) ? `consensus recomputed for ${plural(d.anchors, 'batch peak')}` : null,
   level: (d) =>
     isCount(d.anchors_read) && isCount(d.lifted) && isCount(d.refuted)
       ? `${plural(d.anchors_read, 'batch peak')} given a level, ${d.lifted} lifted ` +

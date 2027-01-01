@@ -35,27 +35,27 @@ function axisSentence(record, axis) {
     const dim = bright === first ? second : first
     const share = Math.round(Math.max(reading.separation, 1 - reading.separation) * 100)
     return (
-      `${bright} holds the bright samples and ${dim} the dim ones: ` +
-      `${share}% of their pairs order that way (${p(reading.p)}).`
+      `${bright} is in the brighter samples and ${dim} in the dimmer ones: in ${share}% of the ` +
+      `pairs of one sample of each, the ${bright} sample is the brighter (${p(reading.p)}).`
     )
   }
   const runs =
-    `${reading.runs} runs in acquisition order, where interleaved they would ` +
-    `give ${Math.round(reading.expected_runs)} (${p(reading.p)}).`
+    `${reading.runs} blocks in acquisition order, where a random order would ` +
+    `give about ${Math.round(reading.expected_runs)} (${p(reading.p)}).`
   // `earlier` compares mean ranks, which name an early and a late side only
   // where the order switches once; a block in the middle of the batch has
   // the other formula on both sides of it.
   if (reading.runs !== 2) return `${first} and ${second} come in blocks: ${runs}`
   const early = reading.earlier ?? first
   const late = early === first ? second : first
-  return `${early} holds the early samples and ${late} the late ones: ${runs}`
+  return `${early} is in the early samples and ${late} in the late ones: ${runs}`
 }
 
 /** The mark's short account. */
 export function blendSummary(record) {
   if (!record) return ''
   const [first, second] = record.formulas
-  return `Probable blend of ${first} and ${second}, parted by ${AXIS_WORDS[record.axis] ?? record.axis}`
+  return `Probable blend of ${first} and ${second}, separated by ${AXIS_WORDS[record.axis] ?? record.axis}`
 }
 
 /** The mark's tooltip: the two formulas with their ions and members, how
@@ -73,7 +73,7 @@ export function blendTooltip(record) {
     .join(' ')
   return (
     `Probable blend: two compounds may share this peak. ` +
-    `The samples read ${side(first, ionFirst, nFirst)} and ${side(second, ionSecond, nSecond)}. ` +
+    `It is assigned ${side(first, ionFirst, nFirst)} and ${side(second, ionSecond, nSecond)}. ` +
     `${axes} ` +
     'The consensus and its tier are unchanged; check the two before trusting either.'
   )

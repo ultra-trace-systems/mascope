@@ -31,7 +31,7 @@ const CASES = [
     tone: 'holds-back',
     mark: 'blend',
     record: { formulas: ['C10H16O4', 'C9H12N2O2'], axis: 'time' },
-    name: 'Probable blend of C10H16O4 and C9H12N2O2, parted by acquisition time',
+    name: 'Probable blend of C10H16O4 and C9H12N2O2, separated by acquisition time',
     glyph: 'ph-intersect'
   },
   {
@@ -78,7 +78,7 @@ describe('BaseEvidenceBadge', () => {
     const badge = mountBadge({ mark: 'flatSeries', record: CASES[3].record }).find(
       '.evidence-badge'
     )
-    expect(badge.attributes('data-tooltip')).toMatch(/the tier stands\.$/)
+    expect(badge.attributes('data-tooltip')).toMatch(/so it does not change the tier\.$/)
   })
 
   // Beside a line that says the reading in words, the badge is the glyph and

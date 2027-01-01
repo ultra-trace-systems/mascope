@@ -24,10 +24,10 @@ describe('batchBlend', () => {
 
   it('names the two formulas and the axis that parts them', () => {
     expect(blendSummary(record())).toBe(
-      'Probable blend of C7H14O5 and C6H12NO, parted by acquisition time'
+      'Probable blend of C7H14O5 and C6H12NO, separated by acquisition time'
     )
     expect(blendSummary(record({ axis: 'intensity' }))).toBe(
-      'Probable blend of C7H14O5 and C6H12NO, parted by intensity'
+      'Probable blend of C7H14O5 and C6H12NO, separated by intensity'
     )
     expect(blendSummary(null)).toBe('')
   })
@@ -37,11 +37,13 @@ describe('batchBlend', () => {
     expect(text).toContain(
       'C7H14O5 (C7H13O5-) in 488 samples and C6H12NO (C6H12NO4-) in 20 samples'
     )
-    expect(text).toContain('C6H12NO holds the early samples and C7H14O5 the late ones')
-    expect(text).toContain('2 runs in acquisition order, where interleaved they would give 39')
+    expect(text).toContain('C6H12NO is in the early samples and C7H14O5 in the late ones')
+    expect(text).toContain(
+      '2 blocks in acquisition order, where a random order would give about 39'
+    )
     expect(text).toContain('p < 0.001')
     // An axis that does not part them is not described.
-    expect(text).not.toContain('bright samples')
+    expect(text).not.toContain('brighter samples')
     expect(text).toContain('The consensus and its tier are unchanged')
   })
 
@@ -54,8 +56,8 @@ describe('batchBlend', () => {
       })
     )
     expect(text).toContain(
-      'C7H14O5 and C6H12NO come in blocks: 3 runs in acquisition order, ' +
-        'where interleaved they would give 7 (p < 0.001).'
+      'C7H14O5 and C6H12NO come in blocks: 3 blocks in acquisition order, ' +
+        'where a random order would give about 7 (p < 0.001).'
     )
     expect(text).not.toContain('early samples')
     expect(text).not.toContain('late ones')
@@ -69,22 +71,24 @@ describe('batchBlend', () => {
         time: null
       })
     )
-    expect(text).toContain('C6H12NO holds the bright samples and C7H14O5 the dim ones')
-    expect(text).toContain('93% of their pairs order that way (p = 0.0034)')
-    expect(text).not.toContain('runs in acquisition order')
+    expect(text).toContain('C6H12NO is in the brighter samples and C7H14O5 in the dimmer ones')
+    expect(text).toContain(
+      'in 93% of the pairs of one sample of each, the C6H12NO sample is the brighter (p = 0.0034)'
+    )
+    expect(text).not.toContain('blocks in acquisition order')
   })
 
   it('describes both axes where both part them', () => {
     const text = blendTooltip(
       record({ intensity: { p: 1e-9, separation: 0.98, separates: true, brighter: 'C7H14O5' } })
     )
-    expect(text).toContain('holds the bright samples')
-    expect(text).toContain('holds the early samples')
+    expect(text).toContain('is in the brighter samples')
+    expect(text).toContain('is in the early samples')
   })
 
   it('writes a record from a server without ions or counts plainly', () => {
     const text = blendTooltip(record({ ions: undefined, n: undefined }))
-    expect(text).toContain('The samples read C7H14O5 and C6H12NO.')
+    expect(text).toContain('It is assigned C7H14O5 and C6H12NO.')
     expect(blendTooltip(null)).toBe('')
   })
 })

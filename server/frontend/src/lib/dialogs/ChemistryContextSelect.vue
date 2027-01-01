@@ -38,7 +38,7 @@ onMounted(() => store.ensureLoaded())
 const NOT_NAMED = {
   value: null,
   label: 'Not named',
-  description: "A run on Auto takes the reagent profile's own context."
+  description: "A run whose context is Auto uses the chemistry profile's default context."
 }
 
 const options = computed(() => {
@@ -57,8 +57,8 @@ const options = computed(() => {
 
 const hint = computed(() =>
   props.owner === 'batch'
-    ? "Peak assignment runs on Auto search the batch's samples under it, before the dataset's."
-    : "Peak assignment runs on Auto search the dataset's samples under it, unless their batch names its own."
+    ? "Peak assignment runs whose context is Auto use it for the batch's samples, in place of the dataset's."
+    : "Peak assignment runs whose context is Auto use it for the dataset's samples, unless their batch has its own."
 )
 </script>
 

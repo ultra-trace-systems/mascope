@@ -46,7 +46,7 @@ export const useBatchChartSelection = defineStore('browser.match.batchChartSelec
     if (!record) {
       notify(
         'The Batch peaks ledger has not loaded this species yet. Open it first: ' +
-          "click the batch name in this ledger's header."
+          "click Batch peaks in this ledger's header."
       )
       return false
     }
@@ -96,7 +96,7 @@ export const useBatchChartSelection = defineStore('browser.match.batchChartSelec
     if (!records.length) {
       notify(
         'The Batch peaks ledger has not loaded these species yet. Open it first: ' +
-          "click the batch name in this ledger's header."
+          "click Batch peaks in this ledger's header."
       )
       return 0
     }
@@ -115,8 +115,9 @@ export const useBatchChartSelection = defineStore('browser.match.batchChartSelec
     const left = species - plotted.length
     if (left) {
       notify(
-        `${plotted.length} of the group's ${species} batch peaks are plotted: ` +
-          `the rest ${left === 1 ? 'is' : 'are'} not in the ledger the chart draws.`,
+        `${plotted.length} of the group's ${species} batch peaks are plotted. ` +
+          `The rest ${left === 1 ? 'is' : 'are'} not loaded, of the other instrument type, ` +
+          `or over the chart's limit of ${MAX_SELECTED_BATCH_PEAKS}.`,
         'info'
       )
     }

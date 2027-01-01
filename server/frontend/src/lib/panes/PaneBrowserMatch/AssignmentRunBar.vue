@@ -55,8 +55,8 @@ const runOptions = computed(() => runs.value.list.map((run) => ({ ...run, _label
 // selector can mark it before it is opened; the ledger's own notice says the
 // same once it is. Null - not completed, no rows, not checked - marks nothing.
 const STALE_RUN_TOOLTIP =
-  'The peaks were found again after this run, so its rows cannot be opened. ' +
-  'Run the assignment again to read the current peaks.'
+  "The sample's peaks were detected again after this run, so its rows cannot be opened. " +
+  'Assign the sample again to get rows for the current peaks.'
 const isStale = (run) => run?.peaks_current === false
 
 const selectedRun = computed({

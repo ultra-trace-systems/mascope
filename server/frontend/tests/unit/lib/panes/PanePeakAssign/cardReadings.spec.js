@@ -188,8 +188,7 @@ describe('candidateHold', () => {
 
   it("says no reason is recorded where the isotopologue's M0 names none", () => {
     // No reason in the list says so, so the Why box's line does.
-    const text =
-      'Held at candidate with its M0: no reason recorded - the run names no rule that holds the M0'
+    const text = 'Held at candidate with its M0: no reason recorded for the M0'
     expect(hold({ reasons: [follows(false)], ownerReasons: [KEPT] })).toMatchObject({
       text,
       lead: text
@@ -208,7 +207,7 @@ describe('candidateHold', () => {
   describe("where the batch's decision put the M0 at candidate", () => {
     const DECIDED = { rule: 'batch_known_species', label: 'batch known species', caps: false }
     const text =
-      "At candidate with its M0, on the batch's decision: the batch found this listed compound present over its files"
+      "At candidate with its M0, on the batch's decision: the batch found this listed compound present across its samples"
     const expected = { text, lead: text, caps: [], viaM0: true, m0Capped: false, band: false }
 
     it('says so of its isotopologue, whose chip wears no cap mark', () => {
@@ -266,7 +265,7 @@ describe('candidateHold', () => {
       it("marks the M0's own card with the rule, after the decision", () => {
         const own = hold({ reasons: ownerReasons, evidence: 0.3 })
         expect(own.text).toBe(
-          "At candidate on the batch's decision: the batch found this listed compound present over its files; also held by radical neutral"
+          "At candidate on the batch's decision: the batch found this listed compound present across its samples; also held by radical neutral"
         )
         expect(own.lead).toBe(own.text)
         expect(own.caps).toEqual([RADICAL])
@@ -329,7 +328,7 @@ describe('candidateHold', () => {
 
   it('says no reason is recorded where the judged row names none', () => {
     expect(hold({ reasons: [KEPT], evidence: 0.9 }).text).toBe(
-      'Held at candidate: no reason recorded - the run names no rule that holds this row'
+      'Held at candidate: no reason recorded for this row'
     )
   })
 
@@ -554,7 +553,7 @@ describe('isotopeTile on a family with no head', () => {
       headless: true
     })
     expect(tile.tooltip).toContain('This peak is an isotope peak of the formula')
-    expect(tile.tooltip).toContain('no main peak, M0, of the formula')
+    expect(tile.tooltip).toContain('the formula to no main peak (M0)')
     expect(JSON.stringify(tile)).not.toContain('M0 only')
     expect(JSON.stringify(tile)).not.toContain('isotope line')
   })
@@ -572,8 +571,8 @@ describe('isotopeTile on a family with no head', () => {
 
 describe('isotopeTile on a row with no record of the isotopes asked for', () => {
   const NO_RECORD =
-    'This row has no record of which isotopes a run asked for, ' +
-    'so none can be listed as not found and the count is of no total.'
+    'There is no record of which isotopes a run asked for here, ' +
+    'so none can be listed as not found and the count has no total.'
 
   it('gives the number found and no total', () => {
     expect(
@@ -694,7 +693,7 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     expect(tile.caption).toBe('1 not found · 1 assigned by hand')
     expect(tile.tooltip).toBe(
       '1 isotope peak found of the 2 isotopes the run asked for\n' +
-        "The count is the run's: a person assigned the peak of 1 isotope it did not find.\n" +
+        'The count is what the run found: a person assigned the peak of 1 isotope it did not find.\n' +
         'Isotopes predicted under SNR threshold 3 (M0 at 100) were not asked: this peak is too faint to show them. ' +
         'The run does not record how many there are.'
     )
@@ -718,7 +717,7 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     expect(tile.value).toBe('1 of 2')
     expect(tile.caption).toBe('1 not found · 1 assigned by hand')
     expect(tile.tooltip).toBe(
-      "1 of 2 predicted isotope peaks found\nThe count is the run's: a person assigned the peak of 1 isotope it did not find."
+      '1 of 2 predicted isotope peaks found\nThe count is what the run found: a person assigned the peak of 1 isotope it did not find.'
     )
   })
 
@@ -765,10 +764,10 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     const found = '1 isotope peak found of the 1 isotope the run asked for\n'
     expect(tooltip({ state: 'found', predicted_share: 0.3196 })).toBe(`${found}${notAsked}`)
     expect(tooltip({ state: 'found', tof_m2: true, predicted_share: 0.05 })).toBe(
-      `${found}${notAsked} A TOF asks the reading's own M+2 isotope whatever its height.`
+      `${found}${notAsked} On a TOF the run always asks for the M+2 isotope of a bromine or chlorine formula, whatever its height.`
     )
     expect(tooltip({ state: 'found', bromine_m2: true, predicted_share: 0.05 })).toBe(
-      `${found}${notAsked} A bromine reading's own 81Br isotope is asked wherever the peak list could hold it.`
+      `${found}${notAsked} The run asks for the 81Br isotope of a bromine formula whenever it would be large enough to be in the peak list.`
     )
   })
 
@@ -788,7 +787,7 @@ describe('isotopeTile on a run that recorded what it asked', () => {
       }).tooltip
     // A chloride's M+2, under the gate: the sentence comes last
     expect(tooltip({ tof_m2: true, predicted_share: 0.3196 })).toMatch(
-      /The run does not record how many there are\. A TOF asks the reading's own M\+2 isotope whatever its height\.$/
+      /The run does not record how many there are\. On a TOF the run always asks for the M\+2 isotope of a bromine or chlorine formula, whatever its height\.$/
     )
     // A bromide's clears the gate, as any asked line does at the gate itself
     expect(tooltip({ tof_m2: true, predicted_share: 0.9728 })).not.toContain('M+2')

@@ -71,7 +71,7 @@ const memberTooltip = (member) =>
     ? 'This peak'
     : memberPeak(member)
       ? `Focus this peak: ${member.formula ?? member.ion_formula ?? 'the row'}`
-      : 'Not in this sample: the batch holds this row, this sample has no peak there'
+      : 'Not in this sample: the batch has this batch peak, but this sample has no peak there'
 </script>
 
 <template>
@@ -236,9 +236,7 @@ const memberTooltip = (member) =>
                 type="button"
                 class="group-action"
                 data-testid="group-plot"
-                v-tooltip.top="
-                  'Plot these batch peaks in the batch chart, in place of what it plots'
-                "
+                v-tooltip.top="'Plot these batch peaks in the batch chart, replacing what it shows'"
                 @click="plotGroup(groupOf(item.reason))"
               >
                 <span class="pi ph ph-chart-line" aria-hidden="true" />Plot them

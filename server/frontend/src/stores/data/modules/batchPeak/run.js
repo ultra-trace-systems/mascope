@@ -90,8 +90,9 @@ export function runClosedReason(run) {
   // The status word runStateWords shows beside it, without the running ellipsis.
   const state = runStatusLabel(run.status) || 'This run'
   const head = state.charAt(0).toUpperCase() + state.slice(1)
-  if (run.status === 'failed') return `${head}: it left the ledger as the run before it.`
-  if (run.status === 'cancelled') return `${head}: what it wrote stands in the current ledger.`
+  if (run.status === 'failed')
+    return `${head}: anything it wrote before it failed is in the current ledger.`
+  if (run.status === 'cancelled') return `${head}: what it wrote stays in the current ledger.`
   if (run.status === 'running') return `${head}: it has not finished, so it has no ledger yet.`
   return `${head}: no snapshot of its ledger was kept.`
 }

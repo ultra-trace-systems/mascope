@@ -49,7 +49,7 @@ export function assignmentStatus(record) {
     return {
       state: 'ledger',
       icon: ICON,
-      tooltip: `Served from the batch ledger, no run of its own: ${ledger}`
+      tooltip: `No assignment run of its own: ${ledger}`
     }
   }
   return {

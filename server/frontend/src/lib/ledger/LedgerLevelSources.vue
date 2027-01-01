@@ -125,8 +125,8 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       <p class="note">
         {{
           batchLevel
-            ? "Under it, the batch's own level and what is stated of its members."
-            : 'Under it, what is stated of its members.'
+            ? "Under it, the batch's own level and the levels of its samples."
+            : 'Under it, the levels of its samples.'
         }}
       </p>
     </section>
@@ -144,14 +144,13 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       <p v-if="batchLevel.evidence" class="line"><b>Why:</b> {{ batchLevel.evidence }}</p>
       <p v-if="batchLevel.lift" class="line"><b>Would lift it:</b> {{ batchLevel.lift }}</p>
       <p class="note">
-        Read off its members' runs under the batch's isotope checks. Under it, what is stated of
-        each member, before those checks.
+        The level most of its samples' runs give, after the batch's isotope checks. Under it, the
+        level of each sample before those checks.
       </p>
     </section>
 
     <p v-if="snapshot" class="note" data-testid="level-snapshot">
-      An earlier run's ledger keeps no member levels. Open the current run to see which samples
-      state them.
+      An earlier run's ledger does not keep the samples' levels. Open the current run to see them.
     </p>
 
     <template v-else>
@@ -160,14 +159,14 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
         <span class="title">
           {{
             levelMeta(shownMembers)
-              ? `The level stated of most members: ${levelMeta(shownMembers).name}`
-              : 'No level is stated of the members'
+              ? `The level of most samples: ${levelMeta(shownMembers).name}`
+              : 'None of the samples has a level'
           }}
         </span>
       </div>
 
       <p v-if="error" class="warning" data-testid="level-sources-error">{{ error }}</p>
-      <p v-else-if="loading && !sources" class="note">Reading the members' levels...</p>
+      <p v-else-if="loading && !sources" class="note">Loading the samples' levels...</p>
 
       <!-- The shown members' level: its lines as their runs wrote them. -->
       <template v-if="sources && atShown.length">
@@ -195,7 +194,7 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
             <td class="count">{{ samples(entry.count) }}</td>
             <td class="mark">
               <span v-if="entry.shown" data-testid="level-shown-mark">{{
-                membersShown ? 'shown' : "members' level"
+                membersShown ? 'shown' : "samples' level"
               }}</span>
             </td>
             <td class="actions">
@@ -225,8 +224,8 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       <!-- Whose levels these are: the split counts both, and only a run's is
            the sample's own. -->
       <p v-if="sources?.batch_stated" class="note" data-testid="level-batch-stated">
-        {{ sources.batch_stated }} of {{ total }} are the batch's, for samples with no run of their
-        own. They count in no vote and not in the batch's own level.
+        {{ sources.batch_stated }} of {{ total }} are levels the batch gave to samples with no run
+        of their own. They are not counted in the majority or in the batch's own level.
       </p>
 
       <!-- Every member at one level, to pick another than the brightest. -->
@@ -256,8 +255,8 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       <!-- A better level some members state: what would raise the row. -->
       <div v-if="better" class="better" data-testid="level-better">
         <span>
-          {{ samples(better.count) }} {{ better.count === 1 ? 'reads' : 'read' }}
-          <b>{{ better.level }}</b>: the nearest answer to what would raise this row.
+          {{ samples(better.count) }} {{ better.count === 1 ? 'reaches' : 'reach' }}
+          <b>{{ better.level }}</b>: open one to see what would raise this row's level.
         </span>
         <Button
           label="Open a sample"
@@ -277,8 +276,8 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       </div>
 
       <p v-if="sources && total && !batchLevel" class="note" data-testid="level-no-batch">
-        The batch states no level of its own: this is what is stated of its members for the
-        consensus formula, a tie reading as the weaker level.
+        The batch states no level of its own: this is the level most of its samples have for the
+        consensus formula, or the weaker level on a tie.
       </p>
     </template>
   </div>

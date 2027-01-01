@@ -49,11 +49,10 @@ const vHelpLayer = app.ui.help.directive(layer)
       message: `
       <b>Workspaces</b>
       <p>
-        Select and manage workspaces. Workspaces group datasets together
-        and serve as the access control boundary. Click on a workspace to select it.
+        Select and manage workspaces. A workspace groups datasets together,
+        and only its members can access it. Click on a workspace to select it.
       </p>
       <p>
-        The access control boundary ensures that only members of a workspace can access it.
         The role of each member determines their level of access (read/write/manage).
       </p>
       <p>Right click on a workspace to manage its members, edit its details, or delete it.</p>

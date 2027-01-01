@@ -57,7 +57,7 @@ export function useColsValidation({ imported }) {
     for (const label in columnNameCounts) {
       if (columnNameCounts[label] > 1) {
         issues.value.push(
-          `Column label "${label}" is duplicated, each column should have the unique label`
+          `Column label "${label}" is used more than once. Each column needs a unique label.`
         )
       }
     }
@@ -86,12 +86,12 @@ export function useColsValidation({ imported }) {
     if (unlabeledAttributeColsIndices.length === 1) {
       const columnIndex = unlabeledAttributeColsIndices[0]
       issues.value.push(
-        `Column ${columnIndex} is unlabeled. Each column after the third must be labeled to indicate the name of the sample item attribute it contains.`
+        `Column ${columnIndex} is unlabeled. Each column after the third must be labeled with the name of the sample attribute it contains.`
       )
     } else if (unlabeledAttributeColsIndices.length > 1) {
       const formattedIndices = unlabeledAttributeColsIndices.join(', ')
       issues.value.push(
-        `Columns ${formattedIndices} should be labeled to indicate the name of the sample item attribute it contains.`
+        `Columns ${formattedIndices} are unlabeled. Each column after the third must be labeled with the name of the sample attribute it contains.`
       )
     }
 
@@ -146,8 +146,8 @@ export function useRowsValidation({ imported }) {
       // Validate sample type
       if (!sampleTypes.includes(item.sample_item_type)) {
         failures.push(
-          `Sample type '${friendlyType(item)}' isn't recognized,` +
-            `please use one of the accepted types: ${friendlyTypes}.`
+          `Sample type ${friendlyType(item)} isn't recognized. ` +
+            `Use one of the accepted types: ${friendlyTypes}.`
         )
         // Add recommendation info if not already present
         const allowedTypes =
@@ -159,16 +159,16 @@ export function useRowsValidation({ imported }) {
       }
       // Validate filter ID presence based on sample type
       if (sampleTypesFilterIdNotAllowed.includes(item.sample_item_type) && item.filter_id) {
-        failures.push(`Filter ID should not be provided for sample type '${friendlyType(item)}'.`)
+        failures.push(`Filter ID should not be provided for sample type ${friendlyType(item)}.`)
       } else if (sampleTypesFilterIdRequired.includes(item.sample_item_type) && !item.filter_id) {
-        failures.push(`Filter ID must be provided for sample type '${friendlyType(item)}'.`)
+        failures.push(`Filter ID must be provided for sample type ${friendlyType(item)}.`)
       }
       // Validate filter ID format if present
       if (item.filter_id && !/^[0-9A-Z]{6}$/.test(item.filter_id)) {
         failures.push(
           `The filter ID '${item.filter_id}' is incorrectly formatted: ` +
-            `filter ID must be consist of exactly 6 letters and/or numbers,` +
-            ` e.g XYZ123, 420fyi, 1a2B3c, 123456, QWERTY.`
+            `a filter ID is exactly 6 letters or digits, ` +
+            `such as XYZ123, 1a2B3c or 123456.`
         )
 
         // Add recommendation info if not already present

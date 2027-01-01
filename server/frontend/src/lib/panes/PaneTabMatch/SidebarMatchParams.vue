@@ -191,7 +191,7 @@ const isotopeAbundanceThresholdPercent = computed({
             Configure the parameters used for isotope matching.
             <ul>
               <li><strong>m/z tolerance:</strong> The maximum allowed mass error (in ppm) when matching isotopes.</li>
-              <li><strong>Min. isotope abundance:</strong> The minimum relative abundance (%) an isotope must have to be matched and stored. Isotopes below this are skipped when (re)matching, which keeps negligible isotopes out of the database. Applies on the next match/rematch.</li>
+              <li><strong>Min. isotope abundance:</strong> The minimum relative abundance (%) an isotope must have to be matched. Isotopes below this are skipped, so negligible isotopes are left out of the results. Applies the next time the sample is matched.</li>
               <li><strong>Isotope ratio tolerance:</strong> The maximum allowed deviation in expected isotope ratios.</li>
             </ul>
           </p>

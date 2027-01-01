@@ -142,8 +142,8 @@ const user = {
       header: 'Reset two-factor authentication',
       message:
         `Clear two-factor authentication for ${data.username} (${data.email})? ` +
-        'They keep their password and set up a new authenticator themselves. If this ' +
-        'deployment requires a second factor for their role, they are held at the setup ' +
+        'They keep their password and set up a new authenticator themselves. If ' +
+        'two-factor authentication is required for their role, they are held at the setup ' +
         'screen until they do.',
       accept: async () => {
         // PrimeVue does not await this callback; a rejection would otherwise be
@@ -172,15 +172,14 @@ const user = {
       icon: 'pi pi-exclamation-triangle',
       header: 'Require a password change',
       message:
-        'Every Mascope account - including your own - will be asked to set a new password. ' +
-        'Every open web session is signed out, yours included: everyone signs in again with ' +
-        'their current password and is then asked to replace it. Once a ' +
-        'user changes theirs, their API access tokens (SDK, notebooks) stop working and must ' +
-        'be regenerated. Instrument agents listed under Paired machines are not affected, but ' +
-        'an agent still using a token issued to a person - a TOF agent, or one set up before ' +
-        'its machine was listed - stops uploading when that person changes their password, so ' +
-        're-pair those machines first. You will be taken to the sign-in screen straight ' +
-        'away. Only a server administrator can reverse this.',
+        'Every Mascope account, yours included, is signed out now and must set a new ' +
+        'password after signing in with the current one. You will be taken to the sign-in ' +
+        'screen. When a user changes their password, their API access tokens (SDK, ' +
+        'notebooks) stop working and must be regenerated. Instrument agents listed under ' +
+        'Paired machines are not affected. An agent that still uses a token issued to a ' +
+        'person (a TOF agent, or one set up before its machine was listed) stops uploading ' +
+        'when that person changes their password, so re-pair those machines first. Only a ' +
+        'server administrator can reverse this.',
       accept: async () => {
         // PrimeVue does not await this callback, so a rejection here would be
         // unhandled - and the dialog would sit open with nothing explaining
@@ -471,8 +470,8 @@ watch(visible, (open) => {
         at a setup screen until they enable it.
       </template>
       <template v-else-if="mfaPolicy.available">
-        Two-factor authentication is optional - anyone can enable it for their own account. To
-        require it, set <code>mfa_required_min_role</code> in the server configuration.
+        Two-factor authentication is optional - anyone can enable it for their own account. A server
+        administrator can require it for a role and above.
       </template>
       <template v-else>
         Two-factor authentication is not configured on this server, so no account can enable it.

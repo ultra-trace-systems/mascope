@@ -79,8 +79,8 @@ export const TIERING_PROVISIONAL = Object.freeze({
   label: 'provisional',
   tooltip:
     'The tiering is provisional: its rules are still being developed, and a ' +
-    "row's tier can change between engine versions. Read a tier as the engine's " +
-    'current reading of the evidence, not as a settled verdict.'
+    "row's tier can change between engine versions. Treat a tier as the engine's " +
+    'current assessment of the evidence, not as a final verdict.'
 })
 
 /** Every tier, in confidence order. */
@@ -154,7 +154,7 @@ export const ENGINE_UNSTATED = 'engine_unstated'
 export const ENGINE_UNSTATED_META = Object.freeze({
   key: ENGINE_UNSTATED,
   label: 'not stated',
-  description: 'The producing engine stated no tier for this formula'
+  description: 'The engine gave no tier of its own for this formula'
 })
 
 /**

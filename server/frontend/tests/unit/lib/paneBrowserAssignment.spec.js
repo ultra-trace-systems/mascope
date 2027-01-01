@@ -674,7 +674,7 @@ describe('PaneBrowserAssignment launcher', () => {
     expect(assign).not.toHaveBeenCalled()
     expect(wrapper.vm.configVisible).toBe(true)
     expect(wrapper.find('[data-testid="assign-form-error"]').text()).toContain(
-      'The formula range does not parse'
+      'The formula range is not valid'
     )
 
     // Fixed, the launch goes ahead and the reason goes away.
@@ -1040,7 +1040,7 @@ describe('PaneBrowserAssignment through a reload', () => {
     const wrapper = await mountPane()
 
     expect(wrapper.find('[data-testid="stale-peaks"]').text()).toContain(
-      "5 rows of this run name a peak the sample's peak list no longer has"
+      "5 rows of this run are for peaks the sample's peak list no longer has"
     )
   })
 })
@@ -1940,9 +1940,9 @@ describe('PaneBrowserAssignment rows whose peak the sample no longer has', () =>
     const wrapper = await mountPane()
 
     expect(notice(wrapper).text()).toContain(
-      "5 rows of this run name a peak the sample's peak list no longer has"
+      "5 rows of this run are for peaks the sample's peak list no longer has"
     )
-    expect(notice(wrapper).text()).toContain('Run the assignment again')
+    expect(notice(wrapper).text()).toContain('Assign the sample again')
     const rowClass = rowClassOf(wrapper)
     const rows = new Map(assignmentList.map((row) => [row.peak_assignment_id, row]))
     expect(rowClass(rows.get('a'))).toEqual(['stale-peak'])
@@ -1954,7 +1954,7 @@ describe('PaneBrowserAssignment rows whose peak the sample no longer has', () =>
     peakList = livePeaks('p-other')
     const wrapper = await mountPane()
 
-    expect(notice(wrapper).text()).toContain('Every row of this run names a peak')
+    expect(notice(wrapper).text()).toContain('Every row of this run is for a peak')
   })
 
   it('says nothing while the peaks load, or before any are listed', async () => {
@@ -2256,13 +2256,13 @@ describe('PaneBrowserAssignment the lens', () => {
       'another formula',
       { assigned_formula: 'C8H17NO2' },
       'differs: batch reads C10H16O',
-      "This sample's row reads it as C8H17NO2 through [M+NH4]+"
+      "This sample's row assigns it as C8H17NO2 through [M+NH4]+"
     ],
     [
       'another ion of the formula',
       { ionization_mechanism_id: 'm-h' },
       'differs: batch reads [M+NH4]+',
-      "This sample's row reads it as C10H16O through [M+H]+"
+      "This sample's row assigns it as C10H16O through [M+H]+"
     ]
   ])('keeps a row that reads %s, and says so on it and in the bar', async (_, edit, note, own) => {
     const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
@@ -2319,7 +2319,7 @@ describe('PaneBrowserAssignment the lens', () => {
     useLedgerLensStore().open('sample', SERVED, withRows())
     await wrapper.vm.$nextTick()
     expect(wrapper.vm.rows[1].lensDiffers.tooltip).toContain(
-      "This sample's row reads it as the [13C] isotope peak of C8H17NO2 through [M+NH4]+"
+      "This sample's row assigns it as the [13C] isotope peak of C8H17NO2 through [M+NH4]+"
     )
   })
 
@@ -2348,8 +2348,8 @@ describe('PaneBrowserAssignment the lens', () => {
     expect(wrapper.vm.rows[1].lensDiffers).toEqual({
       note: 'differs: batch reads the [81Br] isotope peak of C6H5BrO',
       tooltip:
-        'The batch reads this peak as the [81Br] isotope peak of C6H5BrO through [M-H]-, ' +
-        "so the group lists it. This sample's row reads it as C10H16O through [M+NH4]+"
+        'The batch assigns this peak as the [81Br] isotope peak of C6H5BrO through [M-H]-, ' +
+        "so the group lists it. This sample's row assigns it as C10H16O through [M+NH4]+"
     })
   })
 
@@ -2470,11 +2470,11 @@ describe('PaneBrowserAssignment the lens', () => {
       // Decorated as under its M0: it sorts with its family, by the M0's tier.
       expect(own.tierRank).toBe(wrapper.vm.rows[0].tierRank)
       expect(other.lensDiffers.tooltip).toBe(
-        'The batch reads this peak as C10H16O through [M+NH4]+, so the group lists it. ' +
-          "This sample's row reads it as the [13C] isotope peak of C10H16 through [M+H]+"
+        'The batch assigns this peak as C10H16O through [M+NH4]+, so the group lists it. ' +
+          "This sample's row assigns it as the [13C] isotope peak of C10H16 through [M+H]+"
       )
       expect(own.lensDiffers.tooltip).toContain(
-        "This sample's row reads it as the [13C] isotope peak of C10H16O through [M+H]+"
+        "This sample's row assigns it as the [13C] isotope peak of C10H16O through [M+H]+"
       )
       expect(ledgerOf(wrapper).props('lens').title).toBe(
         'C10H16O through five channels, 5 batch peaks, 2 differ in this sample, ' +
@@ -2542,8 +2542,8 @@ describe('PaneBrowserAssignment the lens', () => {
       members: SERVED.members.filter((m) => m.batch_peak_id !== 'bp-nh4')
     }
     const AS_OPENED =
-      'The batch read this peak as C10H16O through [M+NH4]+ when the group was last read. ' +
-      `The row shown reads it as ${FORMULA} through [M+NH4]+`
+      'The batch assigned this peak as C10H16O through [M+NH4]+ when the group was last loaded. ' +
+      `The row shown assigns it as ${FORMULA} through [M+NH4]+`
 
     it('lists the group the batch now serves, where a row and the batch changed together', async () => {
       const wrapper = await opened({ batch_groups: [SERVED] })
@@ -2746,7 +2746,7 @@ describe('PaneBrowserAssignment the lens', () => {
         note: 'differs: listed as C10H16O',
         tooltip:
           'The group lists this peak as C10H16O through [M+NH4]+. ' +
-          `The row shown reads it as ${FORMULA} through [M+NH4]+`
+          `The row shown assigns it as ${FORMULA} through [M+NH4]+`
       })
       expect(titleOf(wrapper)).toBe(
         'C10H16O through two channels, 2 rows of this sample, 1 differs from the group'
@@ -3548,9 +3548,9 @@ describe('PaneBrowserAssignment engine tier column', () => {
       engine_tier: 'below_assignability'
     })
 
-    expect(text).toContain("own tier: below assignability (agrees with this server's)")
-    expect(differs).toContain('banding of the evidence says below assignability')
-    expect(engineDiffers).toContain("own tier: below assignability, where this server's")
+    expect(text).toContain("this run: below assignability (agrees with Mascope's)")
+    expect(differs).toContain("Mascope's own thresholds give below assignability")
+    expect(engineDiffers).toContain("this run: below assignability. Mascope's own thresholds give")
     expect(`${text}${differs}${engineDiffers}`).not.toContain('below_assignability')
   })
 })
@@ -3867,8 +3867,8 @@ describe('PaneBrowserAssignment identification level column', () => {
       const wrapper = await mountPane()
       const tooltip = (level) => wrapper.vm.engineLevelTooltip({ engine_level: '4b', level })
 
-      expect(tooltip(null)).toContain("The producing engine's own level: 4b")
-      expect(tooltip(null)).toContain('Mascope states no level of its own for this row')
+      expect(tooltip(null)).toContain('The level from the engine that produced this run: 4b')
+      expect(tooltip(null)).toContain('Mascope gives this row no level of its own')
       expect(tooltip('4b')).toContain("It agrees with Mascope's level")
       expect(tooltip('5a')).toContain("Mascope's level for this row is 5a")
     })
@@ -4094,7 +4094,7 @@ describe('PaneBrowserAssignment identification level column', () => {
 
     expect(header.text()).toBe('Level')
     expect(header.attributes('data-tooltip')).toMatch(/^Identification level/)
-    expect(header.attributes('data-tooltip')).toContain('no tier moves on it')
+    expect(header.attributes('data-tooltip')).toContain('It does not change the tier')
     expect(header.attributes('data-help')).toBe('assignment-level')
   })
 })
@@ -4713,7 +4713,7 @@ describe('PaneBrowserAssignment reagent families', () => {
     const cells = wrapper.findAll('.copyable')
     expect(cells.map((cell) => cell.text())).toEqual(['Br2-', 'C6H12O6'])
     expect(cells[1].attributes('data-tooltip')).toBeUndefined()
-    expect(cells[0].attributes('data-tooltip')).toMatch(/names an ion, and no compound/)
+    expect(cells[0].attributes('data-tooltip')).toMatch(/assigned to an ion, not to a compound/)
   })
 
   it('sorts the ion by what the column shows', async () => {
@@ -5251,7 +5251,7 @@ describe('PaneBrowserAssignment rows and their actions', () => {
     expect(cap(rows.a)).toEqual({
       label: 'Held down by: one peak only',
       tooltip:
-        'Holds this row at candidate - it cannot be assigned while this stands: one peak only. ' +
+        'Keeps this row at candidate - it cannot be assigned while this applies: one peak only. ' +
         'Open the row for why.'
     })
     expect(cap(rows.b)).toBeNull()
@@ -5739,7 +5739,7 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
       )
       await wrapper.vm.$nextTick()
       await write(wrapper, FAMILY_A.parent)
-      expect(note(wrapper).text()).toContain('is hidden by the lens on a group.')
+      expect(note(wrapper).text()).toContain('is hidden by the group the ledger is narrowed to.')
     })
 
     it('goes with the sample it was about', async () => {

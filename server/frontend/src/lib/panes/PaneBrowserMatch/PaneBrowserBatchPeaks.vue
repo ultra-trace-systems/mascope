@@ -227,7 +227,8 @@ const instrumentShown = computed({
 // whose ion it is. A row with neither is blank.
 const formulaOf = (row) =>
   row.consensus_formula || (row.consensus_role ? row.consensus_ion_formula : null) || null
-const ION_TOOLTIP = 'Ion formula: the peak names an ion, and no compound of the sample'
+const ION_TOOLTIP =
+  'Ion formula: the batch peak is assigned to an ion, not to a compound of the samples'
 
 // Add to collection: the consensus formula, with the identity a list gives
 // it, to one of the batch's collections. An anchor a source role accounts for
@@ -266,9 +267,9 @@ const engineDisagrees = (row) => row.engine_tier != null && row.engine_tier !== 
 const engineTierTooltip = (row) => {
   const said = row.engine_claim ? ` - "${row.engine_claim}"` : ''
   return row.engine_tier === row.consensus_tier
-    ? `The importing engine's own tier: ${tierName(row.engine_tier)} (agrees with the consensus)${said}`
-    : `The importing engine's own tier: ${tierName(row.engine_tier)}, where the consensus of ` +
-        `the members' measurements says ${tierName(row.consensus_tier)}${said}`
+    ? `The engine's tier, from the imported batch result: ${tierName(row.engine_tier)} (agrees with the consensus tier)${said}`
+    : `The engine's tier, from the imported batch result: ${tierName(row.engine_tier)}. The ` +
+        `consensus across the samples gives ${tierName(row.consensus_tier)}${said}`
 }
 
 // The batch peak's own level (`level`, step 5.8c): read off its members' runs
@@ -316,12 +317,12 @@ const hasLevelColumn = computed(
 const engineLevelTooltip = (row) => {
   const said = row.engine_claim ? ` - "${row.engine_claim}"` : ''
   const against = !isLevel(row.member_level)
-    ? 'No level is stated of the members for it'
+    ? 'The samples have no level for it'
     : row.engine_level === row.member_level
-      ? 'It agrees with the level stated of the members'
-      : `Stated of the members: ${row.member_level}`
+      ? 'It agrees with the level most samples have'
+      : `The level most samples have: ${row.member_level}`
   return [
-    `The importing engine's own level: ${row.engine_level}${said}`,
+    `The engine's level, from the imported batch result: ${row.engine_level}${said}`,
     levelMeta(row.engine_level)?.description,
     // The engine's two lines about its level, as it wrote them.
     row.engine_evidence ? `Why: ${row.engine_evidence}` : null,
@@ -353,8 +354,8 @@ const channelPillTooltip = (row) => {
     (member) => member.mechanism || member.ion_formula || 'another channel'
   )
   return (
-    `The batch reads ${group?.formula ?? 'this neutral'} through ${ions.length} channels: ` +
-    `${ions.join(', ')}. Click to see them together`
+    `${group?.formula ?? 'This neutral'} is assigned through ${ions.length} ionization channels in ` +
+    `this batch: ${ions.join(', ')}. Click to see them together`
   )
 }
 
@@ -615,7 +616,7 @@ const GROUP_BY = [
   {
     value: 'compound',
     label: 'Compound',
-    tooltip: 'One group line per neutral the batch reads through several channels'
+    tooltip: 'One group line per neutral that is assigned through several ionization channels'
   },
   {
     value: 'series',
@@ -1063,8 +1064,7 @@ const INTENSITY_UNITS = {
 const intensityTooltip = computed(() => {
   const unit = INTENSITY_UNITS[shown.value.find((bp) => bp.intensity_variable)?.intensity_variable]
   return (
-    "Max intensity: the brightest sample's, the highest this species reaches in any sample " +
-    'of the batch' +
+    'Max intensity: the highest intensity this species reaches in any sample of the batch' +
     (unit ? ` (${unit})` : '')
   )
 })
@@ -1074,32 +1074,28 @@ const intensityTooltip = computed(() => {
 // the same names mean one peak's values, reads wrong at first.
 const HEADER_TOOLTIPS = {
   mz:
-    "Anchor m/z of the batch peak: the m/z bin every sample's peak of this species folds " +
-    'into, set by the first peak seen and never redrawn. Click it to open the ' +
-    "batch peak's card",
+    "m/z of the batch peak: the fixed m/z that each sample's peak of this species is matched " +
+    "to, taken from the first peak seen. Click it to open the batch peak's card",
   formula:
-    "Consensus formula: an evidence-weighted vote over the members' per-sample assignments, " +
-    'so a bright, well-fitting member outweighs weak ones. Under it, what a reference list ' +
-    'or a target names it',
+    "Consensus formula: an evidence-weighted vote over the samples' assignments of this " +
+    'peak. Under it, the name a reference list or a target gives it',
   ion:
-    'The ion the batch peak is: the consensus formula with its adduct and charge. Two ' +
-    'channels of one compound are two batch peaks, told apart here',
+    'The ion of the batch peak: the consensus formula with its adduct and charge. Two ' +
+    'ionization channels of one compound are two batch peaks',
   tier:
-    "Consensus tier: an evidence-weighted vote over the members' per-sample tiers, " +
+    "Consensus tier: an evidence-weighted vote over the samples' tiers, " +
     'assigned only when a weighted majority reach it',
   level:
-    "Identification level the batch states for the consensus formula: what its members' runs " +
-    "stated, read under the batch's isotope checks, by majority, a tie reading as the weaker " +
-    'level. What may be stated of it, from 5 (a measured mass) to 1 (a confirmed structure). ' +
-    'Where the batch states none, the level stated of most members; no tier moves on it',
+    'Identification level of the consensus formula across the batch, from 5 (a measured ' +
+    'mass) to 1 (a confirmed structure). Click a level to see where it comes from. It does ' +
+    'not change the tier.',
   samples:
-    'Samples: n/N, how many samples this species is seen in, out of N, the samples folded ' +
-    'into its ionization mode and instrument type. A sample of another mode or type, or ' +
-    'added since the last fold, is not in N',
+    'Samples: n/N - the species is seen in n of the N samples of its ionization mode and ' +
+    'instrument type whose peaks the batch peaks include',
   across:
-    "Across the batch: what the batch's own steps read of this species - a series, " +
-    'co-variation, isotope lines, ratio stability, the batch facts, a blend, a flat ' +
-    'series - one badge each, the ones that hold it back first',
+    'Across the batch: one badge for each thing the batch stages found about this species, ' +
+    'such as a series, co-variation, isotope lines or a probable blend. The badges that ' +
+    'limit its tier come first',
   verdict:
     'Batch-level verdict: one judgment per species, covering every sample without a ' +
     'verdict of its own'
@@ -1235,23 +1231,14 @@ watch(
         `
         <h1>Batch Peak Ledger</h1>
         <p>
-        Cross-sample m/z anchors for the batch: each row is a species seen
-        across samples, with its consensus formula and tier, the number of
-        samples it appears in, and the highest intensity it reaches in any of
-        them. Isotopologue peaks are folded under their main peak;
-        <b>Show</b> in the filter bar unfolds them. The search box finds a
-        formula, a listed name or an m/z, within 5 ppm.
-        </p>
-        <p>
-        Where one is stated, the <b>Level</b> column gives the
-        identification level most of them stated for the consensus formula.
-        </p>
-        <p>
-        The rows selected here are what the Assignments chart plots &mdash;
-        Ctrl+A selects all filtered rows, up to the
-        ${MAX_SELECTED_BATCH_PEAKS} the chart draws at once. Filter first to
-        choose which ones. <b>Assign batch</b> in the bar above
-        runs the batch's pass. Focus a sample to switch to its per-sample
+        Each row is a batch peak: one species followed across the batch's
+        samples, with its consensus formula and tier, the number of samples
+        it appears in, and the highest intensity it reaches in any of them.
+        Isotopologue peaks are folded under their main peak. The rows
+        selected here are what the batch chart plots, up to
+        ${MAX_SELECTED_BATCH_PEAKS} at once: filter first, then Ctrl+A
+        selects all filtered rows. <b>Assign batch</b>, in the bar above,
+        runs the batch's assignment. Select a sample to switch to its own
         assignment ledger.
         </p>`,
         { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
@@ -1272,11 +1259,11 @@ watch(
     :headers="headers"
     :strip="ledger.list.length > 0"
     v-model:search="searchQuery"
-    searchTooltip="A formula, a listed name, or an m/z: an m/z matches within 5 ppm, the window an imported batch result is matched to batch peaks at; an m/z typed with fewer decimals matches every peak it rounds to"
+    searchTooltip="A formula, a listed name, or an m/z: an m/z matches within 5 ppm; an m/z typed with fewer decimals matches every peak it rounds to"
     :chips="tierChips"
     :activeTiers="activeTiers"
     :engineView="readsEngineTiers"
-    engineViewTooltip="The chips count and filter by the importing engine's own tier. The tier column and the sort stay on the consensus."
+    engineViewTooltip="The chips count and filter by the engine's tier, from the imported batch result. The Tier column and the sort still use the consensus tier."
     :viewMenuTooltip="
       hasEngineTiers
         ? 'Show: isotopologue lines, roles, the batch\'s flags, the engine\'s tiers, the verdict filter, Group by'
@@ -1287,78 +1274,16 @@ watch(
         `
         <h1>Show</h1>
         <p>
-        What the ledger's rows show, rather than what it is reading.
-        <b>Isotopologue lines</b> unfolds each species' isotopologue peaks -
-        folded under the caret and line count beside the formula by default -
-        as indented rows under their main peak (M0). An isotopologue peak
-        carries its family's formula, so left in the list it reads as a
-        second species. <b>Roles</b> shows the batch peaks the reagent and
-        the artifacts account for.
-        </p>
-        <p>
-        The link is derived: a batch peak is an m/z anchor and carries no
-        family of its own, so an isotopologue is one whose per-sample
-        assignments agree, across the batch, that it belongs to another
-        anchor's compound, or one <b>Stamp isotopologues</b> stamped as a
-        diagnostic line of it. A row <b>Strip isotopologue rows</b> read as
-        another compound's isotope line folds under it too, outlined.
-        A line is named by its substitution wherever the stamp, the strip or
-        the family's own records name it, and by its offset (M+1) where
-        none does. <b>Stripped rows</b> keeps the compounds that took such
-        rows.
-        </p>
-        <p>
-        A batch peak whose samples split between two formulas - one on
-        the bright samples and the other on the dim ones, or each in
-        blocks of the batch's samples - may be two compounds sharing one
-        peak. It carries an intersect badge in <b>Across the batch</b>, the chart
-        names it by both formulas, and <b>Probable blends</b> keeps only
-        those. Its consensus and tier stay as the samples voted.
-        </p>
-        <p>
-        <b>Read co-variation</b> also reads each compound's trace
-        against the batch's reagent ions, or the samples' total ion
-        current where the batch has none. A trace that holds a constant
-        ratio to them through the batch likely comes from the source or
-        the inlet rather than from what was sampled: it carries a level
-        badge in <b>Across the batch</b>, which also names the ion where the
-        source's own list holds it. <b>Flat series</b> keeps only those,
-        so background can be filtered out. The flag says where an ion
-        comes from, not whether its formula is right, and moves no tier.
-        A batch that holds still throughout is not read so.
-        </p>
-        <p>
-        After an import that carried the engine's own tiers,
-        <b>Engine tier</b> makes the tier chips count and filter by that
-        engine's tier, with <b>not stated</b> for the formulas it gave
-        none, and <b>Engine disagrees</b> keeps the batch peaks where its
-        tier and the consensus differ. The tier column and the sort stay
-        on the consensus.
-        </p>
-        <p>
-        <b>Carrying the badge</b> keeps the batch peaks with one kind of
-        badge in <b>Across the batch</b>, one kind at a time; click it again to
-        drop it. <b>Verdict</b> narrows the table to one batch-level verdict.
-        </p>
-        <p>
-        <b>Group by</b> sets the rows under collapsible group lines, by
-        compound (the channels of one neutral) or by series, the rows in no
-        group under <b>Ungrouped</b>. A series, co-variation or batch facts
-        badge, or the &times;N pill beside an ion, shows the rows it is about
-        together until &times; or Escape closes the lens.
-        </p>
-        <p>
-        <b>Level</b>, once a row carries one, narrows the table to one
-        identification level and sorts the rows by it, as the <b>Level</b>
-        column's header does. When the ledger is narrow, that column gives way
-        and each row shows its level beside its tier; this is then where its
-        filter and sort are.
-        </p>
-        <p>
-        The search, the tier chips and every choice here but the level filter are kept for this
-        ledger: they hold when you open a sample and come back, and after a
-        reload. <b>Export ledger (CSV)</b> and <b>Write listed names in
-        full</b> are under the <b>...</b> menu beside this one.
+        Chooses which batch peaks the ledger lists and how they are arranged;
+        hover a switch to see what it does. <b>Carrying the badge</b> keeps
+        the batch peaks with one kind of badge in <b>Across the batch</b>,
+        and <b>Verdict</b> those with one batch-level verdict. <b>Level</b>
+        narrows the table to one identification level and sorts the rows by
+        it, as the <b>Level</b> column's header does; on a narrow ledger that
+        column is hidden and each row shows its level beside its tier. The
+        search, the tier chips and every choice here but the level filter
+        are kept for this ledger, also when you open a sample and come back
+        and after a reload.
         </p>`,
         { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
       )
@@ -1440,9 +1365,9 @@ watch(
           :allowEmpty="false"
           aria-label="Instrument type"
           v-tooltip.top="
-            'This batch holds files of two instrument types. An Orbitrap\'s intensities are ' +
-            'heights and a TOF\'s areas, so each has batch peaks of its own, and the chart ' +
-            'draws one at a time.'
+            'This batch has files of two instrument types. An Orbitrap\'s intensities are ' +
+            'heights and a TOF\'s areas, so each type has batch peaks of its own, and the ' +
+            'chart draws one type at a time.'
           "
         />
       </div>
@@ -1469,7 +1394,7 @@ watch(
           v-model="onlyStripped"
           id="batch-stripped-rows"
           label="Stripped rows"
-          tooltip="Only the compounds that took rows of the ledger as their isotope lines; unfold the isotopologues to see the rows under them"
+          tooltip="Only the compounds that had other rows of the ledger moved under them as isotope lines; unfold the isotopologues to see those rows"
         />
       </div>
       <div v-if="hasBlends || hasFlatSeries || badgeKinds.length" class="menu-section">
@@ -1486,7 +1411,7 @@ watch(
           v-model="onlyFlatSeries"
           id="batch-flat-series"
           label="Flat series"
-          tooltip="Only the batch peaks whose trace holds a constant ratio to the batch's reagent ions or total ion current: likely background. No tier moves on it"
+          tooltip="Only the batch peaks whose intensity keeps a constant ratio to the batch's reagent ions or total ion current: likely background. The flag does not change any tier."
         />
         <LedgerMenuChoice
           v-if="badgeKinds.length"
@@ -1504,14 +1429,14 @@ watch(
           v-model="engineView"
           id="batch-engine-tier-view"
           label="Engine tier and level"
-          tooltip="Show the importing engine's own tier and level as a second, outlined chip in the Tier and Level cells, and count and filter the tier chips by its tier"
+          tooltip="Show the engine's tier and level, from the imported batch result, as a second, outlined chip in the Tier and Level cells, and make the tier chips count and filter by that tier"
         />
         <LedgerViewToggle
           v-if="hasEngineTiers"
           v-model="onlyDisagreements"
           id="batch-engine-disagrees"
           label="Engine disagrees"
-          tooltip="Only the batch peaks where the importing engine's tier differs from the consensus"
+          tooltip="Only the batch peaks where the engine's tier differs from the consensus tier"
         />
       </div>
       <LedgerMenuChoice
@@ -1544,7 +1469,7 @@ watch(
         :disabled="!parents.length || assign.exporting"
         :loading="assign.exporting"
         v-tooltip.top="
-          'Download the whole ledger as CSV: one row per member peak, with the batch peak it folded into'
+          'Download the whole ledger as CSV: one row per sample peak, with the batch peak it belongs to'
         "
         @click="assign.exportLedger()"
       />
@@ -1558,7 +1483,7 @@ watch(
         v-if="assign.ledgerOffersAssign"
         icon="pi ph ph-magic-wand"
         title="Not assigned"
-        hint="Assign the batch to fold its samples into batch peaks, search what the known compositions leave, and cross-check it across the batch."
+        hint="Assign the batch to combine its samples' peaks into batch peaks, search formulas for the peaks the known compositions leave unexplained, and cross-check the result across the batch."
       >
         <template #actions>
           <span v-tooltip.top="assign.blockedReason">
@@ -1802,8 +1727,8 @@ watch(
         :disabled="jump.pendingId != null || !data.n_present"
         aria-label="Open the brightest sample with this peak in focus"
         v-tooltip.top="
-          'Open the brightest sample with this peak in focus (Sample tab). The brightest ' +
-          'sample, not where the level comes from: click the level for those samples'
+          'Open the brightest sample with this peak in focus (Sample tab). For the samples ' +
+          'behind the level, click the level instead'
         "
         @click.stop="openBrightest(data)"
       >

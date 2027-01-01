@@ -1376,7 +1376,7 @@ describe('DialogTargetCollectionOp optional anchors', () => {
     expect(saveButton(wrapper).attributes('disabled')).toBe('false')
 
     const { sent, message } = await saveUpdated(wrapper)
-    expect(message).toMatch(/flagged recalibrate; nothing is re-run now/)
+    expect(message).toMatch(/marked for recalibration; nothing is recalibrated now/)
     expect(sent.target_compound_ids).toEqual(['tc-urea', 'tc-d3', 'tc-d4'])
     expect(sent.optional_anchor_compound_ids).toEqual(['tc-d4'])
   })

@@ -236,16 +236,12 @@ const ionizationHint = computed(() => {
 const ionizationTooltip = computed(() => {
   if (!ionizationHint.value || input.ionization_mode_id) return null
   if (input.polarity === '+-') {
-    return (
-      'This file holds scans of both polarities, which are configured ' +
-      'separately. Pick a polarity to see the ionization modes it can be ' +
-      'processed in.'
-    )
+    return 'This file has scans of both polarities. Pick a polarity to see its ionization modes.'
   }
   if (!polaritySelected.value) {
     return (
-      'This file records no polarity, so there is no set of ionization modes ' +
-      'to choose from. It cannot be processed as it stands.'
+      'This file records no polarity, so there are no ionization modes to ' +
+      'choose from and it cannot be processed.'
     )
   }
   if (!ionizationModeOptions.value.length) {
@@ -257,14 +253,13 @@ const ionizationTooltip = computed(() => {
   }
   if (ionization.value.reason === 'ambiguous') {
     return (
-      'The filename carries the tokens of two configured ionization modes, ' +
-      'so neither can be preselected without guessing which one the file was ' +
-      'acquired in. Select it yourself.'
+      'The filename contains the tokens of two ionization modes. Select the ' +
+      'one the file was acquired in.'
     )
   }
   return (
-    'The filename carries no configured ionization mode token, so none could ' +
-    'be resolved for it. Select the mode this file was acquired in.'
+    'The filename contains no ionization mode token. Select the mode this ' +
+    'file was acquired in.'
   )
 })
 

@@ -156,31 +156,35 @@ export function persistenceTooltip(
 ) {
   if (!record) return ''
   const lines = [
-    `The batch search took this peak because it is in ${spectra(record)} of its ` +
-      `partition (${percent(record.share)}), above the batch's split at ` +
-      `${percent(record.split)}, not because of its height.`
+    `The untargeted search included this peak because it persists across the batch: it is ` +
+      `in ${spectra(record)} of its ionization mode and instrument type ` +
+      `(${percent(record.share)}), above the batch's threshold of ${percent(record.split)}, ` +
+      'not because of its height.'
   ]
   if (!record.formula) {
-    lines.push('It found no composition of its own for it.')
+    lines.push('The search found no formula for it.')
     return lines.join(' ')
   }
-  lines.push(`It read it as ${record.formula}.`)
+  lines.push(`The search assigned it ${record.formula}.`)
   const named = batchTierReasons(reasons)
   const hold = persistenceHold(reasons, tier)
   if (hold === 'held') {
     lines.push(
-      'Persistence says an ion is there, not which formula it is, so the reading ' +
-        'is held at candidate until an isotope line, another channel or a series ' +
-        'of the batch sees it.'
+      'Persistence shows that an ion is there, not which formula it has, so the tier ' +
+        'stays at candidate until an isotope line, another ionization channel or a ' +
+        'homologous series of the batch supports the formula.'
     )
   } else if (hold === 'lower') {
     lines.push(
-      'Persistence says an ion is there, not which formula it is, so the reading ' +
-        'would be held at candidate until an isotope line, another channel or a ' +
-        "series of the batch sees it. The samples' vote already puts it lower."
+      'Persistence shows that an ion is there, not which formula it has, so the tier ' +
+        'would stay at candidate until an isotope line, another ionization channel or a ' +
+        'homologous series of the batch supports the formula. ' +
+        "The samples' consensus already puts it lower."
     )
   } else if (named.length) {
-    lines.push(`Kept its tier on: ${named.map((reason) => reason.detail).join('; ')}.`)
+    lines.push(
+      `Its formula is supported by more than persistence: ${named.map((reason) => reason.detail).join('; ')}.`
+    )
   }
   return lines.join(' ')
 }

@@ -27,31 +27,13 @@ const spectrumHelp = peakAssignmentEnabled
         detected peak drawn as a vertical line. Once the sample has an
         assignment run, the peak lines are colored by confidence tier &mdash;
         green assigned, amber candidate, grey-blue below assignability,
-        purple reagent / artifact, grey unassigned.
-        </p>
-        <p>
-        Zoom in far enough and dots mark the points the instrument recorded.
-        An Orbitrap file keeps about three across each peak, joined here by
-        straight lines, so a peak's shape is only as fine as those points.
-        </p>
-        <p>
-        A file that measures the sample as several scan ranges is drawn range
-        by range, each in its own shade, with a dotted line where two meet.
-        Nothing is rescaled there, so the signal can step at a boundary: each
-        range reads what its own scans measured. The line is missing only
-        between two dotted lines that no range covers: nothing measured that
-        m/z.
-        </p>
-        <p>
-        Click a peak to focus it: the view zooms in, the inspector shows its
-        assignment, and the predicted isotope pattern is drawn in crimson with
-        circles at the expected peak heights.
-        </p>
-        <p>
-        A sample the batch ledger serves, with no run of its own, has no
-        stored errors to place them by: its circles appear once the inspector
-        has measured the pattern for the view, and their hover reads
-        <i>predicted, not measured in this sample by a run of its own</i>.
+        purple reagent / artifact, grey unassigned. Click a peak to focus it:
+        the view zooms in, the inspector shows its assignment, and the predicted
+        isotope pattern is drawn in crimson with circles at the expected peak
+        heights. Zoomed in, dots mark the points the instrument recorded, about
+        three across each peak in an Orbitrap file. A file measured as several
+        scan ranges is drawn range by range, with a dotted line where two meet;
+        the signal can step there.
         </p>`,
       doc: app.ui.help.docUrl('how-it-works/peak-assignment/#confidence-tiers')
     }
@@ -61,20 +43,10 @@ const spectrumHelp = peakAssignmentEnabled
         <p>
         The sample's spectrum: the measured signal in green, with every
         detected peak drawn as a vertical grey line. Click a peak to select it
-        and assign a composition below.
-        </p>
-        <p>
-        Zoom in far enough and dots mark the points the instrument recorded.
-        An Orbitrap file keeps about three across each peak, joined here by
-        straight lines, so a peak's shape is only as fine as those points.
-        </p>
-        <p>
-        A file that measures the sample as several scan ranges is drawn range
-        by range, each in its own shade, with a dotted line where two meet.
-        Nothing is rescaled there, so the signal can step at a boundary: each
-        range reads what its own scans measured. The line is missing only
-        between two dotted lines that no range covers: nothing measured that
-        m/z.
+        and assign a composition below. Zoomed in, dots mark the points the
+        instrument recorded, about three across each peak in an Orbitrap file.
+        A file measured as several scan ranges is drawn range by range, with a
+        dotted line where two meet; the signal can step there.
         </p>`,
       doc: app.ui.help.docUrl('how-it-works/peak-detection/')
     }

@@ -223,7 +223,7 @@ describe('findCasConflict', () => {
       )
     ).toBe(
       "'C2H6O' has the CAS number 64-17-5 of 'Ethanol', whose InChIKey " +
-        `${ETHANOL} is another: one CAS number names one substance. ` +
+        `${ETHANOL} is different: one CAS number names one substance. ` +
         'Correct the CAS number or the InChIKey.'
     )
   })

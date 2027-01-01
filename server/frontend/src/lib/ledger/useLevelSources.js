@@ -45,7 +45,7 @@ export function useLevelSources() {
       if (token === asked) state.body = response?.data ?? null
     } catch (err) {
       if (token === asked) {
-        state.error = getApiErrorMessage(err, "Could not read the members' levels.")
+        state.error = getApiErrorMessage(err, "Could not load the samples' levels.")
       }
     } finally {
       if (token === asked) state.loading = false

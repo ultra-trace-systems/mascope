@@ -29,7 +29,8 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores/clipboard.js', () => ({
 
 import { useSampleContextMenu } from '@/lib/panes/PaneBrowserSample/stores/sampleContextMenu.js'
 
-const REASON = "An ingested sample is Mascope's record of its file and cannot be edited."
+const REASON =
+  "An acquisition sample is Mascope's record of its file and cannot be edited. Copy it into a batch of your own and edit the copy."
 const USERS = {
   editor: { role_id: 200, is_superuser: false },
   owner: { role_id: 400, is_superuser: false },

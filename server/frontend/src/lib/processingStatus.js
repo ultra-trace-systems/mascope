@@ -21,7 +21,7 @@ export const IN_PROGRESS_STATUSES = ['converted', 'queued', 'bound', 'calibrated
  */
 export const STALLED_AFTER_MS = 24 * 60 * 60 * 1000
 
-const STALLED = 'Nothing was recorded for over a day: the run has stopped. Re-process the file.'
+const STALLED = 'No progress for over a day: processing has stopped. Re-process the file.'
 
 /** One entry per status the backend writes, in pipeline order. */
 export const PROCESSING_STATUSES = {
@@ -29,19 +29,19 @@ export const PROCESSING_STATUSES = {
     label: 'Converted',
     severity: 'secondary',
     icon: 'ph ph-hourglass-medium',
-    description: `The converter registered the file. ${IN_PROGRESS}`
+    description: `The file was converted. ${IN_PROGRESS}`
   },
   queued: {
     label: 'Queued',
     severity: 'secondary',
     icon: 'ph ph-hourglass-medium',
-    description: 'Processing was asked for again and waits for its turn.'
+    description: 'Re-processing was requested and is waiting for its turn.'
   },
   bound: {
     label: 'Bound',
     severity: 'secondary',
     icon: 'ph ph-hourglass-medium',
-    description: `The file's samples exist under their ionization modes. ${IN_PROGRESS}`
+    description: `The file's samples were created under their ionization modes. ${IN_PROGRESS}`
   },
   calibrated: {
     label: 'Calibrated',
@@ -53,11 +53,11 @@ export const PROCESSING_STATUSES = {
     label: 'Needs a chemistry',
     severity: 'warn',
     icon: 'ph ph-flask',
-    description: 'No ionization mode could be bound to the file, so it was not processed.',
+    description: "The file's ionization mode could not be determined, so it was not processed.",
     // Shown under the file's own reason too, which the detail carries.
     action:
-      'Right-click it and choose its chemistry, or fix the ionization mode tokens ' +
-      'its name or its acquisition record should match and re-process it.'
+      'Right-click it and choose its chemistry. Or correct the ionization mode tokens ' +
+      "so that one matches the file's name or its acquisition record, then re-process it."
   },
   calibration_failed: {
     label: 'Calibration failed',

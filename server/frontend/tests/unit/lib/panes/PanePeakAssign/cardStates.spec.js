@@ -417,7 +417,7 @@ describe('card states: the viewer role', () => {
     expect(byTestId(wrapper, 'batch-pin-note').exists()).toBe(true)
     expect(byTestId(wrapper, 'batch-release').exists()).toBe(false)
     expect(buttonsLabelled(wrapper, 'Use')).toHaveLength(0)
-    expect(wrapper.text()).not.toContain('Derived from the batch ledger')
+    expect(wrapper.text()).not.toContain('From the batch ledger')
     await wrapper.vm.releaseOverride()
     expect(release).not.toHaveBeenCalled()
 
@@ -425,7 +425,7 @@ describe('card states: the viewer role', () => {
     state.role = 'editor'
     await flushPromises()
     expect(byTestId(wrapper, 'batch-release').exists()).toBe(true)
-    expect(wrapper.text()).toContain('Derived from the batch ledger')
+    expect(wrapper.text()).toContain('From the batch ledger')
   })
 
   it('says why a viewer has no verdict buttons where nothing is recorded', async () => {
@@ -586,7 +586,7 @@ describe('card states: a focused peak with no ledger row', () => {
     const card = byTestId(wrapper, 'no-row-card')
     expect(card.text()).toContain('No assignment')
     expect(byTestId(wrapper, 'no-row-line').text()).toBe(
-      'The run on view has no row for this peak.'
+      'The selected run did not include this peak.'
     )
     const summary = byTestId(wrapper, 'peak-summary').text()
     expect(summary).toContain(`m/z ${num.mz.format(PEAK.mz)}`)
@@ -651,10 +651,10 @@ describe('card states: a sample with no run of its own', () => {
     const note = byTestId(wrapper, 'no-own-run')
     expect(note.exists()).toBe(true)
     expect(byTestId(wrapper, 'no-own-run-text').text()).toBe(
-      "No run of its own: this is the batch's reading for this sample, from the batch ledger."
+      'This sample has no assignment run of its own: the card shows what the batch ledger has for it.'
     )
     expect(note.find('.note-line').attributes('data-tooltip')).toContain(
-      'the other channels of the neutral and the isotopes not found come from an assignment run'
+      'the other channels of the neutral and the isotopes not found need an assignment run'
     )
     // Under the answer, in the place of a run notice: a state, not a lock.
     expect(byTestId(wrapper, 'answer').element.nextElementSibling).toBe(note.element)
@@ -669,7 +669,7 @@ describe('card states: a sample with no run of its own', () => {
     // The true reason: this sample has no run of its own. Never that the
     // batch states none, which it may well.
     expect(byTestId(wrapper, 'level-ledger-note').text()).toBe(
-      'Its batch peak states no level for this reading.'
+      'The batch peak has no level for this formula.'
     )
     expect(byTestId(wrapper, 'section-level').text()).toContain(
       'none: this sample has no run of its own, and the batch states none for this peak'
@@ -826,7 +826,9 @@ describe('card states: a sample with no run of its own', () => {
     for (const id of NOTES) expect(byTestId(wrapper, id).exists()).toBe(true)
     // In words that hold beside the notice: the sample does have a run.
     const level = byTestId(wrapper, 'section-level').text()
-    expect(level).toContain("none: this row is the batch ledger's, not the sample's run's")
+    expect(level).toContain(
+      'none: this assignment comes from the batch ledger, not from a run of the sample'
+    )
     expect(level).not.toContain('no run of its own')
   })
 
@@ -849,7 +851,7 @@ describe('card states: a sample with no run of its own', () => {
     state.focusedAssignment = { ...DERIVED, level: null, batch_level: BATCH_LEVEL }
     wrapper = await mountCard()
     expect(byTestId(wrapper, 'level-served-note').text()).toBe(
-      "The level is the batch's: this row is the batch ledger's, not the sample's run's."
+      "The level is the batch's: this assignment comes from the batch ledger, not from a run of the sample."
     )
   })
 
@@ -950,9 +952,7 @@ describe('card states: opened from the batch scope', () => {
     // counted as disagreeing.
     state.opened = opened({ n_present: 5, support_fraction: 0.6667 })
     let wrapper = await mountCard()
-    expect(textOf(wrapper, 'batch-count')).toBe(
-      'in 5 samples, 2 of the 3 whose run reads a formula agree'
-    )
+    expect(textOf(wrapper, 'batch-count')).toBe('in 5 samples, 2 of the 3 with a formula agree')
 
     state.opened = opened({ support_fraction: 1, n_winner: 3 })
     wrapper = await mountCard()
@@ -960,15 +960,11 @@ describe('card states: opened from the batch scope', () => {
 
     state.opened = opened({ n_present: 5, support_fraction: 1, n_winner: 3 })
     wrapper = await mountCard()
-    expect(textOf(wrapper, 'batch-count')).toBe(
-      'in 5 samples, all 3 whose run reads a formula agree'
-    )
+    expect(textOf(wrapper, 'batch-count')).toBe('in 5 samples, all 3 with a formula agree')
 
     state.opened = opened({ n_present: 4, support_fraction: 1, n_assigned: 1, n_winner: 1 })
     wrapper = await mountCard()
-    expect(textOf(wrapper, 'batch-count')).toBe(
-      'in 4 samples, the one whose run reads a formula agrees'
-    )
+    expect(textOf(wrapper, 'batch-count')).toBe('in 4 samples, the one with a formula agrees')
 
     state.opened = opened({ support_fraction: 0.3333, n_winner: 1 })
     wrapper = await mountCard()
@@ -979,7 +975,7 @@ describe('card states: opened from the batch scope', () => {
     wrapper = await mountCard()
     expect(textOf(wrapper, 'batch-count')).toBe('in 3 samples, 0 of the 3 agree')
     expect(byTestId(wrapper, 'batch-count').attributes('data-tooltip')).toContain(
-      'whose run reads a formula'
+      'of those with a formula for it'
     )
   })
 
@@ -1022,7 +1018,7 @@ describe('card states: opened from the batch scope', () => {
     let [chip] = byTestId(wrapper, 'batch-opened').findAllComponents({ name: 'BaseTierTag' })
     expect(chip.props('cap')).toEqual({
       label: 'persistence only',
-      tooltip: expect.stringContaining('Holds this row at candidate')
+      tooltip: expect.stringContaining('Keeps this row at candidate')
     })
 
     state.opened = opened()
@@ -1036,7 +1032,7 @@ describe('card states: opened from the batch scope', () => {
     const wrapper = await mountCard()
 
     expect(textOf(wrapper, 'batch-reading')).toContain('Batch: C3H6O3')
-    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run reads C6H12O6.")
+    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run assigned C6H12O6.")
     expect(byTestId(wrapper, 'batch-own-formula').text()).toBe('C6H12O6')
     // The card still heads with the sample's own formula.
     expect(wrapper.find('.insp-formula').text()).toBe('C6H12O6')
@@ -1052,7 +1048,7 @@ describe('card states: opened from the batch scope', () => {
     }
     const wrapper = await mountCard()
 
-    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run reads C2H3O2-.")
+    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run assigned C2H3O2-.")
   })
 
   it("says when the sample's run reads no formula on the peak", async () => {
@@ -1066,7 +1062,7 @@ describe('card states: opened from the batch scope', () => {
     const wrapper = await mountCard()
 
     expect(textOf(wrapper, 'batch-agreement')).toBe(
-      "This sample's run reads no formula on this peak."
+      "This sample's run assigned no formula to this peak."
     )
   })
 
@@ -1078,7 +1074,7 @@ describe('card states: opened from the batch scope', () => {
     state.opened = opened({ is_ambiguous: true, consensus_formula: 'C3H6O3' })
     wrapper = await mountCard()
     expect(textOf(wrapper, 'batch-agreement')).toBe(
-      "The batch's consensus is not settled. This sample's run reads C6H12O6."
+      "The batch's consensus is not settled. This sample's run assigned C6H12O6."
     )
   })
 
@@ -1099,7 +1095,7 @@ describe('card states: opened from the batch scope', () => {
 
     state.focusedAssignment = { ...ROW, assigned_formula: null, ion_formula: 'C2H3O2-' }
     wrapper = await mountCard()
-    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run reads C2H3O2-.")
+    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run assigned C2H3O2-.")
   })
 
   it('says when the batch has no consensus formula', async () => {
@@ -1111,7 +1107,7 @@ describe('card states: opened from the batch scope', () => {
     })
     const wrapper = await mountCard()
     expect(textOf(wrapper, 'batch-reading')).toBe('Batch: no consensus formula · in 3 samples.')
-    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run reads C6H12O6.")
+    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run assigned C6H12O6.")
   })
 
   it('re-reads the agreement for the sample stepped to', async () => {
@@ -1126,7 +1122,7 @@ describe('card states: opened from the batch scope', () => {
     await flushPromises()
 
     expect(textOf(wrapper, 'batch-showing')).toBe('Showing Sample two, 2 of 3, by intensity.')
-    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run reads C7H16O5.")
+    expect(textOf(wrapper, 'batch-agreement')).toBe("This sample's run assigned C7H16O5.")
   })
 
   it('leaves the agreement out on a sample with no run of its own', async () => {
@@ -1317,10 +1313,10 @@ describe('card states: a row the source or the detector made', () => {
     expect(byTestId(wrapper, 'measurements').exists()).toBe(false)
     expect(byTestId(wrapper, 'source-title').text()).toBe('Why reagent')
     expect(byTestId(wrapper, 'source-lead').text()).toBe(
-      "Br- is an ion of the run's chemistry, from the reagent's own ladder: the source made it, not the sample."
+      "Br- is an ion of the run's chemistry, from the reagent ion and its clusters: the source made it, not the sample."
     )
     expect(byTestId(wrapper, 'source-claim').text()).toBe(
-      "Claimed by the reagent pass, from the library of the run's chemistry."
+      "Recognised as one of the source ions of the run's chemistry."
     )
   })
 
@@ -1368,11 +1364,11 @@ describe('card states: a row the source or the detector made', () => {
     const wrapper = await mountCard()
 
     expect(byTestId(wrapper, 'source-absent-tier').text()).toBe(
-      'No tier contest. A reagent row commits no formula, so no evidence is weighed and no tier is read off it.'
+      'No tier contest. A reagent row has no formula assigned, so there is no evidence to weigh and no tier.'
     )
     expect(byTestId(wrapper, 'source-absent-rivals').text()).toContain('No rivals.')
     expect(byTestId(wrapper, 'source-absent-level').text()).toBe(
-      'No identification level. A level is stated of a formula, and this row commits none.'
+      'No identification level. An identification level belongs to a formula, and this row has none.'
     )
     expect(byTestId(wrapper, 'source-absent-pattern').exists()).toBe(false)
   })
@@ -1393,7 +1389,7 @@ describe('card states: a row the source or the detector made', () => {
     const wrapper = await mountCard()
 
     expect(byTestId(wrapper, 'source-absent-rivals').text()).toBe(
-      'No rivals. No formula contests the claim. The reading it displaced is under Alternatives.'
+      'No rivals. No formula competes with it. The assignment it replaced is under Alternatives.'
     )
   })
 
@@ -1407,7 +1403,7 @@ describe('card states: a row the source or the detector made', () => {
     const wrapper = await mountCard()
 
     expect(byTestId(wrapper, 'source-absent-rivals').text()).toBe(
-      'No rivals. No formula contests the claim. The stages had read the peak as C6H6 [M+H]+ before the claim.'
+      'No rivals. No formula competes with it. The peak was assigned C6H6 [M+H]+ before it was recognised as a source ion.'
     )
   })
 
@@ -1419,7 +1415,7 @@ describe('card states: a row the source or the detector made', () => {
     const wrapper = await mountCard()
 
     expect(byTestId(wrapper, 'source-claim').text()).toBe(
-      "Claimed on the batch's word: Decide known species found it present in 5 of 6 samples."
+      'The batch identified it: Decide known species found it present in 5 of 6 samples.'
     )
     expect(
       byTestId(wrapper, 'source-tile-batch').find('[data-testid="batch-samples"]').text()
@@ -1437,7 +1433,7 @@ describe('card states: a row the source or the detector made', () => {
     const wrapper = await mountCard()
 
     expect(byTestId(wrapper, 'source-claim').text()).toBe(
-      "Claimed on the batch's word: Decide known species found it present in 5 of 6 samples."
+      'The batch identified it: Decide known species found it present in 5 of 6 samples.'
     )
     expect(
       byTestId(wrapper, 'source-tile-batch').find('[data-testid="batch-samples"]').text()

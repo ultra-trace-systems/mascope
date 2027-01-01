@@ -79,7 +79,7 @@ const {
       :disabled="releasing || curateDenied"
       :loading="releasing"
       v-tooltip.top="
-        'Let the batch decide again: the samples measured for this identity go back to what they read before'
+        'Let the batch decide again: the samples measured for this identity go back to what they had before'
       "
       @click="releaseOverride"
     />

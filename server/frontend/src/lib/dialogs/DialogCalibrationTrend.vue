@@ -216,8 +216,8 @@ const exportCsv = () => {
     <p class="intro">
       What each TOF file's calibration record says, by acquisition time: how far its axis was off
       before the fit, the fit's mean residual, how many calibrant lines it kept, and each line's
-      residual. A line's title says in how many of the files it was matched, of those whose record
-      lists the lines the fit did not get. Times are UTC.
+      residual. The title of a line's panel says in what share of the files the line was matched,
+      counting the files whose record lists the lines the fit missed. Times are UTC.
     </p>
     <BaseLoadError
       v-if="error"
@@ -234,7 +234,7 @@ const exportCsv = () => {
     />
     <template v-else-if="figure">
       <Message v-if="trend.truncated" severity="warn" size="small" :closable="false">
-        The window holds more fitted or failed files than one trend reads: the latest
+        The window has more fitted or failed files than the trend can show: the latest
         {{ count(fileCount) }} are shown.
       </Message>
       <Message v-if="binned" severity="info" size="small" :closable="false">

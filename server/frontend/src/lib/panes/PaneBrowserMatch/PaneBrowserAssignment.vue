@@ -392,7 +392,7 @@ async function launch() {
   // A range still being typed is committed first; one that does not parse
   // keeps the dialog open, saying why.
   if (configForm.value && !configForm.value.commit()) {
-    formError.value = 'The formula range does not parse. Fix it or clear it to assign.'
+    formError.value = 'The formula range is not valid. Fix it or clear it to assign.'
     return
   }
   formError.value = null
@@ -486,11 +486,11 @@ const staleNotice = computed(() => {
   if (!n) return ''
   const which =
     n === assignments.value.list.length
-      ? "Every row of this run names a peak the sample's peak list no longer has"
-      : `${n} ${n === 1 ? 'row' : 'rows'} of this run name a peak the sample's peak list no longer has`
+      ? "Every row of this run is for a peak the sample's peak list no longer has"
+      : `${n} ${n === 1 ? 'row of this run is for a peak' : 'rows of this run are for peaks'} the sample's peak list no longer has`
   return (
-    `${which}: the peaks were found again after the run, so those rows cannot be opened. ` +
-    'Run the assignment again to read the current peaks.'
+    `${which}: the sample's peaks were detected again after the run, so those rows cannot be opened. ` +
+    'Assign the sample again to get rows for the current peaks.'
   )
 })
 const rowClass = (row) => (!row.ledgerKind && isStale(row) ? 'stale-peak' : null)
@@ -540,8 +540,8 @@ const searchTooltip = computed(() => {
   return (
     'A formula, a listed name, or an m/z: an m/z matches within ' +
     `${ppm.toFixed(1)} ppm` +
-    (centrePpm ? ` of the run's fitted centre (${centrePpm.toFixed(1)} ppm)` : '') +
-    (runs.value.focused?.sigma_ppm ? ", the run's own mass gate" : '') +
+    (centrePpm ? ` of the run's fitted mass offset (${centrePpm.toFixed(1)} ppm)` : '') +
+    (runs.value.focused?.sigma_ppm ? ", the run's own mass window" : '') +
     '; an m/z typed with fewer decimals matches every peak it rounds to'
   )
 })
@@ -610,7 +610,7 @@ const channelTooltip = (row) => {
     )
   ]
   return (
-    `The same neutral is read through ${channelCount(row)} channels of this sample: ` +
+    `The same neutral is assigned through ${channelCount(row)} ionization channels in this sample: ` +
     `${mechs.join(', ')}. Click to see the channels together`
   )
 }
@@ -626,7 +626,7 @@ const GROUP_BY = [
   {
     value: 'compound',
     label: 'Compound',
-    tooltip: "One group line per neutral the sample's rows read through several channels"
+    tooltip: 'One group line per neutral that is assigned through several ionization channels'
   }
 ]
 // The group lines the reader folded, by key. Kept while the grouping stays.
@@ -694,7 +694,7 @@ async function openChannelLens(row) {
 // exactly and the role chip beside it says whose it is. A row with neither is
 // blank.
 const formulaOf = (row) => row.assigned_formula || row.ion_formula || null
-const ION_TOOLTIP = 'Ion formula: the peak names an ion, and no compound of the sample'
+const ION_TOOLTIP = 'Ion formula: the peak is assigned to an ion, not to a compound of the sample'
 
 // The sort is held per scope across the switch between the two ledgers, and a
 // reload (lib/ledger/useLedgerSort.js). The formula column sorts on what it
@@ -984,7 +984,7 @@ const childLabel = (row) =>
   )
 const standingLineTooltip = (row) =>
   `An isotope line of this formula${row.isotope_formula ? ` (${row.isotope_formula})` : ''}, ` +
-  'standing on its own: it names no monoisotopic row it belongs to'
+  'listed on its own: this run has no monoisotopic (M0) row for it to go under'
 
 // Two-way selection tied to the focused peak: clicking a row focuses its peak,
 // and focusing a peak elsewhere (spectrum click, inspector) highlights its row.
@@ -1115,7 +1115,7 @@ watch(
 
 // Which filter hides the written row, named as the ledger labels it.
 function hidingFilter(head) {
-  if (lensGroup.value) return 'the lens on a group'
+  if (lensGroup.value) return 'the group the ledger is narrowed to'
   // The queue still applies every filter but the verdict one, so the to
   // verify chip is to blame only when none of those hides the row.
   const filter = hiddenBy(head, { verdicts: !queueMode.value })
@@ -1164,21 +1164,21 @@ watch(writtenNote, (note) => {
 // in words, not as the API's keys.
 const engineTierTooltip = (row) =>
   row.engine_tier === row.tier
-    ? `The producing engine's own tier: ${tierName(row.engine_tier)} (agrees with this server's)`
-    : `The producing engine's own tier: ${tierName(row.engine_tier)}, where this server's ` +
-      `banding of the evidence says ${tierName(row.tier)}`
+    ? `The tier from the engine that produced this run: ${tierName(row.engine_tier)} (agrees with Mascope's)`
+    : `The tier from the engine that produced this run: ${tierName(row.engine_tier)}. ` +
+      `Mascope's own thresholds give ${tierName(row.tier)}.`
 
 // Says whose level the outlined chip is, and how it stands against this
 // server's own level for the row, as the inspector's chip does.
 const engineLevelTooltip = (row) => {
   const own = row.level
   const against = !isLevel(own)
-    ? 'Mascope states no level of its own for this row'
+    ? 'Mascope gives this row no level of its own'
     : own === row.engine_level
       ? "It agrees with Mascope's level"
       : `Mascope's level for this row is ${own}`
   return [
-    `The producing engine's own level: ${row.engine_level}`,
+    `The level from the engine that produced this run: ${row.engine_level}`,
     levelMeta(row.engine_level)?.description,
     against
   ]
@@ -1225,13 +1225,12 @@ const FIELDS = {
 }
 const HEADERS = {
   formula:
-    'The formula, with what a reference list or a target names it under it: the first name ' +
-    "the run matched from a list, that list, and the list's tags. A formula match names " +
-    'candidate compounds; it is not an identification.',
-  ion: 'Ionization mechanism (adduct): the channel the neutral was read through',
+    'The assigned formula and, under it, the name a reference list or a target gives it. ' +
+    'The name is a candidate compound, not an identification.',
+  ion: 'Ionization mechanism (adduct): the channel through which the neutral was detected',
   level:
-    'Identification level: what a reader may state of the row, from 5 (a measured mass) ' +
-    'to 1 (a confirmed structure). Shown beside the tier; no tier moves on it',
+    'Identification level: how far the row is identified, from 5 (a measured mass) ' +
+    'to 1 (a confirmed structure). It does not change the tier.',
   verdict: 'Verification verdict'
 }
 </script>
@@ -1248,24 +1247,13 @@ const HEADERS = {
         `
         <h1>Assignments</h1>
         <p>
-        Every peak in the selected sample with its committed assignment from the
-        selected run: formula, ionization and confidence tier. The tiering is
-        still being developed, and the tier column says so. Where the run
-        states them, the <b>Level</b> column gives each row's identification
-        level: what may be stated of it, from a measured mass (5) to a
-        confirmed structure (1).
-        </p>
-        <p>
-        Click a row to focus the peak in the spectrum and inspector. Search
-        for a formula, a listed name or an m/z, use the tier chips to filter
-        by confidence and <b>Show</b> for isotopologue lines, roles, the
-        verdict filter and grouping, and <b>Assign sample</b> in the bar above
-        to launch a new run.
-        </p>
-        <p>
-        The <b>to verify</b> chip shows the assignments worth a verdict next:
-        those near a tier edge, random spot checks, and verdicts a later run
-        read differently.
+        Every peak in the selected sample with its assignment from the
+        selected run: formula, ionization and confidence tier, and where the
+        run gives one, its identification level from 5 (a measured mass) to 1
+        (a confirmed structure). Click a row to focus the peak in the spectrum
+        and inspector. The search box, the tier chips and <b>Show</b> narrow
+        the rows, the <b>to verify</b> chip lists the assignments most worth
+        checking, and <b>Assign sample</b>, in the bar above, starts a new run.
         </p>`,
         { doc: app.ui.help.docUrl('how-it-works/peak-assignment/') }
       )
@@ -1289,49 +1277,21 @@ const HEADERS = {
     :chips="tierChips"
     :activeTiers="activeTiers"
     :engineView="readsEngineTiers"
-    engineViewTooltip="The chips count and filter by the producing engine's own tier. The tier column and the sort stay on this server's."
+    engineViewTooltip="The chips count and filter by the tier from the engine that produced this run. The Tier column and the sort still use Mascope's tier."
     viewMenuTooltip="Show: isotopologue lines, roles, engine readings, the verdict filter, Group by"
     :viewMenuPt="
       app.ui.help.top(
         `
         <h1>Show</h1>
         <p>
-        What the ledger's rows show, rather than what it is reading.
-        <b>Isotopologue lines</b> unfolds each compound's isotopologue peaks -
-        folded under the caret and line count beside the formula by default -
-        as indented rows under their main peak (M0), each named by its
-        substitution. <b>Roles</b>
-        shows the reagent's and the artifacts' peaks; off, the ledger lists
-        the sample's compounds and the peaks nothing explained.
-        </p>
-        <p>
-        <b>Verdict</b> narrows the table to one verification verdict.
-        <b>Group by</b> compound sets the rows of a neutral read through
-        several ionization channels under one group line, which folds them;
-        the rest sit under <b>Ungrouped</b>. The &times;N pill beside an
-        ionization shows a neutral's channels together, as the batch lists
-        them, until &times; or Escape closes the lens.
-        </p>
-        <p>
-        On a run imported from another engine that states tiers or levels
-        of its own, <b>Engine tier and level</b> shows them as a second,
-        outlined chip in the Tier and Level cells, and makes the tier chips
-        count and filter by that engine's tier, with <b>not stated</b> for
-        the formulas it gave none. The tier column and the sort stay on
-        Mascope's tier.
-        </p>
-        <p>
-        <b>Level</b>, once a row carries one, narrows the table to one
-        identification level and sorts the rows by it, as the <b>Level</b>
-        column's header does. When the ledger is narrow, that column gives way
-        and each row shows its level beside its tier; this is then where its
-        filter and sort are.
-        </p>
-        <p>
-        The search, the tier chips and every choice here but the level filter are kept for this
-        ledger: they hold when you switch to the batch and back, and after a
-        reload. <b>Write listed names in full</b> is under the <b>...</b>
-        menu beside this one.
+        Chooses which rows the ledger lists and how they are arranged; hover
+        a switch to see what it does. <b>Verdict</b> narrows the table to one
+        verification verdict. <b>Level</b> narrows it to one identification
+        level and sorts the rows by it, as the <b>Level</b> column's header
+        does; on a narrow ledger that column is hidden and each row shows its
+        level beside its tier. The search, the tier chips and every choice
+        here but the level filter are kept for this ledger, also when you
+        switch to the batch and back and after a reload.
         </p>`,
         { doc: app.ui.help.docUrl('how-it-works/peak-assignment/') }
       )
@@ -1481,8 +1441,8 @@ const HEADERS = {
         data-testid="queue-chip"
         v-tooltip.top="
           queueMode
-            ? 'Showing the assignments worth verifying, in the order to ask - click to show every row'
-            : 'Show the assignments worth verifying: near a tier edge, random spot checks, and verdicts a later run read differently'
+            ? 'Showing the assignments worth verifying, in the suggested order - click to show every row'
+            : 'Show the assignments worth verifying: near a tier edge, random spot checks, and earlier verdicts on assignments a later run changed'
         "
         v-help.top="{
           title: 'Worth verifying',
@@ -1518,7 +1478,7 @@ const HEADERS = {
           v-model="engineView"
           id="engine-tier-view"
           label="Engine tier and level"
-          tooltip="Show the producing engine's own tier and level as a second, outlined chip in the Tier and Level cells, and count and filter the tier chips by its tier"
+          tooltip="Show the tier and level from the engine that produced this run as a second, outlined chip in the Tier and Level cells, and make the tier chips count and filter by that tier"
         />
       </div>
       <LedgerMenuChoice
@@ -1581,7 +1541,7 @@ const HEADERS = {
             "
             v-tooltip.top="
               !chart.canPlot(data)
-                ? 'Not in the batch ledger'
+                ? 'This peak is not among the batch peaks, so the batch chart cannot plot it'
                 : chart.isPlotted(data)
                   ? 'Remove this species from the batch chart'
                   : 'Plot this species in the batch chart'

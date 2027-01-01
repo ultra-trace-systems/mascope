@@ -93,8 +93,8 @@ describe('BatchRunHistory', () => {
   })
 
   it.each([
-    ['r4', 'Failed: it left the ledger as the run before it.'],
-    ['r3', 'Cancelled: what it wrote stands in the current ledger.'],
+    ['r4', 'Failed: anything it wrote before it failed is in the current ledger.'],
+    ['r3', 'Cancelled: what it wrote stays in the current ledger.'],
     ['r6', 'Running: it has not finished, so it has no ledger yet.']
   ])('lists %s without a snapshot as no choice, and says why', async (id, reason) => {
     const row = rowOf(id)

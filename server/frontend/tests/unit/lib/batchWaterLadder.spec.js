@@ -54,10 +54,10 @@ describe('batchWaterLadder', () => {
   it('says where it passed, what was claimed and what it read before', () => {
     expect(waterLadderTooltip(RECORD)).toBe(
       '[Br+16xH2O]-: a water-ladder rung in 1 of 2 stretches of acquisition. ' +
-        'Stretch 2: in 92 % of its 12 samples, 4 % at the masses beside it. ' +
-        'Claimed in 11 more samples. ' +
-        'The batch peak read C13H12O8 before. ' +
-        'Kept as they read: 1 sample assigned by hand.'
+        'Stretch 2: in 92 % of its 12 samples, against 4 % at the masses beside it. ' +
+        'The batch assigned it as this ion in 11 more samples. ' +
+        "Before that, the batch peak's consensus was C13H12O8. " +
+        'Left unchanged: 1 sample assigned by hand.'
     )
     expect(waterLadderTooltip(undefined)).toBe('')
   })
@@ -70,16 +70,20 @@ describe('batchWaterLadder', () => {
       files_by_reason: {},
       members_rewritten: 1
     }
-    expect(waterLadderTooltip(record)).toMatch(/Claimed in 1 more sample\. /)
     expect(waterLadderTooltip(record)).toMatch(
-      /Its other samples' readings keep the batch peak's own\.$/
+      /The batch assigned it as this ion in 1 more sample\. /
+    )
+    expect(waterLadderTooltip(record)).toMatch(
+      /The batch peak's own consensus is unchanged, decided by its other samples\.$/
     )
   })
 
   it('says why a curated batch peak was not claimed', () => {
     const record = { ...RECORD, held: 'curated', members_rewritten: 0, files_by_reason: {} }
-    expect(waterLadderTooltip(record)).toMatch(/Not claimed: the batch peak is curated by hand\./)
-    expect(waterLadderTooltip(record)).not.toMatch(/Claimed in/)
+    expect(waterLadderTooltip(record)).toMatch(
+      /Not assigned in its samples: the batch peak is curated by hand\./
+    )
+    expect(waterLadderTooltip(record)).not.toMatch(/The batch assigned it/)
   })
 
   it('names every reason a sample is kept', () => {
@@ -95,7 +99,7 @@ describe('batchWaterLadder', () => {
       }
     }
     expect(waterLadderTooltip(record)).toMatch(
-      /Kept as they read: 2 samples named by the target library, 1 sample named by a reference list, 3 samples another ion's isotope line, 1 sample another source ion's claim, 1 sample a reading with an isotope line the hydrate cannot have, 2 samples a heavier line whose hydrate's own peak reads otherwise\.$/
+      /Left unchanged: 2 samples matched from the target library, 1 sample matched from a reference list, 3 samples assigned as another ion's isotope line, 1 sample assigned as another source ion, 1 sample with an isotope line the hydrate cannot have, 2 samples at a heavier isotope line, where the main peak is not assigned as the hydrate\.$/
     )
   })
 })

@@ -55,7 +55,7 @@ const describe = ({ name, member }) =>
       : `intensity ${num.peakIntensity.format(member.intensity)}`,
     memberName(member),
     member.formula,
-    member.runFormula && `its run reads ${member.runFormula}, which the batch rewrote`
+    member.runFormula && `its own run assigned ${member.runFormula}, which the batch changed`
   ]
     .filter(Boolean)
     .join(' \u00b7 ')

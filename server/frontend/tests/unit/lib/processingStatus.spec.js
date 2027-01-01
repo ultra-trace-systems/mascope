@@ -170,7 +170,7 @@ describe('isStalled', () => {
     })
 
     expect(processingStatus(recorded(48)).tooltip).toContain(
-      'the run has stopped. Re-process the file.'
+      'processing has stopped. Re-process the file.'
     )
     expect(processingStatus(recorded(1)).tooltip).not.toContain('stopped')
   })

@@ -40,15 +40,18 @@ describe('batchMergedIsotopologues', () => {
 
   it("says whose line a stripped row is, what its samples' runs read and how it held", () => {
     expect(strippedTooltip(RECORD)).toBe(
-      'Stripped from the ledger as the 13C isotopologue of C10H16O4 (10.9% of its height): ' +
-        "the samples' runs read this peak as C9H12N2O2, and across the batch its height was " +
-        "0.97 times the line's share (the median over 6 samples, none above twice it). " +
-        "Its samples were rewritten as that peak's isotope line."
+      'Stripped row: the batch reassigned this peak as the 13C isotopologue of C10H16O4 ' +
+        "(10.9% of its height). The samples' runs had assigned it as C9H12N2O2, but across " +
+        'the batch its height is 0.97 times what that isotope line predicts (the median over ' +
+        '6 samples, none above twice the prediction). ' +
+        "In its samples it is now that compound's isotope line."
     )
     expect(strippedTooltip({ ...RECORD, above: 1, displaced: null })).toContain(
       'as a compound of its own'
     )
-    expect(strippedTooltip({ ...RECORD, above: 1 })).toContain('1 of them above twice it')
+    expect(strippedTooltip({ ...RECORD, above: 1 })).toContain(
+      '1 of them above twice the prediction'
+    )
     expect(strippedTooltip(null)).toBe('')
   })
 
@@ -56,14 +59,16 @@ describe('batchMergedIsotopologues', () => {
     expect(strippedLinesCount(PARENT)).toBe(2)
     expect(strippedLinesCount({ lines: [{}] })).toBe(1)
     expect(strippedLinesCount(null)).toBe(0)
-    expect(strippedLinesSummary(PARENT)).toBe("2 rows stripped to this compound's isotope lines")
+    expect(strippedLinesSummary(PARENT)).toBe(
+      "2 rows stripped and reassigned as this compound's isotope lines"
+    )
     expect(strippedLinesSummary({ n_lines: 1 })).toBe(
-      "1 row stripped to this compound's isotope lines"
+      "1 row stripped and reassigned as this compound's isotope lines"
     )
     expect(strippedLinesTooltip(PARENT)).toBe(
-      "2 rows stripped to this compound's isotope lines: " +
-        '13C: read as C9H12N2O2, at 0.97 times its share over 6 samples. ' +
-        '18O: read on its own, at 1.2 times its share over 1 sample. ' +
+      "2 rows stripped and reassigned as this compound's isotope lines: " +
+        '13C: was assigned C9H12N2O2; 0.97 times its predicted height (the median over 6 samples). ' +
+        '18O: was a compound of its own; 1.2 times its predicted height (the median over 1 sample). ' +
         'Unfold the isotopologues to see them under it.'
     )
     expect(strippedLinesTooltip(null)).toBe('')

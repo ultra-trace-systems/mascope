@@ -78,9 +78,9 @@ describe('ChemistryContextSelect', () => {
   })
 
   it("says a batch's context comes before its dataset's", async () => {
-    expect((await mountSelect({ owner: 'batch' })).text()).toContain("before the dataset's")
+    expect((await mountSelect({ owner: 'batch' })).text()).toContain("in place of the dataset's")
     expect((await mountSelect({ owner: 'dataset' })).text()).toContain(
-      'unless their batch names its own'
+      'unless their batch has its own'
     )
   })
 })

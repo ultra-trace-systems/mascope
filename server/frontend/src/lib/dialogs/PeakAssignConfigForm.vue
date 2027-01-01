@@ -108,8 +108,8 @@ function resetFields() {
 const resetHelp = `
     <h1>Reset to Defaults</h1>
     <p>
-    Puts every field above back to the value Mascope ships. Nothing is
-    written until you save or launch.
+    Sets every field above back to Mascope's default. Nothing is saved
+    until you save or start the run.
     </p>`
 
 // The untargeted fields wait on the switch, where the form shows one; a form
@@ -263,22 +263,22 @@ const contextOptions = computed(() => [
 // On Auto the context is the one the samples' batch or dataset names, where
 // either names one (step 3.6), and the profile's own otherwise.
 const NAMED_BY = {
-  batch: 'The context is the one the batch names.',
-  dataset: 'The context is the one the dataset names.'
+  batch: 'The context is the one set for the batch.',
+  dataset: 'The context is the one set for the dataset.'
 }
 const contextFrom = computed(() => {
   if (!contextIsAuto.value) return null
   const named = NAMED_BY[shared('context_source')?.context_source]
   if (named) return named
-  return profileIsAuto.value ? null : "The context is the profile's own."
+  return profileIsAuto.value ? null : "The context is the profile's default."
 })
 const resolvedFrom = computed(() => {
   const said = []
   if (profileIsAuto.value) {
     said.push(
       forBatch.value
-        ? "Read off each sample's ionization mechanisms."
-        : "Read off the sample's ionization mechanisms."
+        ? "Chosen from each sample's ionization mechanisms."
+        : "Chosen from the sample's ionization mechanisms."
     )
   }
   if (contextFrom.value) said.push(contextFrom.value)
@@ -324,7 +324,7 @@ const profileGridReason = computed(() => {
   if (untargetedOff.value) return 'Turn on Untargeted search to set a formula range.'
   if (profileGrid.value) return "Fill the field with the chemistry profile's grid, to edit it."
   if (distinct('element_ranges') > 1) return "The samples' chemistry profiles give different grids."
-  return 'The chemistry profile is not read yet.'
+  return 'The chemistry profile has not loaded yet.'
 })
 function useProfileGrid() {
   if (!profileGrid.value) return
@@ -357,17 +357,13 @@ const chemistryDoc = app.ui.help.docUrl(
           `
           <h1>Chemistry Profile</h1>
           <p>
-          How the sample was ionized: the reagent chemistry that decides which
-          cluster ions the source makes of itself, and which elements the
-          sample's compounds can be built from. It sets the untargeted stage's
-          element grid and m/z window, and the reagent ions set aside before
-          either stage runs.
-          </p>
-          <p>
-          <b>Auto</b> reads it off the sample's ionization mechanisms &mdash; a
-          mode carrying the bromide mechanism is a bromide source, whatever it
-          is called. <b>No profile</b> switches the layer off and searches the
-          engine's original wide grid.
+          How the sample was ionized. The profile sets which reagent ions are
+          recognised and set aside before the search and, for the untargeted
+          search, which elements a formula may contain and the default m/z
+          tolerance. <b>Auto</b> chooses it from the sample's ionization
+          mechanisms, and the line below the selectors shows the choice; pick a
+          profile yourself where that choice is wrong. <b>No profile</b> uses no
+          reagent chemistry and searches a wide range of C, H, N and O.
           </p>`,
           { layer, doc: chemistryDoc }
         )
@@ -391,15 +387,13 @@ const chemistryDoc = app.ui.help.docUrl(
           <h1>Chemistry Context</h1>
           <p>
           What was sampled: ambient air, a chamber, water, food. The context
-          narrows the profile's element grid, rejects formulas whose hydrogen,
-          oxygen, nitrogen or ring-and-double-bond count per carbon no such
-          sample holds, and caps the window a reference list is matched in. It
-          never widens the profile's grid.
-          </p>
-          <p>
-          <b>Auto</b> takes the context the sample's batch or dataset names,
-          and otherwise the one the profile is normally used with.
-          <b>No context</b> applies no such prior.
+          narrows the profile's element ranges and never widens them, makes a
+          formula less plausible where its hydrogen, oxygen, nitrogen or
+          ring-and-double-bond count per carbon is unusual for such a sample, and
+          limits the formulas a reference list contributes by element, carbon
+          count and mass. <b>Auto</b> uses the context set for the sample's batch
+          or dataset, and otherwise the one the profile is normally used with.
+          <b>No context</b> applies none of these limits.
           </p>`,
           { layer, doc: chemistryDoc }
         )
@@ -448,7 +442,7 @@ const chemistryDoc = app.ui.help.docUrl(
         </ul>
         <small v-if="resolvedFrom">{{ resolvedFrom }}</small>
       </template>
-      <small v-else>Could not look the chemistry up. The run resolves it when it starts.</small>
+      <small v-else>Could not look up the chemistry. The run works it out when it starts.</small>
     </div>
     <Message
       v-if="mismatchText"
@@ -467,9 +461,10 @@ const chemistryDoc = app.ui.help.docUrl(
           <h1>Untargeted Search</h1>
           <p>
           Assignment always matches peaks against the sample's known target
-          library first. This switch adds the untargeted stage: a bounded
-          composition search over the peaks the library leaves unexplained. It
-          finds unknowns, and it is the slowest part of a run.
+          library first. This switch adds the untargeted search: a formula
+          search, within the formula range below, over the peaks the library
+          leaves unexplained. Turn it on to find compounds that are not in the
+          library; it is the slowest part of a run.
           </p>`,
         doc: stagesDoc
       }"
@@ -486,15 +481,12 @@ const chemistryDoc = app.ui.help.docUrl(
           `
           <h1>m/z Precision</h1>
           <p>
-          The mass tolerance of the untargeted stage, in ppm: candidate formulas
-          must land within this window of the peak. Widening it finds more
-          candidates, but slower and more ambiguous ones. The library stage is
-          unaffected &mdash; it uses the sample's match parameters.
-          </p>
-          <p>
-          Left empty, the run uses the window its chemistry profile implies for
-          the instrument &mdash; an Orbitrap assigns far inside 10&nbsp;ppm, a
-          TOF needs more room.
+          The mass tolerance of the untargeted search, in ppm: a candidate
+          formula must lie within this distance of the peak. Widening it finds
+          more candidates, but the search is slower and its results more
+          ambiguous. Matching against the library is unaffected: it uses the
+          sample's match parameters. Leave the field empty to use the tolerance
+          the chemistry profile gives for the instrument.
           </p>`,
           { layer, doc: stagesDoc }
         )
@@ -518,18 +510,13 @@ const chemistryDoc = app.ui.help.docUrl(
             `
           <h1>Formula Range</h1>
           <p>
-          Element-count bounds for untargeted candidate formulas, as
-          space-separated ranges &mdash; e.g.
-          <code>C0-80 H0-160 O0-50 N0-20</code>, isotopes in brackets
-          (<code>[15N]0-1</code>). At most 12 element species; every added
-          element multiplies the search space.
-          </p>
-          <p>
-          Left empty, the run uses the grid its chemistry profile implies
-          &mdash; the elements the sample's reagent chemistry can actually
-          produce, which is both a narrower and a faster search.
-          <b>Use profile grid</b> fills the field with that grid, for you to
-          edit; empty the field again to follow the profile.
+          The elements an untargeted formula may contain and how many atoms of
+          each, as space-separated ranges, e.g.
+          <code>C0-80 H0-160 O0-50 N0-20</code>, with isotopes in brackets
+          (<code>[15N]0-1</code>). At most 12 elements; each added element makes
+          the search much larger and slower. Leave the field empty to use the
+          chemistry profile's ranges. <b>Use profile grid</b> fills the field
+          with those ranges so you can edit them, for example to add an element.
           </p>`,
             { layer, doc: stagesDoc }
           )
@@ -575,14 +562,11 @@ const chemistryDoc = app.ui.help.docUrl(
           `
           <h1>Max Untargeted Peaks</h1>
           <p>
-          At most this many peaks enter the untargeted stage: the most intense
-          of the peaks the library left unexplained, after the intensity
-          threshold.
-          </p>
-          <p>
-          Left empty, every unexplained peak is searched. Set it only to cut a
-          run short &mdash; a peak nobody searched looks exactly like a peak
-          nothing could explain.
+          The untargeted search takes at most this many peaks: the most intense
+          of the peaks the library left unexplained that pass the intensity
+          threshold. Leave it empty to search every unexplained peak. Set a limit
+          only to shorten a run: a peak that was not searched is listed as
+          unassigned, like a peak no formula was found for.
           </p>`,
           { layer, doc: stagesDoc }
         )
@@ -605,9 +589,10 @@ const chemistryDoc = app.ui.help.docUrl(
           `
           <h1>Peak Intensity Threshold</h1>
           <p>
-          Only unexplained peaks at least this intense (in the sample's native
-          intensity units) enter the untargeted stage. Zero searches everything
-          the peak cap allows.
+          The untargeted search takes only unexplained peaks with at least this
+          intensity, in the sample's own intensity units. At zero it takes every
+          unexplained peak, up to <b>Max untargeted peaks</b>. Raise it to leave
+          weak peaks out of the search.
           </p>`,
           { layer, doc: stagesDoc }
         )

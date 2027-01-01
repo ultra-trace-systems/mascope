@@ -304,7 +304,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(level().vm.$slots.filter).toBeUndefined()
     expect(wrapper.find('.level-menu').exists()).toBe(false)
     expect(tooltip()).toMatch(/^Identification level\n\n/)
-    expect(tooltip()).toContain("This column shows the importing engine's levels")
+    expect(tooltip()).toContain("This column shows the engine's own levels")
     expect(tooltip()).toContain('offers no sort or filter')
 
     await wrapper.setProps({ levelControls: true })

@@ -324,11 +324,11 @@ const cancel = () => {
     <template v-if="newInstruments.length > 0">
       <Message severity="warn" icon="pi pi-exclamation-triangle" :closable="false">
         <span v-if="newInstruments.length === 1">
-          <b>{{ newInstruments[0] }}</b> is not an instrument this server has files for. Uploading
+          <b>{{ newInstruments[0] }}</b> is not an instrument Mascope has files for. Uploading
           creates it, with its own acquisitions workspace.
         </span>
         <span v-else>
-          <b>{{ newInstruments.join(' and ') }}</b> are not instruments this server has files for.
+          <b>{{ newInstruments.join(' and ') }}</b> are not instruments Mascope has files for.
           Uploading creates them, each with its own acquisitions workspace.
         </span>
       </Message>

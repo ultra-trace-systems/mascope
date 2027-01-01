@@ -349,7 +349,7 @@ describe('DialogReferenceLists', () => {
     expect(wrapper.find('table').exists()).toBe(false)
     const empty = wrapper.get('.empty')
     expect(empty.text()).toContain('No reference lists loaded')
-    expect(empty.text()).toContain('An operator loads them on the server')
+    expect(empty.text()).toContain('An administrator loads them on the server')
     const link = empty.findAll('button').find((b) => b.text() === 'How to load a list')
     expect(link, 'no guide link').toBeDefined()
     expect(link.attributes('data-href')).toBe('/docs/guides/reference-lists/')

@@ -48,36 +48,44 @@ describe('persistenceSummary', () => {
 describe('persistenceTooltip', () => {
   it('says why the peak was taken, what it was read as, and that the reading is held', () => {
     const text = persistenceTooltip(RECORD, HELD, 'candidate')
-    expect(text).toMatch(/^The batch search took this peak because it is in 11 of 12 spectra/)
-    expect(text).toContain("above the batch's split at 46 %, not because of its height.")
-    expect(text).toContain('It read it as C9H11NO.')
-    expect(text).toMatch(/is held at candidate until an isotope line, another channel or a series/)
+    expect(text).toMatch(
+      /^The untargeted search included this peak because it persists across the batch: it is in 11 of 12 spectra/
+    )
+    expect(text).toContain("above the batch's threshold of 46 %, not because of its height.")
+    expect(text).toContain('The search assigned it C9H11NO.')
+    expect(text).toMatch(
+      /the tier stays at candidate until an isotope line, another ionization channel or a homologous series/
+    )
     expect(text).not.toContain('lower')
   })
 
   it('says the reading would be held where the vote already put it below candidate', () => {
     const text = persistenceTooltip(RECORD, HELD, 'below_assignability')
-    expect(text).toMatch(/would be held at candidate until an isotope line/)
-    expect(text).toMatch(/The samples' vote already puts it lower\.$/)
-    expect(text).not.toContain('is held at candidate')
+    expect(text).toMatch(/would stay at candidate until an isotope line/)
+    expect(text).toMatch(/The samples' consensus already puts it lower\.$/)
+    expect(text).not.toContain('the tier stays at candidate')
   })
 
   it('names what keeps the reading at its tier once something saw it', () => {
     const text = persistenceTooltip(RECORD, LIFTED, 'assigned')
-    expect(text).not.toContain('held at candidate')
-    expect(text).toMatch(/Kept its tier on: a line of its isotope pattern is committed/)
+    expect(text).not.toContain('at candidate')
+    expect(text).toMatch(
+      /Its formula is supported by more than persistence: a line of its isotope pattern is committed/
+    )
   })
 
   it("reads a row's record's own reasons and tier when none are passed", () => {
-    expect(persistenceTooltip({ ...RECORD, tier_reasons: HELD })).toMatch(/is held at candidate/)
+    expect(persistenceTooltip({ ...RECORD, tier_reasons: HELD })).toMatch(
+      /the tier stays at candidate/
+    )
     expect(
       persistenceTooltip({ ...RECORD, tier_reasons: HELD, consensus_tier: 'below_assignability' })
-    ).toMatch(/would be held at candidate/)
+    ).toMatch(/would stay at candidate/)
   })
 
   it('says the search found nothing where it elected no reading', () => {
     const text = persistenceTooltip({ ...RECORD, formula: null }, null)
-    expect(text).toMatch(/It found no composition of its own for it\.$/)
+    expect(text).toMatch(/The search found no formula for it\.$/)
   })
 
   it('says nothing for no record', () => {
@@ -104,11 +112,11 @@ describe('the reasons that hold a batch peak', () => {
 
   it("word what the cap did off the batch peak's tier, as a run's reasons are", () => {
     expect(holdingTooltip(HELD, 'candidate')).toBe(
-      'Holds this row at candidate - it cannot be assigned while this stands ' +
+      'Keeps this row at candidate - it cannot be assigned while this applies ' +
         `(persistence only): ${HELD[0].detail}.`
     )
     expect(holdingTooltip(HELD, 'below_assignability')).toBe(
-      'Would hold this row at candidate, but its evidence already puts it lower ' +
+      'Would keep this row at candidate, but its evidence already puts it lower ' +
         `(persistence only): ${HELD[0].detail}.`
     )
   })

@@ -294,7 +294,7 @@ describe('PeakAssignConfigForm chemistry', () => {
     const text = resolvedText(wrapper).text()
     expect(text).toContain('Searches as')
     expect(text).toContain('Bromide CIMS · Ambient air')
-    expect(text).toContain("Read off the sample's ionization mechanisms.")
+    expect(text).toContain("Chosen from the sample's ionization mechanisms.")
   })
 
   it('binds a chosen profile to the model and asks again', async () => {
@@ -322,14 +322,14 @@ describe('PeakAssignConfigForm chemistry', () => {
     expect(optionTexts(wrapper, 'assign_profile')[0]).toBe('Auto')
     // ...while the context, still auto, names the profile's own.
     expect(optionTexts(wrapper, 'assign_context')[0]).toBe('Auto (Uronium)')
-    expect(resolvedText(wrapper).text()).toContain("The context is the profile's own.")
+    expect(resolvedText(wrapper).text()).toContain("The context is the profile's default.")
   })
 
   // Step 3.6: on auto the context is the one the samples' batch or dataset
   // names, and the form says which named it.
   it.each([
-    ['batch', 'The context is the one the batch names.'],
-    ['dataset', 'The context is the one the dataset names.']
+    ['batch', 'The context is the one set for the batch.'],
+    ['dataset', 'The context is the one set for the dataset.']
   ])('says the context on auto is the one the %s names', async (source, said) => {
     previewAnswer = [
       resolution({ context: 'chamber', context_label: 'Chamber', context_source: source })
@@ -338,7 +338,7 @@ describe('PeakAssignConfigForm chemistry', () => {
 
     expect(optionTexts(wrapper, 'assign_context')[0]).toBe('Auto (Chamber)')
     const text = resolvedText(wrapper).text()
-    expect(text).toContain("Read off the sample's ionization mechanisms.")
+    expect(text).toContain("Chosen from the sample's ionization mechanisms.")
     expect(text).toContain(said)
   })
 
@@ -355,7 +355,7 @@ describe('PeakAssignConfigForm chemistry', () => {
     bound.context = 'none'
     await flushPromises()
 
-    expect(resolvedText(wrapper).text()).not.toContain('names')
+    expect(resolvedText(wrapper).text()).not.toContain('set for')
   })
 
   it('puts a named chemistry back on auto with the other fields', async () => {
@@ -401,7 +401,9 @@ describe('PeakAssignConfigForm chemistry', () => {
       'Bromide CIMS · Ambient air · 4 samples',
       'Negative ESI / APCI · No context · 1 sample'
     ])
-    expect(resolvedText(wrapper).text()).toContain("Read off each sample's ionization mechanisms.")
+    expect(resolvedText(wrapper).text()).toContain(
+      "Chosen from each sample's ionization mechanisms."
+    )
     // No one grid to show when the samples search different ones.
     expect(wrapper.find('input.text').attributes('placeholder')).toBe(
       "From each sample's chemistry profile"
@@ -518,7 +520,7 @@ describe('PeakAssignConfigForm chemistry', () => {
     const wrapper = await mountForm({ sampleItemId: 'si-1' })
 
     expect(resolvedText(wrapper).text()).toBe(
-      'Could not look the chemistry up. The run resolves it when it starts.'
+      'Could not look up the chemistry. The run works it out when it starts.'
     )
     expect(optionTexts(wrapper, 'assign_profile')[0]).toBe('Auto')
   })
@@ -667,11 +669,11 @@ describe('PeakAssignConfigForm profile grid', () => {
     previewAnswer = () => Promise.reject(new Error('offline'))
     const failed = await mountForm({ sampleItemId: 'si-1' })
     expect(gridButton(failed).attributes('disabled')).toBeDefined()
-    expect(gridReason(failed)).toBe('The chemistry profile is not read yet.')
+    expect(gridReason(failed)).toBe('The chemistry profile has not loaded yet.')
 
     const unasked = await mountForm()
     expect(gridButton(unasked).attributes('disabled')).toBeDefined()
-    expect(gridReason(unasked)).toBe('The chemistry profile is not read yet.')
+    expect(gridReason(unasked)).toBe('The chemistry profile has not loaded yet.')
   })
 
   it('is disabled, and says why, while the untargeted stage is off', async () => {

@@ -28,8 +28,8 @@ export const SOURCE_TILE_TITLES = Object.freeze({
 /** Where an ion the reagent pass claims comes from, as a reader knows it
  *  (`mascope_tools.composition.reagents`, the families). */
 const FAMILIES = Object.freeze({
-  reagent: "the reagent's own ladder",
-  air: "the discharge's own ions in air",
+  reagent: 'the reagent ion and its clusters',
+  air: 'the ions the source makes from air',
   calibrant: 'the calibrant beam',
   solvent: 'the solvent clusters the source builds',
   fragment: "a fragment of an analyte's ion"
@@ -85,10 +85,10 @@ function claimSentence(row, record, provenance) {
       isCount(decision.present) && isCount(decision.files)
         ? ` in ${decision.present} of ${plural(decision.files, 'sample')}`
         : ''
-    return `Claimed on the batch's word: Decide known species found it present${counts}.`
+    return `The batch identified it: Decide known species found it present${counts}.`
   }
   if (record.reason === 'batch_water_ladder') {
-    return "Claimed on the batch's word: a rung of the batch's water ladder that held in this sample's segment."
+    return "The batch identified it: Measure water ladders found this water-ladder rung in this sample's stretch of the batch."
   }
   // Only the fragment claim records a parent: the library's own fragment ions
   // (a calibrant's, say) carry the fragment kind and no parent.
@@ -97,26 +97,26 @@ function claimSentence(row, record, provenance) {
     const of = parent.label || parent.formula || 'its parent'
     const ratio =
       isNumber(parent.ratio) && isNumber(parent.max_ratio)
-        ? `: its height is ${smallShare(parent.ratio)} of the parent's, at most ${smallShare(parent.max_ratio)}`
+        ? `: its height is ${smallShare(parent.ratio)} of the parent's, and up to ${smallShare(parent.max_ratio)} is accepted`
         : ''
-    return `Claimed by the fragment claim, after the stages committed ${of}${ratio}.`
+    return `Recognised as a fragment after ${of} was assigned${ratio}.`
   }
   if (isRecord(record.ladder)) {
     const ladder = record.ladder
     const below = isRecord(ladder.below) ? ladder.below : null
     const name = ladder.ladder ? ` on the ${ladder.ladder} ladder` : ' on a ladder'
     const step = below?.ion && below?.step ? `: one ${below.step} above ${below.ion}` : ''
-    return `Claimed by the reagent pass${name}${step}.`
+    return `Recognised as a source ion${name}${step}.`
   }
   if (!record.ion) {
     return isRecord(provenance?.batch_peak)
-      ? "Read off the batch's peak, which does not record which claim took it."
-      : 'The row does not record which claim took the peak.'
+      ? 'Taken from the batch peak, which does not record how the ion was recognised.'
+      : 'How this ion was recognised is not recorded.'
   }
   // A line records no claim of its own: the pass takes it with its ion, so
   // the claim is the ion's, on the library or on a ladder.
-  if (isLine(row)) return 'Claimed by the reagent pass as a line of the ion it claimed.'
-  return "Claimed by the reagent pass, from the library of the run's chemistry."
+  if (isLine(row)) return 'Recognised as an isotope line of a source ion.'
+  return "Recognised as one of the source ions of the run's chemistry."
 }
 
 /**
@@ -135,7 +135,7 @@ export function sourceStatement(row, provenance) {
     return {
       title: 'Why artifact',
       lead: `${what ?? 'A peak the detector made.'} It is no ion, so nothing is assigned to it.`,
-      claim: 'Claimed by the artifact pass, which reads Fourier-transform spectra only.',
+      claim: 'Recognised by the artifact check, which runs on Fourier-transform spectra only.',
       notes: []
     }
   }
@@ -169,7 +169,7 @@ function massTile(row, record, role) {
       title: SOURCE_TILE_TITLES.mass,
       value: '—',
       caption: 'no ion to measure against',
-      tooltip: 'An artifact names no ion, so it has no exact mass and no m/z error'
+      tooltip: 'An artifact is not an ion, so it has no exact mass and no m/z error'
     }
   }
   const error = row.mz_error_ppm
@@ -208,7 +208,7 @@ function intensityTile(row, record) {
     "The peak's intensity. The run records no share of the spectrum's signal for this row"
   if (isNumber(share)) {
     caption = `${smallShare(share)} of the spectrum's signal`
-    tooltip = "The peak's intensity, and its share of the spectrum's signal as the ladder read it"
+    tooltip = "The peak's intensity, and its share of the spectrum's signal"
   } else if (isNumber(record.predicted_relative) && isLine(row)) {
     caption = `predicted at ${smallShare(record.predicted_relative)} of the ion's monoisotopic peak`
     tooltip =
@@ -238,13 +238,13 @@ function anchorTile(row, role, model) {
   })
   if (role === 'artifact') {
     return dash(
-      'an artifact anchors nothing',
-      'An artifact has no exact mass, so no calibration reads it'
+      'an artifact is not used for calibration',
+      'An artifact has no exact mass, so the mass calibration cannot use it'
     )
   }
   if (isLine(row)) {
     return dash(
-      'an isotope line anchors no calibration',
+      'an isotope line is not used for calibration',
       "The run fits its mass calibration on the source's monoisotopic lines: an isotope line is the same ion on a weaker peak"
     )
   }
@@ -253,8 +253,8 @@ function anchorTile(row, role, model) {
   const lines = refit ? anchors.source_lines : anchors.reagent_lines
   if (!isCount(lines)) {
     return dash(
-      'the run records no source lines among its anchors',
-      "The run's mass calibration records no count of the source's lines it was fitted on"
+      'the run did not record its source lines',
+      "The run did not record how many of the source's lines its mass calibration was fitted on"
     )
   }
   const ppm = (value) => `${num.mzCorrection.format(value)} ppm`
@@ -264,26 +264,26 @@ function anchorTile(row, role, model) {
     capped
       ? `${plural(capped, 'line')} brighter than the calibrant cap ${capped === 1 ? 'was' : 'were'} left out.`
       : null,
-    'Which lines anchored it is not recorded.'
+    'Which lines were used is not recorded.'
   ]
   let caption
   let lead
   if (!lines) {
-    caption = 'none anchored the run'
-    lead = "The run's mass calibration read none of the source's own lines."
+    caption = 'none was used by the run'
+    lead = "The run's mass calibration used none of the source's own lines."
   } else if (refit) {
     caption = isNumber(model.mu_ppm)
       ? `the run's mass centre at ${ppm(model.mu_ppm)} was fitted on them`
       : 'no mass centre was measured on them'
     lead =
       `The run fitted its mass calibration on ${plural(lines, "of the source's own line")}` +
-      (isCount(anchors.commits) ? ` and ${plural(anchors.commits, 'committed row')}.` : '.')
+      (isCount(anchors.commits) ? ` and ${plural(anchors.commits, 'assignment')}.` : '.')
   } else {
     const offset = isNumber(model.reagent_mu_ppm) ? ` at ${ppm(model.reagent_mu_ppm)}` : ''
     caption =
       model.mu_source === 'reagent'
-        ? `the source's offset${offset} on them stands in as the run's mass centre`
-        : `the source's offset${offset} was read on them, not the run's centre`
+        ? `the source's offset${offset} on them is used as the run's mass centre`
+        : `the source's offset${offset} was measured on them, not the run's centre`
     const library = isCount(anchors.library_lines)
       ? ` on ${plural(anchors.library_lines, "of the library's line")}`
       : " on the library's lines"
@@ -293,7 +293,7 @@ function anchorTile(row, role, model) {
       fitted: `The run's mass centre was fitted${library}, not on these.`
     }
     lead =
-      `The run read the source's own offset on ${plural(lines, "of the source's own line")}. ` +
+      `The run measured the source's own offset on ${plural(lines, "of the source's own line")}. ` +
       (centre[model.mu_source] ?? 'The run measured no mass centre.')
   }
   return {
@@ -371,21 +371,23 @@ function readAsName(provenance) {
 function rivalsText(role, alternatives, provenance) {
   const displaced = alternatives.some((alt) => alt?.displaced_by_claim === true)
   const readAs = role === 'reagent' ? readAsName(provenance) : null
-  const owner = role === 'artifact' ? "detector's" : "source's"
-  const before = readAs ? ` The stages had read the peak as ${readAs} before the claim.` : ''
+  const owner = role === 'artifact' ? 'detector' : 'source'
+  const before = readAs
+    ? ` The peak was assigned ${readAs} before it was recognised as a source ion.`
+    : ''
   if (displaced) {
-    return `No formula contests the claim.${before} The reading it displaced is under Alternatives.`
+    return `No formula competes with it.${before} The assignment it replaced is under Alternatives.`
   }
   if (alternatives.length) {
     // A derived row's batch candidates, or the runner-ups a line kept: other
     // readings of the m/z, which the claim was never weighed against.
     return (
-      `The claim weighed no formula against it.${before} ` +
-      'Alternatives lists other readings of this m/z, which it was not weighed against.'
+      `No formula was compared with it.${before} ` +
+      'Alternatives lists other formulas for this m/z, which it was not compared with.'
     )
   }
-  if (readAs) return `No formula contests the claim.${before}`
-  return `No formula contests the claim: the peak is the ${owner}, not a candidate's.`
+  if (readAs) return `No formula competes with it.${before}`
+  return `No formula competes with it: the peak comes from the ${owner}, not from a compound.`
 }
 
 /**
@@ -407,7 +409,7 @@ export function sourceAbsences(row, { alternatives = [], provenance = null } = {
     {
       key: 'tier',
       title: 'No tier contest',
-      text: `${what} commits no formula, so no evidence is weighed and no tier is read off it.`
+      text: `${what} has no formula assigned, so there is no evidence to weigh and no tier.`
     },
     {
       key: 'rivals',
@@ -417,7 +419,7 @@ export function sourceAbsences(row, { alternatives = [], provenance = null } = {
     {
       key: 'level',
       title: 'No identification level',
-      text: 'A level is stated of a formula, and this row commits none.'
+      text: 'An identification level belongs to a formula, and this row has none.'
     }
   ]
   if (role === 'artifact') {

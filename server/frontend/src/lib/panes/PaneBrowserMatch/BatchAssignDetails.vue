@@ -227,7 +227,7 @@ function stateWords(row) {
         </span>
         <span v-if="heading.meta" class="heading-meta">{{ heading.meta }}</span>
       </div>
-      <p v-else class="details-empty">No pass has run on this batch yet.</p>
+      <p v-else class="details-empty">Assign batch has not run on this batch yet.</p>
 
       <div v-if="heading" class="checklist" data-testid="checklist">
         <section v-for="group in checklist" :key="group.phase" class="phase">

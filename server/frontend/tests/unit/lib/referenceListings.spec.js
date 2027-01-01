@@ -93,7 +93,7 @@ describe('listingTooltip', () => {
   it('says a listing the run did not match is a lead', () => {
     const text = listingTooltip(listingOf({ known_compounds: [ACROLEIN] }))
     expect(text.split('\n')[0]).toBe(
-      'A reference list holds this formula. The run did not match it from the list, so the name is a lead to check.'
+      'A reference list contains this formula. The run did not match it from the list, so the name is a lead to check.'
     )
   })
 
@@ -130,7 +130,7 @@ describe('a tagged listing', () => {
     const lines = listingTooltip(listingOf({ reference_identities: [PUBCHEM_D4, D4] })).split('\n')
     const reading = lines.find((line) => line.startsWith('The cyclic-siloxanes list tags it'))
     expect(reading).toContain('background of laboratory air or of the instrument')
-    expect(reading).toContain('the tier does not weigh it')
+    expect(reading).toContain('the tag does not affect the tier')
     expect(lines.at(-1)).toBe(
       'A formula match names candidate compounds; it is not an identification.'
     )
@@ -149,7 +149,7 @@ describe('a listing past the names it carries', () => {
 
   it('says on hover how many it does not list', () => {
     const lines = listingTooltip(listingOf(many)).split('\n')
-    expect(lines).toContain('and 298 more the lists hold for it')
+    expect(lines).toContain('and 298 more in the lists for this formula')
   })
 
   it("counts the run's own match by the lookup too", () => {
@@ -161,7 +161,7 @@ describe('a listing past the names it carries', () => {
   it('never counts fewer than the names it carries', () => {
     const listing = listingOf({ known_compounds: [DMF, ACROLEIN], known_compounds_total: 1 })
     expect(listing.total).toBe(2)
-    expect(listingTooltip(listing)).not.toContain('more the lists hold')
+    expect(listingTooltip(listing)).not.toContain('more in the lists')
   })
 })
 
@@ -239,7 +239,7 @@ describe('targetOf', () => {
     expect(target.identity).toBe(listing.identities[0])
     expect(targetMore(target, listing)).toBe(2)
     expect(targetTooltip(target)).toContain(
-      'The sugars list names the same structure: one candidate, shown once.'
+      'The sugars list names the same structure, so the two are shown as one candidate.'
     )
   })
 
@@ -250,7 +250,7 @@ describe('targetOf', () => {
 
     expect(target.identity).toBeNull()
     expect(targetMore(target, listing)).toBe(0)
-    expect(targetTooltip(target)).toContain('A reference list carries its InChIKey.')
+    expect(targetTooltip(target)).toContain('A reference list has its InChIKey.')
   })
 
   it('reads a key its own listing names as listed, whatever the lookup said', () => {
@@ -259,7 +259,7 @@ describe('targetOf', () => {
     const target = targetOf(flat, ledgerListing(flat))
 
     expect(target.unlisted).toBe(false)
-    expect(targetTooltip(target)).not.toContain('No reference list carries')
+    expect(targetTooltip(target)).not.toContain('No reference list has')
   })
 
   it('reads a key no list carries as unlisted', () => {
@@ -267,7 +267,7 @@ describe('targetOf', () => {
 
     expect(target.unlisted).toBe(true)
     expect(targetTooltip(target)).toContain(
-      'No reference list carries its InChIKey: a compound the lists do not know.'
+      'No reference list has its InChIKey: the lists do not include this compound.'
     )
   })
 
@@ -280,7 +280,7 @@ describe('targetOf', () => {
     expect(targetName(target)).toBe('glucose')
     expect(target.unlisted).toBe(false)
     const lines = targetTooltip(target).split('\n')
-    expect(lines[1]).toBe('glucose. The target declares no structure.')
+    expect(lines[1]).toBe('glucose. The target has no structure recorded.')
     expect(lines.join('\n')).not.toContain('InChIKey')
   })
 

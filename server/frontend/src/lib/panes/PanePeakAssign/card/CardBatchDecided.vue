@@ -61,7 +61,7 @@ const toggle = (stage) => narrowMembers(membersStage.value === stage ? null : st
         </li>
       </ul>
       <p v-else-if="!decided.uncounted.length" class="note" data-testid="decided-none">
-        No batch decision changed what a sample's run reads here.
+        No batch stage changed what a sample's run assigned to this peak.
       </p>
     </template>
     <p v-for="line in decided.uncounted" :key="line" class="note" data-testid="decided-uncounted">

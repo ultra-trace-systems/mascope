@@ -946,7 +946,7 @@ describe('PaneBrowserBatchPeaks tier ordering', () => {
     expect(tips.find(([label]) => label === TIERING_PROVISIONAL.label)[1]).toBe(
       TIERING_PROVISIONAL.tooltip
     )
-    expect(tips.find(([label]) => label === 'm/z')[1]).toMatch(/anchor/i)
+    expect(tips.find(([label]) => label === 'm/z')[1]).toMatch(/first peak seen/)
     expect(tips.find(([label]) => label === 'Max intensity')[1]).toMatch(/any sample/)
     expect(tips.find(([label]) => label === 'Compound')[1]).toMatch(/consensus/i)
     expect(tips.find(([label]) => label === 'Ion')[1]).toMatch(/channels/)
@@ -1764,7 +1764,7 @@ describe('PaneBrowserBatchPeaks probable blends', () => {
     const mark = cells['bp-b'].find('[data-testid="mark-blend"]')
     expect(mark.exists()).toBe(true)
     expect(mark.attributes('aria-label')).toBe(
-      'Probable blend of C10H16O4 and C9H12N2O2, parted by acquisition time'
+      'Probable blend of C10H16O4 and C9H12N2O2, separated by acquisition time'
     )
     expect(mark.attributes('data-tone')).toBe('holds-back')
     expect(cells['bp-other'].find('[data-testid="mark-blend"]').exists()).toBe(false)
@@ -1890,10 +1890,10 @@ describe('PaneBrowserBatchPeaks flat series', () => {
     expect(mark.attributes('aria-label')).toBe('Flat series: cv 0.08 in 92 % of the samples')
     // It moves nothing, and its colour says so.
     expect(mark.attributes('data-tone')).toBe('neutral')
-    expect(mark.attributes('data-tooltip')).toMatch(/the tier stands\.$/)
+    expect(mark.attributes('data-tooltip')).toMatch(/so it does not change the tier\.$/)
     const source = formula['bp-s'].find('[data-testid="mark-flatSeries"]')
     expect(source.attributes('aria-label')).toMatch(/a \[NO2\]- ion of the source$/)
-    expect(source.attributes('data-tooltip')).toMatch(/The source's list names its ion, \[NO2\]-/)
+    expect(source.attributes('data-tooltip')).toMatch(/It is a known ion of this source, \[NO2\]-/)
     // A varying trace, and none read, carry no mark.
     expect(formula['bp-v'].find('[data-testid="mark-flatSeries"]').exists()).toBe(false)
     expect(formula['bp-other'].find('[data-testid="mark-flatSeries"]').exists()).toBe(false)
@@ -2039,12 +2039,16 @@ describe('PaneBrowserBatchPeaks merged isotopologue rows', () => {
     expect(tag.classes()).toContain('stripped')
     expect(tag.classes()).not.toContain('stamped')
     const row = wrapper.vm.rows.find((r) => r.batch_peak_id === 'bp-x')
-    expect(wrapper.vm.lineTooltip(row)).toMatch(/^Stripped from the ledger as the 13C isotopologue/)
+    expect(wrapper.vm.lineTooltip(row)).toMatch(
+      /^Stripped row: the batch reassigned this peak as the 13C isotopologue/
+    )
     expect(cells['bp-other'].find('[data-testid="strip-tag"]').exists()).toBe(false)
     // The rows it took are its isotope lines, the same reading as the stamp's.
     const badges = await across()
     const mark = badges['bp-p'].find('[data-testid="mark-isotopes"]')
-    expect(mark.attributes('aria-label')).toBe("2 rows stripped to this compound's isotope lines")
+    expect(mark.attributes('aria-label')).toBe(
+      "2 rows stripped and reassigned as this compound's isotope lines"
+    )
     expect(mark.attributes('data-tone')).toBe('supports')
     expect(badges['bp-other'].find('[data-testid="mark-isotopes"]').exists()).toBe(false)
   })
@@ -2114,11 +2118,11 @@ describe('PaneBrowserBatchPeaks merged isotopologue rows', () => {
       'Searched on persistence: in 11 of 12 spectra (92 %)'
     )
     expect(mark.attributes('data-tone')).toBe('holds-back')
-    expect(mark.attributes('data-tooltip')).toMatch(/is held at candidate until/)
+    expect(mark.attributes('data-tooltip')).toMatch(/the tier stays at candidate until/)
     const below = cells['bp-below'].find('[data-testid="mark-persistence"]')
     expect(below.attributes('data-tone')).toBe('holds-back')
-    expect(below.attributes('data-tooltip')).toMatch(/would be held at candidate/)
-    expect(below.attributes('data-tooltip')).not.toMatch(/is held at candidate/)
+    expect(below.attributes('data-tooltip')).toMatch(/would stay at candidate/)
+    expect(below.attributes('data-tooltip')).not.toMatch(/the tier stays at candidate/)
     // Something besides its peak saw the reading: the admission holds nothing back.
     const kept = cells['bp-other'].find('[data-testid="mark-persistence"]')
     expect(kept.exists()).toBe(true)
@@ -2130,12 +2134,12 @@ describe('PaneBrowserBatchPeaks merged isotopologue rows', () => {
     const tiers = await formulaCells(peaks, 'tierRank', { tooltips: true })
     const reason = tiers['bp-p'].find('[data-testid="tier-reason-mark"]')
     expect(reason.attributes('aria-label')).toBe('persistence only')
-    expect(reason.attributes('data-tooltip')).toMatch(/^Holds this row at candidate/)
+    expect(reason.attributes('data-tooltip')).toMatch(/^Keeps this row at candidate/)
     // The arrow still names the reason below candidate, as a run's does, and
     // says the evidence already put the batch peak lower.
     expect(
       tiers['bp-below'].find('[data-testid="tier-reason-mark"]').attributes('data-tooltip')
-    ).toMatch(/^Would hold this row at candidate, but its evidence already puts it lower/)
+    ).toMatch(/^Would keep this row at candidate, but its evidence already puts it lower/)
     expect(tiers['bp-other'].find('[data-testid="tier-reason-mark"]').exists()).toBe(false)
     expect(tiers['bp-x'].find('[data-testid="tier-reason-mark"]').exists()).toBe(false)
     expect(tiers['bp-plain'].find('[data-testid="tier-reason-mark"]').exists()).toBe(false)
@@ -2883,7 +2887,7 @@ describe('PaneBrowserBatchPeaks intensity column', () => {
     // which one - and in what, since the unit is the instrument's.
     wrapper = await mountPane({ peaks })
 
-    expect(wrapper.vm.intensityTooltip).toMatch(/^Max intensity: the brightest sample's/)
+    expect(wrapper.vm.intensityTooltip).toMatch(/^Max intensity: the highest intensity/)
     expect(wrapper.vm.intensityTooltip).toMatch(/highest/i)
     expect(wrapper.vm.intensityTooltip).toMatch(/any sample/i)
     expect(wrapper.vm.intensityTooltip).toMatch(/summed peak height/i)
@@ -3330,7 +3334,9 @@ describe('PaneBrowserBatchPeaks engine tier', () => {
     const chips = tierCell('bp-1').findAll('.tier-tag')
     expect(chips.map((chip) => chip.attributes('data-tier'))).toEqual(['assigned', 'candidate'])
     expect(chips[1].attributes('data-outlined')).toBe('true')
-    expect(chips[1].attributes('data-tooltip')).toContain("The importing engine's own tier")
+    expect(chips[1].attributes('data-tooltip')).toContain(
+      "The engine's tier, from the imported batch result"
+    )
     // A formula the engine stated no tier for: its own chip alone.
     expect(tierCell('bp-3').findAll('.tier-tag')).toHaveLength(1)
     // Ordered by the consensus, not by the engine.
@@ -3363,9 +3369,11 @@ describe('PaneBrowserBatchPeaks engine tier', () => {
       engine_tier: 'below_assignability'
     })
 
-    expect(text).toContain("The importing engine's own tier: below assignability, where")
-    expect(reverse).toContain("the members' measurements says below assignability")
-    expect(agrees).toContain('own tier: below assignability (agrees with the consensus)')
+    expect(text).toContain(
+      "The engine's tier, from the imported batch result: below assignability. The"
+    )
+    expect(reverse).toContain('consensus across the samples gives below assignability')
+    expect(agrees).toContain('batch result: below assignability (agrees with the consensus tier)')
     expect(`${text}${reverse}${agrees}`).not.toContain('below_assignability')
   })
 
@@ -3959,14 +3967,12 @@ describe('PaneBrowserBatchPeaks identification level', () => {
     const [agrees, differs, none] = [peaks()[0], peaks()[1], { ...peaks()[2], engine_level: '5a' }]
 
     expect(wrapper.vm.engineLevelTooltip(agrees)).toContain(
-      'It agrees with the level stated of the members'
+      'It agrees with the level most samples have'
     )
     const text = wrapper.vm.engineLevelTooltip(differs)
-    expect(text).toContain("The importing engine's own level: 4b")
-    expect(text).toContain('Stated of the members: 5a')
-    expect(wrapper.vm.engineLevelTooltip(none)).toContain(
-      'No level is stated of the members for it'
-    )
+    expect(text).toContain("The engine's level, from the imported batch result: 4b")
+    expect(text).toContain('The level most samples have: 5a')
+    expect(wrapper.vm.engineLevelTooltip(none)).toContain('The samples have no level for it')
   })
 
   it("shows the engine's two lines about its level as it wrote them", async () => {
@@ -4009,12 +4015,12 @@ describe('PaneBrowserBatchPeaks identification level', () => {
     expect(headers.Level.attributes('data-tooltip')).toMatch(/^Identification level/)
     // The batch's own level, else the members' (step 5.8c).
     expect(headers.Level.attributes('data-tooltip')).toContain(
-      'Identification level the batch states for the consensus formula'
+      'Identification level of the consensus formula across the batch'
     )
     expect(headers.Level.attributes('data-tooltip')).toContain(
-      'Where the batch states none, the level stated of most members'
+      'Click a level to see where it comes from'
     )
-    expect(headers.Level.attributes('data-tooltip')).toContain('no tier moves on it')
+    expect(headers.Level.attributes('data-tooltip')).toContain('It does not change the tier')
     expect(headers.Level.attributes('data-help')).toBe('assignment-level')
     expect(headers['Engine level']).toBeUndefined()
   })
@@ -4342,7 +4348,9 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     expect(wrapper.vm.samplesLabel({ ...ORBITRAP, n_present: null })).toBe('')
     // The column still sorts on n.
     expect(columnFor('n_present').props('sortable')).toBe(true)
-    expect(wrapper.vm.HEADER_TOOLTIPS.samples).toMatch(/out of N, the samples folded/)
+    expect(wrapper.vm.HEADER_TOOLTIPS.samples).toMatch(
+      /n of the N samples of its ionization mode and instrument type/
+    )
   })
 
   it('reads n alone where the read serves no count', async () => {
@@ -4947,13 +4955,13 @@ describe('PaneBrowserBatchPeaks groups', () => {
       'another formula',
       { consensus_formula: 'C7H14O3' },
       'differs: listed as C6H10O4',
-      'The row shown reads it as C7H14O3, as the ion C6H10NO7-'
+      'The row shown assigns it as C7H14O3, as the ion C6H10NO7-'
     ],
     [
       'another ion of the formula',
       { consensus_ion_formula: 'C6H11O5-' },
       'differs: listed as [M+NO3]-',
-      'The row shown reads it as C6H10O4, as the ion C6H11O5-'
+      'The row shown assigns it as C6H10O4, as the ion C6H11O5-'
     ]
   ])('says so of a row a newer read gives %s, its group gone', async (_, edit, note, now) => {
     await mountGroups()
@@ -4997,7 +5005,7 @@ describe('PaneBrowserBatchPeaks groups', () => {
       note: 'differs: listed as C6H10O4',
       tooltip:
         'The group lists this peak as C6H10O4 through [M+NO3]-. ' +
-        'The row shown reads it as C7H14O3, as the ion C6H10NO7-'
+        'The row shown assigns it as C7H14O3, as the ion C6H10NO7-'
     })
     expect(ledgerOf().props('lens').title).toBe(
       'C6H10O4 through two channels, 2 batch peaks, 1 differs from the group'

@@ -194,17 +194,17 @@ export function holdsTierDown(reason) {
 const NOTES = new Map([
   [
     'in_source_fragment',
-    (subject) => `Caps nothing and keeps nothing: a grouping the run records about ${subject}`
+    (subject) => `Neither lowers nor supports the tier: a grouping the run records about ${subject}`
   ],
   [
     'shared_isotope_lines',
     (subject) =>
-      `Caps nothing itself: ${subject} lacks that channel's support, which the other reasons weigh`
+      `Does not lower the tier by itself: ${subject} lacks that channel's support, which the other reasons take into account`
   ],
   [
     'unread_line',
     (subject) =>
-      `Caps nothing: a line the file could not show apart is no evidence against ${subject}`
+      `Does not lower the tier: an isotope line that could not be tested is no evidence against ${subject}`
   ]
 ])
 
@@ -240,7 +240,7 @@ export function reasonIcon(reason) {
 function batchDecisionTooltip(subject, tier) {
   const put = `The batch's decision put ${subject} at candidate`
   if (tier === 'candidate') return `${put}: its own evidence in this file did not`
-  if (tier === 'below_assignability') return `${put}, and the judging after it lowered it`
+  if (tier === 'below_assignability') return `${put}, and the tiering that followed lowered it`
   return put
 }
 
@@ -270,13 +270,13 @@ export function reasonTooltip(reason, tier, { viaM0 = false } = {}) {
   } else if (!reason?.caps && NOTES.has(reason?.rule)) {
     text = NOTES.get(reason.rule)(subject)
   } else if (!reason?.caps) {
-    text = `Caps nothing: ${subject} holds the tier its evidence earned`
+    text = `Does not lower the tier: ${subject} keeps the tier its evidence earned`
   } else if (tier === 'candidate') {
-    text = `Holds ${subject} at candidate - it cannot be assigned while this stands`
+    text = `Keeps ${subject} at candidate - it cannot be assigned while this applies`
   } else if (tier === 'below_assignability') {
-    text = `Would hold ${subject} at candidate, but its evidence already puts it lower`
+    text = `Would keep ${subject} at candidate, but its evidence already puts it lower`
   } else {
-    text = `Caps ${subject} at candidate`
+    text = `Keeps ${subject} at candidate at most`
   }
   return viaM0 ? `${text}. Recorded on the M0, which this isotopologue inherits from.` : text
 }

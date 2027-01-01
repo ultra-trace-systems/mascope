@@ -95,7 +95,7 @@ const meta = computed(() => tierMeta(props.tier))
 const ROLE_CHIPS = Object.freeze({
   reagent: {
     label: 'reagent',
-    line: 'Reagent: an ion the ionization source made, of its reagent, the air or its calibrant, or by breaking an analyte'
+    line: 'Reagent: an ion made by the ionization source, from its reagent, the air or its calibrant, or by fragmenting an analyte'
   },
   artifact: {
     label: 'artifact',
@@ -159,7 +159,7 @@ const STAGE_SOURCES = Object.freeze(['database', 'untargeted'])
 // hunting for where their assignment went.
 const sourceLine = computed(() => {
   if (isDemoted.value) {
-    return 'Unassigned by hand, with its M0; the next assignment run supersedes this'
+    return 'Unassigned when its M0 was reassigned by hand; the next assignment run supersedes this'
   }
   if (isManual.value) {
     const act = props.claimed ? CLAIMED_LINE : lineOfSource('manual')
@@ -171,7 +171,7 @@ const sourceLine = computed(() => {
 const autoTooltip = computed(() => {
   if (props.tooltip != null) return props.tooltip
   if (roleChip.value) {
-    return [roleChip.value.line, "Counted apart from the sample's compounds", sourceLine.value]
+    return [roleChip.value.line, "Counted separately from the sample's compounds", sourceLine.value]
       .filter(Boolean)
       .join('\n')
   }

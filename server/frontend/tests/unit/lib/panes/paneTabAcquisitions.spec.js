@@ -693,10 +693,10 @@ describe('PaneTabAcquisitions', () => {
 
   describe('the Re-process confirmation', () => {
     const TODAY =
-      'Are you sure you want to re-process the selected files? This will delete existing ' +
-      'acquisition data and recreate it. The action is only available for files not ' +
-      'associated with user-created batches. Note, the files will be processed according ' +
-      'to the currently defined ionization modes.'
+      "Are you sure you want to re-process the selected files? This deletes the files' " +
+      'samples and creates them again, using the ionization modes as they are defined ' +
+      'now. A file that someone has made a sample from in a batch of their own is not ' +
+      're-processed.'
     const LOSS =
       "Assignments made by hand and verdicts on these files' samples are deleted with them. " +
       'A batch peak that only these files had is removed, with any pin or verdict on it.'

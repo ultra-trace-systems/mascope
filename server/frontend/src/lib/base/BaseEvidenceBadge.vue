@@ -41,8 +41,9 @@ const props = defineProps({
 
 const entry = computed(() => markOf(props.mark))
 const tone = computed(() => (entry.value && props.record ? entry.value.tone(props.record) : null))
-// The colour is the registry's token, as the tier chips' are. The legend in
-// docs/user/_help/assignment-tiers.md is written by hand: keep it in step.
+// The colour is the registry's token, as the tier chips' are. The badge legend
+// under "Confidence tiers" in docs/user/how-it-works/peak-assignment.md is
+// written by hand: keep it in step.
 const toneStyle = computed(() => (tone.value ? { '--tone': TONES[tone.value].color } : null))
 const label = computed(() => (tone.value ? entry.value.summary(props.record) : ''))
 // A quiet badge binds no tooltip at all (the template's first branch).

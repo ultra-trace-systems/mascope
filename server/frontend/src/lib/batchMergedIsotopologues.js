@@ -37,7 +37,7 @@ function displacedPhrase(record) {
 /** How many of a reading's samples read above twice the line's share. */
 function aboveClause(record) {
   const above = record.above ?? 0
-  return above ? `${above} of them above twice it` : 'none above twice it'
+  return above ? `${above} of them above twice the prediction` : 'none above twice the prediction'
 }
 
 /** The stripped row's account: whose line, read how, and what it was. */
@@ -45,12 +45,12 @@ export function strippedTooltip(record) {
   if (!record) return ''
   const share = record.ratio != null ? ` (${percent.format(record.ratio)} of its height)` : ''
   return [
-    `Stripped from the ledger as the ${record.label} isotopologue of`,
-    `${record.formula ?? 'its main peak'}${share}: the samples' runs read this peak`,
-    `${displacedPhrase(record)}, and across the batch its height was`,
-    `${factor.format(record.median_factor ?? 0)} times the line's share`,
+    `Stripped row: the batch reassigned this peak as the ${record.label} isotopologue of`,
+    `${record.formula ?? 'its main peak'}${share}. The samples' runs had assigned it`,
+    `${displacedPhrase(record)}, but across the batch its height is`,
+    `${factor.format(record.median_factor ?? 0)} times what that isotope line predicts`,
     `(the median over ${samples(record.spectra ?? 0)}, ${aboveClause(record)}).`,
-    `Its samples were rewritten as that peak's isotope line.`
+    `In its samples it is now that compound's isotope line.`
   ].join(' ')
 }
 
@@ -62,15 +62,17 @@ export function strippedLinesCount(record) {
 /** The parent's mark: how many rows it took as its lines. */
 export function strippedLinesSummary(record) {
   const n = strippedLinesCount(record)
-  return `${n} row${n === 1 ? '' : 's'} stripped to this compound's isotope lines`
+  return `${n} row${n === 1 ? '' : 's'} stripped and reassigned as this compound's isotope lines`
 }
 
 /** One line in the parent's account. */
 function lineEntry(entry) {
-  const was = entry.displaced_formula ? `read as ${entry.displaced_formula}` : 'read on its own'
+  const was = entry.displaced_formula
+    ? `was assigned ${entry.displaced_formula}`
+    : 'was a compound of its own'
   return (
-    `${entry.label}: ${was}, at ${factor.format(entry.median_factor ?? 0)} times ` +
-    `its share over ${samples(entry.spectra ?? 0)}`
+    `${entry.label}: ${was}; ${factor.format(entry.median_factor ?? 0)} times ` +
+    `its predicted height (the median over ${samples(entry.spectra ?? 0)})`
   )
 }
 

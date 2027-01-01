@@ -176,7 +176,7 @@ describe('BaseTierTag demoted mark', () => {
     const wrapper = mountTag(demoted)
 
     expect(wrapper.find('[data-testid="demoted-mark"]').exists()).toBe(true)
-    expect(wrapper.vm.autoTooltip).toContain('Unassigned by hand, with its M0')
+    expect(wrapper.vm.autoTooltip).toContain('Unassigned when its M0 was reassigned by hand')
     expect(wrapper.vm.autoTooltip).toContain('the next assignment run supersedes this')
   })
 
@@ -242,8 +242,8 @@ describe('BaseTierTag reagent and artifact peaks', () => {
     const reagent = mountTag({ tier: 'unassigned', role: 'reagent', source: 'reagent' })
     expect(reagent.vm.autoTooltip).toBe(
       [
-        'Reagent: an ion the ionization source made, of its reagent, the air or its calibrant, or by breaking an analyte',
-        "Counted apart from the sample's compounds"
+        'Reagent: an ion made by the ionization source, from its reagent, the air or its calibrant, or by fragmenting an analyte',
+        "Counted separately from the sample's compounds"
       ].join('\n')
     )
 
@@ -251,7 +251,7 @@ describe('BaseTierTag reagent and artifact peaks', () => {
     expect(artifact.vm.autoTooltip).toBe(
       [
         'Artifact: a ringing side lobe of a very intense neighbouring peak',
-        "Counted apart from the sample's compounds"
+        "Counted separately from the sample's compounds"
       ].join('\n')
     )
   })

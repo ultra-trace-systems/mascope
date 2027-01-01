@@ -52,7 +52,7 @@ export const useSampleContextMenu = defineStore('browser.sample.sampleCtxMenu', 
   // not the lock or the user's role: it is what the server refuses.
   const editBlockedReason = computed(() =>
     row.value?.sample_item_type === INGESTED_SAMPLE_TYPE
-      ? "An ingested sample is Mascope's record of its file and cannot be edited."
+      ? "An acquisition sample is Mascope's record of its file and cannot be edited. Copy it into a batch of your own and edit the copy."
       : null
   )
 

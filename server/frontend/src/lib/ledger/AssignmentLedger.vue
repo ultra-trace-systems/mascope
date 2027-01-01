@@ -344,7 +344,7 @@ function setLevelSort(order) {
 // The Level header's hover: where the column shows the engine's levels alone,
 // it says why it neither sorts nor filters.
 const ENGINE_LEVELS_ONLY =
-  "This column shows the importing engine's levels: no row here has a level of " +
+  "This column shows the engine's own levels: no row here has a level of " +
   "Mascope's own. The table sorts and filters on Mascope's level, so the column " +
   'offers no sort or filter.'
 const levelHeaderTooltip = computed(() =>
@@ -354,7 +354,7 @@ const levelHeaderTooltip = computed(() =>
 )
 
 const engineChipTooltip = (row) =>
-  props.engineTierTooltip(row) || `The importing engine's own tier: ${tierName(row.engine_tier)}`
+  props.engineTierTooltip(row) || `The engine's own tier: ${tierName(row.engine_tier)}`
 </script>
 
 <template>

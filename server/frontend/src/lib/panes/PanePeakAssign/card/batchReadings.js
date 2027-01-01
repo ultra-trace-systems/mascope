@@ -46,7 +46,7 @@ export function agreementLine({ formula, present, assigned, winners }, total = n
   if (!formula || present < 2 || !assigned || winners == null) return inSamples
   // Said of all the samples where every one read a formula, else of those
   // that did.
-  const whose = assigned === present ? '' : ` whose run reads a formula`
+  const whose = assigned === present ? '' : ` with a formula`
   if (winners === assigned) {
     const agree = assigned === 1 ? `the one${whose} agrees` : `all ${assigned}${whose} agree`
     return `${inSamples}, ${agree}`
@@ -340,8 +340,8 @@ function sourceNotes(row) {
   const reagent = markOf('reagent')
   const decided = reagent.read(row)
   return [
-    'Most of the samples that claim this peak or read a formula on it claim it as ' +
-      "the source's or the detector's.",
+    'Most samples with an assignment for this peak have it as a source ion or a ' +
+      'detector artifact, not as a compound.',
     decided ? `What the batch decided: ${reagent.summary(decided)}.` : ''
   ].filter(Boolean)
 }
@@ -369,12 +369,12 @@ function unassignedNotes(row, members) {
   const runs = (n, verb) => (n === 1 ? `1 sample's run ${verb}s` : `${n} samples' runs ${verb}`)
   const [silent, runless, uncounted] = ['no_formula', 'no_run', 'other_formula'].map(count)
   return [
-    'No sample votes for a formula on this peak.',
-    silent ? `${runs(silent, 'commit')} no formula on it.` : '',
+    'No sample has a formula for this peak that the batch can count.',
+    silent ? `${runs(silent, 'assign')} no formula to it.` : '',
     runless
       ? `${samples(runless)} ${runless === 1 ? 'has no run of its own' : 'have no run of their own'}.`
       : '',
-    uncounted ? `${runs(uncounted, 'read')} a formula the batch does not count.` : '',
+    uncounted ? `${runs(uncounted, 'assign')} a formula the batch does not count.` : '',
     row.persistence && !row.persistence.formula
       ? `${persistenceSummary(row.persistence)}. It found no composition for it.`
       : '',
@@ -398,12 +398,14 @@ export function batchWhyNotes(row, members) {
   const formula = row.consensus_formula
   if (!formula) return unassignedNotes(row, members)
   if (row.curated && !row.n_winner) {
-    return [`${formula} is pinned by hand, and no sample reads it: held at candidate.`]
+    return [
+      `${formula} is pinned by hand and no sample is assigned it, so the tier stays at candidate.`
+    ]
   }
   const tally = tierTally(members, formula, row.n_winner)
   return [
-    `The tier is a vote of the samples that read ${formula}, ` +
-      `by fit and intensity${tally ? `: ${tally}` : ''}.`
+    `The tier comes from a vote of the samples assigned ${formula}, ` +
+      `weighted by fit and intensity${tally ? `: ${tally}` : ''}.`
   ]
 }
 
@@ -458,8 +460,8 @@ export const stageLabel = (stage) => STAGE_LABELS[stage] ?? stage
 export function batchDecisions(row, members, { known = true } = {}) {
   const uncounted = row?.curated
     ? [
-        `${row.consensus_formula ?? 'A formula'} is pinned by hand for the batch. A pin ` +
-          'leaves no mark on the samples it changes, so they are not counted here.'
+        `${row.consensus_formula ?? 'A formula'} is pinned by hand for the batch. The samples ` +
+          'a pin changes are not recorded, so they are not counted here.'
       ]
     : []
   const byStage = new Map()

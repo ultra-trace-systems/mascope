@@ -16,12 +16,12 @@ const moreSamples = (n) => `${n} more sample${n === 1 ? '' : 's'}`
 
 const KEPT = {
   hand_assigned: 'assigned by hand',
-  target_library: 'named by the target library',
-  listed: 'named by a reference list',
-  line_of_another: "another ion's isotope line",
-  claimed_otherwise: "another source ion's claim",
-  carries_lines: 'a reading with an isotope line the hydrate cannot have',
-  no_monoisotopic: "a heavier line whose hydrate's own peak reads otherwise"
+  target_library: 'matched from the target library',
+  listed: 'matched from a reference list',
+  line_of_another: "assigned as another ion's isotope line",
+  claimed_otherwise: 'assigned as another source ion',
+  carries_lines: 'with an isotope line the hydrate cannot have',
+  no_monoisotopic: 'at a heavier isotope line, where the main peak is not assigned as the hydrate'
 }
 
 const HELD = {
@@ -69,23 +69,23 @@ export function waterLadderTooltip(record) {
           (s) =>
             `Stretch ${s.segment + 1}: in ${percent(s.presence)} of its ${samples(
               s.spectra ?? 0
-            )}, ${percent(s.decoy_presence)} at the masses beside it.`
+            )}, against ${percent(s.decoy_presence)} at the masses beside it.`
         )
         .join(' ')
     )
   }
   if (record.held) {
-    parts.push(`Not claimed: ${HELD[record.held] ?? record.held}.`)
+    parts.push(`Not assigned in its samples: ${HELD[record.held] ?? record.held}.`)
   } else if (record.members_rewritten) {
-    parts.push(`Claimed in ${moreSamples(record.members_rewritten)}.`)
+    parts.push(`The batch assigned it as this ion in ${moreSamples(record.members_rewritten)}.`)
   }
   if (record.moved_analyte) {
     const before = record.read_before?.formula
-    parts.push(`The batch peak read ${before ?? 'an analyte'} before.`)
+    parts.push(`Before that, the batch peak's consensus was ${before ?? 'an analyte'}.`)
   } else if (record.reads?.role !== 'reagent') {
-    parts.push("Its other samples' readings keep the batch peak's own.")
+    parts.push("The batch peak's own consensus is unchanged, decided by its other samples.")
   }
   const kept = keptPhrase(record)
-  if (kept) parts.push(`Kept as they read: ${kept}.`)
+  if (kept) parts.push(`Left unchanged: ${kept}.`)
   return parts.join(' ')
 }

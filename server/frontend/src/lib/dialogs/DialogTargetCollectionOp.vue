@@ -139,10 +139,10 @@ const deleteOrphans = ref(true)
 const anchors = reactive({ marked: new Set(), initial: new Set(), taken: new Map() })
 const isCalibration = computed(() => info.type === 'CALIBRANTS')
 const anchorHint =
-  "An optional anchor's lines count toward a TOF fit's share of the collection's lines " +
-  'only where the fit kept them.'
+  'a compound a file need not contain, such as a background compound. Its lines count toward ' +
+  "the share of the collection's lines a TOF fit must keep only where the fit kept them."
 const createdAnchorTip =
-  'A compound created in this save has no id yet: save the collection, then mark it here.'
+  'A compound created in this save cannot be marked yet: save the collection, then mark it here.'
 // The ids of the compounds the collection holds after the save.
 const heldIds = computed(() => new Set(compounds.selected.map((c) => c.target_compound_id)))
 // The marks a save sends: the held compounds checked, a removed one left out.
@@ -624,9 +624,9 @@ function execute() {
             icon: 'pi pi-exclamation-triangle',
             header: 'Edit calibration collection',
             message:
-              'Editing a calibration collection affects how associated samples are calibrated. ' +
-              'Its calibrated batches are flagged recalibrate; nothing is re-run now. ' +
-              'Are you sure you want to proceed?',
+              'Editing a calibration collection changes how its samples are calibrated. ' +
+              'Batches calibrated with it are marked for recalibration; nothing is ' +
+              'recalibrated now. Are you sure you want to proceed?',
             accept: doUpdate,
             acceptProps: {
               icon: 'pi pi-check',
@@ -1332,18 +1332,8 @@ watch(
                         </p>
                         <p>
                           A row whose InChIKey differs from that of a compound with the same
-                          formula is an isomer: it is created, and its row says so. A row with
-                          the stored compound's InChIKey reuses it.
-                        </p>
-                        <p>
-                          A row with the CAS number of a compound whose InChIKey differs is
-                          refused: one CAS number names one substance, so one of the two is
-                          wrong.
-                        </p>
-                        <p>
-                          A reused compound keeps its own structure: a pasted InChIKey, InChI
-                          or SMILES is not applied to it, and its row says so. Change it in
-                          <b>Edit compound</b>.
+                          formula is created as an isomer. A reused compound keeps its own
+                          structure: change it in <b>Edit compound</b>.
                         </p>
                       `,
                       { layer, doc: app.ui.help.docUrl('guides/target-collections/#add-compounds') }
@@ -1861,7 +1851,7 @@ watch(
                       textAlign: 'right'
                     }"
                   >
-                    Toggle to which batches this collection will be assigned.
+                    Select the batches this collection is assigned to.
                   </span>
                 </div>
                 <DataTable

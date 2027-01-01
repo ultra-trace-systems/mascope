@@ -119,7 +119,7 @@ export function useAssignmentCard({ showSearch }) {
       `Engine tier: ${tierName(tier)}, as the engine that made this run rated it\n` +
       (agrees
         ? "It agrees with Mascope's tier."
-        : "It differs from Mascope's tier, which reads the evidence alone; the engine also " +
+        : "It differs from Mascope's tier, which comes from the evidence alone; the engine also " +
           'weighs arbitration, corroboration and degeneracy.')
     )
   })
@@ -282,7 +282,7 @@ export function useAssignmentCard({ showSearch }) {
   // run yet, or its peaks were found again after the run.
   const noRowLine = computed(() =>
     viewedRun.value
-      ? 'The run on view has no row for this peak.'
+      ? 'The selected run did not include this peak.'
       : 'No run has assigned this sample yet.'
   )
 
@@ -871,7 +871,9 @@ export function useAssignmentCard({ showSearch }) {
   const corroborationTooltip = computed(() => {
     const c = corroboration.value
     if (!c) return ''
-    const click = otherReadings.value.length ? '\nClick for the peaks the other channels read.' : ''
+    const click = otherReadings.value.length
+      ? '\nClick to list the peaks of the other channels.'
+      : ''
     if (c.inherited) {
       return (
         `This isotopologue's M0 was seen through ${c.n} ionization channels: ` +
@@ -983,8 +985,8 @@ export function useAssignmentCard({ showSearch }) {
   // A reading whose peak the sample no longer has - its peaks were found again
   // after the run - is listed but not a link: focusing it would do nothing.
   const STALE_PEAK_TOOLTIP =
-    "This run's peak is no longer in the sample's peak list: the peaks were found again after " +
-    'the run. Run the assignment again to read the current peaks.'
+    "This run's peak is no longer in the sample's peak list: the sample's peaks were detected " +
+    'again after the run. Assign the sample again to use the current peaks.'
   const readingTooltip = (reading) =>
     reading.peak
       ? `Focus this peak: ${reading.row.assigned_formula}` +
@@ -1204,8 +1206,8 @@ export function useAssignmentCard({ showSearch }) {
   // a ledger member carries one identity with nothing to weigh it against.
   const LEDGER_CONFIDENCE_TOOLTIP =
     'Arbitration confidence comes from an assignment run of this sample, which weighs the ' +
-    "peak's candidates against each other; a row served from the batch ledger carries one " +
-    'identity and no such contest'
+    "peak's candidates against each other. The batch ledger has one formula for the peak and " +
+    'nothing to weigh it against.'
 
   // --- A sample with no run of its own -----------------------------------------
   // A sample the batch ledger serves, with no completed run of its own: its card
@@ -1255,12 +1257,11 @@ export function useAssignmentCard({ showSearch }) {
   })
 
   const NO_OWN_RUN_TEXT =
-    "No run of its own: this is the batch's reading for this sample, from the batch ledger."
+    'This sample has no assignment run of its own: the card shows what the batch ledger has for it.'
   const NO_OWN_RUN_TOOLTIP =
-    'The formula, ion, tier and fit are what the batch holds for this peak in this sample. ' +
-    "The tier's reasons, the other channels of the neutral and the isotopes not found " +
-    "come from an assignment run of the sample; an identification level shown is the batch's. " +
-    'Assign sample runs one.'
+    'The formula, ion, tier and fit come from the batch, and so does any identification level ' +
+    'shown. The reasons for the tier, the other channels of the neutral and the isotopes not ' +
+    'found need an assignment run of the sample: Assign sample starts one.'
   // The same answer as the bar's Assign sample (stores/assignmentLauncher.js):
   // it needs an editor (the server answers a viewer 403), the reason written
   // as what enables it. An editor then waits as the bar's button does: on a
@@ -1289,12 +1290,12 @@ export function useAssignmentCard({ showSearch }) {
   const servedLevelNote = computed(() =>
     noOwnRun.value
       ? "The level is the batch's; this sample has no run of its own."
-      : "The level is the batch's: this row is the batch ledger's, not the sample's run's."
+      : "The level is the batch's: this assignment comes from the batch ledger, not from a run of the sample."
   )
   const servedNoLevel = computed(() =>
     noOwnRun.value
       ? 'none: this sample has no run of its own, and the batch states none for this peak'
-      : "none: this row is the batch ledger's, not the sample's run's"
+      : 'none: this assignment comes from the batch ledger, not from a run of the sample'
   )
 
   // --- Measuring a batch identity before it is pinned (step 3.4c) ------------
@@ -1607,7 +1608,7 @@ export function useAssignmentCard({ showSearch }) {
     mzError: 'Measured minus predicted m/z of the peak, in ppm',
     abundanceError: 'How far the measured isotope abundances are from the predicted ones',
     plausibility: 'How chemically plausible the formula is (Seven Golden Rules)',
-    evidence: 'Fit × plausibility: the number the tier is read off',
+    evidence: 'Fit × plausibility: the number the tier is based on',
     confidence: "This formula's share of the evidence among all candidates for the peak"
   })
 
@@ -1628,7 +1629,7 @@ export function useAssignmentCard({ showSearch }) {
     const line = askedLineOf(iso, m0Provenance.value)
     return line
       ? `Found. ${askedNumbers(line, m0Provenance.value)}`
-      : 'Found, though the run did not ask for it: its predicted height is under what this peak was asked to show.'
+      : 'Found, though the run did not ask for it: its predicted height is below what the run expects to see at this peak.'
   }
   // Isotopologue rows found on lines the run did not ask for. A hand row on a
   // line the run asked for and did not find is no such row.
@@ -1645,8 +1646,8 @@ export function useAssignmentCard({ showSearch }) {
   const elsewhereTooltip = (line) =>
     [
       line.holder
-        ? `Another reading holds the peak: ${line.holder}. It is no isotope peak of this reading.`
-        : 'No reading holds the peak. It is no isotope peak of this reading either.',
+        ? `The peak belongs to another assignment: ${line.holder}. It is not counted as an isotope peak of this one.`
+        : 'The peak is unassigned. It is not counted as an isotope peak of this assignment either.',
       askedNumbers(line, m0Provenance.value),
       'Click to focus this peak'
     ].join('\n')
@@ -1721,10 +1722,10 @@ export function useAssignmentCard({ showSearch }) {
     )
   })
   const SAME_ION_TOOLTIP =
-    'The same ion read as another neutral with another adduct. The two readings share their ' +
+    'The same ion explained as another neutral with another adduct. The two share their ' +
     'mass and isotope pattern, so only a second ionization channel, or the sample showing one ' +
     'of the molecules far more strongly, can tell them apart. It is not counted among the ' +
-    "rivals here, as a run's rival set leaves it out."
+    'rivals.'
 
   // --- How the ion was made, and what a list calls it ----------------------------
   // The mechanism is half of an assignment: the neutral and the ion formula imply
@@ -1761,23 +1762,22 @@ export function useAssignmentCard({ showSearch }) {
       key: 'displaced_by_claim',
       label: 'earlier reading',
       tooltip:
-        "What the run first read this peak as, before a neighbour's isotope line claimed " +
-        'it. Using it puts that reading back.'
+        "What the run first assigned to this peak, before a neighbour's isotope line took " +
+        'it. Using it puts that assignment back.'
     },
     {
       key: 'displaced_by_rival',
       label: 'list compound',
       tooltip:
-        "A loaded list's compound for this peak, taken by a formula from the search with more " +
-        'than twice its evidence that also explains its isotope lines. Using it puts the list ' +
-        'compound back.'
+        "A loaded list's compound for this peak, replaced by a formula from the search that " +
+        'has more than twice its evidence and also explains its isotope lines. Using it puts ' +
+        'the list compound back.'
     },
     {
       key: RADICAL_BESIDE_MOLECULE,
       label: 'radical, no rival',
       tooltip:
-        'A radical is no rival to a molecule: the rival set of a run leaves it out, and it is ' +
-        'not counted among the rivals here. It can still be assigned by hand.'
+        'A radical is not counted as a rival to a molecule. It can still be assigned by hand.'
     }
   ]
   const alternativeKinds = (alt) => ALTERNATIVE_KINDS.filter(({ key }) => alt?.[key] === true)
@@ -1847,7 +1847,7 @@ export function useAssignmentCard({ showSearch }) {
   // scratch rather than measuring the formulas this shortlist happens to name, so
   // it can find one this list never held.
   const RESEARCH_HINT = 'Find other formulas for this peak searches wider than this shortlist.'
-  const NO_ADDUCT_HINT = `Not assignable to this peak: the formula names no adduct. ${RESEARCH_HINT}`
+  const NO_ADDUCT_HINT = `Not assignable to this peak: no adduct is recorded for this formula. ${RESEARCH_HINT}`
   const SCORING_HINT = 'Measuring this formula against the peak...'
 
   // One blocked entry is not a candidate the finder listed: the winner an
@@ -1862,10 +1862,10 @@ export function useAssignmentCard({ showSearch }) {
   // writes a NEW assignment, and the isotopologues this override unassigned are
   // put back by compound AND adduct, so they stay unassigned.
   const NO_ADDUCT_UNDO_HINT =
-    'Cannot be undone here: the assignment this replaced named no adduct. Find other ' +
+    'Cannot be undone here: the assignment this replaced had no adduct recorded. Find other ' +
     'formulas for this peak can ' +
     'assign the formula again under an adduct, but as a new assignment, and the ' +
-    'isotopologues this override cleared stay cleared.'
+    'isotopologues this change unassigned stay unassigned.'
 
   // Why this entry has no usable "use this", in whichever of the four states it
   // is actually in. The server's own reason is preferred where there is one: it
@@ -2375,12 +2375,11 @@ export function useAssignmentCard({ showSearch }) {
       return (
         'Unassigned by hand' +
         (owner
-          ? `: this peak was an isotope peak of ${owner} - the same compound seen through a ` +
-            `heavy atom - and was cleared when a hand edit gave the main peak of ${owner} ` +
-            `another assignment. Assigning ${owner} there as the main peak again, under the ` +
-            'same adduct, restores this row'
-          : ' when a hand edit gave the main peak of its compound another assignment') +
-        '. The next assignment run for this sample recomputes the ledger and supersedes the change.'
+          ? `: this peak was an isotope peak of ${owner}, and was unassigned when the main ` +
+            `peak of ${owner} was given another assignment by hand. Assigning ${owner} to ` +
+            'the main peak again, under the same adduct, restores this assignment'
+          : ' when the main peak of its compound was given another assignment by hand') +
+        '. The next assignment run for this sample overwrites this change.'
       )
     }
     if (isClaimedLine(focusedAssignment.value)) {
@@ -2388,8 +2387,8 @@ export function useAssignmentCard({ showSearch }) {
         `${CLAIMED_LINE}: the spectrum shows this isotope of its formula here. The run had left ` +
         'this peak unassigned, or given it to the formula the hand assignment replaced. ' +
         'Undoing that assignment puts back what the run had here; another assignment of its M0 ' +
-        'unassigns this peak, unless the new formula claims it in turn. ' +
-        'The next assignment run for this sample recomputes the ledger and supersedes the change.'
+        'unassigns this peak, unless it is an isotope peak of the new formula too. ' +
+        'The next assignment run for this sample overwrites this change.'
       )
     }
     let text = 'Assigned by hand'
@@ -2397,23 +2396,23 @@ export function useAssignmentCard({ showSearch }) {
       text += ` in place of ${manualReplaced.value}`
       const n = demotedCount.value
       if (previousRestorable.value) {
-        text += ', which is now among the close alternatives - Undo puts it back'
+        text += ', which is now among the close alternatives. Undo puts it back'
         if (n) {
           text +=
-            `, which also puts back the ${isotopologues(n)} unassigned with it, except any ` +
-            'of them assigned by hand since'
+            `, together with the ${isotopologues(n)} unassigned with it, except any ` +
+            'assigned by hand since'
         }
       } else {
-        text += ', which named no adduct itself and so cannot be put back by hand'
+        text += ', which had no adduct recorded and so cannot be put back by hand'
         if (n)
           text += `, and the ${isotopologues(n)} unassigned with it ${n === 1 ? 'stays' : 'stay'} unassigned`
-        text += ' - use Find other formulas for this peak to assign it again under a real adduct'
+        text += '. Use Find other formulas for this peak to assign it again under an adduct'
       }
     }
     return (
       text +
-      '. The next assignment run for this sample recomputes the ledger and supersedes the ' +
-      'change; record a verification to keep the judgement.'
+      '. The next assignment run for this sample overwrites this change; record a verdict to ' +
+      'keep your judgement.'
     )
   })
   const manualLine = computed(() => {
@@ -2432,10 +2431,10 @@ export function useAssignmentCard({ showSearch }) {
     const previous = pin.previous?.consensus_formula
     return [
       `Curated by hand for the whole batch${previous ? ` in place of ${previous}` : ''}: every ` +
-        'sample in the batch reads this identity where it could be measured.',
+        'sample in the batch is assigned this identity where it could be measured.',
       measuredAtPin.value ? `Measured before the pin: ${measuredAtPin.value}.` : null,
       'Release lets the batch decide again: the samples measured for this identity go back to ' +
-        'what they read before.'
+        'what they had before.'
     ]
       .filter(Boolean)
       .join(' ')

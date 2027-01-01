@@ -33,9 +33,7 @@ const member = (id, formula, extra = {}) => ({
 describe('agreementLine', () => {
   it('names the total only where it covers the samples that hold the peak', () => {
     const batch = { formula: 'A1', present: 3, assigned: 2, winners: 1 }
-    expect(agreementLine(batch, 5)).toBe(
-      'in 3 of 5 samples, 1 of the 2 whose run reads a formula agrees'
-    )
+    expect(agreementLine(batch, 5)).toBe('in 3 of 5 samples, 1 of the 2 with a formula agrees')
     expect(agreementLine(batch, 2)).toMatch(/^in 3 samples,/)
     expect(agreementLine(batch)).toMatch(/^in 3 samples,/)
   })
@@ -439,20 +437,20 @@ describe('batchWhyNotes', () => {
   it('says a pin no sample reads is held, and one they read is their vote', () => {
     const pin = { ...ROW, curated: true }
     expect(batchWhyNotes({ ...pin, n_assigned: 2, n_winner: 0 }, [])[0]).toContain(
-      'no sample reads it'
+      'no sample is assigned it'
     )
     // Nothing is pinned where the server counts no votes.
-    expect(batchWhyNotes({ ...ROW, n_winner: null }, [])[0]).toMatch(/^The tier is a vote/)
+    expect(batchWhyNotes({ ...ROW, n_winner: null }, [])[0]).toMatch(/^The tier comes from a vote/)
     const [note] = batchWhyNotes({ ...pin, n_winner: 1 }, [member('a', 'A1')])
     expect(note).toBe(
-      'The tier is a vote of the samples that read A1, by fit and intensity: 1 assigned.'
+      'The tier comes from a vote of the samples assigned A1, weighted by fit and intensity: 1 assigned.'
     )
   })
 
   it("says a source's claims outnumber the readings, whoever made them", () => {
     const most =
-      'Most of the samples that claim this peak or read a formula on it claim it as ' +
-      "the source's or the detector's."
+      'Most samples with an assignment for this peak have it as a source ion or a ' +
+      'detector artifact, not as a compound.'
     for (const consensus_role of ['reagent', 'artifact']) {
       expect(batchWhyNotes({ consensus_formula: null, consensus_role }, [])).toEqual([most])
     }
@@ -482,8 +480,8 @@ describe('batchWhyNotes', () => {
       [member('a', 'B2', { unstated: 'other_formula' })]
     )
     expect(notes).toEqual([
-      'No sample votes for a formula on this peak.',
-      "1 sample's run reads a formula the batch does not count.",
+      'No sample has a formula for this peak that the batch can count.',
+      "1 sample's run assigns a formula the batch does not count.",
       'Searched on persistence: in 3 of 4 spectra (75 %). It found no composition for it.',
       expect.stringContaining('Stamped as the 34S isotopologue')
     ])
@@ -565,7 +563,7 @@ describe('batchDecisions', () => {
     expect(pinned.known).toBe(false)
     expect(pinned.decisions).toEqual([])
     expect(pinned.uncounted).toEqual([
-      'A1 is pinned by hand for the batch. A pin leaves no mark on the samples it changes, ' +
+      'A1 is pinned by hand for the batch. The samples a pin changes are not recorded, ' +
         'so they are not counted here.'
     ])
   })
