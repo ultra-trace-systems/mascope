@@ -24,6 +24,7 @@ from mascope_backend.db.id import gen_id
 from mascope_backend.json_safe import (
     NUMPY_JSON_SCALARS,
     is_numpy_json_scalar,
+    non_finite_paths,
     non_finite_to_none,
 )
 from mascope_backend.runtime import runtime
@@ -32,6 +33,29 @@ from mascope_backend.socket.notifications import (
     handle_notifications,
 )
 from mascope_runtime.logging import SENTRY_FINGERPRINT
+
+
+# The most paths the non-finite WARNING lists; the rest are only counted.
+_MAX_NON_FINITE_PATHS = 10
+
+
+def _describe_non_finite(content: Any) -> str:
+    """
+    Say where a response body holds non-finite floats, for the log.
+
+    :param content: The JSON-shaped body.
+    :type content: Any
+    :return: The paths with their counts, the most frequent first, such as
+        ``data[].height (3), data[].area (1)``; at most
+        ``_MAX_NON_FINITE_PATHS`` of them, then how many were left out.
+    :rtype: str
+    """
+    paths = non_finite_paths(content)
+    listed = ", ".join(
+        f"{path} ({count})" for path, count in paths.most_common(_MAX_NON_FINITE_PATHS)
+    )
+    left_out = len(paths) - _MAX_NON_FINITE_PATHS
+    return f"{listed} and {left_out} more" if left_out > 0 else listed
 
 
 class NanSafeJSONResponse(JSONResponse):
@@ -43,9 +67,10 @@ class NanSafeJSONResponse(JSONResponse):
     ValueError and loses the whole response. The body is rendered strictly
     first. Only when that raises ValueError is it rendered again with every
     non-finite float mapped to ``null`` (``non_finite_to_none``, which leaves
-    text such as a formula "NaN" alone), and a WARNING names the route: a
-    route that sends them has left a missing value undecided, and should
-    return None for it itself.
+    text such as a formula "NaN" alone), and a WARNING, fingerprinted per
+    route, names the route and the fields that held them, with a count for
+    each: a route that sends them has left a missing value undecided, and
+    should return None for it itself.
 
     A payload that fails the second render too is broken in some other way -
     a NaN dict key, text that cannot be encoded as UTF-8 - and that error
@@ -62,9 +87,12 @@ class NanSafeJSONResponse(JSONResponse):
             return super().render(content)
         except ValueError:
             body = super().render(non_finite_to_none(content))
-        runtime.logger.warning(
+        runtime.logger.bind(
+            **{SENTRY_FINGERPRINT: [f"route-non-finite:{self.route}"]}
+        ).warning(
             f"Route {self.route} returned non-finite floats (NaN or Infinity), "
-            "which JSON cannot carry; they were sent as null"
+            "which JSON cannot carry; they were sent as null: "
+            f"{_describe_non_finite(content)}"
         )
         return body
 
@@ -396,8 +424,8 @@ def api_route(
 
     The handler's result, or the ApiException it raises, is rendered as a
     ``NanSafeJSONResponse``: a non-finite float is sent as ``null`` with a
-    WARNING naming the route, and a body that cannot be rendered at all is
-    answered 500 and logged at ERROR. A handler that returns a response of
+    WARNING naming the route and the field, and a body that cannot be rendered
+    at all is answered 500 and logged at ERROR. A handler that returns a response of
     its own - a file, a stream, a binary table - has rendered it, and that is
     returned as it is.
 

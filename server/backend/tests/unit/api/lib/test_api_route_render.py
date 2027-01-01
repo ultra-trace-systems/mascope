@@ -6,8 +6,8 @@ anywhere in a payload raises ValueError at render time. Left to
 ``process_exception``, that ValueError reads as a bad request: the client is
 told a sound request was a 400, and the failure is logged at INFO, below the
 WARNING floor of error monitoring, where nobody hears of it. So a non-finite
-float is sent as null with a WARNING naming the route, and a body that cannot
-be rendered at all is a 500 logged at ERROR.
+float is sent as null with a WARNING naming the route and the field, and a
+body that cannot be rendered at all is a 500 logged at ERROR.
 """
 
 import datetime
@@ -119,7 +119,52 @@ class TestNonFiniteFloats:
 
         assert [r["level"].name for r in records] == ["WARNING"]
         # Qualified by module: handler names repeat across route modules.
-        assert f"{__name__}.route_returning.<locals>.handler" in records[0]["message"]
+        route = f"{__name__}.route_returning.<locals>.handler"
+        assert route in records[0]["message"]
+        # One group per route in error monitoring, whatever fields it names.
+        assert records[0]["extra"][SENTRY_FINGERPRINT] == [f"route-non-finite:{route}"]
+
+    @pytest.mark.asyncio
+    async def test_the_warning_names_each_field_with_its_count(self):
+        # The less frequent field is found first: the order is by count.
+        handler = route_returning(
+            {
+                "data": [
+                    {"mz": 100.1, "area": float("nan"), "height": float("nan")},
+                    {"mz": 100.2, "area": 1.0, "height": float("inf")},
+                ]
+            }
+        )
+
+        with captured_logs("WARNING") as records:
+            response = await handler()
+
+        assert len(records) == 1
+        assert records[0]["message"].endswith(
+            "sent as null: data[].height (2), data[].area (1)"
+        )
+        assert strict_loads(response.body) == {
+            "data": [
+                {"mz": 100.1, "area": None, "height": None},
+                {"mz": 100.2, "area": 1.0, "height": None},
+            ]
+        }
+
+    @pytest.mark.parametrize(
+        ("fields", "ending"),
+        [
+            pytest.param(10, "f9 (1)", id="all-listed"),
+            pytest.param(13, "f9 (1) and 3 more", id="rest-counted"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_the_warning_lists_at_most_ten_fields(self, fields, ending):
+        handler = route_returning({f"f{i}": float("nan") for i in range(fields)})
+
+        with captured_logs("WARNING") as records:
+            await handler()
+
+        assert records[0]["message"].endswith(ending)
 
     @pytest.mark.asyncio
     async def test_finite_payload_renders_strictly_and_logs_nothing(self):
