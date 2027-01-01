@@ -1482,8 +1482,8 @@ INSTRUMENT_D = f"Finder-D-{_SUFFIX}"
 
 #: D's samples: name -> (m/z range of the file, polarity, mode, start,
 #: instrument type, method). d1's ends lie off the step, d2's on a half that
-#: rounds up; d3 has no range and no mode, d4 no polarity, and d6 one end of
-#: a range alone (``_ONE_END``).
+#: rounds up; d3 has no range and no mode, d4 no polarity, and d6 and d7 one
+#: end of a range alone (``_ONE_END``): d6 its low end, d7 its high end.
 _BUCKET_SAMPLES = {
     "d1": ([50.3, 749.6], "+", "x1", _utc(2026, 6, 10, 12), "orbi", "alpha.meth"),
     "d2": ([55.0, 745.0], "-", "y", _utc(2026, 6, 30, 23, 59), "orbi", None),
@@ -1491,10 +1491,12 @@ _BUCKET_SAMPLES = {
     "d4": ([50.0, 750.0], None, "x2", _utc(2026, 7, 15, 12), "orbi", "alpha.meth"),
     "d5": ([96.0, 506.0], "-", "y", _utc(2026, 8, 1, 12), "orbi", "beta.meth"),
     "d6": ([], "+", "x1", _utc(2026, 8, 15, 12), "orbi", "gamma.meth"),
+    "d7": ([], "-", "y", _utc(2026, 8, 20, 12), "orbi", "beta.meth"),
 }
 
-#: The one m/z end a sample's file records, where it records only one.
-_ONE_END = {"d6": 80.0}
+#: The one m/z end a sample's file records, where it records only one:
+#: the column and its value.
+_ONE_END = {"d6": ("mz_min", 80.0), "d7": ("mz_max", 700.0)}
 
 D_SAMPLES = set(_BUCKET_SAMPLES)
 
@@ -1562,7 +1564,8 @@ async def bucket_record(async_session_factory, roles, seeded):
                 polarity="+-",
             )
             if name in _ONE_END:
-                sample_file.mz_min = _ONE_END[name]
+                column, value = _ONE_END[name]
+                setattr(sample_file, column, value)
             session.add(sample_file)
         await session.flush()
         for name, (_, polarity, mode, *_) in _BUCKET_SAMPLES.items():
@@ -1637,8 +1640,8 @@ async def test_the_bucket_record_has_every_kind_of_null_bucket(bucket_guest):
         # d2 at 55 to 745: each half rounds up.
         {"value": [60.0, 750.0], "count": 1},
         {"value": [100.0, 510.0], "count": 1},
-        # d3 with no end, d6 with one.
-        {"value": None, "count": 2},
+        # d3 with no end, d6 with its low end alone, d7 with its high end.
+        {"value": None, "count": 3},
     ]
 
 
@@ -1694,8 +1697,8 @@ async def test_every_bucket_sent_as_its_clause_finds_its_count(
         ({"rounded": [50, 760]}, set()),
         ({"rounded": [40, 750]}, set()),
         ({"rounded": [100, 510]}, {"d5"}),
-        # No range, or one end of one.
-        ({"none": True}, {"d3", "d6"}),
+        # No range, or one end of one: the low end (d6) or the high end (d7).
+        ({"none": True}, {"d3", "d6", "d7"}),
     ],
 )
 async def test_the_rounded_and_none_forms_select_the_facets_buckets(

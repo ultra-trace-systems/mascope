@@ -378,7 +378,11 @@ class SampleFilter(BaseModel):
         description=("The sample's polarity; a null selects the samples with none."),
     )
     mz_range: MzRange | None = Field(
-        None, description="The m/z range the sample reads, compared with a range."
+        None,
+        description=(
+            "The m/z range the sample reads: one that covers or overlaps a "
+            "range, its ends rounded as the facet rounds them, or none."
+        ),
     )
     instrument_type: list[InstrumentType] | None = Field(
         None, min_length=1, description="The instrument class, 'orbi' or 'tof'."
