@@ -4261,17 +4261,32 @@ The per-upload cap bounds one transfer; it does not bound how much disk several
 concurrent uploads take together. A resumable upload is therefore also refused
 at creation, with HTTP 507, when admitting it would leave less than
 `tus_min_free_disk_gb` (10 GB by default, matching the disk monitor's own
-threshold) free on the filesystem holding the upload spool. The same setting
-governs the raw-file bundle a user downloads, which goes into the same
-`temp/` ([Temp downloads](#temp-downloads)): it is not written when the raw
-files it would hold, summed, would leave less than that free. An mzML export
-(`POST /api/file/mzml`) writes there too. Its size is not known before it is
-written, so it checks the floor before each file and again as it writes:
-once less than `tus_min_free_disk_gb` is free, it stops, removes what it
-wrote, and ends in the same 507 error notification. The conversion of a
-file writes its first copy in one step, between two checks. The free space
-can therefore go below the floor by one first copy for each export running
-at the time, before those exports stop.
+threshold) free on the filesystem holding the upload spool.
+
+The check counts three things against the free space: the size the new upload
+declares, the floor, and what the uploads already in progress have declared
+and not yet sent. With 30 GB free and the 10 GB floor, four uploads of 5 GB
+are admitted and a fifth is refused, even before any of them has sent a byte.
+The refusal says how much is free and how much is held for uploads in progress.
+More can be held than is free, when something else has filled the disk since.
+An upload stops counting when it completes, when its client cancels it, when
+it is swept as abandoned (below), or when the backend restarts. Two backend
+workers that admit an upload in the same instant do not see each other's, so
+the floor can be overrun by at most one upload per worker.
+
+The same setting governs the raw-file bundle a user downloads, which goes into
+the same `temp/` ([Temp downloads](#temp-downloads)): it is not written when
+the raw files it would hold, summed, would leave less than that free. A bundle
+is checked against the free space alone, not against what uploads have yet to
+send.
+
+An mzML export (`POST /api/file/mzml`) writes there too. Its size is not known
+before it is written, so it checks the free space alone before each file and
+again as it writes: once less than `tus_min_free_disk_gb` is free, it stops,
+removes what it wrote, and ends in the same 507 error notification. The
+conversion of a file writes its first copy in one step, between two checks.
+The free space can therefore go below the floor by one first copy for each
+export running at the time, before those exports stop.
 
 ```toml
 [backend]
@@ -4289,7 +4304,14 @@ user asks again later. If uploads or bundles are being refused, free space on
 Upload spool entries left behind by clients that started an upload and never
 finished it are deleted once they have gone 24 hours without progress, checked
 whenever a new upload is admitted. Only untouched entries are swept, so a slow
-multi-hour transfer is never reaped.
+multi-hour transfer is never reaped. Until then an abandoned upload holds the
+space it declared. If uploads are refused while most of the free space is held
+for uploads in progress, and none are running, restart the backend: that
+empties the spool.
+
+A creation carries no data: one sent with a request body is refused with HTTP
+400, and the file's bytes follow in `PATCH` requests. The SDK, the File Agent
+and the web app all work this way.
 
 ### Upload metadata
 

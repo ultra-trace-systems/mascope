@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import shutil
 import time
@@ -1012,7 +1013,8 @@ _tus_max_upload_bytes = runtime.meta.tus_max_upload_gb * 1024**3
 # admitted: `[backend] tus_min_free_disk_gb`, read through
 # mascope_backend.api.lib.disk_floor, which a raw-file bundle for download is
 # held to as well. The cap above bounds one transfer; it does not bound N
-# concurrent ones, which is how a disk fills with entirely legitimate uploads.
+# concurrent ones, which is how a disk fills with entirely legitimate uploads,
+# so the bytes admitted uploads have yet to send count against it too.
 # Same house pattern as the update guard's MASCOPE_UPDATE_MIN_FREE_GB (the
 # CLI's auto_update) and MIN_FREE_GB in tooling/disk-check.sh - the default
 # matches the latter, so uploads start being refused around the point the disk
@@ -1054,6 +1056,44 @@ def _sweep_abandoned_partials() -> None:
             runtime.logger.warning(f"Could not remove {entry.path}: {error}")
         else:
             runtime.logger.info(f"Removed abandoned tus partial: {entry.name}")
+
+
+def _unwritten_upload_bytes() -> int:
+    """The bytes the uploads in the spool have declared and not yet written.
+
+    An upload claims its declared length from its creation, and each chunk
+    that lands moves bytes from the claim to the disk. The claim is read off
+    the spool itself, so every worker sees the same one and nothing has to
+    give it back: it ends when the upload's data file leaves the spool. That
+    is when the upload completes and is moved out to be processed, when its
+    client deletes it, when `_sweep_abandoned_partials` drops it after
+    `_TUS_PARTIAL_MAX_AGE_S` without a byte, or when a restart clears temp/.
+    An upload whose bytes have all arrived claims nothing, wherever it is.
+
+    The .info sidecar outlives a completed upload until the sweep, so it
+    counts only beside its data file. One that cannot be read counts for
+    nothing: tuspyserver answers 404 for such an upload, so no more of its
+    bytes can come. Nor can a negative declared length, which the protocol
+    forbids and the library lets through, take from the others' claims.
+
+    :return: The bytes still to come, 0 when the spool cannot be read.
+    :rtype: int
+    """
+    try:
+        names = os.listdir(_tus_files_dir)
+    except OSError as error:
+        runtime.logger.warning(f"Could not read {_tus_files_dir}: {error}")
+        return 0
+    claimed = 0
+    for name in names:
+        path = os.path.join(_tus_files_dir, name)
+        try:
+            with open(f"{path}.info", encoding="utf-8") as info:
+                declared = json.load(info)["size"]
+            claimed += max(0, declared - os.path.getsize(path))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # a sidecar, finished meanwhile, or no usable record
+    return claimed
 
 
 #: The Upload-Metadata fields tuspyserver insists on, each under either of two
@@ -1132,19 +1172,21 @@ def _reject_when_disk_is_low(upload_info: dict) -> None:
     """Refuse a creation that cannot fit alongside the free-space floor.
 
     Call after `_reject_oversized_upload`, which guarantees a declared size.
-    The floor's rules are :mod:`~mascope_backend.api.lib.disk_floor`'s: checked
-    per admission, not held as a reservation, off at 0, and never refusing
-    when the free space cannot be read. Per admission stays safe because the
-    floor is comfortably larger than the per-upload cap by default, and free
-    space does fall as chunks land, so a sustained burst starts being refused
-    on its own.
+    The floor's rules are :mod:`~mascope_backend.api.lib.disk_floor`'s: off at
+    0, and never refusing when the free space cannot be read. What the uploads
+    already admitted have yet to write counts as taken
+    (`_unwritten_upload_bytes`), so uploads created together cannot each be
+    promised the same space.
 
     The refusal is 507 rather than 413: the request is fine, the server has
     nowhere to put it, and the condition clears when space is freed. Clients
     treat 5xx as retryable, so an instrument agent keeps trying rather than
     setting an irreplaceable raw file aside.
     """
-    shortfall = disk_shortfall(_tus_files_dir, upload_info.get("size") or 0)
+    claimed = _unwritten_upload_bytes()
+    shortfall = disk_shortfall(
+        _tus_files_dir, upload_info.get("size") or 0, claimed=claimed
+    )
     if shortfall is None:
         return
     runtime.logger.warning(shortfall.log_line("upload", _tus_files_dir))
@@ -1189,13 +1231,60 @@ async def _tus_pre_create_hook(metadata: dict, upload_info: dict) -> None:
     acquisition record that cannot be kept, and converter availability, so an
     upload started while no converter is connected is turned away up front
     instead of transferred in full and then dropped.
+
+    The free-space floor comes last, after the only check that awaits.
+    tuspyserver creates the spool entry right after this hook without giving
+    up the event loop, so no other creation in this worker can be admitted
+    between the floor's reading of the claims and this upload's own claim.
     """
     _reject_incomplete_metadata(metadata)
     _reject_oversized_upload(metadata, upload_info)
     _reject_unusable_acquisition_record(metadata)
     _sweep_abandoned_partials()
-    _reject_when_disk_is_low(upload_info)
     await ensure_converter_available()
+    _reject_when_disk_is_low(upload_info)
+
+
+async def _carries_a_body(request: Request) -> bool:
+    """Whether a request has a body, reading no more of it than that takes.
+
+    A declared length answers it unread. A chunked body declares none, so its
+    first bytes do: a proxy may forward an empty body as chunked, and that is
+    no body.
+    """
+    length = request.headers.get("content-length")
+    if length is not None:
+        return int(length) > 0
+    async for chunk in request.stream():
+        if chunk:
+            return True
+    return False
+
+
+async def get_tus_pre_create_hook(request: Request):
+    """The admission checks for a creation, which must carry no body.
+
+    tuspyserver takes a creation's body as the upload's first bytes (the
+    protocol's creation-with-upload extension): it reads the whole body into
+    memory and writes it to the spool without comparing it with the declared
+    Upload-Length or the cap, so those bytes would be held to nothing that
+    was checked. Refused here, where the request is at hand and before any of
+    it is read. This repository's clients create first and send every byte in
+    a PATCH.
+
+    :param request: The creation request.
+    :return: The hook tuspyserver runs on the upload's metadata and size.
+    :raises HTTPException: 400 when the request carries a body.
+    """
+    if await _carries_a_body(request):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "A resumable upload is created without a body. Send the "
+                "file's bytes in PATCH requests to the upload's location."
+            ),
+        )
+    return _tus_pre_create_hook
 
 
 _tus_upload_router = create_tus_router(
@@ -1203,7 +1292,7 @@ _tus_upload_router = create_tus_router(
     upload_complete_dep=get_upload_handler,
     prefix="api/sample/files/upload/tus",
     max_size=_tus_max_upload_bytes,
-    pre_create_hook=_tus_pre_create_hook,
+    pre_create_dep=get_tus_pre_create_hook,
 )
 
 # The TUS routes are generated by tuspyserver, so they cannot take the
