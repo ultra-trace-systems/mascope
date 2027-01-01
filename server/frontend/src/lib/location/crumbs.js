@@ -12,11 +12,18 @@
  * peak-assignment feature the view is always Targets (stores/ui/matchMode.js).
  */
 
-/** The record before and after `id` in `order`, or null where there is none. */
+/**
+ * The record before and after `id` in `order`, or null where there is none.
+ *
+ * A record the list does not hold (a search of the sample table hides it, or
+ * the list is still the previous dataset's while the next one loads) has no
+ * previous one, and its next is the list's first: the arrow steps into the
+ * list. `outside` marks it, so an arrow that is off can say why.
+ */
 const neighbours = (order, key, id) => {
   const list = order ?? []
   const index = list.findIndex((record) => record?.[key] === id)
-  if (index === -1) return { previous: null, next: null }
+  if (index === -1) return { previous: null, next: list[0] ?? null, outside: true }
   return { previous: list[index - 1] ?? null, next: list[index + 1] ?? null }
 }
 
@@ -33,7 +40,8 @@ const mzLabel = (mz) => (Number.isFinite(mz) ? `m/z ${mz.toFixed(4)}` : 'Peak')
  * `label`, `tooltip`, `record` (what its context menu acts on: a single
  * record, or the selected samples for a crumb of several), and `current` on
  * the last one. The batch and sample crumbs carry `previous` and `next`, the
- * neighbours their arrows step to, or null at an end of the list.
+ * neighbours their arrows step to, or null at an end of the list, and
+ * `outside` when their record is not in the list they step in.
  *
  * @param {Object} state
  * @param {Object|null} state.workspace the focused workspace

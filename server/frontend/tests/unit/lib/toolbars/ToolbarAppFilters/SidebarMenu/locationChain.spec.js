@@ -88,7 +88,8 @@ const mountMenu = async ({
   ion = ION,
   peak = null,
   destination = null,
-  table = true
+  table = true,
+  shown = SHOWN
 } = {}) => {
   closed = []
   const close = (level) => vi.fn(() => closed.push(level))
@@ -145,7 +146,7 @@ const mountMenu = async ({
   if (table) {
     // The sample table as it binds itself: its rows in the order it shows them.
     useSampleScroller().bind(
-      { processedData: SHOWN, getVirtualScrollerRef: () => ({ scrollInView }) },
+      { processedData: shown, getVirtualScrollerRef: () => ({ scrollInView }) },
       () => SAMPLES,
       () => ({ sortField: null, sortOrder: 1 })
     )
@@ -268,6 +269,35 @@ describe('the sample arrows', () => {
 
     await arrow('samples', 'right').trigger('click')
     expect(mocks.app.data.sample.focus).toHaveBeenCalledWith({ sample_item_id: 's3' })
+  })
+
+  // The table's search hides Beta, the open sample: the next arrow steps into
+  // the rows the table shows, and the previous one says why it is off rather
+  // than calling Beta the first sample.
+  it('step into the shown rows from a sample the search hides', async () => {
+    await mountMenu({ samples: [SAMPLES[1]] })
+
+    expect(arrow('samples', 'left').element.disabled).toBe(true)
+    expect(tip('samples', 'left')).toBe(
+      'The open sample is not among the samples the sample list shows'
+    )
+    expect(tip('samples', 'right')).toBe('Next sample: Gamma')
+
+    await arrow('samples', 'right').trigger('click')
+    expect(mocks.app.data.sample.focus).toHaveBeenCalledWith({ sample_item_id: 's3' })
+  })
+
+  // A search that matches nothing leaves the table bound with no rows: the
+  // arrows do not fall back to the store's list and step to hidden samples.
+  it('are both off when the search matches no sample', async () => {
+    await mountMenu({ samples: [SAMPLES[1]], shown: [] })
+
+    for (const side of ['left', 'right']) {
+      expect(arrow('samples', side).element.disabled).toBe(true)
+      expect(tip('samples', side)).toBe(
+        'The open sample is not among the samples the sample list shows'
+      )
+    }
   })
 
   it("leave the batch's own arrows where they were", async () => {

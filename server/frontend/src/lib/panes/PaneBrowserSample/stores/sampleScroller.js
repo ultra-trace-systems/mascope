@@ -40,6 +40,10 @@ export const useSampleScroller = defineStore('browser.sample.scroller', () => {
     })
   })
 
+  // Whether a sample table is on screen. An empty `sortedSamples` with the
+  // table bound is a search that matches nothing, not a missing table.
+  const bound = computed(() => tableRef.value != null)
+
   /**
    * The VirtualScroller instance behind the table, for its native scroll
    * methods. Reached through the DataTable's own accessor, a method of the
@@ -124,9 +128,11 @@ export const useSampleScroller = defineStore('browser.sample.scroller', () => {
   }
 
   return {
-    // The sample table's rows in the order it shows them; read by the top
-    // bar's sample arrows (lib/toolbars/ToolbarAppFilters/SidebarMenu).
+    // The sample table's rows in the order it shows them, and whether the
+    // table is bound at all; read by the top bar's sample arrows
+    // (lib/toolbars/ToolbarAppFilters/SidebarMenu).
     sortedSamples,
+    bound,
     bind,
     scrollToSample,
     scrollToSamples

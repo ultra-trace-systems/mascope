@@ -102,7 +102,9 @@ const crumbIcon = (crumb) =>
 // wrapper around the button, since a disabled button gets no hover. A batch
 // arrow is off at an end of the dataset's batches, in the order the sidebar's
 // outline lists them; a sample arrow at an end of the batch's samples, as the
-// sample table sorts and filters them.
+// sample table sorts and filters them. An open batch or sample that list does
+// not hold (the table's search hides the sample) steps into the list with its
+// next arrow, and its previous arrow says it is outside the list.
 //
 // The text is never empty. PrimeVue's tooltip draws on a zero-delay timer,
 // and an update to an empty value unbinds its events and returns without
@@ -115,13 +117,15 @@ const ARROW_TEXT = {
     noun: 'batch',
     name: (batch) => batch.sample_batch_name,
     first: "This is the first batch in the sidebar's order",
-    last: "This is the last batch in the sidebar's order"
+    last: "This is the last batch in the sidebar's order",
+    outside: "The open batch is not in the sidebar's list"
   },
   samples: {
     noun: 'sample',
     name: (sample) => sample.sample_item_name,
     first: 'This is the first sample in the sample list',
-    last: 'This is the last sample in the sample list'
+    last: 'This is the last sample in the sample list',
+    outside: 'The open sample is not among the samples the sample list shows'
   }
 }
 const arrowsOf = (crumb) => {
@@ -133,14 +137,22 @@ const arrowsOf = (crumb) => {
       icon: 'pi pi-arrow-left',
       label: `Previous ${text.noun}`,
       target: crumb.previous,
-      tip: crumb.previous ? `Previous ${text.noun}: ${text.name(crumb.previous)}` : text.first
+      tip: crumb.previous
+        ? `Previous ${text.noun}: ${text.name(crumb.previous)}`
+        : crumb.outside
+          ? text.outside
+          : text.first
     },
     next: {
       side: 'next',
       icon: 'pi pi-arrow-right',
       label: `Next ${text.noun}`,
       target: crumb.next,
-      tip: crumb.next ? `Next ${text.noun}: ${text.name(crumb.next)}` : text.last
+      tip: crumb.next
+        ? `Next ${text.noun}: ${text.name(crumb.next)}`
+        : crumb.outside
+          ? text.outside
+          : text.last
     }
   }
 }
