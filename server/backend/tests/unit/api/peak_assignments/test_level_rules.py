@@ -215,8 +215,8 @@ def test_a_polyhalide_cluster_sets_no_level():
 
 
 def test_an_evidence_band_alone_rejects_nothing():
-    # A reading under the candidate band in its one file: the lowconf
-    # ceiling, never a 5b; no setter names it.
+    # A reading under the lowconf bar in its one file: the ceiling, never a
+    # 5b; no setter names it.
     level = decide(pair(lowconf=True))
     assert level.level == scale.LEVEL_5A
     assert level.ceilings == ("low_confidence",)
@@ -251,7 +251,7 @@ def test_a_ceiling_holds_a_pinned_pair_at_5a(changes, ceiling):
     assert ceiling in level.ceilings
 
 
-def test_a_pair_under_045_in_every_sample_reads_at_most_5a():
+def test_a_pair_under_the_bar_in_every_sample_reads_at_most_5a():
     # Even with every fact a 2c would read.
     level = decide(pair(lowconf=True, lines=frozenset({"C"}), structures=1))
     assert level.level == scale.LEVEL_5A
@@ -679,7 +679,7 @@ def test_the_record_carries_the_contracts_columns_and_the_rules_version():
     assert record["fact_kind"] == "ion: 13C"
     assert record["fact_family"] == "ion"
     assert record["ion_only_why"] == ""
-    assert record["rules_version"] >= 9
+    assert record["rules_version"] >= 10
     assert record["split"] == {"pinned": True, "how": "only decomposition"}
 
 

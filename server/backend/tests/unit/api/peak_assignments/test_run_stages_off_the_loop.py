@@ -149,7 +149,7 @@ async def test_given_readings_are_elected_off_the_loop():
 async def test_the_level_is_stated_off_the_loop():
     threads: dict = {}
     summary = {
-        "level_rules_version": 9,
+        "level_rules_version": 10,
         "scale": "peaky 0.13.0",
         "levels": {},
         "unlevelled": 0,

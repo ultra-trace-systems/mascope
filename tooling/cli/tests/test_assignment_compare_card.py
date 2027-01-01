@@ -666,8 +666,8 @@ def test_a_bucket_is_no_level_on_the_card():
 LINES = {
     "competitors": "5a: competitors left (2); ion: C6H9O4- -- 2 ions in the window",
     "lowconf": (
-        "5a: the evidence is under 0.45 in every sample: not established (5a "
-        "ceiling; a sample at 0.45 or above lifts it), not refuted; ion: C6H9O4-"
+        "5a: the evidence is under 0.80 in every sample: not established (5a "
+        "ceiling; a sample at 0.80 or above lifts it), not refuted; ion: C6H9O4-"
     ),
     "fluorine": (
         "5a: the fluorine count is unconfirmable in MS1 (19F has no isotope "

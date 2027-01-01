@@ -165,11 +165,11 @@ SPLIT_P = {
 }
 
 #: The run sample's rows' evidence in the assessed batch: over the lowconf
-#: band (0.45), so no ceiling holds a pair at 5a.
+#: bar (0.80), so no ceiling holds a pair at 5a.
 EVIDENCE = 0.9
 
 
-async def _evidence(session_factory, checks_batch):
+async def _evidence(session_factory, checks_batch, evidence=EVIDENCE):
     """Give the run sample's committed rows their evidence, and the bromide
     cluster's row its split, as its run records them."""
     rows = checks_batch["run_rows"]
@@ -177,7 +177,7 @@ async def _evidence(session_factory, checks_batch):
         for key in ("p", "x", "x14", "y", "h", "u"):
             row = await session.get(PeakAssignment, rows[key])
             provenance = dict(row.provenance or {})
-            provenance["evidence"] = EVIDENCE
+            provenance["evidence"] = evidence
             if key == "p":
                 provenance["peak_facts"] = {"split": SPLIT_P}
             row.provenance = provenance
@@ -222,7 +222,7 @@ async def test_each_batch_peak_is_levelled_as_one_pooled_pair(
         "line": None,
     }
     bromide = _level(anchors["p"])
-    assert bromide["rules_version"] >= 9
+    assert bromide["rules_version"] >= 10
     assert bromide["scale"].startswith("peaky ")
     assert (bromide["formula"], bromide["ion_formula"]) == ("C2H4O2", "C2H4BrO2-")
     assert bromide["batch_peak_run_id"] == "run-level"
@@ -258,6 +258,51 @@ async def test_each_batch_peak_is_levelled_as_one_pooled_pair(
             )
         ).scalar_one()
     assert stated == "5a"
+
+
+async def test_a_pass_reads_each_samples_evidence_against_the_bar(
+    async_session_factory, checks_batch
+):
+    # A batch whose last pass read the bar at 0.45: its bromide cluster, at
+    # 0.79 in its one sample, was lifted, and its stored fact says so.
+    batch_id = checks_batch["batch_id"]
+    _, anchors = await _assessed(async_session_factory, checks_batch)
+    sample = checks_batch["samples"][RUN_SAMPLE]
+    await _evidence(async_session_factory, checks_batch, evidence=0.79)
+    async with async_session_factory() as session:
+        anchor = await session.get(BatchPeak, anchors["p"].batch_peak_id)
+        provenance = dict(anchor.provenance)
+        level = dict(provenance["identification_level"])
+        level["pair_facts"] = {
+            **level["pair_facts"],
+            "lowconf": {
+                "under": 0.45,
+                "samples": 1,
+                "every_sample_under": False,
+                "lifted_by": [sample],
+                "without_evidence": [],
+            },
+        }
+        provenance["identification_level"] = level
+        anchor.provenance = provenance
+        await session.commit()
+    assert _level(anchors["p"])["level"] == "4b"
+
+    # The next pass asks the sample's evidence again: 5a by the ceiling.
+    await run_batch_levels(batch_id, batch_peak_run_id="run-level", instrument=ORBITRAP)
+    anchors = await _anchors(async_session_factory, batch_id)
+    held = _level(anchors["p"])
+    assert (held["level"], held["ceilings"]) == ("5a", ["low_confidence"])
+    assert held["pair_facts"]["lowconf"]["under"] == 0.80
+    assert held["pair_facts"]["lowconf"]["lifted_by"] == []
+
+    # One sample at the bar lifts it.
+    await _evidence(async_session_factory, checks_batch, evidence=0.80)
+    await run_batch_levels(batch_id, batch_peak_run_id="run-level", instrument=ORBITRAP)
+    anchors = await _anchors(async_session_factory, batch_id)
+    lifted = _level(anchors["p"])
+    assert lifted["level"] == "4b"
+    assert lifted["pair_facts"]["lowconf"]["lifted_by"] == [sample]
 
 
 async def test_a_batch_veto_rejects_the_pooled_pair_until_it_lifts(
@@ -344,7 +389,7 @@ async def test_the_level_records_the_pairs_facts_beside_it(
 ):
     # The run sample's row of the bromide cluster carries the facts its run
     # recorded (MAS-1708): its fluorine, a ladder that lifts and is not full,
-    # and its evidence over the lowconf band, which lifts it.
+    # and its evidence over the lowconf bar, which lifts it.
     record = {**STATED["p"]}
     async with async_session_factory() as session:
         await session.execute(
@@ -354,7 +399,7 @@ async def test_the_level_records_the_pairs_facts_beside_it(
                 level=record["level"],
                 provenance={
                     "identification_level": record,
-                    "evidence": 0.6,
+                    "evidence": 0.85,
                     "peak_facts": {
                         "fluorine": {"f": 5, "confirmed_by": [], "unconfirmed": True},
                         "cf2_ladder": {"lifts": True, "full": False},

@@ -29,9 +29,9 @@ batch peak's reading pooled over its members (every minimum 3).
    enumerated or tested (§4).
 5. ``5a``: a competitor ion left in the calibrated window after the isotope
    tests and the series exclusion (§5); or a 5a ceiling over whatever the
-   facts give below it: every sample's evidence under 0.45 (lowconf, MAS-1710
-   2A), unconfirmed fluorine or an incomplete CF2 ladder, and on a TOF a
-   reading off its window or silicon off its chain (§4, §1.3).
+   facts give below it: every sample's evidence under 0.80 (lowconf, MAS-1710
+   2A, MAS-1937), unconfirmed fluorine or an incomplete CF2 ladder, and on a
+   TOF a reading off its window or silicon off its chain (§4, §1.3).
 6. ``4c``: an ion-only channel, an acid cluster or a record-made row; or the
    split left open (§6, §8).
 7. ``2c``: a 4a whose neutral formula permits one structure (§7.2).
@@ -68,6 +68,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from mascope_backend.api.new.peak_assignments import level_scale as scale
+from mascope_backend.api.new.peak_assignments.fluorine_facts import LOWCONF_EVIDENCE
 from mascope_tools.composition import formula_shape
 from mascope_tools.composition.decompositions import same_channel
 from mascope_tools.composition.heuristic_filter import (
@@ -84,19 +85,13 @@ from mascope_tools.composition.utils import parse_composition
 
 #: The rules' version, recorded beside every level it stated. 9 (MAS-1634):
 #: peaky's scale and rules (scale 0.13.0), read from the facts a run records.
+#: 10 (MAS-1937): the lowconf bar (``fluorine_facts.LOWCONF_EVIDENCE``) at
+#: peaky's Low/Good boundary, 0.80, where 9 read Mascope's candidate band.
 #: Up to 8 the level was Mascope's own derivation (rivals on the measured
 #: shortlist, the split from the cross-channel pass), on letters that are not
 #: the same letters for the same evidence: such a level is re-derived from its
 #: run's facts, or the run is marked for a re-run, never relabelled.
-RULES_VERSION = 9
-
-#: The level's own constant for what the contract reads off peaky's own
-#: confidence (decision MAS-1710): a pair reads under the lowconf ceiling
-#: where its evidence (fit x plausibility) is under 0.45 in every sample.
-#: Today's band copied; nothing of the tier's is imported. Its "Assigned"
-#: (0.75 and no 5b setter) is the level space's to read
-#: (``level_competitors``), which the competitors arrive from.
-LOWCONF_EVIDENCE = 0.45
+RULES_VERSION = 10
 
 #: The mass gate's z past which a reading is an off-calibration residual fit,
 #: a 5b setter (MAS-1710).
@@ -271,7 +266,8 @@ class PairFacts:
         spares a named formula the shape setters).
     :ivar nox_skeleton: Whether the run reads organonitrate skeletons, which
         the shape signatures read too (``profiles.nox_skeleton_applies``).
-    :ivar lowconf: Whether every file's evidence is under 0.45.
+    :ivar lowconf: Whether every file's evidence is under 0.80
+        (``fluorine_facts.LOWCONF_EVIDENCE``).
     :ivar fluorine_unconfirmed: F 4 or more with no own heavy line that
         confirms it, in any file.
     :ivar f_ladder_lift: A CF2 ladder that lifts the refusal and is not full.
@@ -593,8 +589,9 @@ CEILING_OFF_WINDOW = "off_axis_window"
 CEILING_SILICON = "silicon_unresolved"
 CEILING_TEXT = {
     CEILING_LOWCONF: (
-        "the evidence is under 0.45 in every sample: not established (5a "
-        "ceiling; a sample at 0.45 or above lifts it), not refuted"
+        f"the evidence is under {LOWCONF_EVIDENCE:.2f} in every sample: not "
+        f"established (5a ceiling; a sample at {LOWCONF_EVIDENCE:.2f} or above "
+        "lifts it), not refuted"
     ),
     CEILING_FLUORINE: (
         "the fluorine count is unconfirmable in MS1 (19F has no isotope line): "

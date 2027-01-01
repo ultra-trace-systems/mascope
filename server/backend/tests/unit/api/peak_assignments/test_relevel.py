@@ -131,7 +131,7 @@ def row(
         "ionization_mechanism_id": mechanism,
         "source": "untargeted",
         "provenance": {
-            "evidence": 0.8,
+            "evidence": 0.9,
             "plausibility": 0.9,
             "peak_facts": facts() if peak_facts is None else peak_facts,
             **provenance,
@@ -190,6 +190,27 @@ def test_a_rule_changed_re_levels_stored_rows_without_a_new_run(monkeypatch):
     assert rows[0]["provenance"][IDENTIFICATION_LEVEL]["rules_version"] == bumped
     assert summary["level_rules_version"] == bumped
     assert summary["levels"] == {"2c": 1}
+
+
+def test_a_run_levelled_at_the_old_bar_is_levelled_again_at_this_one():
+    # Version 9 read the lowconf bar at 0.45: a row at 0.6 read 4b by it, and
+    # its stored evidence holds it at 5a by this build's 0.80.
+    one = row(evidence=0.6)
+    one["level"] = "4b"
+    one["provenance"][IDENTIFICATION_LEVEL] = {
+        "level": "4b",
+        "evidence": "4b: the split is pinned",
+        "lift": "a positive fact",
+        "rules_version": 9,
+    }
+    config = {**CONFIG, "identification_level": {"level_rules_version": 9}}
+    assert is_stale(config)
+    summary = relevel_rows([one], config, NOTATIONS)
+    assert summary["levels"] == {"5a": 1}
+    record = one["provenance"][IDENTIFICATION_LEVEL]
+    assert record["ceilings"] == ["low_confidence"]
+    # The same scale on another version: nothing is kept apart.
+    assert BEFORE not in one["provenance"]
 
 
 def test_a_level_of_the_old_scale_is_kept_apart_and_never_relabelled():

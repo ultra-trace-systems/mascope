@@ -2,8 +2,8 @@
 
 The facts behind two 5a ceilings of the identification level on peaky's
 scale (``docs/dev/assignment_levels.md``, "The fact map"; peaky's contract
-§4 and §2.7 at ``v0.11.0b1``). Recorded with no verdict: nothing reads them
-yet, and the level that will (MAS-1634) applies the rules.
+§4 and §2.7 at ``v0.11.0b1``). Recorded with no verdict: the level applies
+the rules (``level_rules``).
 
 **Fluorine** (:data:`FLUORINE`, on every committed monoisotopic row whose
 neutral carries fluorine). 19F has no isotope line, so no line confirms a
@@ -43,7 +43,8 @@ one spectrum, so the file's calibration offset cancels. Peaky's
 own engine confidence, Low or Suspect in every file. Decision MAS-1710 (2A)
 reads Mascope's evidence (fit x plausibility) in its place: a pair whose
 evidence is under :data:`LOWCONF_EVIDENCE` in every sample. The constant is
-the level's own copy of today's candidate band, not read from the tier.
+the score at which peaky's grade turns from Low to Good (decision MAS-1937),
+not Mascope's candidate band, and nothing of the tier's is read.
 
 :func:`pair_facts` pools the members' facts of one batch peak, as the
 contract pools a pair's rows over its files: the batch level stage records it
@@ -119,9 +120,13 @@ ALIAS_NAME = "C2F3 -> H2^NO4"
 D_15N = 15.00010889888 - 14.00307400443
 ALIAS_TWIN_BAND = (0.5, 5.0)
 
-#: The level's own copy of today's candidate band: a pair whose evidence is
-#: under it in every sample is the lowconf pair fact (MAS-1710, 2A).
-LOWCONF_EVIDENCE = 0.45
+#: The low-confidence bar: a pair whose evidence is under it in every sample
+#: is the lowconf pair fact (MAS-1710, 2A). It is the score at which peaky's
+#: grade turns from Low to Good (``PassConfig.tau_good`` at ``v0.11.0b1``,
+#: decision MAS-1937), not Mascope's candidate band (0.45): the contract's
+#: ceiling holds a pair graded Low or Suspect in every file, and a file at
+#: Good lifts it. The one place the bar is stated; the level's rules import it.
+LOWCONF_EVIDENCE = 0.80
 
 #: What refuted a ladder, as its fact names it.
 REFUTED_BY_ALIAS = "alias_twin"

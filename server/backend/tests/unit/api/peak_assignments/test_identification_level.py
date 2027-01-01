@@ -144,7 +144,7 @@ def row(
         "ionization_mechanism_id": mechanism,
         "source": "untargeted",
         "provenance": {
-            "evidence": 0.8,
+            "evidence": 0.9,
             "plausibility": 0.9,
             "peak_facts": facts() if peak_facts is None else peak_facts,
             **provenance,
@@ -475,11 +475,15 @@ def test_the_15n_label_pins_and_alone_reads_4b():
     assert any(tag.startswith("15N label alone") for tag in record["tags"])
 
 
-def test_lowconf_on_one_file_is_the_rows_own_evidence_under_045():
-    one = row(evidence=0.3)
-    record = level_of(one)
+def test_lowconf_on_one_file_is_the_rows_own_evidence_under_the_bar():
+    record = level_of(row(evidence=0.79))
     assert record["level"] == scale.LEVEL_5A
     assert record["ceilings"] == ["low_confidence"]
+    assert record["evidence"].startswith(
+        "5a: the evidence is under 0.80 in every sample: not established (5a "
+        "ceiling; a sample at 0.80 or above lifts it), not refuted"
+    )
+    assert level_of(row(evidence=0.80))["level"] == scale.LEVEL_4B
 
 
 def test_unconfirmed_fluorine_and_an_incomplete_ladder_cap_at_5a():
