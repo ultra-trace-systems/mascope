@@ -40,6 +40,9 @@ const LEDGERS = [
   ['without a lens', false, 0],
   ['under a lens', true, LENS]
 ]
+// The three longest loops make over 10,000 checks a test: under 2 s alone, and
+// up to 9 s in a run of the whole suite on a slow machine, past the default 5 s.
+const SLOW = { timeout: 20_000 }
 
 describe('the narrow ledger', () => {
   // The rules apply only where the ledger loads them and names itself the
@@ -114,7 +117,7 @@ describe('the narrow ledger', () => {
   )
 
   // The steps' widths: today's without a lens, each LENS px sooner under one.
-  it.each(LEDGERS)("drops each step's cells at its width %s", (_, lens, sooner) => {
+  it.each(LEDGERS)("drops each step's cells at its width %s", SLOW, (_, lens, sooner) => {
     for (const [cell, at] of STEPS) {
       for (let width = 300; width <= 1600; width += 0.5) {
         expect(hiddenAt(width, { lens }).includes(cell), `${cell} at ${width} px`).toBe(
@@ -265,7 +268,7 @@ describe('the narrow ledger', () => {
   // The note under a label that differs shortens to "differs" from the lens's
   // first step, before any cell drops, and at its last step the label is cut,
   // the column's minimum width gone with it. Without a lens neither changes.
-  it.each(LEDGERS)('narrows the lens column only at its own steps, %s', (_, lens) => {
+  it.each(LEDGERS)('narrows the lens column only at its own steps, %s', SLOW, (_, lens) => {
     for (let width = 300; width <= 1600; width += 0.5) {
       const at = `at ${width} px`
       expect(styleAt('.ledger .lens-differs', 'max-width', width, { lens }), at).toBe(
@@ -295,7 +298,7 @@ describe('the narrow ledger', () => {
   // padding. It narrows a cell and drops none, so the four dropping steps
   // keep their widths and their order (above). Without a lens the cell is
   // never cut, and the xN pill beside the text is styled by no rule.
-  it.each(LEDGERS)("cuts the Ion cell's text only under a lens, %s", (_, lens) => {
+  it.each(LEDGERS)("cuts the Ion cell's text only under a lens, %s", SLOW, (_, lens) => {
     for (let width = 300; width <= 1600; width += 0.5) {
       const at = `at ${width} px`
       const cut = lens && width <= ION_STEP
