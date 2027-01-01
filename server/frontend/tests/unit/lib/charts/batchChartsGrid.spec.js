@@ -49,7 +49,7 @@ vi.mock('@/lib/charts/ChartBatchAssignments/data', () => ({
 // The figure is Plotly's; the stub keeps the layout it was handed.
 vi.mock('@/lib/charts/BaseChartPlotly.vue', () => ({
   default: {
-    props: ['id', 'title', 'subtitle', 'data', 'layout', 'selectedPoints', 'loading'],
+    props: ['id', 'title', 'subtitle', 'data', 'layout', 'config', 'selectedPoints', 'loading'],
     methods: { resetZoom: () => {} },
     template: '<div class="plot" />'
   }
@@ -156,6 +156,33 @@ describe('ChartBatchOverview title', () => {
 
     expect(title).toBe('')
     expect(subtitle).toBeNull()
+  })
+
+  // The export's file name keeps what the title leaves to the breadcrumb, so
+  // charts saved from several batches can be told apart. BaseChartPlotly
+  // merges `config` shallowly: the export's other options go along with it.
+  it('names the batch in the PNG export', async () => {
+    app.data.batch.focused = { sample_batch_name: 'Spring run-2' }
+    app.data.sample.list = [{ length: 1 }]
+
+    const { plot } = await titled()
+
+    expect(plot.props('config').toImageButtonOptions).toEqual({
+      format: 'png',
+      filename: 'spring_run_2',
+      height: 500,
+      width: 700,
+      scale: 1
+    })
+  })
+
+  it('names the batch and the collection in the PNG export', async () => {
+    app.data.batch.focused = { sample_batch_name: 'Spring: A/B' }
+    app.data.match.collection.focused = { target_collection_name: 'Calibrants' }
+
+    const { plot } = await titled()
+
+    expect(plot.props('config').toImageButtonOptions.filename).toBe('spring_ab_calibrants')
   })
 
   it('keeps the unit on the y axis', async () => {
