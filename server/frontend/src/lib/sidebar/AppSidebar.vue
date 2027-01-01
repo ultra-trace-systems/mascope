@@ -138,6 +138,15 @@ const onEscape = (event) => {
   }
 }
 useEventListener(document, 'keydown', onEscape)
+// PrimeVue's Select stops every Escape, its list open or not, so one pressed
+// on a closed dropdown is read on its way down, before the Select has it. An
+// open list keeps its Escape and closes on it.
+const CLOSED_SELECT = '.p-select [role="combobox"][aria-expanded="false"]'
+const onClosedSelectEscape = (event) => {
+  if (event.target?.matches?.(CLOSED_SELECT)) onEscape(event)
+}
+useEventListener(document, 'keydown', onClosedSelectEscape, { capture: true })
+
 // The resize handle. A drag follows the pointer from where it went down; the
 // store clamps each step into the range.
 const WIDTH_STEP_PX = 8

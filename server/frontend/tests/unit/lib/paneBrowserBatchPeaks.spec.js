@@ -236,6 +236,7 @@ function makeApp({
     },
     ui: {
       help: helpStub,
+      destination: { active: null },
       notification: {
         on: (type, callback) => {
           notificationHandlers[type] = [...(notificationHandlers[type] ?? []), callback]

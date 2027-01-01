@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { reactive, nextTick } from 'vue'
 import { createPinia, setActivePinia, disposePinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
+import PrimeVue from 'primevue/config'
+import Select from 'primevue/select'
 
 // The navigation sidebar's frame: the destinations and what they open, the
 // foot (the drawer's tabs, Help and the account), and the fold to a rail with
@@ -243,6 +245,78 @@ describe('the way back from a destination', () => {
       expect(event.defaultPrevented).toBe(false)
     }
   )
+
+  // PrimeVue's own Select, which stops every Escape pressed in it, its list
+  // open or not: after a pick on Raw files the focus stays on the dropdown.
+  describe('from a dropdown', () => {
+    let select
+    const press = async (code) => {
+      const event = new KeyboardEvent('keydown', {
+        key: code,
+        code,
+        bubbles: true,
+        cancelable: true
+      })
+      select.find('[role="combobox"]').element.dispatchEvent(event)
+      // The Select hides its list a task later.
+      await new Promise((resolve) => setTimeout(resolve))
+      await flushPromises()
+      return event
+    }
+    const expanded = () => select.find('[role="combobox"]').attributes('aria-expanded')
+
+    beforeEach(() => {
+      select = mount(Select, {
+        attachTo: document.body,
+        props: { options: ['+', '-'], modelValue: '+' },
+        global: { plugins: [PrimeVue], stubs: { transition: false } }
+      })
+    })
+    afterEach(() => select.unmount())
+
+    it('is Escape with its list closed', async () => {
+      await setup()
+      useDestination().go('raw-files')
+
+      const event = await press('Escape')
+
+      expect(useDestination().active).toBeNull()
+      expect(event.defaultPrevented).toBe(true)
+    })
+
+    it('closes an open list first, and goes back on the next Escape', async () => {
+      await setup()
+      useDestination().go('raw-files')
+      await press('ArrowDown')
+      expect(expanded()).toBe('true')
+
+      await press('Escape')
+      expect(expanded()).toBe('false')
+      expect(useDestination().active).toBe('raw-files')
+
+      await press('Escape')
+      expect(useDestination().active).toBeNull()
+    })
+
+    it('leaves Escape to a dialog open over the page', async () => {
+      await setup()
+      useDestination().go('raw-files')
+      element('<div class="p-dialog-mask"></div>')
+
+      await press('Escape')
+
+      expect(useDestination().active).toBe('raw-files')
+    })
+
+    it('takes no other key', async () => {
+      await setup()
+      useDestination().go('raw-files')
+
+      await press('Home')
+
+      expect(useDestination().active).toBe('raw-files')
+    })
+  })
 
   // What is open over the page closes on that Escape, and that is all it does.
   it.each([

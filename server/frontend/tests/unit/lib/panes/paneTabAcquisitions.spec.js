@@ -227,6 +227,14 @@ describe('PaneTabAcquisitions', () => {
     expect(wrapper.find('.pane-wrapper > :first-child').classes()).toContain('acquisition-menu')
   })
 
+  // A section with a name is a region a screen reader lists, as Recent's is.
+  it('is a region named Raw files', () => {
+    const page = mountPane().element
+
+    expect(page.tagName).toBe('SECTION')
+    expect(page.getAttribute('aria-label')).toBe('Raw files')
+  })
+
   describe('the instrument column', () => {
     // With no instrument chosen in the toolbar the list spans every
     // instrument the user can see, and the file name need not begin with the
