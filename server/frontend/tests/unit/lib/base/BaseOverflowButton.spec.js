@@ -1,7 +1,9 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import PrimeVue from 'primevue/config'
 
+import BaseContextMenu from '@/lib/base/BaseContextMenu.vue'
 import BaseOverflowButton from '@/lib/base/BaseOverflowButton.vue'
 
 let wrapper
@@ -58,5 +60,54 @@ describe('BaseOverflowButton', () => {
 
   it('leaves the tab order where the keys have the row', () => {
     expect(mountButton({ tabbable: false }).attributes('tabindex')).toBe('-1')
+  })
+})
+
+// The arrow keys are the row's and the node's, so the focus must be there once
+// the menu has closed, however it was opened.
+describe('where the focus is after the menu of a "..." closes', () => {
+  const holder = (html) => ({
+    components: { BaseOverflowButton, BaseContextMenu },
+    template: `<div>${html.replace(
+      '...',
+      '<BaseOverflowButton subject="it" @menu="(event) => $refs.menu.show(event)" />'
+    )}<BaseContextMenu ref="menu" :model="[{ label: 'Copy' }]" /></div>`
+  })
+  const closeFrom = async (html) => {
+    wrapper = mount(holder(html), {
+      attachTo: document.body,
+      global: {
+        plugins: [PrimeVue],
+        directives: { tooltip: {}, ripple: {} },
+        stubs: { transition: false }
+      }
+    })
+    const button = wrapper.get('button')
+    // A browser focuses the button on the press, before the click.
+    button.element.focus()
+    await button.trigger('click')
+    await nextTick()
+    const list = document.querySelector('.p-contextmenu-root-list')
+    list.focus()
+    expect(document.activeElement).toBe(list)
+    wrapper.getComponent(BaseContextMenu).vm.hide()
+    return button.element
+  }
+
+  it.each([
+    ['its table row', '<table><tbody><tr tabindex="-1"><td>...</td></tr></tbody></table>', 'tr'],
+    [
+      'its tree node, not the one above',
+      '<ul><li role="treeitem" tabindex="-1"><ul><li id="own" role="treeitem" tabindex="-1">...</li></ul></li></ul>',
+      '#own'
+    ]
+  ])('is %s', async (_, html, target) => {
+    await closeFrom(html)
+    expect(document.activeElement).toBe(wrapper.get(target).element)
+  })
+
+  it('is the button itself outside both', async () => {
+    const button = await closeFrom('<header>...</header>')
+    expect(document.activeElement).toBe(button)
   })
 })
