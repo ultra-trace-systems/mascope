@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
 import { useApp } from '@/stores'
-import { chartInk, glasbey } from '../colors.js'
+import { TIC_LEGEND_RANK, chartInk, glasbey } from '../colors.js'
 import { useXFieldPick } from '../xField.js'
 import { PROBABLE } from '@/lib/matchCategories'
 
@@ -429,6 +429,9 @@ export const useChartData = defineStore('chart.batch.overview', () => {
     ionTraces.push({
       // Make trace for TIC
       name: 'TIC',
+      // Last in the array, so curve numbers and the by-index ion colours
+      // hold, but first in the legend by its rank.
+      legendrank: TIC_LEGEND_RANK,
       x: xValues,
       y: samples.value.map((sample) => sample.tic),
       customdata: samples.value.map((sample) => [sample.datetime, '']), // [datetime, unit] used in the hovertemplate
