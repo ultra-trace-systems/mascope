@@ -661,62 +661,119 @@ def test_a_bucket_is_no_level_on_the_card():
     assert metrics.level_counts(ledger) == {"levelled": 2, "at_4_or_above": 1}
 
 
-def test_the_5b_rows_split_by_what_put_them_there():
-    absent = {"predicted_envelope": {"lines": [{"state": "absent"}]}}
-    unseparated = {"peak_separation": {"separated": False}}
-    # Eight rows at 5b: three with an absent line alone, two with an
-    # unseparated peak alone, one with both, and two with neither: one whose
-    # lines were all found, and one whose peak is unseparated but a separated
-    # partner commits the neutral. A 5a row with both records is left out.
-    provenance = {
-        "p1": absent,
-        "p2": absent,
-        "p3": absent,
-        "p4": unseparated,
-        "p5": unseparated,
-        "p6": {**absent, **unseparated},
-        "p7": {"predicted_envelope": {"lines": [{"state": "found"}]}},
-        "p8": {**unseparated, "cross_channel": {"separated_through": ["[M+Br]-"]}},
-        "p9": {**absent, **unseparated},
-    }
-    rows = [
-        _row(peak, tier="candidate" if peak == "p4" else "assigned", level="5b")
-        for peak in provenance
-    ]
-    rows[-1]["level"] = "5a"
+#: A level line below 4 for each hold, as the level's rules write its head
+#: (the backend's ``test_level_rules`` pins that the rules write these).
+LINES = {
+    "competitors": "5a: competitors left (2); ion: C6H9O4- -- 2 ions in the window",
+    "lowconf": (
+        "5a: the evidence is under 0.45 in every sample: not established (5a "
+        "ceiling; a sample at 0.45 or above lifts it), not refuted; ion: C6H9O4-"
+    ),
+    "fluorine": (
+        "5a: the fluorine count is unconfirmable in MS1 (19F has no isotope "
+        "line): not established (5a ceiling), not refuted; ion: C6H9O4-"
+    ),
+    "tof_ceiling": (
+        "5a: the committed reading's own mass lies outside its calibrated "
+        "window on the TOF axis: not established (5a ceiling); ion: C6H9O4-"
+    ),
+    "not_enumerated": (
+        "5a: competitors not enumerated: no run of the sample measured this "
+        "row's peak against its calibrated window"
+    ),
+    "veto": "5b: rejected: the batch's check REQ: the 81Br line is absent; ion: x",
+    "chemistry_rule": "5b: rejected: implausible chemistry: oxygen lattice; ion: x",
+    "own_lines": "5b: rejected: its own lines, test (a): its 13C line absent; ion: x",
+    "untestable": "5b: untestable: the neutral lies outside the enumerable space",
+}
 
-    readings = metrics.card_readings(_frame(rows, provenance=provenance))
 
-    assert _value(readings["level_5b_absent"]) == (50.0, 8)
-    assert _value(readings["level_5b_unseparated"]) == (37.5, 8)
-    assert _value(readings["level_5b_neither"]) == (25.0, 8)
+#: The level each line of :data:`LINES` is written at.
+LINE_LEVELS = {hold: line[:2] for hold, line in LINES.items()}
+
+
+@pytest.mark.parametrize(
+    "level, line, hold",
+    [
+        *((LINE_LEVELS[hold], line, hold) for hold, line in LINES.items()),
+        # A rejection reads as the first token its line names, in peaky's
+        # order: the chemistry rule before the own lines.
+        (
+            "5b",
+            "5b: rejected: implausible chemistry: carbon-free; its own lines, "
+            "test (b): its 34S line too high; ion: x",
+            "chemistry_rule",
+        ),
+        # Both TOF ceilings are one hold.
+        (
+            "5a",
+            "5a: the silicon count is unconfirmable on a TOF, where 29Si and 30Si "
+            "sit inside the 13C and 18O lines: not established (5a ceiling)",
+            "tof_ceiling",
+        ),
+        ("reagent", "reagent bucket: reagent identity (HNO3)", "reagent"),
+        ("NA", "NA: not assessed on this instrument class (a TOF)", "not_assessed"),
+        (None, "no level: the sample is not calibrated", "no_level"),
+        (np.nan, None, "no_level"),
+        ("", None, "no_level"),
+        # A line the card does not know, or none, is other: never a rule.
+        ("5b", "5b: held by a rule written tomorrow", "other"),
+        ("5a", None, "other"),
+        ("5a", np.nan, "other"),
+    ],
+)
+def test_the_hold_reads_the_level_then_the_head_of_its_line(level, line, hold):
+    assert metrics.level_hold(level, line) == hold
+
+
+def test_every_hold_has_its_words_and_the_5b_split_covers_the_5b_holds():
+    assert set(metrics.LEVEL_HOLD_WORDS) == set(metrics.LEVEL_HOLDS)
+    assert set(metrics.LEVEL_5B_HOLDS) <= set(metrics.LEVEL_HOLDS)
+    heads = {hold for _, hold in metrics.LEVEL_LINE_HEADS}
+    assert heads == set(LINES)
     assert [key for key, _, _ in metrics.METRICS if key.startswith("level_5b_")] == [
-        f"level_5b_{fact}" for fact in metrics.LEVEL_5B_FACTS
+        f"level_5b_{hold}" for hold in metrics.LEVEL_5B_HOLDS
     ]
 
 
-def test_a_5b_row_without_a_record_carries_none_of_its_facts():
-    # A run whose 5b rows hold no envelope record leaves the column all None;
-    # a frame of the ledger's flattened columns puts NaN beside a count. Both
-    # read as not carrying the fact.
-    frame = _frame([_row("p1", level="5b"), _row("p2", level="5b")])
-    frame["a_absent_lines"] = [None, None]
-    frame["a_unseparated"] = [None, True]
+def test_the_5b_rows_split_by_the_rule_their_line_names():
+    # Seven rows at 5b: two by a chemistry rule, one by its own lines, one
+    # untestable, one by the batch's veto, one by both a chemistry rule and
+    # its own lines (the chemistry rule, named first), and one whose line
+    # the card does not know. A 5a row is left out.
+    rows = [
+        _row("p1", level="5b", level_evidence=LINES["chemistry_rule"]),
+        _row("p2", level="5b", level_evidence=LINES["chemistry_rule"]),
+        _row("p3", level="5b", level_evidence=LINES["own_lines"]),
+        _row("p4", tier="candidate", level="5b", level_evidence=LINES["untestable"]),
+        _row("p5", level="5b", level_evidence=LINES["veto"]),
+        _row(
+            "p6",
+            level="5b",
+            level_evidence="5b: rejected: implausible chemistry: carbon-free; "
+            "its own lines, test (a): its 13C line absent; ion: x",
+        ),
+        _row("p7", level="5b", level_evidence="5b: a rule the card does not know"),
+        _row("p8", level="5a", level_evidence=LINES["chemistry_rule"]),
+    ]
 
-    assert _value(metrics.level_5b_fact(frame, "absent")) == (0.0, 2)
-    assert _value(metrics.level_5b_fact(frame, "unseparated")) == (50.0, 2)
-    assert _value(metrics.level_5b_fact(frame, "neither")) == (50.0, 2)
-    frame["a_absent_lines"] = [2, None]
-    assert _value(metrics.level_5b_fact(frame, "absent")) == (50.0, 2)
-    assert _value(metrics.level_5b_fact(frame, "neither")) == (0.0, 2)
-    assert _value(metrics.level_5b_fact(frame.drop(columns="a_level"), "absent")) == (
-        None,
-        None,
-    )
-    # A set with no row at 5b reads none of the split, every fact alike.
-    frame["a_level"] = "5a"
-    for fact in metrics.LEVEL_5B_FACTS:
-        assert _value(metrics.level_5b_fact(frame, fact)) == (None, 0)
+    readings = metrics.card_readings(_frame(rows))
+
+    assert _value(readings["level_5b"]) == (87.5, 8)
+    assert _value(readings["level_5b_chemistry_rule"]) == (42.9, 7)
+    assert _value(readings["level_5b_own_lines"]) == (14.3, 7)
+    assert _value(readings["level_5b_untestable"]) == (14.3, 7)
+    assert _value(readings["level_5b_veto"]) == (14.3, 7)
+    assert _value(readings["level_5b_other"]) == (14.3, 7)
+
+
+def test_a_set_with_no_5b_row_reads_none_of_the_5b_split():
+    frame = _frame([_row("p1", level="5a", level_evidence=LINES["competitors"])])
+    for hold in metrics.LEVEL_5B_HOLDS:
+        assert _value(metrics.level_5b_hold(frame, hold)) == (None, 0)
+    # A run from before the level reads none of it either.
+    frame = _frame([_row("p1")])
+    assert _value(metrics.level_5b_hold(frame, "chemistry_rule")) == (None, None)
 
 
 def test_a_run_from_before_the_level_reads_no_level():
@@ -908,6 +965,61 @@ def test_g2_on_the_level_reads_the_reference_s_own_level_on_mascope_s_scale():
     assert _value(readings["G2_level_formula_at_4"]) == (40.0, 5)
 
 
+def test_g2_on_the_level_counts_the_reference_s_rows_held_below_4_by_rule():
+    # The reference states q1 to q9 at 4 or above and q10 at 5a; engine A
+    # commits the same formula through the same adduct on all but q9.
+    mine = [
+        _row("q1", level="4a"),
+        _row("q2", level="5a", level_evidence=LINES["competitors"]),
+        _row("q3", tier="candidate", level="5a", level_evidence=LINES["competitors"]),
+        _row("q4", level="5a", level_evidence=LINES["lowconf"]),
+        _row("q5", level="5b", level_evidence=LINES["chemistry_rule"]),
+        _row("q6", level="reagent", level_evidence="reagent bucket: HNO3"),
+        _row("q7", level=None, level_evidence="no level: the sample is not calibrated"),
+        _row("q8", level="5b", level_evidence="5b: a rule the card does not know"),
+        _row(
+            "q9",
+            assigned_formula="C7H12O3",
+            ion_formula="C7H11O3-",
+            level="5a",
+            level_evidence=LINES["competitors"],
+        ),
+        _row("q10", level="5a", level_evidence=LINES["competitors"]),
+    ]
+    theirs = [
+        *(_row(f"q{n}", engine_level="4b") for n in range(1, 10)),
+        _row("q10", engine_level="5a"),
+    ]
+
+    readings = metrics.card_readings(_frame(mine, theirs))
+
+    # Of the reference's nine rows at 4 or above, engine A commits the same
+    # formula on eight, states q1 at 4 or above and holds the seven others
+    # below it, each by the rule its line names first.
+    assert _value(readings["G2_level_formula"]) == (88.9, 9)
+    assert _value(readings["G2_level_formula_at_4"]) == (11.1, 9)
+    assert _value(readings["G2_level_held"]) == (7, 9)
+    held = {
+        "competitors": 2,
+        "lowconf": 1,
+        "chemistry_rule": 1,
+        "reagent": 1,
+        "no_level": 1,
+        "other": 1,
+    }
+    for hold in metrics.LEVEL_HOLDS:
+        assert _value(readings[f"G2_level_held_{hold}"]) == (held.get(hold, 0), 7)
+    # A sample without the reference's run reads in none of it.
+    pooled = pd.concat(
+        [
+            _frame(mine, theirs),
+            _frame([_row("q1", level="5a")], sample="s2"),
+        ],
+        ignore_index=True,
+    )
+    assert _value(metrics.card_readings(pooled)["G2_level_held"]) == (7, 9)
+
+
 def test_g6_g7_and_g9_on_the_level_count_the_rows_at_4_or_above():
     readings = metrics.card_readings(_crossing_frame())
 
@@ -994,7 +1106,13 @@ def test_a_reference_that_states_no_level_reads_none_on_the_level():
             [_row("p1", engine_tier="assigned", engine_level=stated)],
         )
         readings = metrics.card_readings(frame)
-        for key in ("G2_level_formula", "G2_level_ion", "G2_level_formula_at_4"):
+        for key in (
+            "G2_level_formula",
+            "G2_level_ion",
+            "G2_level_formula_at_4",
+            "G2_level_held",
+            "G2_level_held_competitors",
+        ):
             assert _value(readings[key]) == (None, None)
         assert _value(readings["ref_level_at_4"]) == (None, None)
         assert _value(readings["level_same"]) == (None, None)
@@ -1027,6 +1145,8 @@ def test_an_engine_a_that_states_no_level_reads_none_on_the_level():
         "G1_level_split",
         "G1_level_conditioned",
         "G2_level_formula_at_4",
+        "G2_level_held",
+        "G2_level_held_other",
         "G6_level",
         "G7_level",
         "G9_level",
@@ -1105,6 +1225,8 @@ def test_every_reading_on_the_level_reads_the_reference_where_it_needs_one():
         "G1_level_conditioned",
         "G2_level_formula",
         "G2_level_formula_at_4",
+        "G2_level_held",
+        "G2_level_held_competitors",
         "G6_level",
         "ref_level_at_4",
         "ref_level_failed",

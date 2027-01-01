@@ -190,6 +190,12 @@ Mascope's facts:
 - **The card's G15 on the level** counts the rows at 4 or above a 5b rule
   names, at 0, in G13's and G14's place on the level; the reference's codes
   read as they are.
+- **The rows the step holds down**, which the daily card cannot fail while
+  the truth sets are off the bench, are counted on the card itself: of the
+  reference's rows at 4 or above, those the first engine commits the same
+  formula on below 4, by the rule that holds each (`G2_level_held`), read off
+  the head of the row's level line, where the rules write the rule that
+  decided first.
 
 ## Negative records
 
