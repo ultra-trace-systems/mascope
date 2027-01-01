@@ -1,8 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { Decoder } from 'socket.io-parser'
-import { createApp, h } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import { createApp, h, nextTick } from 'vue'
+import { mount } from '@vue/test-utils'
+import PrimeVue from 'primevue/config'
+import Dialog from 'primevue/dialog'
 
 import { initSocket } from '@/api/socket'
+import { useStale } from '@/lib/stale'
 
 // A payload failing to decode client-side (invalid JSON, attachment overflow)
 // makes socket.io close the connection with reason "parse error". These tests
@@ -11,8 +16,9 @@ import { initSocket } from '@/api/socket'
 // reload (which historically looped: reload -> auto-fired request -> same bad
 // payload -> parse error -> reload).
 
-const { pushSpy, ioState } = vi.hoisted(() => ({
+const { pushSpy, uppy, ioState } = vi.hoisted(() => ({
   pushSpy: vi.fn(),
+  uppy: { uploading: false },
   ioState: { lastOpts: null, socket: null }
 }))
 
@@ -23,7 +29,7 @@ vi.mock('socket.io-client', () => ({
   }
 }))
 vi.mock('@/stores', () => ({
-  useApp: () => ({ ui: { notification: { push: pushSpy } } })
+  useApp: () => ({ ui: { notification: { push: pushSpy } }, uppy })
 }))
 vi.mock('@/lib/runtime.js', () => ({
   runtime: { mode: 'prod', meta: {} }
@@ -71,6 +77,8 @@ describe('initSocket', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks()
+    setActivePinia(createPinia())
+    uppy.uploading = false
     ioState.socket = makeFakeSocket()
     reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
     ;({ socket } = await initSocket())
@@ -96,6 +104,61 @@ describe('initSocket', () => {
     socket.fire('connect')
 
     expect(reloadSpy).toHaveBeenCalledTimes(1)
+    expect(useStale().flagged).toBe(false)
+  })
+
+  // A reload would lose what the user is doing, so the page is marked as out
+  // of date instead and BaseStaleBanner offers the reload.
+  describe('while the user is busy', () => {
+    const mountDialog = async (visible) => {
+      const dialog = mount(Dialog, { props: { visible }, global: { plugins: [PrimeVue] } })
+      await nextTick() // its portal renders a tick after it mounts
+      return dialog
+    }
+    const drop = () => {
+      socket.fire('disconnect', 'transport close')
+      socket.fire('connect')
+    }
+
+    it('marks the page stale instead of reloading while an upload runs', () => {
+      socket.addSubscription('user-1')
+      socket.emit.mockClear()
+      uppy.uploading = true
+      drop()
+
+      expect(reloadSpy).not.toHaveBeenCalled()
+      expect(useStale().flagged).toBe(true)
+      // the rest of the recovery is the same
+      expect(socket.emit).toHaveBeenCalledWith('subscribe', 'user-1')
+      expect(pushSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'success' }))
+    })
+
+    it('marks the page stale instead of reloading while a dialog is open', async () => {
+      const dialog = await mountDialog(true)
+      drop()
+      dialog.unmount()
+
+      expect(reloadSpy).not.toHaveBeenCalled()
+      expect(useStale().flagged).toBe(true)
+    })
+
+    it('reloads when the dialog on the page is closed', async () => {
+      const dialog = await mountDialog(false)
+      drop()
+      dialog.unmount()
+
+      expect(reloadSpy).toHaveBeenCalledTimes(1)
+      expect(useStale().flagged).toBe(false)
+    })
+
+    it('reloads on a later reconnect, once the user is done', () => {
+      uppy.uploading = true
+      drop()
+      uppy.uploading = false
+      drop()
+
+      expect(reloadSpy).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('skips the reload when the disconnect was a payload decode failure', () => {
@@ -104,6 +167,7 @@ describe('initSocket', () => {
     socket.fire('connect')
 
     expect(reloadSpy).not.toHaveBeenCalled()
+    expect(useStale().flagged).toBe(false)
     // the socket still recovers: rooms re-subscribed, reconnect reported
     expect(socket.emit).toHaveBeenCalledWith('subscribe', 'user-1')
     expect(pushSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'success' }))

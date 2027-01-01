@@ -11,6 +11,7 @@ import { api } from '@/api'
 import { downloadFromNotification } from '@/lib/tempDownload'
 import { toastFor } from '@/lib/toastTitles'
 import { BaseBrandLogo, BaseLegalFooter } from '@/lib/base'
+import BaseStaleBanner from '@/lib/base/BaseStaleBanner.vue'
 import BaseUpdateBanner from '@/lib/base/BaseUpdateBanner.vue'
 import { useApp } from '@/stores'
 import { useLocation } from '@/lib/location'
@@ -102,6 +103,7 @@ app.ui.notification.on('*', (notification) => {
   />
   <ConfirmDialog />
   <BaseUpdateBanner />
+  <BaseStaleBanner />
 
   <!-- Disconnected - Block UI with an overlay and show an error message -->
   <BlockUI :blocked="!connected" fullScreen />
