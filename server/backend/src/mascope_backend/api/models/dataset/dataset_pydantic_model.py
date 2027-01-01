@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import PagedQueryParamsModel
 from mascope_backend.api.models.dataset.config import dataset_config
 from mascope_backend.api.new.peak_assignments.config import named_chemistry_context
 
@@ -449,7 +449,7 @@ DatasetSortColumn = Literal[
 ]
 
 
-class GetDatasetsQueryParams(DatasetBaseValidator, QueryParamsModel):
+class GetDatasetsQueryParams(DatasetBaseValidator, PagedQueryParamsModel):
     """
     Query parameters for filtering and paginating dataset listings.
 
@@ -479,8 +479,6 @@ class GetDatasetsQueryParams(DatasetBaseValidator, QueryParamsModel):
         "asc",
         description="Sorting order, asc for ascending or desc for descending",
     )
-    page: int | None = Field(None, description="Page number for pagination.")
-    limit: int | None = Field(None, description="Number of results per page.")
 
     @field_validator("dataset_type")
     @classmethod

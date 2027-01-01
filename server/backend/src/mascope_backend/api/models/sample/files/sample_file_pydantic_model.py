@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from mascope_backend.api.models.base_pydantic_model import (
     CommonValidators,
+    PagedQueryParamsModel,
     QueryParamsModel,
     RequestBodyModel,
 )
@@ -255,7 +256,7 @@ SampleFileSortColumn = Literal[
 ]
 
 
-class GetSampleFilesQueryParams(QueryParamsModel):
+class GetSampleFilesQueryParams(PagedQueryParamsModel):
     datetime_min: Optional[dt] = Field(
         None,
         description=(
@@ -317,14 +318,6 @@ class GetSampleFilesQueryParams(QueryParamsModel):
     order: Optional[str] = Field(
         "asc",
         description="Can either be 'asc' for ascending order or 'desc' for descending order.",
-    )
-    page: int | None = Field(
-        None,
-        description="The page number for pagination, optional. None for no pagination.",
-    )
-    limit: int | None = Field(
-        None,
-        description="The number of results per page, optional. None for no pagination.",
     )
 
 

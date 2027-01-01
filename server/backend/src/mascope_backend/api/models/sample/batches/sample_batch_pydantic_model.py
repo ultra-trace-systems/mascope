@@ -10,7 +10,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import (
+    PagedQueryParamsModel,
+    QueryParamsModel,
+)
 from mascope_backend.api.models.sample.batches.config import sample_batch_config
 from mascope_backend.api.models.sample.items.sample_item_pydantic_model import (
     SampleItemCreate,
@@ -324,7 +327,7 @@ SampleBatchSortColumn = Literal[
 ]
 
 
-class GetSampleBatchesQueryParams(QueryParamsModel):
+class GetSampleBatchesQueryParams(PagedQueryParamsModel):
     dataset_id: str = Field(
         description="The dataset ID for which to fetch sample batches.",
     )
@@ -351,8 +354,6 @@ class GetSampleBatchesQueryParams(QueryParamsModel):
         "asc",
         description="Sorting order which can be asc for ascending or desc for descending.",
     )
-    page: int | None = Field(None, description="Page number for pagination.")
-    limit: int | None = Field(None, description="Number of results per page.")
 
     @field_validator("sample_batch_type")
     @classmethod

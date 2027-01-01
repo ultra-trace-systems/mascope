@@ -2,7 +2,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import PagedQueryParamsModel
 
 
 class MatchSampleBase(BaseModel):
@@ -26,7 +26,7 @@ MatchSampleSortColumn = Literal[
 ]
 
 
-class GetMatchSamplesQueryParams(QueryParamsModel):
+class GetMatchSamplesQueryParams(PagedQueryParamsModel):
     sample_item_id: Optional[str] = Field(
         None, description="Filter match samples by sample item ID"
     )
@@ -43,12 +43,4 @@ class GetMatchSamplesQueryParams(QueryParamsModel):
     order: Optional[str] = Field(
         None,
         description="The sort order, either 'asc' for ascending or 'desc' for descending.",
-    )
-    page: int | None = Field(
-        None,
-        description="The page number for pagination, optional. None for no pagination.",
-    )
-    limit: int | None = Field(
-        None,
-        description="The number of results per page, optional. None for no pagination.",
     )

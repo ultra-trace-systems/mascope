@@ -2,7 +2,7 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import PagedQueryParamsModel
 
 
 class TemplateField(BaseModel):
@@ -77,19 +77,11 @@ AttributeTemplateSortColumn = Literal[
 ]
 
 
-class GetAttributeTemplatesQueryParams(QueryParamsModel):
+class GetAttributeTemplatesQueryParams(PagedQueryParamsModel):
     sort: AttributeTemplateSortColumn | None = Field(
         "name", description="The column name by which you want to sort the results."
     )
     order: Optional[str] = Field(
         "asc",
         description="Can either be 'asc' for ascending order or 'desc' for descending order.",
-    )
-    page: int | None = Field(
-        None,
-        description="The page number for pagination, optional. None for no pagination.",
-    )
-    limit: int | None = Field(
-        None,
-        description="The number of results per page, optional. None for no pagination.",
     )

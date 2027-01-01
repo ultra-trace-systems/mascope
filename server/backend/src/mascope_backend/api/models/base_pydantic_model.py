@@ -1,4 +1,4 @@
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class QueryParamsModel(BaseModel):
@@ -41,6 +41,27 @@ class QueryParamsModel(BaseModel):
                 for item in value
             ]
         return value
+
+
+class PagedQueryParamsModel(QueryParamsModel):
+    """
+    Base model for the query parameters of a list a caller may page.
+
+    Bounds ``page`` and ``limit`` so that a negative one, or a limit of 0, is
+    refused with 422. Unbounded they reach the query as ``OFFSET`` and
+    ``LIMIT``, and Postgres refuses a negative one, which answered 500.
+    """
+
+    page: int | None = Field(
+        None,
+        ge=0,
+        description="The page, counted from 0. Leave out for no pagination.",
+    )
+    limit: int | None = Field(
+        None,
+        ge=1,
+        description="The number of results per page. Leave out for no pagination.",
+    )
 
 
 class RequestBodyModel(BaseModel):

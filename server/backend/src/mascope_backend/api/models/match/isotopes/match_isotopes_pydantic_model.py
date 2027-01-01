@@ -3,7 +3,7 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
+from mascope_backend.api.models.base_pydantic_model import PagedQueryParamsModel
 from mascope_backend.api.models.match.match_pydantic_model import (
     FilterSamplePayload,
 )
@@ -104,7 +104,7 @@ MatchIsotopeSortColumn = Literal[
 ]
 
 
-class GetMatchesQueryParams(QueryParamsModel):
+class GetMatchesQueryParams(PagedQueryParamsModel):
     sample_item_id: Optional[str] = Field(
         None, description="Filter by the ID of the sample item"
     )
@@ -120,8 +120,6 @@ class GetMatchesQueryParams(QueryParamsModel):
     )
     sort: MatchIsotopeSortColumn | None = Field(None, description="Field to sort by")
     order: Optional[str] = Field(None, description="Order of sorting ('asc' or 'desc')")
-    page: int | None = Field(None, description="Pagination page number")
-    limit: int | None = Field(None, description="Number of items per page")
 
 
 class DeleteMatchIsotopesPayload(FilterSamplePayload):
