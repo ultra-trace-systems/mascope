@@ -491,15 +491,23 @@ async def rebuild_all(
                 continue
         await _to_its_end(
             candidate["sample_file_id"],
-            _claimed(claim, _rebuild_one(candidate, position, steps, outcome), steps),
+            _claimed(
+                claim,
+                _rebuild_one(candidate, position, steps, outcome),
+                steps.release,
+            ),
         )
     return outcome
 
 
-async def _claimed(claim: Any, rebuild: Awaitable[None], steps: Steps) -> None:
+async def _claimed(
+    claim: Any,
+    rebuild: Awaitable[None],
+    release: Callable[[Any], Awaitable[Any]] | None,
+) -> None:
     """Rebuild a file under its claim, and give the claim back once the
     rebuild has ended, whichever way it ended - but not when it is cancelled
-    itself.
+    itself. The MS2 store backfill writes a file's store under it too.
 
     A cancelled rebuild may still be writing: its detection runs in a thread
     (:func:`_detect_and_write`), which nothing stops, and which goes on to
@@ -512,17 +520,21 @@ async def _claimed(claim: Any, rebuild: Awaitable[None], steps: Steps) -> None:
     except asyncio.CancelledError:
         raise
     except BaseException:
-        await _give_back(claim, steps)
+        await _give_back(claim, release)
         raise
-    await _give_back(claim, steps)
+    await _give_back(claim, release)
 
 
-async def _give_back(claim: Any, steps: Steps) -> None:
-    if claim is not None and steps.release is not None:
-        await steps.release(claim)
+async def _give_back(
+    claim: Any, release: Callable[[Any], Awaitable[Any]] | None
+) -> None:
+    if claim is not None and release is not None:
+        await release(claim)
 
 
-async def _to_its_end(sample_file_id: str, rebuild: Awaitable[None]) -> None:
+async def _to_its_end(
+    sample_file_id: str, rebuild: Awaitable[None], step: str = "rebuild"
+) -> None:
     """Await the rebuild of a file, and when cancelled wait for it to end all
     the same, as ``file_converter.reconvert`` waits for a conversion.
 
@@ -531,12 +543,14 @@ async def _to_its_end(sample_file_id: str, rebuild: Awaitable[None]) -> None:
     only once it has written the store (:func:`_claimed`): given back at
     the cancel, it would let a Re-process start on the file while the
     rebuild still writes. The run stops after this file.
+
+    :param step: What is done to the file, as the log names it.
     """
     task = asyncio.ensure_future(rebuild)
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
-        what = f"The rebuild of file {sample_file_id}"
+        what = f"The {step} of file {sample_file_id}"
         runtime.logger.info(
             f"{what} was cancelled, but it cannot be stopped: waiting for its end"
         )

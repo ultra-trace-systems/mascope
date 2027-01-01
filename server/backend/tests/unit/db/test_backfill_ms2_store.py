@@ -10,6 +10,7 @@ stand-ins, hermetically; the run over a real store is in
 """
 
 import asyncio
+import threading
 from collections import Counter
 from unittest.mock import AsyncMock, patch
 
@@ -375,6 +376,162 @@ class TestFill:
         counts = asyncio.run(script.fill(_pending("bad", "good"), write, record, 0))
 
         assert counts == Counter({"written": 1, "failed": 1})
+
+    def test_each_file_is_held_from_its_write_to_its_listing(self):
+        """A file that cannot be written or listed is given back too."""
+        events = []
+
+        def write(filename, _tried):
+            events.append(("write", filename))
+            if filename == "bad":
+                raise OSError("disk full")
+            return CURRENT
+
+        async def listing(candidate):
+            events.append(("list", candidate["filename"]))
+            raise OSError("gone")
+
+        claim, release = _claims(events)
+        asyncio.run(
+            script.fill(
+                _pending("a", "bad"),
+                write,
+                _always(None),
+                0,
+                listing=listing,
+                claim=claim,
+                release=release,
+            )
+        )
+
+        assert events == [
+            ("claim", "a"),
+            ("write", "a"),
+            ("list", "a"),
+            ("release", "a"),
+            ("claim", "bad"),
+            ("write", "bad"),
+            ("release", "bad"),
+        ]
+
+    def test_a_claimed_file_is_left_and_named(self):
+        """Nothing of it is read or written, and no rest follows it."""
+        events = []
+
+        def write(filename, _tried):
+            events.append(("write", filename))
+            return CURRENT
+
+        async def sleep(_seconds):
+            events.append(("sleep",))
+
+        claim, release = _claims(events, taken={"a"})
+        with captured_logs("INFO") as records:
+            counts = asyncio.run(
+                script.fill(
+                    _pending("a", "b"),
+                    write,
+                    _always(None),
+                    1,
+                    sleep,
+                    claim=claim,
+                    release=release,
+                )
+            )
+
+        assert counts == Counter({"claimed": 1, "written": 1})
+        assert events == [
+            ("claim", "a"),
+            ("claim", "b"),
+            ("write", "b"),
+            ("release", "b"),
+        ]
+        assert any("[1/2] a: left, as it is" in r["message"] for r in records)
+
+    def test_a_file_only_to_list_is_claimed_too(self):
+        """A failed conversion puts the inventory's rows back as well."""
+        events = []
+
+        async def listing(candidate):
+            events.append(("list", candidate["filename"]))
+            return 2
+
+        claim, release = _claims(events, taken={"a"})
+        counts = asyncio.run(
+            script.fill(
+                [{**one, "listed_only": True} for one in _pending("a", "b")],
+                lambda *_: events.append("written"),
+                None,
+                0,
+                listing=listing,
+                claim=claim,
+                release=release,
+            )
+        )
+
+        assert counts == Counter({"claimed": 1, "listed": 1})
+        assert events == [
+            ("claim", "a"),
+            ("claim", "b"),
+            ("list", "b"),
+            ("release", "b"),
+        ]
+
+    def test_a_cancelled_run_gives_the_file_back_once_it_is_written(self):
+        """The write is in a thread nothing stops. No other file follows."""
+        events = []
+        writing, go_on = threading.Event(), threading.Event()
+
+        def write(filename, _tried):
+            writing.set()
+            assert go_on.wait(10)
+            events.append(("write", filename))
+            return CURRENT
+
+        claim, release = _claims(events)
+
+        async def cancelled():
+            run = asyncio.ensure_future(
+                script.fill(
+                    _pending("a", "b"),
+                    write,
+                    _always(None),
+                    0,
+                    claim=claim,
+                    release=release,
+                )
+            )
+            await asyncio.to_thread(writing.wait, 10)
+            run.cancel()
+            await asyncio.sleep(0.05)
+            events.append(("cancelled",))
+            go_on.set()
+            with pytest.raises(asyncio.CancelledError):
+                await run
+
+        asyncio.run(cancelled())
+
+        assert events == [
+            ("claim", "a"),
+            ("cancelled",),
+            ("write", "a"),
+            ("release", "a"),
+        ]
+
+
+def _claims(events: list, taken=()):
+    """Stand-ins for the claim of a file and its release, which record
+    them; a file in ``taken`` is claimed already."""
+
+    async def claim(candidate):
+        filename = candidate["filename"]
+        events.append(("claim", filename))
+        return None if filename in taken else filename
+
+    async def release(held):
+        events.append(("release", held))
+
+    return claim, release
 
 
 class TestWriteStore:
