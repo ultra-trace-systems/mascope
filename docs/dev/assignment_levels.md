@@ -204,16 +204,20 @@ Mascope's facts:
   split open.
 - **What a batch's series reads.** A pair the pass rejects or holds under a
   ceiling is no member of a chain, no second route of another pair and no ion a
-  competitor's shift can land on. A pair pinned only by an element its own line
-  opened anchors nothing. A formate alias takes the route fact and leaves the
-  anchor's route tag.
+  competitor's shift can land on. A pair with an element its own line opened
+  anchors nothing, pinned or not: its space holds the neutral by that line
+  alone. A formate alias takes the route fact and leaves the anchor's route tag.
 - **The name hold** (`series_name_hold`) reads the batch peak's CH2 chain: at 4
   unrejected members, itself included, one named compound gives no 3c. A sample
   alone has no chain and no hold.
 - **Left different from the contract's split.** The level space lacks the
   contract's minimum carbon for a halogen in a neutral (MAS-1698's space), and
   a bromine ion's merged lines are not tested jointly (`br_own_line_open`,
-  below). The locked side channels' readings are those the run recorded, a
+  below). A sample's own-line opening reads the line's state in its envelope
+  (MAS-1698's record), a batch peak's the line tests, as the contract's does.
+  An X + reagent isobar that only a window refuses stays live, as the
+  contract's text has it (§6.3); its code drops one that needs a family the
+  run opened. The locked side channels' readings are those the run recorded, a
   disclosure and no level.
 - **Where a letter still differs from the reference's** on a reading both
   commit, a fact does: the engines' scores on either side of 0.80; the
@@ -780,7 +784,7 @@ MAS-1639, 2026-12-17). MAS-1634 takes the final run's values.
 | `tof_3c_base` | `4a` | `4a` | a positive fact on a TOF | MAS-1709 and the facts above |
 | `inpass_listed` | `active` | `active` | each list's role: a named hit of a lifting source | recorded: each source's role (MAS-1706) |
 | `row_open`, `hc0_g6`, `hc0_routes`, `hc0_rownull`, `hc0_vk`, `hc0_step1` | `on`, `require`, `off`, `a_class`, `off`, `off` | `on`, `require`, `on`, `a_class`, `on`, `on` | the run's HC0 table | not an input: the final run requires the table, and an in-run table opens no row, since its gate passes on no run of this release |
-| `own_line_open`, `br_own_line_open` | `on`, `on` | `on`, `on` | a row's own in-band 37Cl or 81Br line on a urea or EasyIC Orbitrap run | recorded (MAS-1698, `peak_facts.own_line_open`): the elements, the line, the count verified, or why it stayed shut; each element on its own line, the contract's joint test of a bromine ion on its merged lines not built. MAS-1634 opens the element in that row's split alone, and asks a batch peak's lines over its files (`level_competitors.pooled_own_line_open`); a listed formula is in the space and is asked nothing |
+| `own_line_open`, `br_own_line_open` | `on`, `on` | `on`, `on` | a row's own in-band 37Cl or 81Br line on a urea or EasyIC Orbitrap run | recorded (MAS-1698, `peak_facts.own_line_open`): the elements, the line, the count verified, or why it stayed shut; each element on its own line, the contract's joint test of a bromine ion on its merged lines not built. MAS-1634 opens the element in that row's split alone, and asks a batch peak's lines over its files (`level_competitors.pooled_own_line_open`), the series line test's where it was read; a listed formula is in the space and is asked nothing |
 | `series_name_hold` | `on` | `on` | a CH2 series' size | recorded: MAS-1705; read by MAS-1634 |
 | `label_alone_4b` | `off` | `on` | the 15N label as the only 4a fact: such a row reads 4b, so the rule reads every other 4a fact of the row | derivable: the label is recorded (MAS-1701, MAS-1702); the row's other 4a facts are step 4's rows above: rule C and the routes recorded (MAS-1701, MAS-1704), own lines and the series line test recorded (MAS-1699, MAS-1700), the same air and the MS2 release missing (MAS-944, MAS-942) |
 | `cluster_partner`, `_min_r`, `_min_points`, `_r` | `off`, 0.9, 30, `cm` | `on`, 0.9, 30, `cm` | the urea cluster's `[M+H]+` partner, and the covalent reading's own evidence (step 2) | derivable: MAS-1634, which computes condition (e)'s r itself (step 2) |

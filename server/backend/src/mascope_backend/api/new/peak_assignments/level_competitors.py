@@ -806,14 +806,15 @@ def pooled_own_line_open(
     """Whether a batch peak's own line opens its chlorine or bromine for it
     alone: :func:`own_line_open`'s rule over the batch's files.
 
-    A line is in band where the line tests match it over the peak's files,
-    and testable where enough of them could show it (``isotope_line_facts.
-    pooled_tests``: ``matched`` and each line's ``tested_at_gate``), as the
-    contract reads a pooled pair's. A batch peak reads its monoisotopic line,
-    so no anchor shift is asked.
+    A line is in band where the batch matched it, and testable where enough
+    of the peak's files could show it (``isotope_line_facts.pooled_tests``:
+    ``matched`` and each line's ``tested_at_gate``), as the contract reads a
+    pooled pair's. A batch peak reads its monoisotopic line, so no anchor
+    shift is asked.
 
     :param formula: The consensus neutral.
-    :param tests: The batch peak's line tests.
+    :param tests: The batch peak's line tests, with the series line test's
+        ``matched`` where the series was read.
     :param profile: The reagent profile its members' runs read.
     :return: The record, as a row's; None where the run is out of scope (an
         Orbitrap batch is the caller's to ask) or the space holds the

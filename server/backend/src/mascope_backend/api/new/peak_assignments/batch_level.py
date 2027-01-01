@@ -116,7 +116,6 @@ from mascope_backend.api.new.peak_assignments.level_rules import (
     PartnerFacts,
     Veto,
     decide_source,
-    pin,
     with_partner,
 )
 from mascope_backend.api.new.peak_assignments.peak_facts import PEAK_FACTS
@@ -646,7 +645,7 @@ def _name(entry: dict) -> str:
 
 
 def _split_of(
-    neutral: str, split: dict, tests: dict, tof_set: dict, ctx: BatchContext, mode: Any
+    neutral: str, split: dict, pooled: dict, tof_set: dict, ctx: BatchContext, mode: Any
 ) -> dict:
     """A batch peak's decompositions as its pair reads them (``PairFacts``'
     ``readings``, ``locked`` and ``own_line``), each judged in its ionization
@@ -657,6 +656,12 @@ def _split_of(
     if spaces is not None:
         space = split_space(neutral, spaces)
         if (ctx.instrument or {}).get("class") == "orbitrap":
+            tests = pooled.get(ISOTOPE_LINES) or {}
+            series = pooled.get(SERIES_LINES) or {}
+            if series.get("read"):
+                # It replaces the vote's matched lines (§5.3); which lines
+                # could be tested stays the vote's.
+                tests = {**tests, "matched": series.get("matched")}
             own_line = pooled_own_line_open(
                 neutral,
                 space,
@@ -829,7 +834,7 @@ def batch_pair(
         untestable=_untestable(split, window),
         competitors=competitors,
         ion_only=_ion_only(adduct, split, tof_set),
-        **_split_of(neutral, split, tests, tof_set, ctx, anchor.ionization_mode_id),
+        **_split_of(neutral, split, pooled, tof_set, ctx, anchor.ionization_mode_id),
         label_ion=bool(label.get("ion")),
         label_channel=bool(label.get("adduct")),
         label_neutral=bool(label.get("neutral")),
@@ -1106,12 +1111,12 @@ def _traces(
 
 def _can_anchor(pair: PairFacts) -> bool:
     """Whether its two routes can make a pair an anchor (§5.4): its committed
-    neutral is plausible in its space, and no element only its own line opened
-    (§7.0) is what pins its split."""
+    neutral is plausible in its space as it is, before an element its own line
+    opened for it (§7.0)."""
     own = next((r for r in pair.readings or () if r.committed), None)
     if own is None or not own.plausible or own.outside:
         return False
-    return not (pair.own_line and pin(pair).pinned)
+    return not pair.own_line
 
 
 def _unrejected(ids: Sequence[str], levels: Sequence[Level]) -> frozenset[str]:
