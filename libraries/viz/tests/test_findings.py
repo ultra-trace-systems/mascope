@@ -284,7 +284,7 @@ def test_attaching_writes_the_findings_and_draws_the_report_and_page_again(
     for key in set(before) - {"findings", "files", "report", "dashboard"}:
         assert manifest[key] == before[key], key
     assert manifest["dashboard"]["plotlyjs"] == before["dashboard"]["plotlyjs"]
-    page = (copy / "dashboard.html").read_text()
+    page = (copy / "dashboard.html").read_text(encoding="utf-8")
     assert '<h2 id="findings-title">Authored findings</h2>' in page
     assert "<strong>Authored by A. Author.</strong>" in page
     assert '<a href="#findings">Authored findings</a>' in page
@@ -328,12 +328,13 @@ def test_attaching_again_replaces_the_findings(copy):
 
 def test_attaching_the_bundles_own_findings_again_keeps_one_head(copy):
     findings.attach(copy, "The series shows 4,320 samples.\n", "A. Author")
-    heads = (copy / "dashboard.html").read_text().count(findings.HEADING)
+    page = (copy / "dashboard.html").read_text(encoding="utf-8")
+    heads = page.count(findings.HEADING)
     edited = (copy / "findings.md").read_text().replace("4,320", "4320")
     findings.attach(copy, edited, "B. Author")
     written = (copy / "findings.md").read_text()
     assert written == findings.document("The series shows 4320 samples.", "B. Author")
-    page = (copy / "dashboard.html").read_text()
+    page = (copy / "dashboard.html").read_text(encoding="utf-8")
     assert page.count(findings.HEADING) == heads and "A. Author" not in page
     assert page.count("Authored by") == 1
 
@@ -362,7 +363,7 @@ def test_attaching_draws_a_static_page_static_and_no_report_when_there_was_none(
     assert attached.manifest["report"] is None
     assert not (built.path / "report.pdf").exists()
     assert attached.manifest["dashboard"]["static"] is True
-    page = (built.path / "dashboard.html").read_text()
+    page = (built.path / "dashboard.html").read_text(encoding="utf-8")
     assert "<script" not in page and "Authored by A. Author." in page
     assert attached.manifest["files"][-1] == "dashboard.html"
 
@@ -394,7 +395,8 @@ def test_attaching_draws_the_report_and_page_as_the_build_did(short_store, tmp_p
 def test_attaching_without_an_author_says_authored_alone(copy):
     attached = findings.attach(copy, "Text.")
     assert attached.manifest["findings"]["author"] is None
-    assert "<strong>Authored.</strong>" in (copy / "dashboard.html").read_text()
+    page = (copy / "dashboard.html").read_text(encoding="utf-8")
+    assert "<strong>Authored.</strong>" in page
 
 
 def test_a_bundle_without_its_figure_documents_is_refused_and_left_alone(copy):

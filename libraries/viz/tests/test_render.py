@@ -796,7 +796,7 @@ def test_a_saved_figure_ticks_again_on_zoom_and_a_returned_one_keeps_its_ticks(
     tmp_path,
 ):
     fig = _hourly(_BACK)
-    page = render.save(fig, tmp_path / "a.html").read_text()
+    page = render.save(fig, tmp_path / "a.html").read_text(encoding="utf-8")
     assert "var MascopeTimeTicks" in page
     assert 'MascopeTimeTicks.follow(document.getElementById("figure-p"));' in page
     # The figure render.plotly returns names its time axes for a page that
@@ -1211,15 +1211,17 @@ def test_save_writes_by_extension(tmp_path):
     assert render.save(fig, tmp_path / "a.png").read_bytes().startswith(b"\x89PNG")
     assert b"<svg" in render.save(fig, tmp_path / "a.svg").read_bytes()[:400]
     assert render.save(fig, tmp_path / "a.pdf").read_bytes().startswith(b"%PDF")
-    page = render.save(fig, tmp_path / "a.html").read_text()
+    page = render.save(fig, tmp_path / "a.html").read_text(encoding="utf-8")
     assert 'id="figure-species_series"' in page and "Plotly.newPlot" in page
     assert 'src="https://cdn.plot.ly/' not in page
-    small = render.save(fig, tmp_path / "b.html", plotlyjs="cdn").read_text()
+    saved = render.save(fig, tmp_path / "b.html", plotlyjs="cdn")
+    small = saved.read_text(encoding="utf-8")
     assert 'src="https://cdn.plot.ly/' in small and len(small) < len(page) / 10
     (tmp_path / "c").mkdir()
-    beside = render.save(fig, tmp_path / "c" / "c.html", plotlyjs="directory")
-    assert '<script charset="utf-8" src="plotly.min.js"></script>' in beside.read_text()
-    assert len(beside.read_text()) < len(page) / 10
+    saved = render.save(fig, tmp_path / "c" / "c.html", plotlyjs="directory")
+    beside = saved.read_text(encoding="utf-8")
+    assert '<script charset="utf-8" src="plotly.min.js"></script>' in beside
+    assert len(beside) < len(page) / 10
     assert (tmp_path / "c" / "plotly.min.js").stat().st_size > len(page) / 2
     with pytest.raises(ValueError, match="none of inline, cdn, directory"):
         render.save(fig, tmp_path / "d.html", plotlyjs="local")

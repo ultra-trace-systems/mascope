@@ -106,7 +106,7 @@ def test_every_figure_is_written_in_both_forms_with_its_frame(campaign_bundle):
         document = Figure.from_json((path / f"figures/{id_}.json").read_bytes())
         assert document == campaign_bundle.figures[id_]
         assert b"<svg" in (path / f"figures/{id_}.svg").read_bytes()[:400]
-        page = (path / f"figures/{id_}.html").read_text()
+        page = (path / f"figures/{id_}.html").read_text(encoding="utf-8")
         assert f'id="figure-{id_}"' in page
         # plotly.js once, beside the figures, so they open offline
         assert '<script charset="utf-8" src="plotly.min.js"></script>' in page
@@ -551,7 +551,7 @@ def test_no_findings_no_file(month, tmp_path):
 def test_the_figures_load_plotlyjs_as_asked(month, tmp_path):
     made = _small(sections=[Section("coverage")])
     bundle = digest.build(made, month, tmp_path, now=NOW, plotlyjs="cdn")
-    page = (bundle.path / "figures/coverage.html").read_text()
+    page = (bundle.path / "figures/coverage.html").read_text(encoding="utf-8")
     assert 'src="https://cdn.plot.ly/' in page
     assert not (bundle.path / "figures/plotly.min.js").exists()
     assert "figures/plotly.min.js" not in bundle.manifest["files"]

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 // The card keeps to the design system's type and colour
 // (frontend_design_system.md, sections 1 and 3): three type sizes, the card's
@@ -23,7 +23,7 @@ const styleOf = (path) => {
 const values = (property) =>
   FILES.flatMap((path) =>
     [...styleOf(path).matchAll(new RegExp(`(?<![\\w-])${property}:\\s*([^;]+);`, 'g'))].map(
-      (match) => ({ file: path.split('/').at(-1), value: match[1].trim() })
+      (match) => ({ file: basename(path), value: match[1].trim() })
     )
   )
 
@@ -60,9 +60,7 @@ describe('the card’s type and colour', () => {
 
   it('names every colour by its token', () => {
     const literal = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i
-    const found = FILES.filter((path) => literal.test(styleOf(path))).map((path) =>
-      path.split('/').at(-1)
-    )
+    const found = FILES.filter((path) => literal.test(styleOf(path))).map((path) => basename(path))
     expect(found).toEqual([])
   })
 

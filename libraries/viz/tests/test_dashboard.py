@@ -67,14 +67,14 @@ def campaign_bundle(month, tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def page(campaign_bundle):
-    return _Page((campaign_bundle.path / "dashboard.html").read_text())
+    return _Page((campaign_bundle.path / "dashboard.html").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
 def static(campaign_bundle, tmp_path_factory):
     path = tmp_path_factory.mktemp("static") / "static.html"
     written = dashboard.build(campaign_bundle, path, static=True)
-    return written, _Page(path.read_text())
+    return written, _Page(path.read_text(encoding="utf-8"))
 
 
 def _small(sections, **kwargs) -> Digest:
@@ -419,7 +419,7 @@ def test_no_slider_under_a_week(month, tmp_path):
     made = _small([Section("instrument_signal", week)])
     bundle = digest.build(made, month, tmp_path, now=NOW, report=False)
     assert bundle.manifest["dashboard"]["sliders"] == []
-    parsed = _Page((bundle.path / "dashboard.html").read_text())
+    parsed = _Page((bundle.path / "dashboard.html").read_text(encoding="utf-8"))
     layout = parsed.figure("instrument_signal")["figure"]["layout"]
     assert not any(
         (axis.get("rangeslider") or {}).get("visible")
@@ -438,7 +438,7 @@ def test_the_cdn_form_is_under_a_megabyte(campaign_bundle, tmp_path):
     written = dashboard.build(campaign_bundle, path, plotlyjs="cdn")
     assert written.plotlyjs == "cdn" and written.size == path.stat().st_size
     assert written.size < 1_000_000
-    parsed = _Page(path.read_text())
+    parsed = _Page(path.read_text(encoding="utf-8"))
     assert parsed.errors == []
     ((attrs, _),) = [s for s in parsed.all("script") if "src" in s[0]]
     assert attrs["src"] == f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js"
@@ -446,8 +446,9 @@ def test_the_cdn_form_is_under_a_megabyte(campaign_bundle, tmp_path):
     assert attrs["integrity"] == "sha256-" + integrity.decode()
     assert attrs["crossorigin"] == "anonymous"
     # The same page but for how it loads plotly.js
-    inline = (campaign_bundle.path / "dashboard.html").read_text()
-    assert path.read_text().replace(f"<script {_attributes(attrs)}></script>", "") == (
+    inline = (campaign_bundle.path / "dashboard.html").read_text(encoding="utf-8")
+    cdn = path.read_text(encoding="utf-8")
+    assert cdn.replace(f"<script {_attributes(attrs)}></script>", "") == (
         inline.replace(f"<script>{get_plotlyjs()}</script>", "")
     )
 
@@ -506,7 +507,7 @@ def test_the_static_form_is_written_by_build_when_asked(month, tmp_path):
     bundle = digest.build(made, month, tmp_path, now=NOW, static=True, report=False)
     assert bundle.manifest["dashboard"]["static"] is True
     assert bundle.manifest["dashboard"]["plotlyjs"] is None
-    text = (bundle.path / "dashboard.html").read_text()
+    text = (bundle.path / "dashboard.html").read_text(encoding="utf-8")
     assert "<script" not in text and "<svg " in text
     assert "<figcaption>4320 files</figcaption>" in text
 
@@ -563,7 +564,7 @@ def test_a_section_not_drawn_says_why(month, tmp_path):
         ]
     )
     bundle = digest.build(made, month, tmp_path, now=NOW, report=False)
-    parsed = _Page((bundle.path / "dashboard.html").read_text())
+    parsed = _Page((bundle.path / "dashboard.html").read_text(encoding="utf-8"))
     assert parsed.errors == []
     errors = [t for _, t in parsed.all("p", class_="error")]
     failed = bundle.manifest["sections"][1]["error"]
@@ -609,8 +610,8 @@ def hostile(tmp_path_factory):
     static_path = out / "static.html"
     dashboard.build(bundle, static_path, static=True)
     return bundle, [
-        (bundle.path / "dashboard.html").read_text(),
-        static_path.read_text(),
+        (bundle.path / "dashboard.html").read_text(encoding="utf-8"),
+        static_path.read_text(encoding="utf-8"),
     ]
 
 
@@ -711,7 +712,7 @@ def test_a_figure_still_over_at_the_coarsest_cadence_says_so(month, tmp_path):
         "; coarsened from 1h to 1D; still over 1,000 marks"
     )
     assert "keep within" not in entry["subtitle"]
-    parsed = _Page((bundle.path / "dashboard.html").read_text())
+    parsed = _Page((bundle.path / "dashboard.html").read_text(encoding="utf-8"))
     assert [t for _, t in parsed.all("p", class_="subtitle")] == [entry["subtitle"]]
     assert [t for _, t in parsed.all("p", class_="over")] == [
         f"Drawn as a picture: its {entry['marks']:,} marks are more than the "
@@ -734,7 +735,7 @@ def test_a_figure_still_over_the_budget_is_drawn_as_its_svg(campaign_bundle, tmp
     over = [i for i, n in marks.items() if n > 100]
     assert over and len(over) < len(marks)
     assert written.pictures == over
-    parsed = _Page(path.read_text())
+    parsed = _Page(path.read_text(encoding="utf-8"))
     assert parsed.errors == []
     plotted = [
         a["data-figure"].removeprefix("figure-")
@@ -756,7 +757,7 @@ def test_a_figure_still_over_the_budget_is_drawn_as_its_svg(campaign_bundle, tmp
     path = tmp_path / "none.html"
     written = dashboard.build(only_over, path, budget=100)
     assert written.pictures == over
-    assert "<script" not in path.read_text()
+    assert "<script" not in path.read_text(encoding="utf-8")
 
 
 def test_a_bundle_without_its_figures_is_drawn_from_its_svgs(campaign_bundle, tmp_path):
@@ -765,7 +766,7 @@ def test_a_bundle_without_its_figures_is_drawn_from_its_svgs(campaign_bundle, tm
     written = dashboard.build(bare, path)
     ids = [s["id"] for s in campaign_bundle.manifest["sections"]]
     assert written.pictures == ids and written.sliders == []
-    parsed = _Page(path.read_text())
+    parsed = _Page(path.read_text(encoding="utf-8"))
     assert parsed.errors == [] and "script" not in parsed.tags()
     assert [t for _, t in parsed.all("p", class_="over")] == [
         "Drawn as a picture: the bundle holds no figure to draw interactively."
@@ -783,7 +784,7 @@ def test_a_missing_svg_is_said(campaign_bundle, tmp_path):
     shutil.copytree(campaign_bundle.path, copy)
     (copy / "figures/coverage.svg").unlink()
     bare = dataclasses.replace(campaign_bundle, path=copy, figures={})
-    parsed = _Page((dashboard.build(bare, static=True).path).read_text())
+    parsed = _Page(dashboard.build(bare, static=True).path.read_text(encoding="utf-8"))
     assert [t for _, t in parsed.all("p", class_="error")] == [
         "figures/coverage.svg is missing."
     ]

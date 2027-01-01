@@ -1058,7 +1058,7 @@ def test_paths_are_printed_as_ascii(server, tmp_path, monkeypatch):
     csv = tmp_path / "ö.csv"
     shown = text("view", "coverage", *DATASET, "--csv", str(csv))
     assert csv.exists()
-    assert "  csv " + str(tmp_path / "\\xf6.csv") in shown
+    assert "  csv " + str(csv).replace("ö", "\\xf6") in shown
     assert escaped in text("store", "rm", *DATASET)
 
 
@@ -1633,7 +1633,7 @@ def test_chart_coverage_writes_a_png_an_html_and_a_csv(charted):
     png, html, csv = (out.with_name(f"chart.{ext}") for ext in ("png", "html", "csv"))
     assert found["paths"] == [str(png), str(html), str(csv)]
     assert png.read_bytes().startswith(b"\x89PNG")
-    assert "plotly" in html.read_text()
+    assert "plotly" in html.read_text(encoding="utf-8")
     frame = pd.read_csv(csv)
     summary = found["summary"]
     # The numbers printed are the CSV's
@@ -2033,7 +2033,7 @@ def test_digest_prints_the_bundle_and_its_summary(synced, tmp_path):
         "error": None,
     }
     assert manifest["dashboard"]["plotlyjs"] == "inline"
-    assert "<script>" in (bundle / "dashboard.html").read_text()
+    assert "<script>" in (bundle / "dashboard.html").read_text(encoding="utf-8")
 
 
 def test_digest_embeds_the_reports_charts_at_the_dpi_asked(synced, tmp_path):
@@ -2050,7 +2050,7 @@ def test_digest_writes_the_dashboard_as_asked(synced, tmp_path, args, plotlyjs, 
     found = digest("qa", *DATASET, "--out", str(tmp_path), *args)
     assert found["dashboard"]["plotlyjs"] == plotlyjs
     assert found["dashboard"]["static"] is static
-    page = Path(found["dashboard"]["path"]).read_text()
+    page = Path(found["dashboard"]["path"]).read_text(encoding="utf-8")
     if static:
         assert "<script" not in page and "<svg " in page
     else:
@@ -2326,7 +2326,7 @@ def test_digest_findings_attaches_them_to_a_bundle(synced, tmp_path):
     assert [n["text"] for n in found["findings"]["check"]["missing"]] == ["123,456.789"]
     assert found["report"]["path"] == str(Path(bundle) / "report.pdf")
     assert found["report"]["error"] is None and found["dashboard"]["error"] is None
-    page = Path(found["dashboard"]["path"]).read_text()
+    page = Path(found["dashboard"]["path"]).read_text(encoding="utf-8")
     assert "Authored by A. Author." in page and "123,456.789" in page
     manifest = json.loads((Path(bundle) / "manifest.json").read_text())
     assert found["report"]["n_pages"] == manifest["report"]["n_pages"]
@@ -2385,7 +2385,7 @@ def test_check_findings_lists_the_numbers_summary_json_does_not_hold(synced, tmp
     }
     shown = text("check-findings", bundle, code=1)
     assert shown.splitlines() == [
-        f"1 of 2 number(s) of {bundle}/findings.md are not in summary.json:",
+        f"1 of 2 number(s) of {Path(bundle) / 'findings.md'} are not in summary.json:",
         '  line 6, column 13: "123,456.789" in "- Invented: 123,456.789."',
     ]
 
@@ -2397,7 +2397,7 @@ def test_check_findings_passes_findings_whose_numbers_are_held(synced, tmp_path)
     found = payload("check-findings", bundle)
     assert (found["ok"], found["n_numbers"], found["missing"]) == (True, 1, [])
     assert text("check-findings", bundle) == (
-        f"All 1 number(s) of {bundle}/findings.md are in summary.json.\n"
+        f"All 1 number(s) of {Path(bundle) / 'findings.md'} are in summary.json.\n"
     )
 
 
@@ -2432,8 +2432,9 @@ def test_install_skill_writes_the_skill_and_prints_where(tmp_path):
     assert found == {"name": "mascope-viz", "path": str(target)}
     assert target.read_text(encoding="utf-8") == SKILL.read_text(encoding="utf-8")
     shown = text("install-skill", "--dir", str(tmp_path / "skills"), "--name", "viz")
-    assert f"at {tmp_path}/skills/viz/SKILL.md" in shown
-    assert (tmp_path / "skills" / "viz" / "SKILL.md").exists()
+    target = tmp_path / "skills" / "viz" / "SKILL.md"
+    assert f"at {target}" in shown
+    assert target.exists()
 
 
 def test_install_skill_replaces_an_earlier_copy(tmp_path):
@@ -2447,7 +2448,9 @@ def test_install_skill_replaces_an_earlier_copy(tmp_path):
 def test_install_skill_writes_into_the_users_skills_directory_by_default(
     tmp_path, monkeypatch
 ):
+    # The home directory: HOME, and on Windows USERPROFILE
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     found = payload("install-skill")
     target = tmp_path / ".claude" / "skills" / "mascope-viz" / "SKILL.md"
     assert found["path"] == str(target) and target.exists()
