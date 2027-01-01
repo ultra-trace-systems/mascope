@@ -104,7 +104,7 @@ describe('the narrow ledger', () => {
   })
 
   it('reads every rule it holds', () => {
-    expect(parseNarrowRules()).toHaveLength(52)
+    expect(parseNarrowRules()).toHaveLength(58)
   })
 
   // The rules for a ledger with no lens are as they were: a lens's rules are
@@ -177,7 +177,8 @@ describe('the narrow ledger', () => {
       '.ledger .col-level',
       '.ledger .col-samples',
       '.ledger .col-across',
-      '.ledger .intensity-bar'
+      '.ledger .intensity-bar',
+      '.ledger .compound-listing .listing-source'
     ])
   })
 
@@ -397,6 +398,12 @@ describe('the narrow ledger', () => {
           read('.ledger .p-datatable-thead > tr > th', 'padding-inline'),
           read('.ledger .compound-formula .formula', 'font-size'),
           read('.ledger .compound-listing', 'max-width'),
+          read('.ledger .compound-listing .listing-source', 'display'),
+          read('.ledger .compound-listing .listing-name', 'flex-shrink'),
+          read('.ledger .compound-listing .listing-name', 'min-width'),
+          read('.ledger .compound-listing .listing-tag', 'min-width'),
+          read('.ledger .compound-listing .listing-tag', 'overflow'),
+          read('.ledger .compound-listing .listing-tag', 'text-overflow'),
           read(text, 'max-width'),
           read(text, 'overflow'),
           read(text, 'text-overflow')
@@ -404,8 +411,22 @@ describe('the narrow ledger', () => {
         `at ${width} px`
       ).toEqual(
         last
-          ? ['0.15rem', '0.15rem', '0.82rem', '8rem', '6.75rem', 'hidden', 'ellipsis']
-          : Array(7).fill(undefined)
+          ? [
+              '0.15rem',
+              '0.15rem',
+              '0.82rem',
+              '8rem',
+              'none',
+              '1000',
+              '3rem',
+              '0',
+              'hidden',
+              'ellipsis',
+              '6.75rem',
+              'hidden',
+              'ellipsis'
+            ]
+          : Array(13).fill(undefined)
       )
     }
   })

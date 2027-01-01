@@ -225,6 +225,22 @@
   .ledger .compound-listing {
     max-width: 8rem;
   }
+  /* Written in full, the name keeps this width for itself: its list is left to
+     the hover, as it is where names are folded. */
+  .ledger .compound-listing .listing-source {
+    display: none;
+  }
+  /* The name narrows first, but to 3 rem and no further; then its tags are cut,
+     so neither runs over the Ion column. The hover gives both. */
+  .ledger .compound-listing .listing-name {
+    flex-shrink: 1000;
+    min-width: 3rem;
+  }
+  .ledger .compound-listing .listing-tag {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 /* Under a lens: the same steps, each 96 px sooner, in the same order. */
@@ -342,5 +358,17 @@
   }
   .ledger.under-lens .compound-listing {
     max-width: 8rem;
+  }
+  .ledger.under-lens .compound-listing .listing-source {
+    display: none;
+  }
+  .ledger.under-lens .compound-listing .listing-name {
+    flex-shrink: 1000;
+    min-width: 3rem;
+  }
+  .ledger.under-lens .compound-listing .listing-tag {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
