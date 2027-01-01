@@ -96,7 +96,9 @@ entries on the collection. The arrows on either side of the batch step to the
 previous or next batch in the order the sidebar lists them. The arrows on
 either side of the sample step through the batch's samples in the order the
 *Samples* pane shows them, sorted and filtered as you left it, and the
-spectrum follows. An arrow is greyed out at either end of its list; its
+spectrum follows. When the *Samples* pane's search hides the open sample,
+the right arrow steps to the first sample the pane shows. An arrow is greyed
+out at either end of its list, or when there is nothing to step to; its
 tooltip says why.
 
 ### The sidebar and its outline
