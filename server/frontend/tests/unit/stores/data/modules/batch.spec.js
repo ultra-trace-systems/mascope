@@ -62,7 +62,7 @@ describe('batch store: assignment settings', () => {
 })
 
 // A batch made from a sample filter keeps it as its recipe. A refusal of any
-// of the four is the dialog's to say (docs/dev/sample_filters_and_metadata.md,
+// of the calls is the dialog's to say (docs/dev/sample_filters_and_metadata.md,
 // section 4.3).
 describe('batch store: a batch from a filter', () => {
   const filter = { v: 1, polarity: ['+'] }
@@ -80,6 +80,14 @@ describe('batch store: a batch from a filter', () => {
     expect(config).toMatchObject({ type: 'create_batch_from_filter', errors: 'inline' })
     // Given up on, it would make the batch all the same.
     expect(config.timeout).toBeGreaterThan(20_000)
+  })
+
+  it('reads one batch as the server has it now', () => {
+    useBatch().readNow({ sample_batch_id: 'b-1' })
+
+    const [url, config] = get.mock.calls.at(-1)
+    expect(url).toBe('/sample/batches/b-1')
+    expect(config).toMatchObject({ use: 'read', type: 'read_batch', errors: 'inline' })
   })
 
   it('PUTs the filter a batch is refreshed from', () => {

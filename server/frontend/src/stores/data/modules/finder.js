@@ -177,14 +177,36 @@ export const useFinder = defineStore('app.data.finder', () => {
    * recipe, and is refreshed from it, which appends what it does not hold yet.
    * A batch that has this filter already is only refreshed.
    *
-   * @param {object} batch - the batch, as the batch list serves it
+   * A refused refresh adds nothing, so the batch gets the filter it had back.
+   * Where it cannot (it had none, or the server is out of reach), the failure
+   * says so: `filterKept` is true, and the batch's next refresh adds what this
+   * filter finds.
+   *
+   * @param {object} batch - its `sample_batch_id`, and the `source_filter` it
+   *   has now
    */
   async function addToBatch({ sample_batch_id, source_filter }) {
     const batches = useBatch()
-    if (!source_filter || !filtersEqual(source_filter.filter, filter.value)) {
-      await batches.saveRecipe({ sample_batch_id, filter: filter.value })
+    const own = source_filter?.filter ?? null
+    const replaces = !own || !filtersEqual(own, filter.value)
+    if (replaces) await batches.saveRecipe({ sample_batch_id, filter: filter.value })
+    try {
+      await batches.refresh({ sample_batch_id })
+    } catch (failure) {
+      if (replaces) failure.filterKept = !(await giveBack({ sample_batch_id, filter: own }))
+      throw failure
     }
-    await batches.refresh({ sample_batch_id })
+  }
+  /** Give a batch the filter it had back. Answers whether it has it. */
+  async function giveBack({ sample_batch_id, filter }) {
+    if (!filter) return false
+    try {
+      await useBatch().saveRecipe({ sample_batch_id, filter })
+      return true
+    } catch (error) {
+      logger.error(`failed to give the batch its filter back: ${error}`)
+      return false
+    }
   }
 
   // The next person to sign in in this tab starts with nothing of the last

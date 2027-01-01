@@ -288,8 +288,8 @@ Two buttons turn the filter into a batch:
   filter finds more than 100 samples, Mascope asks you to confirm the number
   first.
 - **Add to the open batch** copies them into the batch you had open. Samples it
-  already has are not added twice. The batch takes the filter as its own, in
-  place of one it had.
+  already has are not added twice, and samples you deleted from it stay out. The
+  batch takes the filter as its own, in place of one it had.
 
 Both run in the background, with a notification when the samples are in. A
 button that is greyed out says why in its tooltip. To take only some of the

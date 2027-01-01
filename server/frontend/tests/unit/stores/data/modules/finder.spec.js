@@ -311,6 +311,51 @@ describe('the two actions', () => {
     await expect(useFinder().addToBatch({ sample_batch_id: 'b1' })).rejects.toThrow('locked')
     expect(mocks.batch.refresh).not.toHaveBeenCalled()
   })
+
+  // The filter goes first, so a refused refresh would leave the batch with one
+  // whose samples were never added.
+  describe('when the refresh is refused', () => {
+    const OWN = { v: 1, polarity: ['-'] }
+    const refused = async (source_filter) => {
+      const store = useFinder()
+      store.toggle('polarity', '+')
+      const refusal = new Error('already being added')
+      mocks.batch.refresh.mockRejectedValue(refusal)
+      const failure = await store
+        .addToBatch({ sample_batch_id: 'b1', source_filter })
+        .catch((error) => error)
+      expect(failure).toBe(refusal)
+      return failure
+    }
+    const saved = () => mocks.batch.saveRecipe.mock.calls.map(([recipe]) => recipe)
+
+    it('give the batch its own filter back', async () => {
+      const failure = await refused({ filter: OWN })
+      expect(saved()).toEqual([
+        { sample_batch_id: 'b1', filter: { v: 1, polarity: ['+'] } },
+        { sample_batch_id: 'b1', filter: OWN }
+      ])
+      expect(failure.filterKept).toBe(false)
+    })
+
+    it('say the batch kept this one where its own did not go back', async () => {
+      mocks.batch.saveRecipe
+        .mockResolvedValueOnce()
+        .mockRejectedValueOnce(new Error('out of reach'))
+      expect((await refused({ filter: OWN })).filterKept).toBe(true)
+    })
+
+    it('say so where the batch had none to give back', async () => {
+      expect((await refused(null)).filterKept).toBe(true)
+      expect(saved()).toHaveLength(1)
+    })
+
+    it('leave a batch that has this filter already as it is', async () => {
+      const failure = await refused({ filter: { v: 1, polarity: ['+'] } })
+      expect(saved()).toEqual([])
+      expect(failure.filterKept).toBeUndefined()
+    })
+  })
 })
 
 describe('signing out', () => {
