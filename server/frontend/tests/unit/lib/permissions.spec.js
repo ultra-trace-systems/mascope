@@ -5,9 +5,11 @@ import {
   canCalibrateInstrument,
   canCalibrateInstruments,
   canEditWorkspace,
+  instrumentUploadBlockedReason,
   instrumentWorkspace,
   myLevel,
-  rawFileBlockedReason
+  rawFileBlockedReason,
+  uploadBlockedReason
 } from '@/lib/permissions'
 
 // Shape of a record from GET /api/workspaces: the backend names the instrument
@@ -248,5 +250,78 @@ describe('batchInstruments', () => {
   it('returns an empty list when nothing is loaded for the batch', () => {
     expect(batchInstruments(samples, 'b3')).toEqual([])
     expect(batchInstruments(undefined, 'b1')).toEqual([])
+  })
+})
+
+describe('uploadBlockedReason', () => {
+  it('tells a guest why they cannot upload, one in no workspace included', () => {
+    expect(uploadBlockedReason([], guest)).toContain('Guests cannot upload files')
+    expect(uploadBlockedReason([acq('orbion', 'guest')], guest)).toContain('Ask an administrator')
+  })
+
+  it('lets a guest who edits an instrument upload', () => {
+    expect(uploadBlockedReason([acq('orbion', 'editor')], guest)).toBeNull()
+    expect(uploadBlockedReason([legacyAcq('orbion', 'editor')], guest)).toBeNull()
+  })
+
+  it('takes no other workspace for an instrument', () => {
+    const own = { workspace_name: 'Mine', is_system: false, my_role: 'owner' }
+    const fallback = { workspace_name: 'Default', is_system: true, my_role: 'owner' }
+    expect(uploadBlockedReason([own, fallback], guest)).not.toBeNull()
+  })
+
+  it('lets editors, admins and superusers upload', () => {
+    expect(uploadBlockedReason([], editor)).toBeNull()
+    expect(uploadBlockedReason([], admin)).toBeNull()
+    expect(uploadBlockedReason([], { ...guest, is_superuser: true })).toBeNull()
+  })
+
+  it('says nothing while the account or the workspaces are unknown', () => {
+    expect(uploadBlockedReason(null, guest)).toBeNull()
+    expect(uploadBlockedReason([], null)).toBeNull()
+  })
+})
+
+describe('instrumentUploadBlockedReason', () => {
+  const instruments = [{ instrument: 'orbion' }]
+  const reason = (workspaces, user, name = 'orbion') =>
+    instrumentUploadBlockedReason(workspaces, user, name, instruments)
+
+  it('names the role and the workspace to a guest of it', () => {
+    expect(reason([acq('orbion', 'guest')], editor)).toBe(
+      'Uploading files of orbion needs the editor role in the workspace Acquisitions orbion.'
+    )
+  })
+
+  it('says the same to a global editor outside it, whatever the case', () => {
+    expect(reason([], editor, 'Orbion')).toContain('the workspace Acquisitions Orbion')
+  })
+
+  it('lets an editor of the instrument upload, a global guest too', () => {
+    expect(reason([acq('orbion', 'editor')], guest)).toBeNull()
+  })
+
+  it('leaves a new instrument to global editors', () => {
+    expect(reason([], editor, 'new-1')).toBeNull()
+    expect(reason([acq('orbion', 'editor')], guest, 'new-1')).toContain(
+      'new-1 is not an instrument'
+    )
+  })
+
+  it('knows an instrument by its workspace when no file is listed', () => {
+    expect(instrumentUploadBlockedReason([acq('new-1', 'guest')], editor, 'new-1', [])).toContain(
+      'Acquisitions new-1'
+    )
+  })
+
+  it('lets admins and superusers upload to any', () => {
+    expect(reason([], admin)).toBeNull()
+    expect(reason([], { ...guest, is_superuser: true })).toBeNull()
+  })
+
+  it('says nothing while the account, the workspaces or the name are unknown', () => {
+    expect(reason(null, guest)).toBeNull()
+    expect(reason([], null)).toBeNull()
+    expect(reason([], guest, '')).toBeNull()
   })
 })

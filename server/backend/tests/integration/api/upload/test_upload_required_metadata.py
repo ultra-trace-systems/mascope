@@ -45,8 +45,12 @@ def _every_other_check_passes(monkeypatch):
 
 @pytest.fixture
 def filename() -> str:
-    """A name of this test's own, to find its upload in the shared spool by."""
-    return f"required-metadata-{gen_test_id(12)}.h5"
+    """A name of this test's own, to find its upload in the shared spool by.
+
+    It starts with an instrument, which a name has to for the upload to be
+    created.
+    """
+    return f"reqmeta-tof_{gen_test_id(12)}.h5"
 
 
 def _b64(value: str) -> str:
@@ -188,8 +192,6 @@ async def test_a_completed_upload_is_processed_under_its_name(
         headers=_create_headers(
             **metadata,
             type="application/octet-stream",
-            # Reported, so the name need not start with an instrument the
-            # server already has.
             instrument="reqmeta-tof",
         ),
     )

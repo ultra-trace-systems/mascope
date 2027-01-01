@@ -63,7 +63,12 @@ const processed = computed(() => {
     ionization: []
   }
   const valid = []
+  // Files the account may not upload, by the reason: nothing chosen here
+  // would change it, so they are asked nothing and never sent.
+  const refused = new Map()
+  const refuse = (file, reason) => refused.set(reason, [...(refused.get(reason) ?? []), file])
   props.files.forEach((file) => {
+    if (app.uppy.blockedReason) return refuse(file, app.uppy.blockedReason)
     // parse filename
     const prefix = file.name.split('_')[0]
     const prefixType = instrumentClass(prefix)
@@ -77,6 +82,8 @@ const processed = computed(() => {
       invalid.orbi.push(file)
       validInstrumentName = false
     }
+    const reason = validInstrumentName && app.uppy.blockedReasonFor(prefix)
+    if (reason) return refuse(file, reason)
     let validIonization = true
     if (
       !server.can(TOKENLESS_UPLOADS) &&
@@ -89,7 +96,7 @@ const processed = computed(() => {
       valid.push(file)
     }
   })
-  return { invalid, valid }
+  return { invalid, valid, refused: [...refused].map(([reason, files]) => ({ reason, files })) }
 })
 
 const count = computed(() => ({
@@ -112,9 +119,17 @@ const chosenInstruments = computed(() =>
   ].filter((name) => isValidInstrumentName(name))
 )
 
+// Why the account may not upload to the instrument chosen for a class.
+const chosenBlocked = computed(() => ({
+  tof: isValidInstrumentName(instrument.tof) ? app.uppy.blockedReasonFor(instrument.tof) : null,
+  orbi: isValidInstrumentName(instrument.orbi) ? app.uppy.blockedReasonFor(instrument.orbi) : null
+}))
+
 const newInstruments = computed(() =>
   chosenInstruments.value.filter(
-    (name) => !app.data.instrument.list.some((known) => known.instrument === name)
+    (name) =>
+      !app.uppy.blockedReasonFor(name) &&
+      !app.data.instrument.list.some((known) => known.instrument === name)
   )
 )
 
@@ -127,21 +142,27 @@ watch(
   () => (confirmedNew.value = false)
 )
 
-const invalid = computed(() => {
-  const invalidOrbi =
-    processed.value.invalid.orbi.length > 0 && !isValidInstrumentName(instrument.orbi)
-  const invalidTof =
-    processed.value.invalid.tof.length > 0 && !isValidInstrumentName(instrument.tof)
-  const unconfirmedNew = newInstruments.value.length > 0 && !confirmedNew.value
-  const invalidIonization =
-    processed.value.invalid.ionization.length > 0 && !validIonizationSelection.value
-  const noFiles =
+// True when every file is one the account may not upload.
+const nothingToSend = computed(
+  () =>
     processed.value.invalid.tof.length +
       processed.value.invalid.orbi.length +
       processed.value.invalid.ionization.length +
-      processed.value.valid.length ==
+      processed.value.valid.length ===
     0
-  return invalidOrbi || invalidTof || unconfirmedNew || invalidIonization || noFiles
+)
+
+const invalid = computed(() => {
+  const invalidOrbi =
+    processed.value.invalid.orbi.length > 0 &&
+    (!isValidInstrumentName(instrument.orbi) || !!chosenBlocked.value.orbi)
+  const invalidTof =
+    processed.value.invalid.tof.length > 0 &&
+    (!isValidInstrumentName(instrument.tof) || !!chosenBlocked.value.tof)
+  const unconfirmedNew = newInstruments.value.length > 0 && !confirmedNew.value
+  const invalidIonization =
+    processed.value.invalid.ionization.length > 0 && !validIonizationSelection.value
+  return invalidOrbi || invalidTof || unconfirmedNew || invalidIonization || nothingToSend.value
 })
 
 // handle file selection
@@ -224,6 +245,18 @@ const cancel = () => {
 
 <template>
   <Dialog :visible="active" modal header="Resolve issues with uploaded files">
+    <!-- NOT THIS ACCOUNT'S TO UPLOAD -->
+    <template v-if="processed.refused.length > 0">
+      <h3>Files you cannot upload</h3>
+      <template v-for="{ reason, files: refusedFiles } in processed.refused" :key="reason">
+        <Message severity="error" icon="pi pi-lock" :closable="false">{{ reason }}</Message>
+        <ul>
+          <li v-for="file in refusedFiles" :key="file.name">
+            {{ file.name }}
+          </li>
+        </ul>
+      </template>
+    </template>
     <!-- TOF FILES -->
     <template v-if="processed.invalid.tof.length > 0">
       <h3>Invalid TOF Files</h3>
@@ -269,6 +302,15 @@ const cancel = () => {
             An instrument name is 1 to 64 letters, digits and hyphens. The underscore separates the
             instrument from the rest of a file name, so it cannot be part of one.
           </i>
+        </Message>
+        <Message
+          v-if="chosenBlocked.tof"
+          severity="error"
+          icon="pi pi-lock"
+          :closable="false"
+          style="margin-bottom: 2rem"
+        >
+          {{ chosenBlocked.tof }}
         </Message>
       </div>
     </template>
@@ -317,6 +359,15 @@ const cancel = () => {
             An instrument name is 1 to 64 letters, digits and hyphens. The underscore separates the
             instrument from the rest of a file name, so it cannot be part of one.
           </i>
+        </Message>
+        <Message
+          v-if="chosenBlocked.orbi"
+          severity="error"
+          icon="pi pi-lock"
+          :closable="false"
+          style="margin-bottom: 2rem"
+        >
+          {{ chosenBlocked.orbi }}
         </Message>
       </div>
     </template>
@@ -407,8 +458,19 @@ const cancel = () => {
     </template>
     <!-- CONFIRM -->
     <menu style="justify-content: flex-end">
-      <Button label="Cancel" icon="pi pi-times" severity="secondary" @click="cancel" />
-      <Button label="Save" icon="pi pi-save" :disabled="invalid" @click="upload" />
+      <Button
+        :label="nothingToSend ? 'Close' : 'Cancel'"
+        icon="pi pi-times"
+        severity="secondary"
+        @click="cancel"
+      />
+      <Button
+        v-if="!nothingToSend"
+        label="Save"
+        icon="pi pi-save"
+        :disabled="invalid"
+        @click="upload"
+      />
     </menu>
 
     <DialogIonizationOp v-model:visible="ionizationDialogVisible" />

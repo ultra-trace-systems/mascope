@@ -747,11 +747,19 @@ const currentPageReportTemplate =
             </div>
           </div>
           <div class="bottom-section">
-            <i class="info-line">
+            <i v-if="app.uppy.blockedReason" class="info-line">
+              <span class="pi pi-lock" /><span>{{ app.uppy.blockedReason }}</span>
+            </i>
+            <i v-else class="info-line">
               <span class="pi pi-file-arrow-up" /><span>Drag sample files here to upload them</span>
             </i>
             <menu class="bottom-menu">
-              <Button id="uppy-upload-trigger" label="Upload" icon="pi pi-file-arrow-up" />
+              <Button
+                id="uppy-upload-trigger"
+                label="Upload"
+                icon="pi pi-file-arrow-up"
+                :disabled="!!app.uppy.blockedReason"
+              />
               <Button
                 v-tooltip.top="processBlockedReason"
                 label="Process selected"

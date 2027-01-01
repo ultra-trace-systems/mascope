@@ -78,6 +78,7 @@ from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
 from mascope_backend.api.new.auth.access_token.service import get_access_token
 from mascope_backend.api.new.auth.dependencies import current_active_user
 from mascope_backend.api.new.auth.devices.service import record_reported_instrument
+from mascope_backend.api.new.auth.exceptions import ForbiddenAccessException
 from mascope_backend.api.new.axis_fingerprint.routes import (
     sample_file_axis_fingerprint_router,
 )
@@ -807,6 +808,75 @@ async def check_upload_matches_the_instrument_class(
         )
 
 
+async def check_upload_access(instrument: str, user) -> None:
+    """Refuse an upload from an account that may not add to the instrument.
+
+    An instrument with a workspace asks for editor in it. One without asks for
+    the global editor role: the upload creates its workspace, and makes the
+    account its owner.
+
+    :param instrument: The instrument the upload is filed under.
+    :type instrument: str
+    :param user: The uploading account.
+    :raises ForbiddenAccessException: 403, saying which role is missing.
+    """
+    try:
+        await check_instrument_workspace_access(
+            instrument, user, "editor", allow_new=True
+        )
+    except ForbiddenAccessException as refused:
+        raise ForbiddenAccessException(
+            f"Uploading files of instrument '{instrument}' needs the editor "
+            "role in its workspace, or your account's own role to be editor "
+            "when the instrument is new to this server."
+        ) from refused
+
+
+async def check_upload_admission(
+    uploaded_name: str, reported: str | None, user
+) -> tuple[str, str]:
+    """Where an upload is filed, once it may be filed there.
+
+    Asked when a resumable upload is created, before any of its bytes are
+    sent, and again when it completes, since the answer can change in between.
+
+    The role comes before what is said of the instrument, so an account that
+    may not upload to it is told nothing else about it.
+
+    :param uploaded_name: The file's name as uploaded (base name only).
+    :type uploaded_name: str
+    :param reported: The instrument the uploader reported, cleaned, or None.
+    :type reported: str | None
+    :param user: The uploading account.
+    :return: The name the file is stored under and its instrument.
+    :rtype: tuple[str, str]
+    :raises ForbiddenAccessException: The account may not upload to it.
+    :raises ValueError: The name places no instrument, or the file is of
+        another class than the instrument's.
+    """
+    # The upload is filed under the instrument the agent reports with it,
+    # and stored under a name that starts with it; without one, under the
+    # first segment of its name, as before (see file_upload_name).
+    stored_name, instrument = file_upload_name(uploaded_name, reported)
+    validate_instrument_name(instrument)
+    await check_upload_access(instrument, user)
+    # A reported instrument is the agent's to name, whatever it is called; one
+    # read off the file name has to be one the server can already place.
+    if not reported:
+        await check_instrument_taken_from_a_file_name(instrument)
+    await check_upload_matches_the_instrument_class(instrument, uploaded_name)
+    return stored_name, instrument
+
+
+def _uploaded_name(metadata: dict) -> str:
+    """The base name of an upload, from either key it may come under.
+
+    The keys are those `_reject_incomplete_metadata` lets an upload in with.
+    Only the base name is taken, so that a name cannot carry a path.
+    """
+    return os.path.basename(metadata.get("filename") or metadata["name"])
+
+
 @sample_files_router.post("/upload")
 @api_route(status_code=201, token_access=True)
 async def upload_sample_files_route(
@@ -837,12 +907,7 @@ async def upload_sample_files_route(
             raise ValueError("Upload filename must not be empty")
         # Normalize to basename to prevent path traversal
         f.filename = os.path.basename(f.filename)
-        instrument = get_instrument_name(f.filename)
-        await check_instrument_taken_from_a_file_name(instrument)
-        await check_upload_matches_the_instrument_class(instrument, f.filename)
-        await check_instrument_workspace_access(
-            instrument, user, "editor", allow_new=True
-        )
+        await check_upload_admission(f.filename, None, user)
 
     # Validate files using Pydantic model
     validated_files = SampleFilesUpload(files=files)
@@ -929,30 +994,16 @@ def get_upload_handler(
     """
 
     async def handler(file_path: str, metadata: dict):
-        # Sanitize filenames to prevent path traversal. The name comes under
-        # either key `_reject_incomplete_metadata` lets an upload in with.
-        uploaded_name = os.path.basename(metadata.get("filename") or metadata["name"])
+        uploaded_name = _uploaded_name(metadata)
         source_filename = os.path.basename(
             metadata.get("source_filename") or uploaded_name
         )
 
-        # The upload is filed under the instrument the agent reports with it,
-        # and stored under a name that starts with it; without one, under the
-        # first segment of its name, as before (see file_upload_name).
+        # Asked at the upload's creation too. What it was told then may have
+        # changed while the bytes arrived: a role taken away, an instrument
+        # that has since been given the other class.
         reported = reported_instrument_or_none(metadata.get("instrument"))
-        stored_name, instrument = file_upload_name(uploaded_name, reported)
-
-        # Check per-instrument access. A reported instrument is the agent's to
-        # name, whatever it is called; one read off the file name has to be one
-        # the server can already place.
-        if reported:
-            validate_instrument_name(instrument)
-        else:
-            await check_instrument_taken_from_a_file_name(instrument)
-        await check_upload_matches_the_instrument_class(instrument, uploaded_name)
-        await check_instrument_workspace_access(
-            instrument, user, "editor", allow_new=True
-        )
+        stored_name, _ = await check_upload_admission(uploaded_name, reported, user)
 
         # Rename file from temporary name to the name it is stored under
         dest_path = os.path.join(os.path.dirname(file_path), stored_name)
@@ -1218,7 +1269,7 @@ def _reject_unusable_acquisition_record(metadata: dict) -> None:
         ) from unusable
 
 
-async def _tus_pre_create_hook(metadata: dict, upload_info: dict) -> None:
+async def _tus_pre_create_hook(metadata: dict, upload_info: dict, user) -> None:
     """Refuse a tus upload at creation, before any bytes are transferred.
 
     tuspyserver marks an upload complete once its final chunk is written and
@@ -1228,11 +1279,12 @@ async def _tus_pre_create_hook(metadata: dict, upload_info: dict) -> None:
     therefore runs here, at creation - the metadata fields an upload needs
     later, the per-upload size cap, the free-space floor (with a sweep of
     abandoned partials first, so reclaimed space counts toward it), an
-    acquisition record that cannot be kept, and converter availability, so an
-    upload started while no converter is connected is turned away up front
-    instead of transferred in full and then dropped.
+    acquisition record that cannot be kept, the account's role and the
+    instrument the upload names (`check_upload_admission`), and converter
+    availability, so an upload started while no converter is connected is
+    turned away up front instead of transferred in full and then dropped.
 
-    The free-space floor comes last, after the only check that awaits.
+    The free-space floor comes last, after every check that awaits.
     tuspyserver creates the spool entry right after this hook without giving
     up the event loop, so no other creation in this worker can be admitted
     between the floor's reading of the claims and this upload's own claim.
@@ -1240,6 +1292,11 @@ async def _tus_pre_create_hook(metadata: dict, upload_info: dict) -> None:
     _reject_incomplete_metadata(metadata)
     _reject_oversized_upload(metadata, upload_info)
     _reject_unusable_acquisition_record(metadata)
+    await check_upload_admission(
+        _uploaded_name(metadata),
+        reported_instrument_or_none(metadata.get("instrument")),
+        user,
+    )
     _sweep_abandoned_partials()
     await ensure_converter_available()
     _reject_when_disk_is_low(upload_info)
@@ -1261,7 +1318,7 @@ async def _carries_a_body(request: Request) -> bool:
     return False
 
 
-async def get_tus_pre_create_hook(request: Request):
+async def get_tus_pre_create_hook(request: Request, user=Depends(current_active_user)):
     """The admission checks for a creation, which must carry no body.
 
     tuspyserver takes a creation's body as the upload's first bytes (the
@@ -1273,6 +1330,7 @@ async def get_tus_pre_create_hook(request: Request):
     a PATCH.
 
     :param request: The creation request.
+    :param user: The account creating the upload, which the hook checks.
     :return: The hook tuspyserver runs on the upload's metadata and size.
     :raises HTTPException: 400 when the request carries a body.
     """
@@ -1284,7 +1342,11 @@ async def get_tus_pre_create_hook(request: Request):
                 "file's bytes in PATCH requests to the upload's location."
             ),
         )
-    return _tus_pre_create_hook
+
+    async def admit(metadata: dict, upload_info: dict) -> None:
+        await _tus_pre_create_hook(metadata, upload_info, user)
+
+    return admit
 
 
 _tus_upload_router = create_tus_router(

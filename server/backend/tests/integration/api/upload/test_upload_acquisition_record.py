@@ -310,6 +310,7 @@ async def test_a_registration_whose_record_is_no_record_still_registers_the_file
 @pytest.fixture
 def an_open_door(monkeypatch):
     """Every other admission check passing, so a refusal is the record's."""
+    monkeypatch.setattr(files_routes, "check_upload_admission", AsyncMock())
     monkeypatch.setattr(files_routes, "ensure_converter_available", AsyncMock())
     monkeypatch.setattr(files_routes, "_sweep_abandoned_partials", lambda: None)
     monkeypatch.setattr(files_routes, "_reject_when_disk_is_low", lambda info: None)
@@ -327,7 +328,7 @@ def _upload(**metadata) -> dict:
 @pytest.mark.asyncio
 async def test_an_upload_with_a_record_is_let_in(an_open_door):
     await files_routes._tus_pre_create_hook(
-        _upload(acquisition=json.dumps(RECORD)), {"size": 10}
+        _upload(acquisition=json.dumps(RECORD)), {"size": 10}, user=None
     )
 
 
@@ -353,7 +354,7 @@ async def test_an_upload_whose_record_cannot_be_kept_is_refused_when_it_is_creat
     the file again without the record."""
     with pytest.raises(HTTPException) as refused:
         await files_routes._tus_pre_create_hook(
-            _upload(acquisition=document), {"size": 10}
+            _upload(acquisition=document), {"size": 10}, user=None
         )
 
     assert refused.value.status_code == 422
@@ -367,7 +368,9 @@ async def test_an_upload_whose_record_cannot_be_kept_is_refused_when_it_is_creat
 @pytest.mark.asyncio
 async def test_an_upload_is_not_refused_over_a_hash_that_is_none(an_open_door):
     """There is no agent-side second try for a hash, so nothing to refuse to."""
-    await files_routes._tus_pre_create_hook(_upload(sha256="not-a-hash"), {"size": 10})
+    await files_routes._tus_pre_create_hook(
+        _upload(sha256="not-a-hash"), {"size": 10}, user=None
+    )
 
 
 # ---------------------------------------------------------------------------

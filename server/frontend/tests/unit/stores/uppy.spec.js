@@ -6,15 +6,27 @@ import { createPinia, setActivePinia } from 'pinia'
 // token, unless the server announces that it keeps a file without one for
 // someone to choose its chemistry.
 
-const state = vi.hoisted(() => ({ tokenless: false, pending: false, push: vi.fn() }))
+const state = vi.hoisted(() => ({
+  tokenless: false,
+  pending: false,
+  push: vi.fn(),
+  user: null,
+  workspaces: { list: [], pending: false, error: null }
+}))
 
 vi.mock('@/api', () => ({ api: { socket: { id: 'sid' } } }))
 vi.mock('@/lib/runtime.js', () => ({ runtime: { api_path: '' } }))
 vi.mock('@/lib/features', () => ({ maxUploadBytes: 10 * 1024 ** 3 }))
-vi.mock('@/stores/auth', () => ({ useAuth: () => ({ requirePasswordChange: vi.fn() }) }))
-vi.mock('@/stores/data/modules/instrument', () => ({
-  useInstrument: () => ({ typeOf: (name) => (name === 'Orbi-1' ? 'orbi' : null) })
+vi.mock('@/stores/auth', () => ({
+  useAuth: () => ({ requirePasswordChange: vi.fn(), user: state.user })
 }))
+vi.mock('@/stores/data/modules/instrument', () => ({
+  useInstrument: () => ({
+    typeOf: (name) => (name === 'Orbi-1' ? 'orbi' : null),
+    list: [{ instrument: 'Orbi-1' }]
+  })
+}))
+vi.mock('@/stores/data/modules/workspace', () => ({ useWorkspace: () => state.workspaces }))
 vi.mock('@/stores/data/modules/ionization', () => ({
   useIonizationMode: () => ({ list: [{ ionization_mode_token: 'NO3' }], pending: state.pending })
 }))
@@ -382,5 +394,59 @@ describe('upload store: whether an upload is running', () => {
     uppy.cancelAll()
 
     expect(store.uploading).toBe(false)
+  })
+})
+
+describe('upload store: what the account may upload', () => {
+  const NAME = 'Orbi-1_NO3_001.raw'
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    state.tokenless = false
+    state.user = { role_id: 200 }
+    state.workspaces = { list: [], pending: false, error: null }
+  })
+  afterEach(() => {
+    state.user = null
+  })
+
+  const member = (my_role) => [
+    { workspace_name: 'Acquisitions Orbi-1', instrument: 'Orbi-1', is_system: true, my_role }
+  ]
+
+  it('hands a file the account may not upload to the dialog', () => {
+    state.workspaces.list = member('guest')
+    const store = useUppy()
+
+    expect(add(store, NAME)).toBe(false)
+    expect(store.invalidFiles.map(({ name }) => name)).toEqual([NAME])
+    expect(store.blockedReasonFor('Orbi-1')).toContain('editor role')
+  })
+
+  it('goes by the instrument a file reports over its name', () => {
+    state.tokenless = true
+    const store = useUppy()
+
+    expect(add(store, 'ambient_001.raw', { instrument: 'Orbi-1' })).toBe(false)
+    expect(add(store, NAME, { instrument: 'Lab-2' })).toBe(true)
+  })
+
+  it('lets an editor of the instrument through', () => {
+    state.workspaces.list = member('editor')
+    expect(add(useUppy(), NAME)).toBe(true)
+  })
+
+  it('says why a guest in no workspace cannot upload, once that is known', () => {
+    state.user = { role_id: 100 }
+    expect(useUppy().blockedReason).toContain('Guests cannot upload files')
+
+    for (const unknown of [{ pending: true }, { error: new Error('down') }]) {
+      setActivePinia(createPinia())
+      state.workspaces = { list: [], pending: false, error: null, ...unknown }
+      const store = useUppy()
+      expect(store.blockedReason).toBeNull()
+      expect(add(store, NAME)).toBe(true)
+    }
   })
 })

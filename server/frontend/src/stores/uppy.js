@@ -7,6 +7,7 @@ import Tus from '@uppy/tus'
 import { useAuth } from './auth'
 import { useInstrument } from './data/modules/instrument'
 import { useIonizationMode } from './data/modules/ionization'
+import { useWorkspace } from './data/modules/workspace'
 import { TOKENLESS_UPLOADS, useServer } from './server'
 import { useUi } from './ui'
 
@@ -14,6 +15,7 @@ import { api } from '@/api'
 import { browserTimezone } from '@/lib/browserTimezone'
 import { maxUploadBytes } from '@/lib/features'
 import { hasIonizationToken } from '@/lib/ionizationModes'
+import { instrumentUploadBlockedReason, uploadBlockedReason } from '@/lib/permissions'
 import { runtime } from '@/lib/runtime.js'
 import { genId, isValidInstrumentName } from '@/lib/utils'
 
@@ -23,7 +25,32 @@ const FILE_UPLOAD_EXTENSIONS = ['.h5', '.raw']
 function validateFile(file) {
   const validInstrument = validateInstrument(file)
   const validIonization = validateIonization(file)
-  return validInstrument && validIonization
+  // The upload dialog says which role is missing. The server refuses the
+  // upload in any case.
+  const allowed = !blockedReasonFor(file.meta?.instrument || file.name.split('_')[0])
+  return validInstrument && validIonization && allowed
+}
+
+// The caller's workspaces, or null while they are not known: an empty list
+// that did load says the account belongs to none.
+function knownWorkspaces() {
+  const { list, pending, error } = useWorkspace()
+  return !list.length && (pending || error) ? null : list
+}
+
+/**
+ * Why the account may not upload files of an instrument, or null.
+ *
+ * @param {string} instrument - the instrument's name
+ * @returns {string|null}
+ */
+function blockedReasonFor(instrument) {
+  return instrumentUploadBlockedReason(
+    knownWorkspaces(),
+    useAuth().user,
+    instrument,
+    useInstrument().list
+  )
 }
 
 function validateInstrument(file) {
@@ -57,6 +84,9 @@ export const useUppy = defineStore('app.uppy', () => {
   const ui = useUi()
 
   const invalidFiles = ref([])
+
+  // Why the account may upload nothing at all, or null.
+  const blockedReason = computed(() => uploadBlockedReason(knownWorkspaces(), useAuth().user))
 
   const uppy = new Uppy({
     restrictions: {
@@ -260,5 +290,13 @@ export const useUppy = defineStore('app.uppy', () => {
     }
   }
 
-  return { get, clearInvalid, addFromDialog, invalidFiles, uploading }
+  return {
+    get,
+    clearInvalid,
+    addFromDialog,
+    invalidFiles,
+    uploading,
+    blockedReason,
+    blockedReasonFor
+  }
 })

@@ -119,9 +119,9 @@ async def get_lender_route(
 
     The caller must be a guest of the instrument's workspace, since the
     answer names one of its files. The converter asks with the uploader's
-    token. An instrument with no workspace yet is let through, as the upload
-    routes let it through: its first file is being converted, it has no
-    file to lend, and processing that file makes the workspace.
+    token. An instrument with no workspace yet is let through: its first
+    file is being converted, it has no file to lend, and processing that
+    file makes the workspace.
 
     :param query_params: The file's instrument, polarity, start and length.
     :type query_params: LenderQueryParams
