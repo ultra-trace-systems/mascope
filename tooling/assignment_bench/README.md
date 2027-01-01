@@ -42,7 +42,10 @@ uv run python tooling/assignment_bench/bench.py inspect
      `mascope dev run --instance` does.
   3. It seeds each set's ionization mode, the mode's calibration and
      diagnostic collections, and the set's own collections through the API.
-     It loads the reference lists with `mascope reference seed`.
+     It creates the swap-adduct arm's `[M+Cl]-` mechanism row (negative
+     polarity) when the instance holds none ("The swap-adduct arm's
+     chloride row", below). It loads the reference lists with
+     `mascope reference seed`.
   4. It uploads every file the instance does not hold yet, through the
      resumable upload route, as the File Agent does. Each file goes with its
      SHA-256, which is how a sample file is found again. An upload is tried
@@ -70,6 +73,27 @@ uv run python tooling/assignment_bench/bench.py inspect
   forget what it holds.
 - **`init --rebuild`** drops the env's database and filestore, then builds
   again.
+- **The swap-adduct arm's chloride row.** The arm (`--decoys`, step 5 of a
+  run) searches each channel of a sample's mode through one wrong adduct,
+  taken in the order of `DECOY_ADDUCTS` in the backend's
+  `peak_assignments/decoy.py`: `[M+Cl]-`, `[M+I]-`, `[M+Br]-` on a negative
+  source. It skips any the instance has no mechanism row for, and no shipped
+  mode has chloride. Without the row a nitrate set's two channels were
+  searched through iodide and bromide. Those differ by 47.9861 Da, 1.4 mDa
+  from O3, so two ions one oxidation step apart read as one wrong neutral
+  seen in two channels (mascope#3865). So the bench creates the `[M+Cl]-`
+  row through `/api/ionization_mechanisms`, after the seeds, and records its
+  id under `seeded.mechanisms` in `state.json`. A row the instance holds
+  already, in either spelling, is recorded and not made again. `init` makes
+  it once: on a new bench at its first `init`, and on a bench built before
+  it at its next `init`. Every `run` asks the server for it when it
+  connects, whatever `state.json` records, and makes it when it is gone. A
+  run's restore point is taken before it connects, so the cleanup's restore
+  drops a row the run made; the next run makes it again. A run whose row
+  the server refuses stops with exit 2. Only this row: a positive row would move the positive sets.
+  With it, a nitrate set searches `[M+NO3]-` through `[M+Cl]-` and `[M-H]-`
+  through `[M+I]-`, and the bromide set searches `[M+Br]-` through
+  `[M+Cl]-` and `[M-H]-` through `[M+I]-`.
 - **`init` touches only the bench's own env.** Before it drops or binds
   anything, it checks the env: either the registry binds it to the bench's
   worktree, or nothing of it exists yet (no binding, no database, no env
