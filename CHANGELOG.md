@@ -8,6 +8,51 @@ Changes merged since the newest release below are described in
 [`changelog.d/`](changelog.d/), one file per pull request, until the next
 release gathers them here.
 
+## [1.18.3] - 2027.01.01
+
+Hotfix cut from `master`, so its entries are listed here rather than under
+Unreleased.
+
+### Fixed
+
+- **A TOF file is calibrated at its own m/z error tolerance only.** The
+  automatic calibration retried a TOF file with too few calibrants at twice
+  the tolerance, up to 960 ppm, and at 120 ppm a peak that was no
+  calibrant's could pass as the missing third one. The fit was applied,
+  below the quality bar but still verified under the default `warn` gate.
+  Since the calibrant search covers a drifted axis by itself, a retry could
+  only do that. Now such a file ends with *Not enough calibration peaks* and
+  keeps the axis it has, at ingest and in the `recalibrate_tof` script and
+  its dry run alike. Orbitrap files are retried as before. A fit made at the
+  first attempt is unchanged, and so is the node version, so re-calibrated
+  files stay on target.
+
+- **A TOF calibration no longer takes faint peaks for Br2- and Br3- over the
+  bright bromide lines.** The calibrant search counted every ion an axis
+  held alike, so faint chance peaks in the Br2- and Br3- windows could
+  agree with Br- on a wrong axis and outnumber Br- and BrH2O- on the right
+  one, moving the axis by hundreds of ppm above 300 Th. The search now
+  checks each candidate against its ion's other lines: a peak whose partner
+  line should show at the same offset, and does not, counts only after the
+  ions no line contradicts. Such a peak can still be fitted on the axis that
+  wins, so good files keep their calibrants, and a set of single-line ions,
+  such as a nitrate one, is searched as before. TOF files fitted since get
+  node version 4, which puts earlier TOF fits off target for the TOF
+  re-calibration.
+
+- **A TOF file's calibration keeps the square-root model, so files recorded
+  minutes apart share one axis again.** The TOF calibration chose the
+  three-parameter model file by file, where it predicted the calibrants
+  better by more than 0.5 ppm. On most negative-ion TOFs the calibrants end
+  at 188 to 240 Th, and that choice decided the axis far above them: on one
+  instrument, files minutes apart sat 25 to 76 ppm apart at 300 to 500 Th.
+  Every TOF fit now keeps the square-root model. The record still lists both
+  models' held-out errors, and no longer has `min_gain_ppm`. The calibration
+  node is version 4, so a TOF re-calibration fits again every file an
+  earlier version fitted; until then a stored three-parameter fit applies and
+  lends to a transfer as before. The cost is a few ppm at the low end: on
+  one TOF, 41 to 58 Th reads about -8 ppm instead of -4 ppm.
+
 ## [1.18.2] - 2026.12.31
 
 Hotfix cut from `master`, so its entry is listed here rather than under
