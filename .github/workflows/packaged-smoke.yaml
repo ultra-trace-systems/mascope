@@ -59,6 +59,20 @@ jobs:
         with:
           version: "0.13.1"
 
+      # The compose file publishes 443 on every address, and some hosted runners
+      # come with GitHub's egress proxy listening on 127.0.0.2:443 for the whole
+      # job: the front end then cannot bind, however long it waits. So Docker
+      # publishes on 127.0.0.1 alone here, where nothing else listens, and the
+      # compose file under test stays as an operator gets it. The daemon's
+      # other settings are kept: such a runner sets its own DNS server there.
+      - name: Publish container ports on 127.0.0.1 only
+        run: |
+          conf=/etc/docker/daemon.json
+          current=$(sudo cat "$conf" 2> /dev/null || echo '{}')
+          jq '."default-network-opts".bridge."com.docker.network.bridge.host_binding_ipv4" = "127.0.0.1"' \
+            <<< "$current" | sudo tee "$conf"
+          sudo systemctl restart docker
+
       - name: Build the CLI and runtime wheels
         run: |
           uv build --package mascope_cli --out-dir dist
@@ -66,3 +80,9 @@ jobs:
 
       - name: Start a stack from the wheels and smoke test it
         run: bash .github/scripts/packaged_smoke.sh dist
+
+      # The stack is down by now, so what is listed is not the stack's: a port
+      # it could not bind is named here with the process that holds it.
+      - name: Show what listens on the runner
+        if: failure()
+        run: sudo ss -ltnp
