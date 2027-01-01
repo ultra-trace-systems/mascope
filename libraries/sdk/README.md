@@ -1040,7 +1040,8 @@ mascope.matching.save_batch(batch_id)
   given, it sets them to that list, and an empty list detaches them all. (An
   older server requires the list: there, to only rename a batch, send the
   collections it has now.) `collections.associate` sets the batches a
-  collection is associated with, and an empty list detaches it from them all.
+  collection is associated with, and an empty list detaches it from them all;
+  batches in workspaces you cannot reach are left as they are.
   `collections.update` sets a collection's compounds to the ones it creates
   (`compounds=`) and names (`compound_ids=`): to add compounds, send the
   current `compound_ids` too, or the ones left out are taken out. An id

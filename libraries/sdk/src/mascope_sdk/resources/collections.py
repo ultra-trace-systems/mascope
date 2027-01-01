@@ -104,7 +104,10 @@ class CollectionsResource(BaseResource):
             batch's ``sample_batch_id``, ``sample_batch_name`` and
             ``dataset_id``), ``sample_batches_count`` and
             ``optional_anchor_compound_ids`` (the ids of its compounds marked
-            optional calibration anchors, sorted; empty when none is).
+            optional calibration anchors, sorted; empty when none is). The
+            batches and their count are those you can reach: a global
+            collection may be used in workspaces you are not a member of, and
+            only a global admin is shown those too.
         :rtype: dict[str, Any]
         :raises PermissionDeniedError: Without the guest role on the
             collection.
@@ -278,7 +281,9 @@ class CollectionsResource(BaseResource):
         *batch_ids* is the whole list after the call, not an addition: a
         batch the collection has now and the list leaves out is detached, and
         an empty list detaches it from every batch. The batches whose
-        association changes are marked for a rematch.
+        association changes are marked for a rematch. The list is the one
+        :meth:`get` shows you: a global collection's batches in workspaces
+        you cannot reach stay associated, and naming one is refused.
 
         This sends a batches-only update, which needs only the guest role on
         the collection, so a workspace editor can associate a global

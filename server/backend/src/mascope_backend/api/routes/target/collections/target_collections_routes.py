@@ -21,6 +21,7 @@ from mascope_backend.api.new.workspaces.dependencies import (
     check_collection_batch_change_access,
     check_target_collection_access,
     check_workspace_access,
+    collection_batch_scope,
     workspace_scope_for_user,
 )
 
@@ -56,12 +57,17 @@ async def get_target_collection_route(
 ):
     """Retrieve details of a specific target collection by ID.
 
+    `sample_batches` and `sample_batches_count` cover the batches the caller can
+    reach: those of their own workspaces, or every batch for a global admin.
+
     :param target_collection_id: The unique identifier of the target collection.
     :param user: The current authenticated user.
     :return: A dictionary containing the target collection details.
     """
     await check_target_collection_access(target_collection_id, user, "guest")
-    return await get_target_collection(target_collection_id)
+    return await get_target_collection(
+        target_collection_id, batch_scope=await collection_batch_scope(user)
+    )
 
 
 @target_collections_router.post("")
@@ -111,8 +117,10 @@ async def update_target_collection_route(
     collection's compound list: a compound the request does not name is removed.
     An id that names no compound in the library refuses the request with a 422
     that lists the unknown ids, and nothing is changed.
-    `sample_batch_ids` likewise replace the collection's batch list: a batch the
-    request does not name is detached, and marked for rematch.
+    `sample_batch_ids` likewise replace the collection's batch list, as the
+    caller reads it: a batch the request does not name is detached, and marked
+    for rematch. A batch in a workspace the caller cannot reach is not in that
+    list: it stays attached, and naming it is refused with a 403.
     `optional_anchor_compound_ids` replaces the collection's optional anchors,
     the compounds a calibration's kept-line share counts only where a fit kept
     them; left out, they stay as they are.
@@ -152,15 +160,23 @@ async def update_target_collection_route(
                 raise ForbiddenAccessException()
 
     # Changing batch associations requires editor access to the workspaces of
-    # the batches being added or removed (preserved associations are exempt)
+    # the batches being added or removed (preserved associations are exempt).
+    # Check and update compare the request with the same associations, those
+    # the detail route shows this caller.
+    batch_scope = await collection_batch_scope(user)
     if body.sample_batch_ids is not None:
         await check_collection_batch_change_access(
-            target_collection_id, body.sample_batch_ids, user, "editor"
+            target_collection_id,
+            body.sample_batch_ids,
+            user,
+            "editor",
+            batch_scope=batch_scope,
         )
 
     return await update_target_collection(
         target_collection_id=target_collection_id,
         target_collection_update=body,
+        batch_scope=batch_scope,
         independent_transaction=True,
     )
 

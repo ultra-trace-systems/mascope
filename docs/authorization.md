@@ -130,6 +130,12 @@ Only a **global owner** can delete an instrument workspace. Its workspace owners
 
 An editor of an instrument workspace may create a target collection scoped to it, as in any workspace they edit; no global role is needed. Only that workspace's members list and read the collection, and only its batches can have it attached. A global collection, one that belongs to no workspace, needs a global admin to create or edit it.
 
+### The batches a global collection is used by
+
+Everyone reads a global collection, and batches of any workspace may use it. Reading the collection does not show who uses it: its batch list and the count beside it cover only the batches in workspaces the user is a member of. A global admin, who manages the global collections, sees every batch, as an owner does. `GET /api/target/collections/{target_collection_id}` and `GET /api/target/associations/target_collections_in_sample_batch` both follow this rule.
+
+Saving the batch list (`sample_batch_ids` on `PATCH /api/target/collections/{target_collection_id}`) replaces the part of it the user sees. Attaching or detaching a batch needs at least **editor** in the batch's workspace. A batch the user cannot see stays attached, and a request that names one is refused.
+
 ### Access to raw files
 
 Access to sample files (the raw measurement data uploaded from instruments) is controlled through the instrument workspace:

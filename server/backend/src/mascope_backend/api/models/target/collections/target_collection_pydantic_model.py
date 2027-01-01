@@ -254,7 +254,8 @@ class TargetCollectionUpdate(TargetCollectionValidator, TargetCollectionBase):
             "The batches the collection is to be associated with, all of them; "
             "they replace its batch list. A batch the request does not name is "
             "detached, and an empty list detaches every batch. To add one, send "
-            "the current ids too."
+            "the current ids too. Batches in workspaces the caller cannot reach "
+            "are not part of the list: they stay attached."
         ),
     )
 

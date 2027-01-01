@@ -12,6 +12,7 @@ from mascope_backend.api.new.auth.exceptions import ForbiddenAccessException
 from mascope_backend.api.new.workspaces.dependencies import (
     check_batch_access,
     check_target_collection_access,
+    collection_batch_scope,
 )
 
 
@@ -30,7 +31,9 @@ async def get_target_collections_in_sample_batch_route(
     """Retrieve target collection ids associated with a sample batch.
 
     At least one of ``sample_batch_id`` or ``target_collection_id`` must be
-    provided so that workspace ACL can be enforced.
+    provided so that workspace ACL can be enforced. Only associations with
+    batches the caller can reach are listed and counted: a global collection is
+    readable by everyone and used in other workspaces too.
 
     :param query_params: Query parameters for filtering, sorting, and pagination.
     :param user: The current authenticated user.
@@ -45,4 +48,6 @@ async def get_target_collections_in_sample_batch_route(
         await check_target_collection_access(
             query_params.target_collection_id, user, "guest"
         )
-    return await get_target_collections_in_sample_batch(**query_params.model_dump())
+    return await get_target_collections_in_sample_batch(
+        **query_params.model_dump(), batch_scope=await collection_batch_scope(user)
+    )

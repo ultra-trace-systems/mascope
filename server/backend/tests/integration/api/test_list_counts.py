@@ -474,7 +474,11 @@ CASES = [
     ),
     pytest.param(
         get_target_collections_in_sample_batch,
-        {"sort": "sample_batch_id", "sample_batch_id": _Id("batch")},
+        {
+            "sort": "sample_batch_id",
+            "sample_batch_id": _Id("batch"),
+            "batch_scope": ALL_WORKSPACES,
+        },
         2,
         id="target_collections_in_sample_batch",
     ),
