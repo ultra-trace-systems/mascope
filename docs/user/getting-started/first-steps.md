@@ -164,8 +164,10 @@ open** at the foot of the outline keeps it open on a narrow one. The browser
 remembers your choice.
 
 Drag the sidebar's right edge to make it wider for long dataset and batch
-names, or narrower, and double-click the edge to return it to its usual width;
-the outline over the rail takes the same width, and the browser remembers it.
+names, or narrower, and double-click the edge to return it to its usual width.
+From the keyboard, press Tab until the edge has the focus, then the left and
+right arrow keys; Home and End make it the narrowest and the widest. The
+outline over the rail takes the same width, and the browser remembers it.
 
 **Recent** lists the batches you opened lately in this browser, newest first,
 with how long ago you opened each; hover that for the time itself. Click one to
