@@ -197,6 +197,34 @@ def test_the_backend_reads_the_turnstile_site_key_and_secret():
     )
 
 
+def test_the_reboot_waits_for_the_frontend_before_the_doctor():
+    """
+    reboot.yml waits out the frontend's "starting" before it runs the doctor.
+
+    The doctor fails a container that has a healthcheck and is not `healthy`
+    yet, and the frontend starts only once the backend is healthy. Without the
+    wait the doctor can run before the frontend's first probe and halt the
+    roll on a healthy server. A release from before the frontend had a
+    healthcheck reads "none" and must pass.
+    """
+    tasks = yaml.safe_load(REBOOT_PLAYBOOK.read_text(encoding="utf-8"))[0]["tasks"]
+    registers = [task.get("register") for task in tasks]
+    index = registers.index("frontend_health")
+    wait, confirm = tasks[index], tasks[index + 1]
+    cmd = wait["ansible.builtin.shell"]["cmd"]
+    passes = "frontend_health.stdout | trim in ['healthy', 'none']"
+
+    assert registers.index("backend_health") < index
+    assert index + 1 < _task_index(tasks, "prod doctor")
+    assert "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}" in cmd
+    assert "mascope_prod_frontend" in cmd
+    assert wait["until"] == passes
+    # Without it the first "starting" answer that fails would end the wait.
+    assert wait["failed_when"] is False
+    assert wait["retries"] * wait["delay"] >= 60
+    assert confirm["ansible.builtin.assert"]["that"] == passes
+
+
 # curl for the reboot probe: answers STUB_<port> for a URL on that port, and
 # logs each port it was asked to STUB_LOG. "000" is curl's own answer when the
 # connection is refused: it prints the write-out and exits non-zero.
