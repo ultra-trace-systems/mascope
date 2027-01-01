@@ -18,8 +18,11 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete
 
 from mascope_backend.api.controllers.figures import figure_controller
+from mascope_backend.api.new.peak_assignments.batch_peak_terms import tier_code
 from mascope_backend.app.fast import fast
 from mascope_backend.db import (
+    BatchPeak,
+    BatchPeakOccurrence,
     Dataset,
     SampleBatch,
     TargetCollection,
@@ -167,6 +170,66 @@ async def test_a_species_named_by_its_ion_formula_is_its_batch_peaks_series(
 
     keys = [s["key"] for s in data["figure"]["summary"]["species"]]
     assert keys == [campaign_batch.iso_parent_key]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_peak_one_sample_alone_saw_is_not_drawn(
+    async_session_factory, guest_client, campaign_batch
+):
+    """The series route's occupancy floor, which a sync reads with too: a
+    batch peak seen in a single sample has no series, so its formula names
+    no species of the figure's."""
+    formula = "C23H40O9S2"
+    assert formula not in set(campaign_batch.campaign.tables["species"]["formula"])
+    mechanism = campaign_batch.campaign.params.mechanism
+    peak = gen_id()
+    sample = campaign_batch.item_id[campaign_batch.samples["sample_item_id"].iloc[0]]
+    async with async_session_factory() as session:
+        session.add(
+            BatchPeak(
+                batch_peak_id=peak,
+                sample_batch_id=campaign_batch.batch,
+                mz=612.1234,
+                mz_tol_ppm=5.0,
+                consensus_formula=formula,
+                consensus_ion_formula=f"{formula}I-",
+                ionization_mechanism_id=campaign_batch.mechanism_of[mechanism],
+                consensus_tier="assigned",
+                ionization_mode_id=campaign_batch.mode,
+                n_present=1,
+            )
+        )
+        await session.flush()
+        session.add(
+            BatchPeakOccurrence(
+                batch_peak_id=peak,
+                sample_item_id=sample,
+                sample_peak_id=gen_id(20),
+                intensity=1.0e5,
+                tier=tier_code("assigned"),
+            )
+        )
+        await session.commit()
+    try:
+        every = await guest_client.post(
+            PEAK_SERIES,
+            json={"sample_batch_id": campaign_batch.batch, "min_n_present": 1},
+        )
+        resp = await guest_client.post(
+            FIGURES, json=_body(campaign_batch.batch, params={"species": formula})
+        )
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(BatchPeak).where(BatchPeak.batch_peak_id == peak)
+            )
+            await session.commit()
+
+    # The peak is the batch's, one sample's, and read without the floor
+    assert every.status_code == 200, every.text
+    assert peak in {each["batch_peak_id"] for each in every.json()["data"]}
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "unknown_species"
 
 
 @pytest.mark.asyncio
