@@ -158,6 +158,59 @@ describe('adding to the open batch', () => {
     expect(error().text()).toBe('Could not add the samples to the batch.')
   })
 
+  // The server's words for it send to a refresh, which would run the filter the
+  // batch got back.
+  it('says to add again once the samples still being added are in', async () => {
+    const wrapper = await open(recipe({ v: 1, polarity: ['-'] }))
+    mocks.app.data.finder.addToBatch.mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          error: 'Refresh it again once that has finished.',
+          detail: { code: 'append_running' }
+        }
+      },
+      filterKept: false
+    })
+    await submit(wrapper)
+    expect(shown(wrapper, 'error').text().replace(/\s+/g, ' ')).toBe(
+      'Samples are still being added to this batch, so nothing was added now. ' +
+        'Click Add samples again once they are in.'
+    )
+
+    // The batch has its own filter again, for the next try to replace.
+    expect(replaces(wrapper).exists()).toBe(true)
+    await submit(wrapper)
+    expect(mocks.app.data.finder.addToBatch.mock.calls[1]).toEqual(
+      mocks.app.data.finder.addToBatch.mock.calls[0]
+    )
+  })
+
+  it('says any other refusal in the words of the server', async () => {
+    const wrapper = await open()
+    mocks.app.data.finder.addToBatch.mockRejectedValueOnce({
+      response: { status: 409, data: { error: 'Not this one.', detail: { code: 'no_recipe' } } }
+    })
+    await submit(wrapper)
+    expect(shown(wrapper, 'error').text()).toBe('Not this one.')
+  })
+
+  // Its own would go back on a refusal of the second try, and the samples of
+  // the first are on their way.
+  it('has no filter to give back once the batch kept this one', async () => {
+    const wrapper = await open(recipe({ v: 1, polarity: ['-'] }, ['key-1']))
+    mocks.app.data.finder.addToBatch.mockRejectedValueOnce({ filterKept: true })
+    await submit(wrapper)
+    expect(replaces(wrapper).exists()).toBe(false)
+    expect(shown(wrapper, 'left-out').exists()).toBe(true)
+
+    await submit(wrapper)
+    expect(mocks.app.data.finder.addToBatch).toHaveBeenLastCalledWith({
+      ...BATCH,
+      source_filter: { filter: null, excluded: ['key-1'] }
+    })
+  })
+
   it('stays open on a refusal and says it, until it is opened again', async () => {
     mocks.app.data.finder.addToBatch.mockRejectedValueOnce({})
     const wrapper = await open()

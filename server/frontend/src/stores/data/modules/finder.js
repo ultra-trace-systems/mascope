@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { api } from '@/api'
+import { isRefusedRequest } from '@/api/utils'
 import {
   emptyFilter,
   filtersEqual,
@@ -178,9 +179,11 @@ export const useFinder = defineStore('app.data.finder', () => {
    * A batch that has this filter already is only refreshed.
    *
    * A refused refresh adds nothing, so the batch gets the filter it had back.
-   * Where it cannot (it had none, or the server is out of reach), the failure
-   * says so: `filterKept` is true, and the batch's next refresh adds what this
-   * filter finds.
+   * Any other failure, a lost answer above all, leaves it this one: the server
+   * may have taken the refresh, and the samples then arrive. Where the batch is
+   * left with this filter, for that or because its own could not go back (it
+   * had none, or the server is out of reach), the failure says so: `filterKept`
+   * is true, and the batch's next refresh adds what this filter finds.
    *
    * @param {object} batch - its `sample_batch_id`, and the `source_filter` it
    *   has now
@@ -193,7 +196,11 @@ export const useFinder = defineStore('app.data.finder', () => {
     try {
       await batches.refresh({ sample_batch_id })
     } catch (failure) {
-      if (replaces) failure.filterKept = !(await giveBack({ sample_batch_id, filter: own }))
+      if (replaces) {
+        const ownAgain =
+          isRefusedRequest(failure) && (await giveBack({ sample_batch_id, filter: own }))
+        failure.filterKept = !ownAgain
+      }
       throw failure
     }
   }

@@ -314,20 +314,22 @@ describe('the two actions', () => {
 
   // The filter goes first, so a refused refresh would leave the batch with one
   // whose samples were never added.
+  const OWN = { v: 1, polarity: ['-'] }
+  const saved = () => mocks.batch.saveRecipe.mock.calls.map(([recipe]) => recipe)
+  const failing = async (source_filter, response) => {
+    const store = useFinder()
+    store.toggle('polarity', '+')
+    const thrown = Object.assign(new Error('not added'), { response })
+    mocks.batch.refresh.mockRejectedValue(thrown)
+    const failure = await store
+      .addToBatch({ sample_batch_id: 'b1', source_filter })
+      .catch((error) => error)
+    expect(failure).toBe(thrown)
+    return failure
+  }
+
   describe('when the refresh is refused', () => {
-    const OWN = { v: 1, polarity: ['-'] }
-    const refused = async (source_filter) => {
-      const store = useFinder()
-      store.toggle('polarity', '+')
-      const refusal = new Error('already being added')
-      mocks.batch.refresh.mockRejectedValue(refusal)
-      const failure = await store
-        .addToBatch({ sample_batch_id: 'b1', source_filter })
-        .catch((error) => error)
-      expect(failure).toBe(refusal)
-      return failure
-    }
-    const saved = () => mocks.batch.saveRecipe.mock.calls.map(([recipe]) => recipe)
+    const refused = (source_filter) => failing(source_filter, { status: 409 })
 
     it('give the batch its own filter back', async () => {
       const failure = await refused({ filter: OWN })
@@ -355,6 +357,17 @@ describe('the two actions', () => {
       expect(saved()).toEqual([])
       expect(failure.filterKept).toBeUndefined()
     })
+  })
+
+  // The server may have taken the refresh, and its samples then arrive: the
+  // filter that finds them stays with them.
+  it.each([
+    ['no answer', undefined],
+    ['a fault', { status: 502 }]
+  ])('leave the batch this filter where the refresh ends in %s', async (_, response) => {
+    const failure = await failing({ filter: OWN }, response)
+    expect(saved()).toEqual([{ sample_batch_id: 'b1', filter: { v: 1, polarity: ['+'] } }])
+    expect(failure.filterKept).toBe(true)
   })
 })
 
