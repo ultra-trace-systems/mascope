@@ -39,7 +39,7 @@ the card prints as such rather than as a zero.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 
 import numpy as np
@@ -1093,17 +1093,28 @@ def level_crossing(frame: pd.DataFrame, *, assigned: bool) -> dict:
     return _share(numbers[under] <= 4)
 
 
-def level_counts(ledger: pd.DataFrame) -> dict:
+def level_counts(
+    ledger: pd.DataFrame, radical: Callable[[str], bool | None] | None = None
+) -> dict:
     """What a decoy arm's count reads of a ledger's levels: its committed
-    monoisotopic rows that state a level, and those at 4 or above. A bucket
-    is no level: a TOF sample alone reads NA, and counts in neither."""
+    monoisotopic rows that state a level, those at 4 or above, and of these
+    the ones whose neutral is a radical (``radicals_at_4``, where ``radical``
+    says which is). A bucket is no level: a TOF sample alone reads NA, and
+    counts in none."""
+    counts = {"levelled": 0, "at_4_or_above": 0}
+    if radical is not None:
+        counts["radicals_at_4"] = 0
     if "level" not in ledger.columns:
-        return {"levelled": 0, "at_4_or_above": 0}
+        return counts
     role = ledger["role"].fillna("unassigned")
     level = ledger["level"]
     rows = ledger[(role == ROLE_MAIN) & level.notna() & ~level.isin(BUCKETS)]
-    numbers = rows["level"].map(_number)
-    return {"levelled": int(len(rows)), "at_4_or_above": int((numbers <= 4).sum())}
+    held = rows[rows["level"].map(_number) <= 4]
+    counts.update(levelled=int(len(rows)), at_4_or_above=int(len(held)))
+    if radical is not None:
+        named = held["assigned_formula"].map(radical)
+        counts["radicals_at_4"] = int(named.eq(True).sum())
+    return counts
 
 
 # --- The level against the reference's (decision 39, MAS-1631) --------------------
@@ -1123,6 +1134,20 @@ def level_at_4_share(frame: pd.DataFrame, *, reference: bool = False) -> dict:
     if levels.empty:
         return reading()
     return _share(at_4_or_above(levels))
+
+
+def radicals_at_4(frame: pd.DataFrame) -> dict:
+    """Engine A's monoisotopic rows at level 4 or above whose neutral is a
+    radical (``compare_runs.odd_electron_neutral``), of its rows there. The
+    level's rules read one 4c at most, and the reference's search commits none,
+    so it cannot confirm them (MAS-1634). Not read where no row states a
+    level."""
+    main = _a_main(frame)
+    levels = _column(main, "a_level")
+    if not _levelled(levels).any():
+        return reading()
+    held = main[at_4_or_above(levels)]
+    return reading(int(_column(held, "a_odd_electron").eq(True).sum()), len(held))
 
 
 #: The reference's levels the card reads as shares, on Mascope's scale: those
@@ -1460,6 +1485,10 @@ def decoy_arm_readings(arm_total: Mapping) -> dict[str, dict]:
         out["at_4_or_above"] = reading(
             arm_total["at_4_or_above_pct"], decoy.get("levelled")
         )
+    if "radicals_at_4" in decoy:
+        out["radicals_at_4"] = reading(
+            decoy["radicals_at_4"], decoy.get("at_4_or_above")
+        )
     if "by_model" in arm_total:
         by_model = arm_total["by_model"]
         for version in _versions(by_model):
@@ -1703,6 +1732,7 @@ METRICS = (
     ("level_assigned_at_5", "assigned readings at level 5", "%"),
     ("level_under_assigned_at_4", "readings under assigned at level 4 or above", "%"),
     ("level_at_4", "readings at level 4 or above", "%"),
+    ("level_radicals_at_4", "  of those rows, radicals", "count"),
     ("ref_level_at_4", "reference readings at level 4 or above", "%"),
     ("ref_level_above_4", "  reference: level 2 or 3, a name or a class", "%"),
     ("ref_level_4a", "  reference: level 4a, the split pinned and a fact", "%"),
@@ -1810,6 +1840,7 @@ DECOY_LABELS = {
     "new_ion": "new ions",
     "on_control_reagent": "rows on the control's reagent peaks",
     "at_4_or_above": "committed rows at level 4 or above",
+    "radicals_at_4": "of those rows, radicals",
     "model_differs": "decoys at another model version than their control",
     **{
         f"{tier}_{part}": (
@@ -1822,7 +1853,9 @@ DECOY_LABELS = {
 }
 
 #: The decoy readings that are counts; every other one is a share.
-DECOY_COUNTS = frozenset({"on_control_reagent", "model_differs", *tier_count_names()})
+DECOY_COUNTS = frozenset(
+    {"on_control_reagent", "model_differs", "radicals_at_4", *tier_count_names()}
+)
 
 
 def decoy_label(name: str) -> str:
@@ -1949,6 +1982,7 @@ def card_readings(
         "level_assigned_at_5": level_crossing(frame, assigned=True),
         "level_under_assigned_at_4": level_crossing(frame, assigned=False),
         "level_at_4": level_at_4_share(frame),
+        "level_radicals_at_4": radicals_at_4(frame),
         "ref_level_at_4": level_at_4_share(frame, reference=True),
         **{
             f"ref_level_{level}": reference_level_share(frame, level)
