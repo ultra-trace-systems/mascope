@@ -1782,14 +1782,20 @@ name = "mascope-ionicon"
 version = "0.0.0"
 source = { editable = "libraries/ionicon" }
 dependencies = [
+    { name = "dask" },
     { name = "h5py" },
+    { name = "mascope-tofwerk" },
     { name = "numpy" },
+    { name = "xarray" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "dask" },
     { name = "h5py", specifier = "~=3.11" },
+    { name = "mascope-tofwerk", editable = "libraries/tofwerk" },
     { name = "numpy", specifier = "~=2.5" },
+    { name = "xarray", specifier = ">=2026.7.0" },
 ]
 
 [[package]]
