@@ -7,7 +7,7 @@ class. It lives on the two verification tables, so it is keyed, superseded and
 overlaid exactly as a verdict is.
 
 The level a verdict states follows from its evidence and from what the person
-says that evidence showed (the note's section 5.4, version 2; the scale is
+says that evidence showed (the note's section 5.4, version 3; the scale is
 ``docs/dev/assignment_confidence.md``, "P4 design: the identification level",
 after Schymanski et al. 2014):
 
@@ -52,7 +52,8 @@ A level is a person's statement, so it is fixed when the verdict is recorded:
 the number in ``level``, the letter in ``level_letter``, and in ``context`` the
 mapping's version (:data:`LEVEL_MAPPING_VERSION`) and the statement it was
 fixed from, with its evidence line and its lift (:func:`mapping_context`). A
-claim recorded under version 1 keeps its level, its version and no letter. The
+claim recorded under version 1 keeps its level, its version and no letter, one
+under version 2 its level, its version and its letter. The
 engine's level is recomputed per run under rules of its own
 (``identification_level``), and the two meet only when a row is read, where
 the live claim wins. A verdict that states no level (a visual confirmation, a
@@ -108,7 +109,7 @@ _LINE_WORDS = {
 }
 
 #: The lift of a reference standard with no independent line (decided
-#: 2026-11-17 by the plan owner): what would take it from 2b to 1.
+#: 2026-11-17 by the plan owner): what would take it from 3c to 1.
 LIFT_INDEPENDENT_LINE = "an independent line"
 
 #: The lift of a claim at 2: what would take it to 1.

@@ -5,5 +5,5 @@
   whether only the chemistry context's ratio windows keep it out. Readings
   only a locked side channel (formate, carbonate, sodium and the like)
   would give are listed apart. A batch peak records the same over the
-  batch's channels. Nothing reads them yet: no tier, level or formula
+  batch's channels. The identification level reads them; no tier or formula
   moves.

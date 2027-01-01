@@ -162,7 +162,7 @@ def standing_co_variation_record(anchor: Any) -> Optional[dict]:
 #: under, by the same reading as the co-variation record: each route pair
 #: the anchor's reading sits on, its r beyond the run's common trend against
 #: the run's own bar, the files its two route ions are committed in together,
-#: and the exclusions that apply. A fact for the level; nothing reads it yet.
+#: and the exclusions that apply. A fact the batch's level reads.
 ROUTE_FACT_KEY = "route_fact"
 
 

@@ -2,7 +2,7 @@
 
 A confirmation may name a structure, or at 3b a class, and say what its
 evidence showed (``docs/dev/identification_claims.md`` section 5, the claims'
-mapping at version 2). The per-sample body (``schemas.VerifyAssignmentBody``)
+mapping at version 3). The per-sample body (``schemas.VerifyAssignmentBody``)
 and the batch-peak one (``schemas.VerifyBatchPeakBody``) take the same four
 fields with the same rules, so they are declared once here. The level is not
 sent: the server fixes it (``claims.claim_level``).
@@ -84,10 +84,10 @@ class ClaimFields(BaseModel):
             "What the confirmation's evidence showed, which decides the level it "
             "states: on msms, library (2a), fragments (2b: two or more that fit "
             "one structure, rivals excluded) or loss (3b: one loss, a class); on "
-            "orthogonal, separation (2b: one structure left), data_and_list "
-            "(3a), class (3b), context_list (3c) or homologue (3d); on pattern, "
-            "split_pinned (4a) or split_open (4b, also when left out). Required "
-            "on msms and orthogonal."
+            "orthogonal, separation (3c: it agrees with one structure), "
+            "data_and_list (3c), class (3b), context_list (3c) or homologue "
+            "(3d); on pattern, split_pinned (4a) or split_open (4c, the ion "
+            "formula only, also when left out). Required on msms and orthogonal."
         ),
     )
     independent_line: IndependentLine | None = Field(
@@ -97,7 +97,7 @@ class ClaimFields(BaseModel):
             "this instrument with the same reagent chemistry - the independent "
             "line beside it: msms, separation or instrument (the same air on "
             "another instrument). With one the claim states level 1; without, "
-            "2b, its lift 'an independent line'."
+            "3c, its lift 'an independent line'."
         ),
     )
 

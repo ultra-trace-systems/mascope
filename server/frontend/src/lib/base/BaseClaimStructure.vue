@@ -23,7 +23,7 @@ import { claimStatement, isClassClaim, levelLabel, needsStructure } from '@/lib/
  * around it.
  *
  * What the evidence showed (`detail`, a standard's `line`) decides the level
- * and so what is asked (claims mapping version 2): a level 1, a 2 or a 3
+ * and so what is asked (claims mapping version 3): a level 1, a 2 or a 3
  * naming a candidate needs a structure; a class claim (3b: one MS/MS loss, or
  * orthogonal evidence for a class) names a class by name alone, with no
  * InChIKey, so it asks for the class in place of a structure.

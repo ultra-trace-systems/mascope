@@ -8,5 +8,4 @@
   on it (outside the axis's window, below or above its span), its isotope
   lines as a TOF can test them, for a silicon reading the siloxane chain it
   sits on, and its ion read through the HNO3 clusters; a bromide batch
-  records whether it carries the nitrate reagent over. No level or tier reads
-  them yet.
+  records whether it carries the nitrate reagent over. No tier reads them.

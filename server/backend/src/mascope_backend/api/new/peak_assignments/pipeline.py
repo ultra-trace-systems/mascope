@@ -342,7 +342,7 @@ async def cap(ctx: RunContext) -> None:
         inherited=None if plan is None else plan.calibrated_window,
     )
     # And the instrument class the level reads the file by: R(200) of its
-    # width model (``tof_facts``). Nothing reads it yet.
+    # width model (``tof_facts``).
     ctx.instrument_class = run_instrument_class(ctx.resolution, ctx.instrument_type)
     _report_judging(ctx)
 
@@ -657,10 +657,10 @@ async def _record_level_space(
 
 
 def _level_persons_choice(rows: list[dict]) -> None:
-    """What the mapping can state of a person's formula
-    (``identification_level.hand_level``): refuted where a line it predicts is
-    absent, else its rivals not measured, since no shortlist of a run was
-    competed against it. Its isotopologue rows show its level."""
+    """What the rules can state of a person's formula
+    (``identification_level.hand_level``): 5b where a setter of implausible
+    chemistry rejects it, else 5a, its competitors not enumerated, since no
+    run listed them for it. Its isotopologue rows show its level."""
     by_id: dict[str, dict] = {}
     for row in rows:
         if row.get("role") != ROLE_M0 or not row.get("assigned_formula"):

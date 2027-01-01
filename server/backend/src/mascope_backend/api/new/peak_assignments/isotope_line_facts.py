@@ -5,9 +5,9 @@ in every file the reading was seen in, and refutes or excludes a reading on
 them (its contract at ``v0.11.0b1``, section 5.3). The model and the tests are
 ``mascope_tools.composition.line_tests``'s; this module reads what a sample's
 spectrum holds at each line, and records it with no verdict on a tier or a
-level (``docs/dev/assignment_levels.md``, "The fact map", step 1). Nothing
-reads it yet (MAS-1634 will). The per-sample line record the absent-line rule
-reads (``peak_facts.PREDICTED_ENVELOPE``) stays as it is.
+level (``docs/dev/assignment_levels.md``, "The fact map", step 1). The
+identification level reads it (``level_inputs``). The per-sample line record
+the absent-line rule reads (``peak_facts.PREDICTED_ENVELOPE``) stays as it is.
 
 Per sample, after the competitors are recorded (:func:`record_isotope_lines`):
 

@@ -20,7 +20,7 @@ apart. This module records them, with no verdict on the split:
   the decompositions of its consensus ion over the batch's grid: every
   channel its members' runs read in, pooled, in the space their records name.
 
-Nothing reads them yet. The cross-channel pass's own record of a same-ion
+The identification level reads them. The cross-channel pass's own record of a same-ion
 family (``cross_channel``, ``ambiguous_nitrogen``, ``same_ion_settled``) stays
 as it is: the tier reads it. The batch's label vetoes and the twins' alien set
 are the batch checks' facts (MAS-1701), on the batch peak.

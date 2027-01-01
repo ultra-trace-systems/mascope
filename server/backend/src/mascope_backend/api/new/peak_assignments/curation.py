@@ -1381,9 +1381,9 @@ async def curate_assignment(
             # The engine's level goes with its tier, by the same three cases.
             assignment.engine_tier, assignment.engine_level = promoted_verdict
         # Its identification level, which the stages stated of the formula a
-        # person chose (``identification_level.hand_level``): refuted where a
-        # line it predicts is absent, else rivals not measured, since no
-        # shortlist of the run was competed against it. The isotopologues put
+        # person chose (``identification_level.hand_level``): 5b where a
+        # setter of implausible chemistry rejects it, else 5a, its competitors
+        # not enumerated by any run. The isotopologues put
         # back with it show its level, and so do the ones a re-commit of the
         # same compound left standing.
         assignment.level = assignment.provenance[IDENTIFICATION_LEVEL]["level"]

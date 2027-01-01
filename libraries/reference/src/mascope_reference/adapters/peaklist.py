@@ -16,8 +16,8 @@ sample and read by nothing. The list's ``tags`` are the one exception, because
 a row does read them: a compound the cyclic-siloxane list names says, on the
 row, that the list reads it as background. A species' one-structure mark is
 its own fact and rides on its record too (``xrefs.one_structure``, the work
-that marks it as its formula's one plausible structure), read by the
-identification level on a row at 4a.
+that marks it as its formula's one plausible structure). No level reads it: the
+identification level counts the structures a formula permits instead (2c).
 
 A radical is held back unless the list says ``allow_radicals``, which a
 schema 1 list cannot say.
