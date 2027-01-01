@@ -207,14 +207,66 @@ The registry is shared reference data. Anyone signed in can read it; the
 global editor role or higher manages it in **Settings** › **Data** ›
 **Metadata fields**: add a field, edit it, retire it or restore it. A field's
 key never changes once it is made. A field in use, one that an attribute
-template selects, cannot be deleted or change its type: retire it instead. A
-retired field keeps its key and stays where it is used, but no new template
-can select it. Mascope ships one field, **Environment**, a tags field that
+template selects or that acquisition metadata is written under, cannot be
+deleted or change its type: retire it instead. A retired field keeps its key
+and stays where it is used, but no new template can select it, and no new
+value can be written under it. Mascope ships one field, **Environment**, a tags field that
 says what was sampled; it cannot be deleted or retired, and its values are
 the keys of the environment registry, below.
 
-Recording registry values for a sample's raw file is not part of Mascope yet;
-the registry defines the fields that record will use.
+### Acquisition metadata
+
+**Acquisition metadata** is the value of a registry field written on a raw
+file, such as the site where the file was measured. It belongs to the file,
+not to a sample:
+
+- every sample of the file reads it, in every batch: the acquisition samples,
+  and the copies in batches of your own;
+- correcting a value reaches every batch at once, as nothing is copied when a
+  sample is copied;
+- it survives re-processing, which makes the file's acquisition samples anew;
+- a file acquired in two polarities carries it once.
+
+A value can also be written on one part of a file. Until recipes cut a file
+into time windows, the whole file is the only part there is. What a sample
+reads is its **effective** metadata, field by field, the most specific value
+first:
+
+```mermaid
+flowchart LR
+  P["The part's value"] -- else --> F["The file's value"]
+  F -- else --> D["The deployment's value (to come)"]
+```
+
+A value left empty inherits the one below it. A value cleared on purpose, a
+null, stops the inheritance: a blank inside a forest campaign has no
+environment, rather than the forest's.
+
+**Who writes it.** An editor of the file's instrument workspace writes a
+file's acquisition metadata. Everyone who can read a batch holding a sample of
+the file reads it. An editor of a batch of your own who has no role in the
+instrument workspace sees the values and cannot change them
+([Authorization](https://github.com/ultra-trace-systems/mascope/blob/master/docs/authorization.md)).
+
+**In a batch.** Open the column menu, the cog above the **Samples** table: the
+registry fields are listed beside the batch annotations, each labelled with
+its unit. A shared column is marked with a link in its header. Its cells show
+each value as its type reads: a number with its unit in the header, a date and
+time in UTC, tags separated by commas. If you may write the file, a pencil
+appears when you point at a cell; press it, or double-click the cell. Type a
+date and time as `2026-06-01 12:00`, read as UTC. Press Enter to save, or
+Escape to leave the value as it was; a list or tags field saves when you pick.
+Empty the editor to remove the file's value, so that the sample inherits
+again. The change reaches every batch holding the file.
+
+The **Batch overview** chart offers the registry fields its samples carry as
+its **X-axis**: a number field is drawn on a numeric axis and a date-and-time
+field on a time axis, where a batch annotation is read as text.
+
+For a program, `/api/metadata/acquisition` reads and writes the values of
+files and parts, one at a time or many in one request, and each sample the
+samples listing returns carries its effective metadata as
+`acquisition_metadata`.
 
 ### Environments
 
@@ -270,8 +322,10 @@ program.
 The **Reference lists** dialog shows the regimes each list declares, and marks
 a list that is read for every sample **Always active**.
 
-Tagging a sample, and reading its lists by its environments, are not part of
-Mascope yet. Until they are, every sample is read against every loaded list.
+A raw file is tagged with environments as with any other registry field, in
+its **Environment** column ([Acquisition metadata](#acquisition-metadata)).
+Reading a sample's lists by its environments is not part of Mascope yet.
+Until it is, every sample is read against every loaded list.
 
 ## Matching and match scores
 

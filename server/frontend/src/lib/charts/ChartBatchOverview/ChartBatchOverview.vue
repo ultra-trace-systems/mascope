@@ -82,7 +82,10 @@ const traces = computed(() => {
 
 const xAxis = computed(() => ({
   // Do not display dummy date for 'Time of day' x-axis, default for others
-  tickformat: data.xField?.field === 'time_of_day' ? '%H:%M:%S' : undefined
+  tickformat: data.xField?.field === 'time_of_day' ? '%H:%M:%S' : undefined,
+  // A shared acquisition metadata field names its axis: linear for a number,
+  // date for a datetime, categories for the rest. Plotly guesses the others.
+  type: data.xField?.axis ?? '-'
 }))
 
 const dragmode = ref('zoom')

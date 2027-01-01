@@ -312,6 +312,14 @@
     gap: 0.4rem;
   }
 
+  /* A shared acquisition metadata column's header: the link mark says the
+     value is the raw file's, not this sample's. */
+  .browser .metadata-header {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
   .browser .ms2-marker {
     flex: none;
     font-size: var(--text-sm);

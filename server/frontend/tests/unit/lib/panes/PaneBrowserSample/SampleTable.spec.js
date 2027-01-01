@@ -25,7 +25,8 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
   useBatchStatus: () => ({ config: {} }),
   useCustomizerPopover: () => mocks.customizer,
   useSampleContextMenu: () => ({ dialog: { op: null, calibration: false }, row: null }),
-  useSampleScroller: () => ({ bind: vi.fn() })
+  useSampleScroller: () => ({ bind: vi.fn() }),
+  useAcquisitionMetadata: () => ({ canWrite: () => false, write: vi.fn() })
 }))
 
 import SampleTable from '@/lib/panes/PaneBrowserSample/SampleTable.vue'
@@ -65,7 +66,10 @@ const ColumnStub = {
   setup(props, { slots }) {
     const row = inject('row')
     return () =>
-      h('div', { class: 'cell', 'data-key': props.columnKey }, slots.body?.({ data: row }))
+      h('div', { class: 'cell', 'data-key': props.columnKey, 'data-field': props.field }, [
+        slots.header ? h('span', { class: 'head' }, slots.header()) : null,
+        slots.body?.({ data: row })
+      ])
   }
 }
 
@@ -82,10 +86,15 @@ const InputTextStub = {
   template: '<input class="search" />'
 }
 
-function mountTable(list = SAMPLES, columns = ['sample_item_name']) {
+function mountTable(list = SAMPLES, columns = ['sample_item_name'], fields = []) {
   mocks.app = makeApp(list)
+  mocks.app.data.metadataField = { list: fields }
   mocks.customizer = reactive({
-    config: { columns: columns.map((field) => ({ field, kind: 'standard', label: field })) }
+    config: {
+      columns: columns.map((column) =>
+        typeof column === 'string' ? { field: column, kind: 'standard', label: column } : column
+      )
+    }
   })
   return mount(SampleTable, {
     global: {
@@ -159,5 +168,41 @@ describe('the table height', () => {
   it('fills the pane', () => {
     const wrapper = mountTable()
     expect(wrapper.findComponent(DataTableStub).vm.$attrs.scrollHeight).toBe('flex')
+  })
+})
+
+// A shared acquisition metadata column: one cell per row reading the sample's
+// value, sortable on the path to it, headed by the registry's label as it is
+// now rather than the one the stored layout kept.
+describe('a shared acquisition metadata column', () => {
+  const column = {
+    field: 'acquisition_metadata.depth',
+    kind: 'metadata',
+    label: 'Depth (old label)',
+    type: 'number'
+  }
+  const list = [
+    { ...SAMPLES[0], sample_file_id: 'f-1', acquisition_metadata: { depth: 2.5 } },
+    { ...SAMPLES[1], sample_file_id: 'f-2', acquisition_metadata: {} }
+  ]
+  const fields = [{ key: 'depth', label: 'Depth', type: 'number', unit: 'm' }]
+  const cell = (wrapper, id) => wrapper.find(`#${id} [data-key="acquisition_metadata.depth"]`)
+
+  it("shows each sample's value in its row", () => {
+    const wrapper = mountTable(list, [column], fields)
+    expect(cell(wrapper, 's-1').find('.metadata-value').text()).toBe('2.5')
+    expect(cell(wrapper, 's-2').find('.metadata-value').text()).toBe('')
+    expect(cell(wrapper, 's-1').attributes('data-field')).toBe('acquisition_metadata.depth')
+  })
+
+  it("is headed by the registry's label and unit, marked as shared", () => {
+    const head = cell(mountTable(list, [column], fields), 's-1').find('.head')
+    expect(head.text()).toBe('Depth (m)')
+    expect(head.find('.ph-link-simple').attributes('data-tooltip')).toMatch(/raw file/)
+  })
+
+  it('keeps the stored label for a field the registry no longer has', () => {
+    const head = cell(mountTable(list, [column], []), 's-1').find('.head')
+    expect(head.text()).toBe('Depth (old label)')
   })
 })

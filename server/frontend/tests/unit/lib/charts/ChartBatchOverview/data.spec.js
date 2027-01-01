@@ -292,4 +292,61 @@ describe('chart.batch.overview data store', () => {
     expect(store.traces).toHaveLength(2) // ion-2 emptied out; ion-1 + TIC remain
     expect(store.traces[0].y).toEqual([5, null, null])
   })
+
+  // The shared acquisition metadata fields the samples carry are x-axis
+  // choices typed by the registry: a number gets a linear axis and a datetime
+  // a date axis, where a batch annotation is read as text.
+  describe('shared acquisition metadata on the x axis', () => {
+    const FIELDS = [
+      { key: 'depth', label: 'Depth', type: 'number', unit: 'm' },
+      { key: 'sampled', label: 'Sampled', type: 'datetime' },
+      { key: 'env', label: 'Environment', type: 'tags', allowed_values: [] },
+      { key: 'site', label: 'Site', type: 'text' }
+    ]
+    const VALUES = [
+      { depth: 0, sampled: '2026-06-01T09:00:00+00:00', env: ['forest', 'coast'] },
+      { depth: 12.5, sampled: '2026-06-02T09:00:00+00:00' },
+      {}
+    ]
+
+    beforeEach(() => {
+      mockApp.data.metadataField = { list: FIELDS }
+      mockApp.data.sample.list.forEach((sample, i) => {
+        sample.acquisition_metadata = VALUES[i]
+      })
+    })
+
+    afterEach(() => {
+      delete mockApp.data.metadataField
+      mockApp.data.sample.list.forEach((sample) => delete sample.acquisition_metadata)
+    })
+
+    const shared = () => store.xFields.filter(({ kind }) => kind === 'metadata')
+
+    it('offers the fields a sample carries a value of, each with its axis', () => {
+      // A fresh store: the fields are read from the samples it sees.
+      store.$dispose()
+      store = useChartData()
+      expect(shared().map(({ key, label, axis }) => [key, label, axis])).toEqual([
+        ['depth', 'Depth (m)', 'linear'],
+        ['sampled', 'Sampled', 'date'],
+        ['env', 'Environment', 'category']
+      ])
+      // The object itself is no axis.
+      expect(store.xFields.find(({ field }) => field === 'acquisition_metadata')).toBeUndefined()
+    })
+
+    it("plots each sample's value, a number as a number, nothing where it has none", async () => {
+      store.$dispose()
+      store = useChartData()
+      store.xField = shared().find(({ key }) => key === 'depth')
+      await nextTick()
+      const tic = store.traces.at(-1)
+      expect(tic.x).toEqual([0, 12.5, null])
+
+      store.xField = shared().find(({ key }) => key === 'env')
+      await nextTick()
+      expect(store.traces.at(-1).x).toEqual(['forest, coast', null, null])
+    })
+  })
 })

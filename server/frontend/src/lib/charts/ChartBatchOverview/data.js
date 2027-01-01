@@ -2,6 +2,12 @@ import { ref, shallowRef, triggerRef, computed, watch, watchEffect, onUnmounted 
 import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
+import {
+  METADATA_KIND,
+  metadataAxis,
+  metadataColumns,
+  metadataXValue
+} from '@/lib/acquisitionMetadata'
 import { useApp } from '@/stores'
 import { chartInk, glasbey } from '../colors.js'
 
@@ -309,14 +315,31 @@ export const useChartData = defineStore('chart.batch.overview', () => {
       )
     ].map((field) => ({ field, kind: 'custom' }))
 
-    return [...standard, { field: 'time_of_day', kind: 'custom' }, ...custom]
-      .map(({ field, kind }) => ({
+    // The shared acquisition metadata fields the batch's samples carry,
+    // typed by the registry: a number field gets a linear axis and a datetime
+    // field a date axis, where a batch annotation is always read as text.
+    const shared = metadataColumns(app.data.metadataField?.list, samples.value)
+      .filter(({ key }) => samples.value.some((sample) => metadataXValue(sample, key) !== null))
+      .map(({ field, kind, key, label, type }) => ({
         field,
         kind,
-        label: beautifySnakeCase(field),
-        type: kind === 'custom' ? 'string' : inferType(field)
+        key,
+        label,
+        type,
+        axis: metadataAxis(type)
       }))
-      .filter(({ type }) => type !== 'object')
+
+    return [
+      ...[...standard, { field: 'time_of_day', kind: 'custom' }, ...custom]
+        .map(({ field, kind }) => ({
+          field,
+          kind,
+          label: beautifySnakeCase(field),
+          type: kind === 'custom' ? 'string' : inferType(field)
+        }))
+        .filter(({ type }) => type !== 'object'),
+      ...shared
+    ]
   })
 
   const xField = ref()
@@ -340,12 +363,15 @@ export const useChartData = defineStore('chart.batch.overview', () => {
     )
 
     const xFieldName = xField.value?.field || 'index'
+    const metadataKey = xField.value?.kind === METADATA_KIND ? xField.value.key : null
 
     // Generate x-values based on selected xField
     const xValues = samples.value.map(
-      xFieldName === 'time_of_day'
-        ? (sample) => `1970-01-01T${sample.datetime.split('T')[1].split('.')[0]}`
-        : (sample) => sample[xFieldName]
+      metadataKey
+        ? (sample) => metadataXValue(sample, metadataKey)
+        : xFieldName === 'time_of_day'
+          ? (sample) => `1970-01-01T${sample.datetime.split('T')[1].split('.')[0]}`
+          : (sample) => sample[xFieldName]
     )
 
     // Shared per-sample arrays and lookups, built once per recompute
