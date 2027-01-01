@@ -12,11 +12,19 @@ A null is what the header leaves out. A list that declares no regimes keeps
 keeps that null, as does every database mirror and hand-loaded CSV: none of
 them declares anything, and a source that declares no regimes is read for
 every sample. A row loaded before rows recorded them is null too, and reads
-the same way, as Stage A reads every source today; ``reference seed`` writes
-a shipped list's facts on its active row without reloading it.
+the same way; ``reference seed`` writes a shipped list's facts on its active
+row without reloading it.
+
+**Which sources a set of regimes reads** (:meth:`SourceSelection.read_for`).
+A source is read when any of four rules holds: no environment is in play
+(the set is None: an untagged sample, as Stage A read every source before
+environments); the source is always active; it declares no regimes; its
+regimes meet the set. So only a list that declares regimes can be left out,
+and only for samples someone tagged: a missing tag cannot lose an
+identification.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 
@@ -46,6 +54,31 @@ class SourceSelection:
             applies_to_contexts=tuple(applies_to_contexts) or None,
             always_active=True if always_active else None,
         )
+
+    @classmethod
+    def from_row(cls, row) -> "SourceSelection":
+        """Read what a ``reference_source`` row records.
+
+        :param row: A row carrying ``applies_to_contexts`` and
+            ``always_active``.
+        :return: The selection; an empty array reads as no regimes.
+        """
+        regimes = row.applies_to_contexts
+        return cls(
+            applies_to_contexts=tuple(regimes) if regimes else None,
+            always_active=True if row.always_active else None,
+        )
+
+    def read_for(self, regimes: Collection[str] | None) -> bool:
+        """Whether a sample read under *regimes* reads this source.
+
+        :param regimes: The regimes the run's environments name; None where
+            no environment is in play, which reads every source.
+        :return: True where any of the four rules holds (module docstring).
+        """
+        if regimes is None or self.always_active or not self.applies_to_contexts:
+            return True
+        return not set(self.applies_to_contexts).isdisjoint(regimes)
 
     def row_values(self) -> dict:
         """The two columns as a row is written with them."""
