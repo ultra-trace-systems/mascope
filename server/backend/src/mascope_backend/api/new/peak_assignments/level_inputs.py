@@ -53,7 +53,10 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
     SPLIT,
 )
 from mascope_backend.api.new.peak_assignments.row_sources import named_by_a_list
-from mascope_backend.api.new.peak_assignments.row_terms import LEVEL_SPACE_KEY
+from mascope_backend.api.new.peak_assignments.row_terms import (
+    LEVEL_SPACE_KEY,
+    SOURCE_UNTARGETED,
+)
 from mascope_tools.composition.amine_gate import (
     AMINE_R_MIN,
     AMINE_R_REJECT,
@@ -440,6 +443,14 @@ def own_line_note(record: Optional[dict]) -> str:
     return f"element opened by its own line: {named} ({lines})"
 
 
+def listed_by(
+    spaces: Optional[tuple[LevelSpace, Optional[LevelSpace]]], neutral: str
+) -> bool:
+    """Whether a list the run read names a neutral, its target library among
+    them: the level space holds what each names, seen or not."""
+    return spaces is not None and spaces[0].is_curated(neutral)
+
+
 def _ion_only(adduct: str, split: dict, *, record_made: bool) -> str:
     """The ion-only kind of a reading (§3.2), or empty."""
     if any(same_channel(adduct, cluster) for cluster in ACID_CLUSTERS):
@@ -689,6 +700,8 @@ def sample_pair(row: dict, run: RunFacts, *, record_made: bool = False) -> PairF
         mass_z=_number(provenance.get("mass_z")),
         refuted_ladder=str(refuted.get("by")) if isinstance(refuted, dict) else "",
         exempt=named_by_a_list(row),
+        searched=row.get("source") == SOURCE_UNTARGETED
+        and not listed_by(run.spaces, neutral),
         nox_skeleton=run.nox_skeleton,
         lowconf=evidence is not None and evidence < LOWCONF_EVIDENCE,
         fluorine_unconfirmed=bool(fluorine.get("unconfirmed")) and not lifts,
@@ -717,6 +730,7 @@ __all__ = [
     "RunFacts",
     "amine_calls",
     "facts_of",
+    "listed_by",
     "missing_facts",
     "not_assessed",
     "own_line_note",

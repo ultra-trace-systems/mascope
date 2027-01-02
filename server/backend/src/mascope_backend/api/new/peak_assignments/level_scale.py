@@ -233,12 +233,16 @@ CEILING_LOWCONF = "low_confidence"
 CEILING_FLUORINE = "fluorine_ladder_incomplete"
 CEILING_OFF_WINDOW = "off_axis_window"
 CEILING_SILICON = "silicon_unresolved"
+#: Mascope's own, no token of peaky's: its search commits no radical
+#: (decision MAS-1987).
+CEILING_RADICAL = "searched_radical"
 CEILINGS = (
     CEILING_LOWCONF,
     CEILING_FLUORINE,
     "axis_extrapolated",
     CEILING_SILICON,
     CEILING_OFF_WINDOW,
+    CEILING_RADICAL,
 )
 
 #: What each ceiling the rules give says of its row (§4, §1.3).
@@ -260,6 +264,11 @@ CEILING_TEXT = {
         "the silicon count is unconfirmable on a TOF, where 29Si and 30Si sit "
         "inside the 13C and 18O lines, and no siloxane chain evidences the "
         "family: not established (5a ceiling)"
+    ),
+    CEILING_RADICAL: (
+        "a radical only the formula search names, in an ion with an odd "
+        "electron: not established (5a ceiling; a reference list or the target "
+        "library naming the formula lifts it), not refuted"
     ),
 }
 

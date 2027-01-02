@@ -335,7 +335,7 @@ class LevelSpace:
         """
         held = {element: count for element, count in counts.items() if count}
         test = _count_test(held, radicals=committed)
-        if test in (None, *_CURATED_PASSES) and self._is_curated(formula):
+        if test in (None, *_CURATED_PASSES) and self.is_curated(formula):
             return IN, None
         if test is not None:
             return OUT, test
@@ -346,7 +346,9 @@ class LevelSpace:
             return IN, None
         return WINDOWS, outside
 
-    def _is_curated(self, formula: str | None) -> bool:
+    def is_curated(self, formula: str | None) -> bool:
+        """Whether the run's lists name a neutral, whatever channel each
+        reads it through."""
         return bool(formula) and formula_identity(formula) in self.curated
 
     def admits(

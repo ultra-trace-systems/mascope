@@ -260,6 +260,64 @@ def test_a_ceiling_holds_an_open_split_at_5a_too():
     assert level.level == scale.LEVEL_5A
 
 
+#: A peroxy radical only the formula search names, through bromide: its ion
+#: holds an odd electron.
+SEARCHED_RADICAL = dict(
+    neutral="C10H17O5",
+    adduct="[M+Br]-",
+    ion="C10H17BrO5-",
+    readings=(
+        Reading(
+            "C10H17O5",
+            "[M+Br]-",
+            committed=True,
+            plausible=False,
+            fails="odd_electron",
+        ),
+    ),
+    searched=True,
+)
+
+
+def test_a_radical_only_the_search_names_reads_at_most_5a():
+    # Decision MAS-1987: under a list's name or a person's it keeps its 4c.
+    level = decide(pair(**SEARCHED_RADICAL))
+    assert level.level == scale.LEVEL_5A
+    assert level.ceilings == ("searched_radical",)
+    assert level.evidence.startswith("5a: a radical only the formula search names")
+    assert "a reference list or the target library" in level.lift
+    named = decide(pair(**{**SEARCHED_RADICAL, "searched": False}))
+    assert (named.level, named.ceilings) == (scale.LEVEL_4C, ())
+
+
+def test_a_radical_keeps_4c_in_an_ion_with_no_odd_electron():
+    # C10H17O5 with Br2- is C10H16O5 with HBr and Br-: one closed-shell ion.
+    level = decide(
+        pair(**{**SEARCHED_RADICAL, "adduct": "[M+Br2]-", "ion": "C10H17Br2O5-"})
+    )
+    assert (level.level, level.ceilings) == (scale.LEVEL_4C, ())
+
+
+def test_a_molecule_the_search_names_is_under_no_ceiling_in_a_radical_ion():
+    # A molecule with Br2-, and one on its usual channel.
+    for changes in ({"adduct": "[M+Br2]-", "ion": "C10H16Br2O4-"}, {}):
+        level = decide(pair(searched=True, **{"ion": "C10H16NO7-", **changes}))
+        assert (level.level, level.ceilings) == (scale.LEVEL_4B, ())
+
+
+def test_the_radicals_ceiling_is_named_after_peakys():
+    level = decide(pair(**SEARCHED_RADICAL, lowconf=True))
+    assert level.ceilings == ("low_confidence", "searched_radical")
+    assert level.evidence.startswith("5a: the evidence is under")
+    # A competitor left is step 1's, before any ceiling.
+    rival = decide(pair(**SEARCHED_RADICAL, competitors=(Competitor("a rival"),)))
+    assert rival.evidence.startswith("5a: competitors left")
+
+
+def test_every_ceiling_the_rules_give_is_of_the_scales_closed_list():
+    assert set(scale.CEILING_TEXT) < set(scale.CEILINGS)
+
+
 def test_a_ceiling_under_a_rejection_reads_5b_and_says_so():
     level = decide(pair(lowconf=True, vetoes=(Veto("REQ"),)))
     assert level.level == scale.LEVEL_5B
@@ -927,6 +985,8 @@ CARD_HOLDS = [
     ),
     (pair(lowconf=True, competitors=(Competitor("a rival"),)), "competitors"),
     (pair(lowconf=True, fluorine_unconfirmed=True), "fluorine"),
+    (pair(**SEARCHED_RADICAL), "radical"),
+    (pair(**SEARCHED_RADICAL, lowconf=True), "lowconf"),
 ]
 
 

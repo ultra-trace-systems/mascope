@@ -105,6 +105,7 @@ from mascope_backend.api.new.peak_assignments.level_competitors import (
 from mascope_backend.api.new.peak_assignments.level_inputs import (
     ACID_CLUSTERS,
     amine_calls,
+    listed_by,
     own_line_note,
     split_readings,
     split_space,
@@ -122,6 +123,7 @@ from mascope_backend.api.new.peak_assignments.level_rules import (
 )
 from mascope_backend.api.new.peak_assignments.peak_facts import PEAK_FACTS
 from mascope_backend.api.new.peak_assignments.peak_facts import SPLIT as SPLIT_FACT
+from mascope_backend.api.new.peak_assignments.row_terms import SOURCE_UNTARGETED
 from mascope_backend.api.new.peak_assignments.series_line_facts import (
     SERIES_LINES,
     batch_series_lines,
@@ -267,6 +269,8 @@ class MemberLevel:
     :ivar plausibility: The row's stored plausibility.
     :ivar mass_z: The row's mass z at its run's model.
     :ivar named: Whether a reference list names the row's neutral.
+    :ivar searched: Whether the formula search made the row: not a list's match,
+        nor a person.
     """
 
     sample_item_id: str
@@ -280,6 +284,7 @@ class MemberLevel:
     plausibility: Optional[float] = None
     mass_z: Optional[float] = None
     named: bool = False
+    searched: bool = False
 
 
 def reads_a_formula(anchor: Any) -> bool:
@@ -313,6 +318,7 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
                     BatchPeakOccurrence.intensity,
                     PeakAssignment.level,
                     PeakAssignment.ion_formula,
+                    PeakAssignment.source,
                     provenance[IDENTIFICATION_LEVEL].label("record"),
                     provenance[PEAK_FACTS][SPLIT_FACT].label("split"),
                     provenance[PEAK_FACTS].label("facts"),
@@ -350,6 +356,7 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
                     plausibility=row.plausibility,
                     mass_z=row.mass_z,
                     named=isinstance(row.identities, list) and bool(row.identities),
+                    searched=row.source == SOURCE_UNTARGETED,
                 )
             )
     return found
@@ -815,6 +822,8 @@ def batch_pair(
         mass_z=max(z) if z else None,
         refuted_ladder="refuted" if fluorine.get("ladder_refuted_in") else "",
         exempt=any(m.named for m in members),
+        searched=all(m.searched for m in members)
+        and not listed_by(ctx.spaces.get(anchor.ionization_mode_id), neutral),
         nox_skeleton=bool((split.get("space") or {}).get("nox_skeleton")),
         lowconf=_lowconf(members),
         fluorine_unconfirmed=bool(unconfirmed),

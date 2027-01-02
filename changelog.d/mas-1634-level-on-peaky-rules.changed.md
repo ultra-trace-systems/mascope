@@ -5,7 +5,8 @@
   it, 4c for the ion formula only, 4b for the neutral by exclusion, 4a with a
   positive fact, 3c for one named compound, 2c for one structure. One ceiling is
   low confidence: evidence under 0.80 in every sample, the score at which the
-  reference engine's own grade turns from *Low* to *Good*. Two buckets,
+  reference engine's own grade turns from *Low* to *Good*. Another is a radical
+  that only the formula search names, in an ion with an odd electron. Two buckets,
   `reagent` and `NA`, sit beside the levels. Each row and batch peak names why
   a 4c reads the ion only (`ion_only_why`) and the kinds of its facts
   (`fact_kind`, `fact_family`), in the ledgers, the batch export and the SDK.

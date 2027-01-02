@@ -1865,7 +1865,7 @@ flowchart TD
   the wrong height. In a batch it is also out when the batch's CH2 or CF2 series
   contradicts it. One that needs an element the run shows no evidence of is listed and
   does not count.
-- **The ceilings (5a).** Four conditions hold a row at 5a, whatever else supports it:
+- **The ceilings (5a).** Five conditions hold a row at 5a, whatever else supports it:
     - Its evidence is under 0.80 in every sample. The evidence is the fit times the
       plausibility, the number the tier is read off. One sample at 0.80 or above lifts this
       ceiling. At 0.80 peaky's own grade turns from *Low* to *Good*. It is no band of the
@@ -1875,6 +1875,9 @@ flowchart TD
       assigned members or more lifts this, and a shorter one does not.
     - On a TOF, its mass lies outside the window of the fitted axis.
     - On a TOF, it holds silicon and belongs to no siloxane series.
+    - It is a radical that only the formula search names, and its ion has an odd electron.
+      The search fits a radical to many masses by chance. A reference list or your target
+      library that names the formula lifts this.
 - **Which molecule makes the ion (4c or 4b).** One ion can come from several molecules. A
   molecule X clustered with bromide is the same ion as X with one more HBr, deprotonated.
   Mascope lists every molecule that makes the ion through the source's adducts, and keeps
@@ -1888,8 +1891,9 @@ flowchart TD
       or a list named the compound and not the search.
     - A molecule outside only the chemistry context's element ranges is left out, and the
       row's **why** says so.
-- **Radicals.** A radical is not rejected for being one, and it reads 4c at most. It does
-  not count as another ion or another molecule, even where a list names it.
+- **Radicals.** A radical is not rejected for being one. It reads 4c at most, or 5a at most
+  where only the search names it, as the ceilings above say. It does not count as another
+  ion or another molecule, even where a list names it.
 - **A supporting fact (4a).** An isotope line of the molecule's own elements stands at its
   predicted height, the batch's 13C lines give the formula's carbon count, or two adducts
   of the molecule co-vary across the batch. The 15N label settles the molecule and is no

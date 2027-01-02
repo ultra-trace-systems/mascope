@@ -245,7 +245,7 @@ decided first, in peaky's order (`metrics.level_hold`):
 | hold | the row |
 |---|---|
 | `competitors` | 5a: a competitor left in its calibrated window |
-| `lowconf`, `fluorine`, `tof_ceiling` | 5a: a ceiling, the evidence under 0.80 in every sample, unconfirmed fluorine or its incomplete CF2 ladder, and on a TOF the reading off its window or unresolved silicon |
+| `lowconf`, `fluorine`, `tof_ceiling`, `radical` | 5a: a ceiling, the evidence under 0.80 in every sample, unconfirmed fluorine or its incomplete CF2 ladder, on a TOF the reading off its window or unresolved silicon, and a radical only the formula search names, in an ion with an odd electron |
 | `not_enumerated` | 5a: a record-made row whose competitors no run enumerated |
 | `veto`, `chemistry_rule`, `own_lines` | 5b: rejected, by a veto of the batch, a rule of implausible chemistry (a 5b setter) or its own isotope lines, the first of them in peaky's order |
 | `untestable` | 5b: nothing could be enumerated or tested, the neutral outside the enumerable space among it |

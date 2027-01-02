@@ -157,7 +157,7 @@ So the build treats the rules as something that gets replaced:
 **Built (MAS-1634).** The level is derived by peaky's rules from the facts the
 runs record. The vocabulary is `level_scale` (the 13 codes, the buckets
 `reagent` and `NA`, the claims, the fact kinds and families); the rules are
-`level_rules`, rules version 10, over `PairFacts`, the contract's terms for one
+`level_rules`, rules version 11, over `PairFacts`, the contract's terms for one
 pooled pair; `level_inputs` reads a sample's row and its run's records into
 them, and `batch_level` a batch peak's pooled records. The urea
 cluster-partner rule, laid over a batch's levels, is `cluster_partner`.
@@ -204,7 +204,11 @@ Mascope's facts:
   levelled on its facts (MAS-1710, 3A): its odd electron puts it out of no
   space (`LevelSpace.verdict`, `committed`), and every other count test is
   asked of it. Its own split is never plausible, so it reads 4c at most:
-  neither the 15N label nor the amine gate pins one. As another ion's neutral
+  neither the 15N label nor the amine gate pins one. One that only the formula
+  search names, no reference list nor the target library, reads 5a at most
+  where its ion holds an odd electron (`level_scale.CEILING_RADICAL`, decision
+  46). Through `[M+Br2]-` a radical's ion is a closed shell, which a molecule
+  makes as well, and keeps its 4c. As another ion's neutral
   or a split's a radical is none the space holds, even one a list names, so it
   is no competitor and opens no split (MAS-1465). The contract
   differs on three counts: its space asks the DBE of a neutral no list names
@@ -1464,3 +1468,10 @@ The numbering goes on from the quality plan, where 1 to 40 stay.
       rows at 4 or above on each Orbitrap set, in place of decision 44's 1 %.
     - **G6 on the level keeps its target of 5.** The miss is accepted in that
       step and traced in MAS-1949. G5, G7 and G15 on the level stay at 0.
+46. **A radical only the search names reads 5a at most** (taken by the plan
+    owner, MAS-1987; amends MAS-1710, 3A). Level 4c at most stands for a
+    radical a reference list or the target library names, and for one whose ion
+    is a closed shell. Read on three bromide and three uronium samples of the
+    demo, each with its three decoy arms: of the arms' 1,622 rows at 4 or above
+    942 were such radicals, and of the real runs' 3,248 rows there 47, none of
+    which the reference explains as the same ion.
