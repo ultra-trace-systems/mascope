@@ -516,3 +516,27 @@ describe('BaseChartPlotly time axes', () => {
     expect(ticked()).toEqual([])
   })
 })
+
+describe('BaseChartPlotly top-left corner', () => {
+  const mountWith = (slots) =>
+    mount(BaseChartPlotly, {
+      props: { id: 'chart', title: 'Chart', data: [peak()], layout: { xaxis: {}, yaxis: {} } },
+      slots,
+      global: { directives: { tooltip: {} } }
+    })
+
+  it("draws a chart's own controls, beside its settings button or alone", () => {
+    const controls = '<i class="mine" />'
+    const alone = mountWith({ controls })
+    expect(alone.find('.topleft .mine').exists()).toBe(true)
+    expect(alone.find('.topleft button').exists()).toBe(false)
+
+    const both = mountWith({ controls, settings: '<b />' })
+    expect(both.find('.topleft .mine').exists()).toBe(true)
+    expect(both.find('.topleft button').exists()).toBe(true)
+  })
+
+  it('is absent where a chart has neither', () => {
+    expect(mountWith({}).find('.topleft').exists()).toBe(false)
+  })
+})

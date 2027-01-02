@@ -433,8 +433,9 @@ watch(
         }
       "
     />
-    <div class="topleft" v-if="slots.settings">
+    <div class="topleft" v-if="slots.settings || slots.controls">
       <Button
+        v-if="slots.settings"
         v-tooltip.right="'Chart settings'"
         severity="secondary"
         text
@@ -445,9 +446,10 @@ watch(
         "
         icon="pi pi-chart-bar"
       />
-      <Popover ref="settings">
+      <Popover v-if="slots.settings" ref="settings">
         <slot name="settings" />
       </Popover>
+      <slot name="controls" />
     </div>
     <div class="bottomleft" v-if="slots.origin">
       <slot name="origin" />
@@ -499,6 +501,8 @@ watch(
 }
 
 .topleft {
+  display: flex;
+  align-items: center;
   position: absolute;
   top: 0;
   left: 0;

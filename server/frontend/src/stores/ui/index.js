@@ -12,6 +12,7 @@ import { useNotification } from './notification'
 import { useInbox } from './inbox'
 import { useSampleStrip } from './sampleStrip'
 import { useAssignmentStages } from './assignmentStages'
+import { useSpectrumView } from './spectrumView'
 
 export const useUi = () => ({
   chart: useChart(),
@@ -27,5 +28,6 @@ export const useUi = () => ({
   notification: useNotification(),
   inbox: useInbox(),
   sampleStrip: useSampleStrip(),
-  assignmentStages: useAssignmentStages()
+  assignmentStages: useAssignmentStages(),
+  spectrumView: useSpectrumView()
 })

@@ -5,7 +5,13 @@ import { useApp } from '@/stores'
 import { api } from '@/api'
 import { usePreview } from '@/lib/panes'
 import { peakAssignmentEnabled } from '@/lib/features'
-import { notFoundLines, notFoundWord } from '@/lib/predictedEnvelope'
+import {
+  listableNotAsked,
+  notAskedLines,
+  notFoundLines,
+  notFoundWord,
+  predictedLines
+} from '@/lib/predictedEnvelope'
 import { boundaryShapes, segmentColor, segmentDetail, signalStretches } from '@/lib/segments'
 import { chartInk } from '../colors.js'
 
@@ -393,6 +399,29 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
     return traces
   })
 
+  // The m/z span of the isotope pattern predicted for the focused assignment:
+  // its family's peaks, and every isotope the M0's record lists, asked for or
+  // not, so that each line of the inspector's list falls inside it. The
+  // measured m/z stands in for the predicted one of a found line, a few ppm
+  // away: a sample the batch ledger serves has no predicted one until the
+  // inspector has measured it. A reagent ion has an ion formula alone. Null where
+  // there is no formula to predict from.
+  const pattern = computed(() => {
+    const focused = app.data.peak.focused
+    if (!peakAssignmentEnabled || !focused) return null
+    const assignments = app.data.peakAssignment.peak
+    const assignment = assignments.forPeak(focused.peak_id)
+    if (!assignment?.assigned_formula && !assignment?.ion_formula) return null
+    const m0 = assignments.m0Of(assignment)
+    const provenance = assignments.detailOf?.(m0?.peak_assignment_id)?.provenance
+    const mzs = [
+      ...assignments.familyOf(assignment).map((iso) => iso.sample_peak_mz),
+      ...predictedLines(provenance).map((line) => line.predicted_mz),
+      ...listableNotAsked(notAskedLines(provenance)).listed.map((line) => line.predicted_mz)
+    ].filter(Number.isFinite)
+    return mzs.length ? { low: Math.min(...mzs), high: Math.max(...mzs) } : null
+  })
+
   const traces = computed(() => [
     ...mainTraces.value,
     ...focusTrace.value,
@@ -409,5 +438,5 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
     unit.value = ''
   }
 
-  return { traces, shapes, length, unit, loading }
+  return { traces, shapes, pattern, length, unit, loading }
 })
