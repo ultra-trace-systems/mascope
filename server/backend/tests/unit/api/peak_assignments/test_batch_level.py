@@ -41,7 +41,7 @@ from mascope_backend.api.new.peak_assignments.level_rules import (
     decide,
 )
 from mascope_backend.api.new.peak_assignments.split_facts import record_splits
-from mascope_tools.composition import profiles
+from mascope_tools.composition import amine_gate, profiles
 from mascope_tools.composition.level_space import _ion_of, counts_of
 from mascope_tools.composition.utils import parse_ionization
 
@@ -616,6 +616,42 @@ def test_a_batchs_listed_y_is_protected_only_where_the_grid_cannot_make_it():
 
     assert nh4().level == scale.LEVEL_4C
     assert nh4(plausible=False, fails="element_space").level == scale.LEVEL_4B
+
+
+def test_an_ammonium_reading_that_follows_a_steady_parent_leaves_the_split_open():
+    # C10H16O's urea cluster is C11H17NO2's ammonium adduct too, and no row
+    # commits C11H17NO2 under a uronium parent. Its protonated ion's trace may
+    # be steady: the ammonium reading that follows it stands beside ours.
+    steady = [10, 11, 9, 12, 10, 8, 11, 9, 10, 12, 9, 11, 8, 10]
+
+    def urea_cluster(parent):
+        rec = record(
+            "[M+CH4N2O+H]+",
+            [
+                reading_entry("C10H16O", "[M+CH4N2O+H]+", committed=True),
+                reading_entry("C11H17NO2", "[M+NH4]+"),
+            ],
+        )
+        rec["split_facts"]["space"] = {"profile": "UR"}
+        rec["amine_facts"] = {
+            "readings": [
+                {
+                    "formula": "C11H17NO2",
+                    "class": "multifunctional",
+                    "carbon": 11,
+                    "oxygen": 2,
+                    "amine": {"formula": "C11H20N2O2", "possible": True},
+                    "tracking": amine_gate.tracking(
+                        dict(enumerate(steady)), {amine_gate.PROTONATED: parent}
+                    ),
+                }
+            ]
+        }
+        peak = anchor(formula="C10H16O", ion="C11H21N2O2+")
+        return level(peak, rec, ctx_of(context="uronium"))
+
+    assert urea_cluster(dict(enumerate(steady))).level == scale.LEVEL_4C
+    assert urea_cluster(None).level == scale.LEVEL_4B
 
 
 # --- the series exclusion ------------------------------------------------------------
