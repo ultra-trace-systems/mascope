@@ -3740,7 +3740,8 @@ is what undoes a run (step 3).
   version puts every record of an earlier one off target: node version 4,
   which keeps the square-root model for every file, refits the
   three-parameter fits versions 2 and 3 stored, with every other file those
-  versions fitted. A file the
+  versions fitted. Version 5, which reads a calibrant line stored as several
+  peaks as one, refits the files version 4 fitted too. A file the
   live ingest is still processing is left to it, counted as `being processed
   by the ingest`: one in progress for less than the 24 hours after which
   processing counts as stalled. The ingest puts it on target itself, and a

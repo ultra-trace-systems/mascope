@@ -22,7 +22,8 @@ per day), and for each ionization mode they were acquired in, it:
    held-out errors in versions 2 and 3, mode 0 since) and
    matching as it then matched (within the refine window up to its version 2,
    by the search for the axis the calibrants agree on since, each candidate
-   weighed against the other lines of its ion since version 4), lands on the
+   weighed against the other lines of its ion since version 4, and a calibrant
+   line stored as several peaks read as one since version 5), lands on the
    stored fit to 0.01 ppm, on every file the node fitted;
 4. evaluates every fit, and the stored record, on every ion any set or
    cluster series matched in the file, and on the file's strong peaks against
@@ -192,6 +193,11 @@ _WINDOWED_NODE_VERSION = 2
 #: ranks the axes by the ions they hold an uncontradicted candidate of first,
 #: and its records are reproduced that way.
 _UNMARKED_NODE_VERSION = 3
+#: The last node version that dropped the parts of a calibrant line the peak
+#: list holds as several peaks, as it drops any peaks that overlap. A later
+#: one reads the line at their centre, and its records are reproduced that
+#: way.
+_UNJOINED_NODE_VERSION = 4
 
 #: The refit under the mode's collection must land within this of the stored
 #: fit, over the span of its calibrants, to count as the node's.
@@ -828,21 +834,19 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
         # chose between mode 0 and mode 2 in versions 2 and 3, and keeps
         # mode 0 since; it matched within the refine window up to version 2,
         # and searched for the axis since, weighing each candidate against
-        # its ion's other lines since 4
+        # its ion's other lines since 4; it reads a split line as one since 5
         node_version = quality.get("node_version") or _MODE0_ONLY_NODE_VERSION
         model = 0 if node_version <= _MODE0_ONLY_NODE_VERSION else None
         windowed = node_version <= _WINDOWED_NODE_VERSION
         mark_contradicted = node_version > _UNMARKED_NODE_VERSION
         gain_rule = _MODE0_ONLY_NODE_VERSION < node_version <= _GAIN_RULE_NODE_VERSION
+        join_parts = node_version > _UNJOINED_NODE_VERSION
         # The usual record was fitted with the mode's own settings: then the
         # collection's refit in that model above is this refit already, if
         # it matched and chose as the record's node did: a record of version
-        # 4 or later, which weighs candidates and keeps mode 0 as it does
-        result = (
-            refits.get(f"{COLLECTION}/{model_name(model)}")
-            if mark_contradicted
-            else None
-        )
+        # 5 or later, which joins a split line's parts, weighs candidates and
+        # keeps mode 0 as it does
+        result = refits.get(f"{COLLECTION}/{model_name(model)}") if join_parts else None
         if result is None or params != mode_audit.params:
             result = await _refit(
                 stored,
@@ -853,6 +857,7 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
                 windowed=windowed,
                 mark_contradicted=mark_contradicted,
                 gain_rule=gain_rule,
+                join_parts=join_parts,
             )
         reproduction = reproduce(result, record, isotopes, params)
 
@@ -899,6 +904,7 @@ async def _refit(
     windowed: bool = False,
     mark_contradicted: bool = True,
     gain_rule: bool = False,
+    join_parts: bool = True,
 ) -> audit.Refit:
     """One refit, or a failed fit with the reason when the refit raises.
 
@@ -915,6 +921,7 @@ async def _refit(
             windowed=windowed,
             mark_contradicted=mark_contradicted,
             gain_rule=gain_rule,
+            join_parts=join_parts,
         )
     except Exception as error:  # noqa: BLE001 - recorded as this fit's failure
         runtime.logger.opt(exception=True).debug(f"Refit of {stored.filename} raised")

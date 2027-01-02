@@ -1,7 +1,7 @@
 # TOF mass calibration
 
 - **Status:** building
-- **As of:** 2027-01-01
+- **As of:** 2027-01-02
 - **Tracked in:** [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142) (Linear, MAS-171 to MAS-197)
 - **What:** TOF mass calibration across the analysed range: measure, fix calibrants, model, re-calibrate.
 
@@ -723,6 +723,22 @@ trust the acquisition axis to find the calibrants:
   first November nitrate day the search kept TFA in 22 fits of 67 where the window had kept it in
   33. So on a TOF it looks for the neighbour no further than 100 ppm (`TOF_OVERLAP_REACH_PPM`),
   as far as it ever did; the audit's version-2 reproduction looks a whole FWHM, as that node did.
+- **The parts of one line are not an overlap.** Since version 5 (MAS-2007) overlapping peaks that
+  are one line of a calibrant are read at the area-weighted centre of them all
+  (`tof_line_parts`), where the overlap drop took both (MAS-953). It was made for B1 bromide, which
+  lost Br3-, its heaviest calibrant, in nearly every file from 31 October. The line is one peak: on
+  152 files after that day (MAS-2007's prod job) each of the 304 Br3- lines had one maximum, and a
+  fit with the line's own width found one peak in 299, where the file's width found two to four in
+  298. B1's line has a foot on its heavy side and is about 9 % wider than the instrument function
+  has it, so the detector's fit leaves a remainder, and fills it. The foot was there in May; what
+  grew at the end of October was the signal, and with the S/N of v1.16.0 both parts pass the gate.
+  The rule needs an ion of one element, its other lines at one offset, and the pattern's areas, all
+  within `TOF_SEARCH_TIGHT_SHARE` of the tolerance (5 ppm); the module says why each. The same gap
+  and ratio on every line, the first idea, does not hold: the fit divides each line its own way. On
+  the 218 files of the reference set's TOFs 11 change, each with a split Br3-, and the other 207
+  keep their record to the last digit. On B1's 10 the square-root fit's error at 297 to 561 Th
+  goes from +17 to +27 ppm to +1 to +14 ppm, and with p3 held at 0.50003 it is -14 to +4. The
+  detector is as it was (MAS-1661), so the peak list still holds the parts.
 
 The pre-fit error (`pre_fit_mz_error_ppm`) and the acquisition-drift warning are still measured
 against the file's own axis. The calibration audit subclasses the handler and searches the same
@@ -826,7 +842,8 @@ four ions) and the gain mode 2 needs (`min_gain_ppm`), and the node is version 2
 block also has `search`: the window the winning axis was found in (`window_ppm`, 250 or 500) and
 how many lines and ions it held (`n_lines`, `n_ions`), and the node is version 3. `refine_window`
 is still recorded, and no longer limits a TOF search. Since MAS-1805 the node keeps mode 0 for
-every file and the `model` block has no `min_gain_ppm`; with MAS-1810's search, the node is version 4.
+every file and the `model` block has no `min_gain_ppm`; with MAS-1810's search, the node was
+version 4. Version 5 (MAS-2007) adds `parts` to a point read from several peaks.
 A record fitted before then keeps only the counts and means. Two other kinds of record
 exist: the converter's `{"mode": 0, "par": [...]}` with the acquisition software's coefficients,
 stamped `status: "unfitted"` since 2026-09-18 and recognised without the stamp before that
@@ -1532,7 +1549,8 @@ How it does each, as built:
   passed as it at 120 ppm. Now a TOF file gets one attempt, at the mode's tolerance, in ingest
   and in the dry run alike. That change kept node version 3: a fit made at the first attempt is the
   same as before, and a new version would put every re-calibrated file off target. Node version 4
-  came with MAS-1810's search and MAS-1805, which keeps mode 0 for every file (section 3).
+  came with MAS-1810's search and MAS-1805, which keeps mode 0 for every file (section 3), and
+  version 5 with MAS-2007's reading of a split line, both before any site was re-calibrated.
 - **A rollback is bit for bit** whatever the old record was. An applied fit gives its axes back by
   itself. The converter's record does not: its coefficients count samples from the start of the raw
   file's axis, which the converter cut, so the stored axes are the record's from the index the cut

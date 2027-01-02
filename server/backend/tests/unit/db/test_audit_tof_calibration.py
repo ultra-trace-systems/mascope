@@ -804,6 +804,58 @@ async def test_a_version_3_record_is_reproduced_by_version_3_s_search(filestore)
 
 
 @pytest.mark.asyncio
+async def test_a_version_4_record_is_reproduced_without_the_split_lines(filestore):
+    """A bromide file that holds both Br3- lines as two peaks 25 ppm apart:
+    node version 4 dropped them as overlapping, version 5 reads each at the
+    centre of its parts. With Br2- read 6 ppm high, Br3- moves the axis, so
+    the two fits differ, and each record is reproduced by its own node's
+    reading, not by the other's."""
+    peaks = support.calibrant_peaks(support.BROMIDE, off={158: 6, 160: 6, 162: 6})
+    for peak in [peak for peak in peaks if round(peak["mz"]) in (239, 241)]:
+        peaks.remove(peak)
+        peaks += [
+            {**peak, "ppm": ppm, "area": peak.get("area", 100.0) * share}
+            for ppm, share in ((-15.0, 0.4), (10.0, 0.6))
+        ]
+    support.write_file(filestore, peaks)
+    stored = audit.read_stored_peaks(support.FILENAME)
+    isotopes = support.isotopes(support.BROMIDE)
+    records = {}
+    for version in (4, 5):
+        made = await audit.refit(
+            stored,
+            support.params(),
+            isotopes,
+            support.resolution,
+            model=None,
+            join_parts=version == 5,
+        )
+        records[version] = {
+            **made.fit,
+            "quality": {
+                "n_points": len(made.retained),
+                "mz_error_tolerance": 15.0,
+                "refine_window": 100.0,
+                "node_version": version,
+            },
+        }
+    assert [records[v]["quality"]["n_points"] for v in (4, 5)] == [7, 9]
+    mode_audit = _mode_audit(sets={"collection": isotopes})
+    config = _config("AuditTof", models=(None,))
+
+    for version in (4, 5):
+        file = await _audit(filestore, peaks, records[version], mode_audit, config)
+        assert file.reproduction["reproduced"], version
+        # Said to be the other node's, it is not
+        other = {
+            **records[version],
+            "quality": {**records[version]["quality"], "node_version": 9 - version},
+        }
+        file = await _audit(filestore, peaks, other, mode_audit, config)
+        assert not file.reproduction["reproduced"], version
+
+
+@pytest.mark.asyncio
 async def test_a_record_the_node_writes_now_is_reproduced(filestore):
     """The node's own fit of MAS-1810's bromide file, recorded with the
     version it stamps: the audit reproduces it by that version's search."""
@@ -886,6 +938,7 @@ async def _counted_refits(filestore, peaks, record, mode_audit=None, config=None
                 kwargs.get("windowed", False),
                 kwargs.get("mark_contradicted", True),
                 kwargs.get("gain_rule", False),
+                kwargs.get("join_parts", True),
             )
         )
         return await real(*args, **kwargs)
@@ -902,8 +955,8 @@ async def test_a_record_fitted_with_the_mode_settings_is_not_refitted_twice(
     """A record of the current node fitted with the mode's settings is
     reproduced by the audit's own refit. One of a node that matched within
     the refine window, searched without weighing a candidate against its
-    ion's other lines, or chose its model by the gain rule, is refitted that
-    way, whatever its settings."""
+    ion's other lines, chose its model by the gain rule, or dropped the parts
+    of a split line, is refitted that way, whatever its settings."""
     peaks = support.calibrant_peaks()
     record = await _node_record(filestore, peaks)
     record["quality"]["node_version"] = TOF_CALIBRATION_NODE_VERSION
@@ -918,17 +971,21 @@ async def test_a_record_fitted_with_the_mode_settings_is_not_refitted_twice(
     record["quality"]["refine_window"] = 30.0
     file, calls = await _counted_refits(filestore, peaks, record, config=config)
     assert [(call.refine_window, *how) for call, *how in calls] == [
-        (100, False, True, False),
-        (30, False, True, False),
+        (100, False, True, False, True),
+        (30, False, True, False, True),
     ]
 
-    for version, windowed in ((3, False), (2, True)):
+    for version, *how_then in (
+        (4, False, True, False, False),
+        (3, False, False, True, False),
+        (2, True, False, True, False),
+    ):
         record["quality"].update(refine_window=100.0, node_version=version)
         file, calls = await _counted_refits(filestore, peaks, record, config=config)
         assert file.reproduction["reproduced"], version
         assert [(call.refine_window, *how) for call, *how in calls] == [
-            (100, False, True, False),
-            (100, windowed, False, True),
+            (100, False, True, False, True),
+            (100, *how_then),
         ], version
 
 
