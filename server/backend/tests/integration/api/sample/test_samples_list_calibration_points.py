@@ -16,11 +16,13 @@ the list through ``sample_view``.
 
 import copy
 from datetime import datetime, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select, text
 
+from mascope_backend.api.controllers.sample.items import sample_items_controller
 from mascope_backend.db import (
     Dataset,
     IonizationMode,
@@ -319,3 +321,41 @@ async def test_the_single_sample_route_names_its_units(
 
     assert response.status_code == 200, response.text
     assert response.json()["data"]["intensity_units"] == units
+
+
+# A new sample reaches an open list by the event of its creation, and the
+# client keeps that record until it loads the list again.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "units"), [("orbi", _ORBI_UNITS), ("tof", _TOF_UNITS)]
+)
+async def test_a_created_sample_is_announced_with_its_units(
+    editor_client, seeded, monkeypatch, name, units
+):
+    created = AsyncMock()
+    monkeypatch.setattr(sample_items_controller, "emit_record_created", created)
+    response = await editor_client.post(
+        "/api/sample/items",
+        json={
+            "sample_batch_id": seeded["batch"],
+            "sample_file_id": seeded["files"][name],
+            "sample_item_name": f"Created {name}",
+            "sample_item_type": "SAMPLE",
+            "sample_item_attributes": {},
+            "polarity": "-",
+            "ionization_mode_id": seeded["mode"],
+            "tic": 1000.0,
+            "t0": 0.0,
+            "t1": 60.0,
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    created.assert_awaited_once()
+    record = created.await_args.kwargs["record"]
+    assert record["intensity_units"] == units
+    # Beside the sample's own columns, not in their place
+    assert record["sample_item_name"] == f"Created {name}"
+    assert record["sample_batch_id"] == seeded["batch"]
