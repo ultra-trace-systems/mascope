@@ -336,3 +336,22 @@ describe("the spectrum's colours", () => {
     expect(colourOf('Unassigned').line.color).toBe(ink.light.tiers.unassigned)
   })
 })
+
+describe('the formula in a peak hover', () => {
+  // An imported run brings its formulas as free text, and Plotly renders
+  // HTML-like tags in a hover.
+  it('is shown as it was written, and empty for a peak with none', async () => {
+    const named = { ...m0, tier: 'assigned', assigned_formula: 'C<b>6</b> & "x"' }
+    await open(
+      [named],
+      [
+        { peak_id: 7, mz: 100.001, height: 2000, area: 1 },
+        { peak_id: 9, mz: 103, height: 5, area: 1 }
+      ]
+    )
+
+    const formulaOf = (name) => chart.traces.find((trace) => trace.name === name).customdata[0][3]
+    expect(formulaOf('Assigned')).toBe('C&lt;b&gt;6&lt;/b&gt; &amp; "x"')
+    expect(formulaOf('Unassigned')).toBe('')
+  })
+})

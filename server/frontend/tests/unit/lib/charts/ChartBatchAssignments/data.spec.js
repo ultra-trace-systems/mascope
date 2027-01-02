@@ -415,6 +415,53 @@ describe('chart.batch.assignments data store (selection-driven)', () => {
     })
   })
 
+  describe('a name with markup in it', () => {
+    const originalSamples = mockApp.data.sample.list
+    const typed = 'A <b>1</b> & "dry"'
+    const shown = 'A &lt;b&gt;1&lt;/b&gt; &amp; "dry"'
+    const series = { sample_item_ids: ['s1'], intensities: [5], tiers: ['assigned'] }
+
+    afterEach(() => {
+      mockApp.data.sample.list = originalSamples
+    })
+
+    it('shows a batch peak as its record names it, in the legend and the hover', async () => {
+      const blend = { formulas: [typed, 'CH4'], axis: 'intensity' }
+      api.http.post.mockResolvedValue([
+        peakRecord('bp1', series, { consensus_formula: typed }),
+        peakRecord('bp2', series, { blend })
+      ])
+      mockApp.data.batchPeak.selectedIds = ['bp1', 'bp2']
+      await flushAsync()
+
+      const [named, blended] = store.traces
+      expect(named.name).toBe(`${shown} · 181.0707`)
+      expect(named.hovertemplate).toContain(`<b>${shown} · 181.0707</b>`)
+      expect(blended.hovertemplate).toContain(
+        `<br>Probable blend of ${shown} and CH4, separated by intensity<br>`
+      )
+    })
+
+    it('shows a sample name and a text on the x axis as typed', async () => {
+      mockApp.data.sample.list = originalSamples.map((s) => ({ ...s, sample_item_name: typed }))
+      api.http.post.mockResolvedValue([peakRecord('bp1', series)])
+      mockApp.data.batchPeak.selectedIds = ['bp1']
+      await flushAsync()
+      store.xField = store.xFields.find(({ field }) => field === 'sample_item_name')
+
+      expect(store.traces).toHaveLength(2)
+      for (const trace of store.traces) {
+        expect(trace.text).toEqual([shown, shown, shown])
+        expect(trace.x).toEqual([shown, shown, shown])
+      }
+    })
+
+    it('keeps a number on the x axis a number', () => {
+      store.xField = store.xFields.find(({ field }) => field === 'length')
+      expect(store.traces.at(-1).x).toEqual([2, 2, 2])
+    })
+  })
+
   describe('x-axis pick', () => {
     const originalSamples = mockApp.data.sample.list
 

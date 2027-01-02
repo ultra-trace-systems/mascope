@@ -4,6 +4,7 @@ import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
 import { useApp } from '@/stores'
 import { chartInk, glasbey } from '../colors.js'
+import { escapePlotlyText, escapePlotlyValue } from '../plotlyText.js'
 import { useXFieldPick } from '../xField.js'
 
 export const useChartData = defineStore('chart.batch.overview', () => {
@@ -363,11 +364,12 @@ export const useChartData = defineStore('chart.batch.overview', () => {
       }
       return (sample) => sample[xFieldName]
     }
-    const xValues = samples.value.map(readX())
+    const rawXValues = samples.value.map(readX())
+    const xValues = rawXValues.map(escapePlotlyValue)
 
     // Shared per-sample arrays and lookups, built once per recompute
     const customdata = samples.value.map((sample) => [sample.datetime, 'counts/s'])
-    const text = samples.value.map((sample) => sample.sample_item_name)
+    const text = samples.value.map((sample) => escapePlotlyText(sample.sample_item_name))
     const sampleIndexById = new Map(
       samples.value.map((sample, index) => [sample.sample_item_id, index])
     )
@@ -396,7 +398,7 @@ export const useChartData = defineStore('chart.batch.overview', () => {
       const compoundName = record.target_compound_name?.trim()
         ? record.target_compound_name
         : record.target_compound_formula
-      const traceName = `${compoundName}: ${record.target_ion_formula}`
+      const traceName = escapePlotlyText(`${compoundName}: ${record.target_ion_formula}`)
 
       const colorIndex = colorIndexByIonId.get(record.target_ion_id) ?? -1
 
@@ -423,7 +425,7 @@ export const useChartData = defineStore('chart.batch.overview', () => {
           <b># %{x}</b>
           <br>
           <b>${traceName}</b>
-          ${record.ionization_mechanism ? `<br>Mechanism: ${record.ionization_mechanism}` : ''}
+          ${record.ionization_mechanism ? `<br>Mechanism: ${escapePlotlyText(record.ionization_mechanism)}` : ''}
           <br>
           <b>%{text}</b>
           <br>

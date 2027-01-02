@@ -10,6 +10,7 @@ import { ToolbarDrawMode, ToolbarIntensityScale } from '@/lib/toolbars'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { chartInk } from '../colors.js'
+import { escapePlotlyText } from '../plotlyText.js'
 import { useSelectedSamplePoints } from '../selection'
 import { focusSamplePeak, useSampleScroller } from '@/lib/panes/PaneBrowserSample/stores'
 import { useChartAssignmentsData } from './data'
@@ -35,7 +36,7 @@ const chartTitle = computed(() => {
   const batchName = app.data.batch?.focused?.sample_batch_name || null
   const sampleCount = app.data.sample?.list.length || 0
   if (!batchName) return ''
-  return `<i>Batch:</i>\t<b> ${batchName} </b>\t<i>(${sampleCount} samples)</i>`
+  return `<i>Batch:</i>\t<b> ${escapePlotlyText(batchName)} </b>\t<i>(${sampleCount} samples)</i>`
 })
 
 // The chart's status line. It carries a failed series load as well as the
@@ -43,7 +44,8 @@ const chartTitle = computed(() => {
 // - a chunk cancelled when the selection moves on is not a failure worth a
 // toast - and a chart that just came up empty owes the reader a reason.
 const chartSubtitle = computed(() => {
-  if (data.error) return `<i>Could not load the selected batch peaks:</i> ${data.error}`
+  if (data.error)
+    return `<i>Could not load the selected batch peaks:</i> ${escapePlotlyText(data.error)}`
   // data.traces includes a trailing TIC trace.
   const peakCount = data.traces.length ? data.traces.length - 1 : 0
   if (!peakCount) {
@@ -108,7 +110,7 @@ const layout = computed(() => {
 
   return {
     xaxis: {
-      title: { text: data.xField?.label },
+      title: { text: escapePlotlyText(data.xField?.label) },
       autorange: true,
       automargin: true,
       showgrid: true,

@@ -10,6 +10,7 @@ import { ToolbarDrawMode, ToolbarIntensityScale } from '@/lib/toolbars'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { chartInk } from '../colors.js'
+import { escapePlotlyText } from '../plotlyText.js'
 import { useSelectedSamplePoints } from '../selection'
 import { useSampleScroller } from '@/lib/panes/PaneBrowserSample/stores'
 import { useChartData } from './data'
@@ -39,12 +40,12 @@ const chartTitle = computed(() => {
 
   if (!batchName) return ''
 
-  return `<i>Batch:</i>\t<b> ${batchName} </b>\t<i>(${sampleCount} samples)</i>`
+  return `<i>Batch:</i>\t<b> ${escapePlotlyText(batchName)} </b>\t<i>(${sampleCount} samples)</i>`
 })
 
 const chartSubtitle = computed(() => {
   if (!app.data.match.collection.focused) return 'Select a target collection to visualize matches'
-  return `<i>Targets:</i>\t\t ${app.data.match.collection.focused.target_collection_name}\t\t<i>(${app.data.match.ion.selected.length} selected ions)</i>`
+  return `<i>Targets:</i>\t\t ${escapePlotlyText(app.data.match.collection.focused.target_collection_name)}\t\t<i>(${app.data.match.ion.selected.length} selected ions)</i>`
 })
 
 const unit = computed(() =>
@@ -108,7 +109,7 @@ const layout = computed(() => {
 
   return {
     xaxis: {
-      title: { text: data.xField?.label },
+      title: { text: escapePlotlyText(data.xField?.label) },
       autorange: true,
       automargin: true,
       showgrid: true,
