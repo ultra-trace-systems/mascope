@@ -3,6 +3,9 @@ import { defineStore } from 'pinia'
 
 import { api } from '@/api'
 
+// How long a page that could not be told whose session it has waits to ask again
+const IDENTIFY_RETRY_DELAY = 5_000
+
 export const useAuth = defineStore('app.auth', () => {
   const user = ref(null)
   const requiresOwner = ref(null)
@@ -30,14 +33,44 @@ export const useAuth = defineStore('app.auth', () => {
 
   // Initial auth checks
   onMounted(async () => {
-    await identify()
+    await identifyAtLoad()
   })
 
-  const identify = async () => {
+  /**
+   * Read the profile as the page opens, until the server can answer.
+   *
+   * It refuses every web session with a 503 while it cannot check one. An open
+   * page just tries again with its next request, but one that has no answer yet
+   * shows only "Identifying user..." and would stay there. So it asks again by
+   * itself. Only the first refusal raises a notification.
+   *
+   * The page's socket connected during the same outage, so the server could not
+   * sign it in either and it would hear no live updates. Once there is an
+   * account it gets a new connection, which is signed in from the cookie.
+   */
+  const identifyAtLoad = async () => {
+    let options = {}
+    while (user.value === null) {
+      try {
+        await identify(options)
+        if (options.errors && user.value) {
+          await api.socket.renew()
+          api.socket.resubscribe()
+        }
+      } catch (error) {
+        if (error?.response?.status !== 503) throw error
+        options = { errors: 'inline' }
+        await new Promise((resolve) => setTimeout(resolve, IDENTIFY_RETRY_DELAY))
+      }
+    }
+  }
+
+  const identify = async ({ errors } = {}) => {
     user.value =
       (await api.http.get('/users/me', {
         type: 'identify_user',
         use: 'auth',
+        errors,
         validateStatus: (status) => status < 500
       })) ?? false
     if (!user.value || !user.value.must_change_password) {
@@ -319,7 +352,7 @@ export const useAuth = defineStore('app.auth', () => {
   )
 
   // Listen for profile updates via socket and refresh user data
-  api.socket.on('user_me_updated', identify)
+  api.socket.on('user_me_updated', () => identify())
   // The server signed this tab's socket out, with the session another tab
   // ended.
   api.socket.on('signed_out', onSignedOut)

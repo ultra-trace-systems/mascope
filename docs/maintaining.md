@@ -2250,7 +2250,10 @@ gets a 503, "Your session cannot be checked right now", and the log says "Web
 session check failed; failed closed, refusing the request". That is an error in
 GlitchTip like the others here, and the 503 itself is a second one. Signing out
 answers 503 too, and signs nobody out. Browsers keep their cookie and work again
-as soon as Redis answers. Requests with an access token are served throughout:
+as soon as Redis answers; a page opened or reloaded meanwhile asks again every
+five seconds until then. A Redis that hangs, instead of refusing the connection,
+holds each web request for up to ten seconds before its 503, without a database
+connection. Requests with an access token are served throughout:
 the File Agent, the other instrument agents and the SDK. The record lives in
 Redis alone, so emptying Redis makes cookies copied before a logout work again
 until they expire; to end them, sign the account out everywhere or change its
