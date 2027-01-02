@@ -423,9 +423,11 @@ provides two infrastructure containers:
 - **`mascope_dev_redis`** — Redis server (port `6379` on `127.0.0.1`, for redis-cli)
 
 Both ports answer only on the machine itself. To reach one from another machine, set
-`MASCOPE_DB_BIND` or `MASCOPE_REDIS_BIND` to an address (`0.0.0.0` for every interface) when
-you run `mascope dev up` or `mascope dev run`. That exposes the dev database, or a Redis with
-no password, to the network, and a port Docker publishes bypasses `ufw`.
+`MASCOPE_DB_BIND` or `MASCOPE_REDIS_BIND` to `0.0.0.0` when you run `mascope dev up` or
+`mascope dev run`. That exposes the dev database, or a Redis with no password, to the network,
+and a port Docker publishes bypasses `ufw`. Do not set a single network address: the port then
+answers on that address alone, and the app on this machine, which connects to `127.0.0.1`,
+cannot reach it.
 
 The infrastructure stack can be managed independently:
 
@@ -702,7 +704,7 @@ port = 6379 # default Redis port
 workers = 1  # Single worker for hot reload
 
 [backend.redis]
-host = "localhost"  # Local Redis container
+host = "127.0.0.1"  # Local Redis container
 container_name = "redis"
 
 [file-converter]
@@ -1821,7 +1823,7 @@ a pre-migration backup is created in `.runtime/database/backups/prod/` before ap
 
 #### `mascope dev db`
 
-PostgreSQL management for the dev environment. The dev postgres port is exposed on `localhost:5432`
+PostgreSQL management for the dev environment. The dev postgres port is exposed on `127.0.0.1:5432`
 so all operations run directly via psycopg2.
 
 ```bash
@@ -1895,7 +1897,7 @@ For browsing the database visually, connect to the **dev** container (port expos
 - [DBeaver](https://dbeaver.io/) — recommended, free, cross-platform
 - [pgAdmin](https://www.pgadmin.org/) — official PostgreSQL GUI
 
-Connection details: `host=localhost port=5432 user=mascope_user dbname=mascope_<env>`.
+Connection details: `host=127.0.0.1 port=5432 user=mascope_user dbname=mascope_<env>`.
 Password from `.runtime/secrets/postgres_password.txt`.
 
 The prod postgres port is not exposed — use `mascope prod db cli` for direct psql access.
