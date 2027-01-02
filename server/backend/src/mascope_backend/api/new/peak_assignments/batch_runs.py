@@ -605,8 +605,12 @@ async def _snapshot(session, run: BatchPeakRun) -> int:
         for bp in anchors
     ]
     for start in range(0, len(snapshot), _INSERT_CHUNK):
+        # The NULLs are sent explicitly: left to itself the ORM drops a row's
+        # None columns, and starts a new statement wherever the set of them
+        # changes from one row to the next.
         await session.execute(
-            insert(BatchPeakRunAnchor), snapshot[start : start + _INSERT_CHUNK]
+            insert(BatchPeakRunAnchor).execution_options(render_nulls=True),
+            snapshot[start : start + _INSERT_CHUNK],
         )
     run.snapshot_utc = dt.now(timezone.utc)
     return len(snapshot)

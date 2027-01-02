@@ -10,11 +10,15 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import pytest_asyncio
 from asyncpg.exceptions import TooManyConnectionsError
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 
 from mascope_backend.api.new.peak_assignments import batch_peaks_routes, batch_runs
 from mascope_backend.api.new.peak_assignments.batch_fold import rebuild_batch_ledger
-from mascope_backend.api.new.peak_assignments.batch_peaks import role_code, tier_code
+from mascope_backend.api.new.peak_assignments.batch_peaks import (
+    CONTINUITY_GRADES,
+    role_code,
+    tier_code,
+)
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
 )
@@ -279,6 +283,101 @@ async def test_a_new_run_snapshots_the_current_one_and_takes_over_when_complete(
     assert [
         r["peak_series"]["sample_item_ids"] for r in rows if r["consensus_formula"]
     ] == [[folded["s2"]]]
+
+
+async def test_a_snapshot_is_written_in_whole_chunks(
+    guest_client, async_session_factory, async_engine, folded, monkeypatch
+):
+    """A chunk is one INSERT however its rows differ in their empty columns,
+    and the run reads back from it as the live ledger read."""
+    batch_id = folded["batch_id"]
+    # Beside the two folded anchors, five whose sets of None columns differ
+    # from one to the next.
+    optional = {
+        "best_fit_score": 0.5,
+        "max_intensity": 1000.0,
+        "engine_tier": "assigned",
+        "engine_claim": "a claim",
+        "continuity_grade": CONTINUITY_GRADES[0],
+    }
+    async with async_session_factory() as session:
+        for i, (column, value) in enumerate(optional.items()):
+            session.add(
+                BatchPeak(
+                    batch_peak_id=gen_id(),
+                    sample_batch_id=batch_id,
+                    mz=300.0 + i,
+                    mz_tol_ppm=10.0,
+                    consensus_tier="unassigned",
+                    n_present=1,
+                    **{column: value},
+                )
+            )
+        await session.commit()
+    [fold_run] = await _runs(guest_client, batch_id)
+    fold_run_id = fold_run["batch_peak_run_id"]
+
+    async def read_series(**params):
+        response = await guest_client.post(
+            "/api/batch-peaks/records/series",
+            json={"sample_batch_id": batch_id, "min_n_present": 1, **params},
+        )
+        assert response.status_code == 200, response.text
+        rows = response.json()["data"]
+        # By member: a snapshot keeps them by sample id, the live series in
+        # acquisition order.
+        return {
+            r["batch_peak_id"]: {
+                sample: {k: v[i] for k, v in r["peak_series"].items()}
+                for i, sample in enumerate(r["peak_series"]["sample_item_ids"])
+            }
+            for r in rows
+        }
+
+    live = await _ledger(guest_client, batch_id)
+    live_series = await read_series()
+    assert len(live) == len(live_series) == 7
+
+    monkeypatch.setattr(batch_runs, "_INSERT_CHUNK", 4)
+    inserts = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO batch_peak_run_anchor"):
+            inserts.append(len(parameters) if executemany else 1)
+
+    event.listen(async_engine.sync_engine, "before_cursor_execute", capture)
+    try:
+        run_id = await start_run(batch_id, ACTION_SEARCH)
+    finally:
+        event.remove(async_engine.sync_engine, "before_cursor_execute", capture)
+    assert inserts == [4, 3]
+
+    await complete_run(batch_id, run_id)
+    async with async_session_factory() as session:
+        captured = (
+            (
+                await session.execute(
+                    select(BatchPeakRunAnchor).where(
+                        BatchPeakRunAnchor.batch_peak_run_id == fold_run_id,
+                        BatchPeakRunAnchor.mz >= 300.0,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    # Each row holds its own value and NULL in the others' columns.
+    assert [
+        {column: getattr(row, column) for column in optional}
+        for row in sorted(captured, key=lambda row: row.mz)
+    ] == [
+        {column: value if column == own else None for column in optional}
+        for own, value in optional.items()
+    ]
+    # An earlier run's rows name their run; nothing else of them differs.
+    earlier = await _ledger(guest_client, batch_id, batch_peak_run_id=fold_run_id)
+    assert earlier == [{**row, "batch_peak_run_id": fold_run_id} for row in live]
+    assert await read_series(batch_peak_run_id=fold_run_id) == live_series
 
 
 async def test_an_earlier_run_serves_the_runners_up_its_vote_left(
