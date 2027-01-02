@@ -162,7 +162,8 @@ jobs:
         # A small JSON recording the Alembic head this release carries, attached
         # to the GitHub Release. A deployed stack reads it to classify a pending
         # update (fast vs migration) without pulling and inspecting the image -
-        # see `mascope prod update --check --manifest`.
+        # see `mascope prod update --check --manifest`. It also names the digest
+        # of each image pushed above, and an update refuses any other image.
         env:
           TAG: ${{ github.event.release.tag_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -174,7 +175,17 @@ jobs:
           # secret is enough to satisfy the import.
           export POSTGRES_PASSWORD_FILE="$RUNNER_TEMP/mascope_pw"
           echo dummy > "$POSTGRES_PASSWORD_FILE"
-          uv run mascope prod manifest --version "$TAG" --output mascope-manifest.json
+          # The digests come from this runner's docker, not from the registry: a
+          # tag moved there since the push must not reach the manifest. The
+          # command takes exactly one NAME@sha256:HEX for each image, so a
+          # digest docker does not report fails this step.
+          images=()
+          for service in backend frontend; do
+            digest=$(docker image inspect --format '{{join .RepoDigests " "}}' \
+              "ghcr.io/${{ github.repository }}/$service:$TAG")
+            images+=(--image "$digest")
+          done
+          uv run mascope prod manifest --version "$TAG" --output mascope-manifest.json "${images[@]}"
           cat mascope-manifest.json
           gh release upload "$TAG" mascope-manifest.json --clobber
 
