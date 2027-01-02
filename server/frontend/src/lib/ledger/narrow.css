@@ -32,8 +32,9 @@
  *
  * The widths are measured on the demo's two batches: each step comes where the
  * widest row with the cells still shown, its two action buttons included, no
- * longer fits. Past the bar no cell is left to drop, so the cells narrow: the
- * Ion's text first, then the padding, the formula and a list's name. With that
+ * longer fits. Past the bar no cell is left to drop, so the row's buttons give
+ * up their column first, and the Ion keeps its text whole with that room
+ * (MAS-2018). Then the padding, the formula and a list's name narrow. With that
  * the row fits from a 1280 px window up (MAS-1791).
  *
  * Plain CSS in a file of its own, so the unit spec reads these rules
@@ -183,37 +184,63 @@
   }
 }
 
-/* The Ion cell's text is cut, its full ion on hover, so the column narrows to
-   its own 5 rem and no further (the Column's inline minimum width, which no
-   query lowers; the cell's 4 rem is that less the cell's padding, measured on
-   the demo). The text is the scope's `ion-text`; the xN pill beside it stays
-   whole. */
+/* The row's buttons show on the hovered, focused or selected row alone, so
+   here they hold no column of their own: they stand one over the other at the
+   row's end, in the part of the Verdict column its button leaves blank, and
+   cover nothing. Two of 1.5 rem fill a row's 40 px.
+   `overflow`, since a table of resizable columns clips its cells, and the
+   buttons stand outside theirs.
+   The Ion tells two channels of one neutral apart, so it takes that room and
+   reads whole, the xN pill under it as a list's name is under a formula. Its
+   cell is capped at 19 characters, the demo's longest ion, which fits a 1280 px
+   window, so that one long ion cannot push the row past its pane: past the cap
+   the ion's head is cut and its tail, the adduct and the charge, stays
+   (LedgerIonText.vue). */
 @container ledger (max-width: 630px) {
   .ledger .ion-cell {
     display: inline-flex;
-    align-items: baseline;
-    max-width: 4rem;
+    flex-direction: column;
+    align-items: flex-start;
+    vertical-align: middle;
+    max-width: 10.5rem;
   }
   .ledger .ion-text {
+    display: inline-flex;
+    max-width: 100%;
+  }
+  .ledger .ion-head {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .ledger .col-actions {
+    position: relative;
+    width: 0.5rem;
+    min-width: 0;
+    padding-inline: 0;
+    overflow: visible;
+  }
+  .ledger .row-actions {
+    position: absolute;
+    inset: 0 0 0 auto;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .ledger .row-actions > * {
+    width: 1.5rem;
+    height: 1.5rem;
   }
 }
 
 /* The last step drops nothing: every cell's side padding narrows, the formula
    is set at `--text-sm` and cut past about 13 characters, and a list's name
-   under it is cut sooner. The hover gives either whole, and the actions keep
-   the width their buttons take. Measured on the demo: with it the ledger fits
-   its 468 px in a 1280 px window, which it does not with `--space-1`. Under a
-   lens the same step comes closest, and the ledger still scrolls sideways. */
+   under it is cut sooner. The hover gives either whole. Measured on the demo:
+   with it the ledger fits 468 px, which it does not with `--space-1`, and the
+   497 px it has in a 1280 px window under a lens too. */
 @container ledger (max-width: 550px) {
   .ledger .p-datatable-tbody > tr > td,
   .ledger .p-datatable-thead > tr > th {
     padding-inline: var(--space-tight);
-  }
-  .ledger .col-actions {
-    min-width: 0;
   }
   .ledger .compound-formula .formula {
     font-size: var(--text-sm);
@@ -266,13 +293,36 @@
 @container ledger (max-width: 726px) {
   .ledger.under-lens .ion-cell {
     display: inline-flex;
-    align-items: baseline;
-    max-width: 4rem;
+    flex-direction: column;
+    align-items: flex-start;
+    vertical-align: middle;
+    max-width: 10.5rem;
   }
   .ledger.under-lens .ion-text {
+    display: inline-flex;
+    max-width: 100%;
+  }
+  .ledger.under-lens .ion-head {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .ledger.under-lens .col-actions {
+    position: relative;
+    width: 0.5rem;
+    min-width: 0;
+    padding-inline: 0;
+    overflow: visible;
+  }
+  .ledger.under-lens .row-actions {
+    position: absolute;
+    inset: 0 0 0 auto;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .ledger.under-lens .row-actions > * {
+    width: 1.5rem;
+    height: 1.5rem;
   }
 }
 
@@ -341,13 +391,15 @@
   }
 }
 
+/* Its last step caps the Ion at what the lens's own column leaves it: with the
+   row's menu button a wider cell scrolls the ledger in a 1280 px window. */
 @container ledger (max-width: 646px) {
+  .ledger.under-lens .ion-cell {
+    max-width: 4rem;
+  }
   .ledger.under-lens .p-datatable-tbody > tr > td,
   .ledger.under-lens .p-datatable-thead > tr > th {
     padding-inline: var(--space-tight);
-  }
-  .ledger.under-lens .col-actions {
-    min-width: 0;
   }
   .ledger.under-lens .compound-formula .formula {
     font-size: var(--text-sm);

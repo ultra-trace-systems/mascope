@@ -111,6 +111,7 @@ const STUBS = {
 }
 
 const { default: AssignmentLedger } = await import('@/lib/ledger/AssignmentLedger.vue')
+const { default: LedgerIonText } = await import('@/lib/ledger/LedgerIonText.vue')
 const { rulesOn, seenAt, shownAt } = await import('./narrowRules.js')
 // The real chip, by its own path (the mock above stands in for the barrel's),
 // where a test needs what it draws: its dot, its word, its marks.
@@ -1118,7 +1119,7 @@ describe('AssignmentLedger, groups', () => {
     expect(label.attributes('data-tooltip')).toBe('+1 CH2')
   })
 
-  // A narrow ledger cuts the Ion cell's text (MAS-1537, MAS-1791): the
+  // A narrow ledger caps the Ion cell's text (MAS-1537, MAS-2018): the
   // ledger's own text carries the full ion as its hover, as a scope's does.
   it.each(['sample', 'batch'])('names the ion in full on hover, %s scope', (scope) => {
     const wrapper = mountLedger(scope, {
@@ -1135,8 +1136,9 @@ describe('AssignmentLedger, groups', () => {
 
   // The cut takes the text and no more: the xN pill beside it, a button that
   // opens the channel lens, is in sight, whole and clickable at every width,
-  // and no narrow rule styles it. The text is cut at the step's width and
-  // below, which comes sooner under a lens.
+  // and no narrow rule styles it. The text's head is cut at the step's width and
+  // below, which comes sooner under a lens, and its tail never: the adduct and
+  // the charge are there, and they tell two channels apart (MAS-2018).
   describe('the Ion cell at a width', () => {
     const ionStep = (lens) => (lens ? 726 : 630)
     const opened = vi.fn()
@@ -1148,13 +1150,15 @@ describe('AssignmentLedger, groups', () => {
         },
         slots: {
           ion: () => [
-            h('span', { class: 'mech ion-text' }, '[M+C2H5OH+H]+'),
+            h(LedgerIonText, { class: 'mech', text: '[M+C2H5OH+H]+' }),
             h('button', { class: 'channel-pill', onClick: opened }, '×2')
           ]
         }
       })
     const cutBy = (text, width) =>
-      rulesOn(text.element, width).filter((rule) => rule.declarations['text-overflow'])
+      rulesOn(text.find('.ion-head').element, width).filter(
+        (rule) => rule.declarations['text-overflow']
+      )
 
     it.each([[LENS], [null]])(
       'cuts the text at the step and below, the pill never, lens %j',
@@ -1163,6 +1167,8 @@ describe('AssignmentLedger, groups', () => {
         const wrapper = mountIon(lens)
         const ionCell = cell(wrapper, 'mech', 'a')
         const text = ionCell.find('.ion-text')
+        const tail = text.find('.ion-tail')
+        expect(tail.text()).toBe('OH+H]+')
         const pill = ionCell.find('.channel-pill')
         for (let width = 300; width <= 1600; width += 0.5) {
           const at = `at ${width} px`
@@ -1170,6 +1176,7 @@ describe('AssignmentLedger, groups', () => {
           expect(cut.length > 0, at).toBe(width <= ionStep(lens))
           for (const rule of cut)
             expect(rule.declarations, at).toMatchObject({ overflow: 'hidden' })
+          expect(rulesOn(tail.element, width), at).toEqual([])
           expect(rulesOn(pill.element, width), at).toEqual([])
           expect(seenAt(pill.element, width), at).toBe(true)
         }

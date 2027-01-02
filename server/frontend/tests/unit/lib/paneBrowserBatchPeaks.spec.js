@@ -5005,7 +5005,7 @@ describe('PaneBrowserBatchPeaks groups', () => {
     expect(ledgerOf().props('lens').column).toBe('Channel')
   })
 
-  // Under a lens a narrow ledger cuts the Ion cell's text (MAS-1537): the
+  // Under a lens a narrow ledger caps the Ion cell's text (MAS-1537): the
   // text is the ledger's `ion-text`, its hover the full ion, and the pill
   // stays beside it and opens the channels.
   it('names the cut ion in full on hover, the pill beside it', async () => {

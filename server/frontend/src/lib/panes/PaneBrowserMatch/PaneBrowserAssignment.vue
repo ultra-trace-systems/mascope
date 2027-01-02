@@ -58,6 +58,7 @@ import {
   ENTRY_MEMBER,
   GROUP_CHANNELS,
   LEDGER_ROW_HEIGHT,
+  LedgerIonText,
   LedgerMenuChoice,
   LedgerRowMenu,
   LedgerVerdictPopover,
@@ -1631,10 +1632,10 @@ const HEADERS = {
 
     <!-- The mechanism, and the xN pill where the sample's rows read the same
          neutral through N channels: it opens the channels together. The text is
-         the ledger's `ion-text`: cut on a narrow ledger, its hover
-         the full ion (lib/ledger/narrow.css). -->
+         the ledger's own, its hover the full ion
+         (lib/ledger/LedgerIonText.vue). -->
     <template #ion="{ data }">
-      <span class="mech ion-text" v-tooltip.top="data.mech || null">{{ data.mech || '' }}</span>
+      <LedgerIonText class="mech" :text="data.mech" />
       <button
         v-if="channelCount(data) > 1"
         type="button"

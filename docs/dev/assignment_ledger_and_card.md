@@ -206,8 +206,11 @@ list read. The content is a component of its own, for the batch row's card to re
   way without a cell dropping:
   - from 880 px the copy button beside a formula, hidden until the formula is hovered,
     holds no width of its own (34 px a row);
-  - from 630 px the **Ion** cell's text is cut with an ellipsis, its full ion on hover,
-    down to the column's own 5 rem minimum width. The `×N` pill beside it stays whole;
+  - from 630 px the row's buttons hold no column: they stand one over the other at the
+    row's end, in the part of the Verdict column its button leaves blank (MAS-2018). The
+    **Ion** takes that room, with the `×N` pill under it. Its cell is capped at
+    10.5 rem, 19 characters: a longer ion loses its middle and keeps its adduct, the
+    full ion on hover;
   - from 550 px the cells' side padding narrows to `--space-tight`, the formula is set at
     `--text-sm` and cut past about 13 characters, and a list's name is cut at 8 rem, each whole on hover.
     With listed names written in full the name has those 8 rem to itself: its list is
@@ -223,9 +226,9 @@ list read. The content is a component of its own, for the batch row's card to re
   `.ledger` carries `under-lens` while a lens is open, so these rules stay in
   `narrow.css`; without a lens the widths are the ones above.
 - Under a lens the ion's cut, decided first for it (the plan owner, 2026-12-04, MAS-1537),
-  comes at 726 px and the last step at 646. A recorded limit: in a 1280 px window a channel
-  lens still takes 30 to 42 px more than its pane; from 1440 px it fits. Hiding the row
-  actions, or cutting the ion further, was set aside.
+  comes at 726 px and the last step at 646, which caps the Ion cell at 4 rem.
+  With the ledger's 497 px in a 1280 px window (MAS-158) a channel lens then fits its
+  pane, the menu button at the row's end included; a wider cap does not (MAS-2018).
 - The level leaves with the tier, never first. It is what a reader may state of a row,
   and the tier alone is not a result (the plan owner, 2026-11-24). So where the Level
   column drops, its chips show compact beside the tier chip in the Tier cell, the

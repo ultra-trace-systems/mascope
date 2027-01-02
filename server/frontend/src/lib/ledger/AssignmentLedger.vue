@@ -25,6 +25,7 @@ import { tierName } from '@/lib/tiers'
 import { LEVEL_FILTER_OPTIONS } from '@/lib/levels'
 import { useApp } from '@/stores'
 
+import LedgerIonText from './LedgerIonText.vue'
 import LedgerListingCell from './LedgerListingCell.vue'
 import LedgerMenuChoice from './LedgerMenuChoice.vue'
 import LedgerTierStrip from './LedgerTierStrip.vue'
@@ -730,9 +731,9 @@ const engineChipTooltip = (row) =>
         </Column>
 
         <!-- Ion: what tells two channels of one neutral apart. A scope's #ion
-             slot marks its text `ion-text`, with the full ion as its hover:
-             on a narrow ledger ./narrow.css cuts that text, never the xN pill
-             beside it. -->
+             slot draws its text with LedgerIonText, the full ion as its hover:
+             on a narrow ledger ./narrow.css caps that text and sets the xN
+             pill, never cut, under it. -->
         <Column :field="fields.ion" sortable style="min-width: 5rem">
           <template #header>
             <span v-tooltip.top="headers.ion">Ion</span>
@@ -742,17 +743,12 @@ const engineChipTooltip = (row) =>
                  are cut as a member's are: one uncut ion would hold the
                  whole column at its width. -->
             <span v-if="isPseudo(data)" class="ion-cell"
-              ><span class="ion pseudo-ion ion-text" v-tooltip.top="data.pseudoIon || null">{{
-                data.pseudoIon ?? ''
-              }}</span></span
-            >
+              ><LedgerIonText class="ion pseudo-ion" :text="data.pseudoIon"
+            /></span>
             <span v-else-if="!isLineRow(data)" class="ion-cell"
               ><slot name="ion" :data="data"
-                ><span class="ion ion-text" v-tooltip.top="data[fields.ion] || null">{{
-                  data[fields.ion] ?? ''
-                }}</span></slot
-              ></span
-            >
+                ><LedgerIonText class="ion" :text="data[fields.ion]" /></slot
+            ></span>
           </template>
         </Column>
 
@@ -919,7 +915,8 @@ const engineChipTooltip = (row) =>
         <!-- The row's actions: shown on hover, on focus within the row and on
              the selected row (the style below), so a keyboard user reaches
              them without selecting the row first. Its width is ./narrow.css's
-             (col-actions), for the two buttons a scope puts in it. -->
+             (col-actions), for the two buttons a scope puts in it: on a narrow
+             ledger they stand one over the other, at the row's end. -->
         <Column
           v-if="$slots.actions"
           headerClass="col-actions"
