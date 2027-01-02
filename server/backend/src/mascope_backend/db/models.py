@@ -163,9 +163,11 @@ class Workspace(Base):
         back_populates="workspace",
         cascade="all, delete, delete-orphan",
     )
+    # No delete-orphan, unlike the two above: a collection may have no workspace.
     target_collections = relationship(
         "TargetCollection",
         back_populates="workspace",
+        cascade="all, delete",
     )
 
 
@@ -1817,7 +1819,7 @@ class TargetCollection(Base):
     )
     workspace_id: Mapped[Optional[str]] = mapped_column(
         String(16),
-        ForeignKey("workspace.workspace_id", ondelete="SET NULL"),
+        ForeignKey("workspace.workspace_id", ondelete="CASCADE"),
         index=True,
         nullable=True,
     )

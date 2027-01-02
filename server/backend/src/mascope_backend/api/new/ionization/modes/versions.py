@@ -185,6 +185,49 @@ def held_by_earlier_versions(modes: Iterable[IonizationMode]) -> str:
     )
 
 
+async def modes_naming_collections(
+    session: AsyncSession, collection_ids: Iterable[str]
+) -> list[IonizationMode]:
+    """The modes that keep these collections from being deleted.
+
+    Those that name one as their calibration or diagnostic collection and
+    still stand for something (:func:`still_held`).
+    """
+    ids = list(collection_ids)
+    result = await session.execute(
+        select(IonizationMode)
+        .where(
+            or_(
+                IonizationMode.calibration_collection_id.in_(ids),
+                IonizationMode.diagnostic_collection_id.in_(ids),
+            ),
+            still_held(),
+        )
+        .order_by(IonizationMode.ionization_mode_name, IonizationMode.version)
+    )
+    return list(result.scalars())
+
+
+def collection_delete_refusal(
+    collection_name: str, modes: Iterable[IonizationMode]
+) -> str:
+    """Why a collection cannot be deleted: the modes that name it.
+
+    :param modes: The modes naming it, of :func:`modes_naming_collections`.
+    """
+    modes = list(modes)
+    mode_names = [mode.ionization_mode_name for mode in modes if mode.is_active]
+    associated = (
+        f" because it is associated with ionization modes: {', '.join(mode_names)}."
+        if mode_names
+        else "."
+    )
+    return (
+        f"Cannot delete '{collection_name}'"
+        f"{associated}{held_by_earlier_versions(modes)}"
+    )
+
+
 async def refuse_superseded_binding(
     session: AsyncSession, mode_ids: Iterable[str | None]
 ) -> None:

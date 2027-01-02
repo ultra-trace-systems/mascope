@@ -24,8 +24,11 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 
+from mascope_backend.api.controllers.dataset.acquisition import (
+    service as acquisition_service,
+)
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.auth.mfa import policy
 from mascope_backend.api.new.auth.mfa import service as mfa_service
@@ -403,6 +406,40 @@ async def test_a_deleted_workspace_s_rooms_are_left(owner_client, world, sio):
     assert await _hears(sio, world.batch) == set()
     assert await _hears(sio, world.source) == set()
     assert await _hears(sio, world.target) == {"sid-b"}
+
+
+@pytest.mark.asyncio
+async def test_a_cleaned_up_instrument_workspace_s_rooms_are_left(
+    world, sio, instrument_workspace, async_session_factory, monkeypatch
+):
+    """The cleanup of empty instrument workspaces is a delete like any other."""
+    await _join(async_session_factory, world.leaver, instrument_workspace)
+    async with async_session_factory() as session:
+        session.add(
+            Dataset(
+                dataset_id=gen_id(),
+                workspace_id=instrument_workspace,
+                dataset_name="2026",
+                dataset_type="ACQUISITION",
+                instrument=INSTRUMENT,
+            )
+        )
+        await session.commit()
+        others = await session.scalars(
+            select(Dataset.instrument).where(
+                Dataset.instrument.is_not(None), Dataset.instrument != INSTRUMENT
+            )
+        )
+        present = {"data": [{"instrument": instrument} for instrument in others]}
+    monkeypatch.setattr(
+        acquisition_service, "get_instruments", AsyncMock(return_value=present)
+    )
+    await _open_socket(sio, "sid-a", world.leaver, world.batch, instrument_workspace)
+
+    await acquisition_service.delete_acquisition_datasets()
+
+    assert await _hears(sio, instrument_workspace) == set()
+    assert await _hears(sio, world.batch) == {"sid-a"}
 
 
 @pytest.mark.asyncio

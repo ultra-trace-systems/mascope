@@ -7,18 +7,35 @@ Provides core CRUD operations for workspaces and workspace membership.
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import asc, func, select
+from sqlalchemy import asc, exists, func, select
 
+from mascope_backend.api.controllers.sample.batches.status.service import (
+    update_sample_batch_status,
+)
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.dataset_tombstones.service import write_tombstones
+from mascope_backend.api.new.ionization.modes.versions import (
+    collection_delete_refusal,
+    modes_naming_collections,
+)
 from mascope_backend.api.new.workspaces.exceptions import (
     WorkspaceMemberAlreadyExistsException,
     WorkspaceMemberNotFoundException,
     WorkspaceNotFoundException,
 )
-from mascope_backend.db import Dataset, User, Workspace, WorkspaceMember, async_session
+from mascope_backend.db import (
+    Dataset,
+    SampleBatch,
+    TargetCollection,
+    TargetCollectionInSampleBatch,
+    TargetCompoundInTargetCollection,
+    User,
+    Workspace,
+    WorkspaceMember,
+    async_session,
+)
 from mascope_backend.db.id import gen_id
 from mascope_backend.socket.eviction import evict_lost_rooms
 from mascope_backend.socket.records.service import (
@@ -54,6 +71,59 @@ async def workspace_member_ids(session, workspace_id: str) -> list[int]:
         select(WorkspaceMember.user_id).where(
             WorkspaceMember.workspace_id == workspace_id
         )
+    )
+    return list(result.scalars())
+
+
+async def _refuse_collections_in_use(
+    session, collections: list[TargetCollection]
+) -> None:
+    """Raise 409 if an ionization mode still in use names one of these.
+
+    Modes are shared by every workspace, and deleting a collection clears it
+    from the modes naming it.
+    """
+    modes = await modes_naming_collections(
+        session, [collection.target_collection_id for collection in collections]
+    )
+    refusals = []
+    for collection in collections:
+        naming = [
+            mode
+            for mode in modes
+            if collection.target_collection_id
+            in (mode.calibration_collection_id, mode.diagnostic_collection_id)
+        ]
+        if naming:
+            refusals.append(
+                collection_delete_refusal(collection.target_collection_name, naming)
+            )
+    if refusals:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=" ".join(refusals)
+        )
+
+
+async def _batches_elsewhere(session, workspace_id: str) -> list[str]:
+    """The batches outside a workspace that are matched against its collections.
+
+    A dataset moved to another workspace keeps its batches' collections. A
+    collection without compounds is left out: it gives a batch no target.
+    """
+    result = await session.execute(
+        select(TargetCollectionInSampleBatch.sample_batch_id)
+        .join(TargetCollectionInSampleBatch.target_collection)
+        .join(TargetCollectionInSampleBatch.sample_batch)
+        .join(Dataset, Dataset.dataset_id == SampleBatch.dataset_id)
+        .where(
+            TargetCollection.workspace_id == workspace_id,
+            Dataset.workspace_id != workspace_id,
+            exists().where(
+                TargetCompoundInTargetCollection.target_collection_id
+                == TargetCollection.target_collection_id
+            ),
+        )
+        .distinct()
     )
     return list(result.scalars())
 
@@ -294,7 +364,7 @@ async def delete_workspace(
     deleted_by: str | None = None,
     caller_is_global_owner: bool = False,
 ) -> dict:
-    """Delete a workspace and all its datasets (cascading).
+    """Delete a workspace, its datasets and its target collections (cascading).
 
     The cascade bypasses the dataset controller, so the datasets' tombstones
     are written here, in the same transaction as the delete.
@@ -303,11 +373,16 @@ async def delete_workspace(
     member reads, and its owner may be no more than the first uploader, so
     only a global owner may delete one.
 
+    The compounds of its collections stay in the shared library. A batch in
+    another workspace that used one of the collections is set to rematch, as
+    when a collection is deleted by itself.
+
     :param workspace_id: The workspace to delete.
     :param deleted_by: The acting user's email, kept on the tombstones.
     :param caller_is_global_owner: Whether the caller holds the global owner
         role. Required to delete a system workspace.
-    :raises HTTPException: 403 for a system workspace and any other caller.
+    :raises HTTPException: 403 for a system workspace and any other caller; 409
+        when an ionization mode in use names one of the collections.
     """
     async with async_session() as session:
         result = await session.execute(
@@ -322,6 +397,16 @@ async def delete_workspace(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only a global owner can delete a system workspace.",
             )
+
+        collections = list(
+            await session.scalars(
+                select(TargetCollection)
+                .where(TargetCollection.workspace_id == workspace_id)
+                .order_by(TargetCollection.target_collection_name)
+            )
+        )
+        await _refuse_collections_in_use(session, collections)
+        batches_elsewhere = await _batches_elsewhere(session, workspace_id)
 
         datasets = await session.execute(
             select(Dataset).where(Dataset.workspace_id == workspace_id)
@@ -340,7 +425,17 @@ async def delete_workspace(
         await session.commit()
 
     await evict_lost_rooms(member_ids)
+    if batches_elsewhere:
+        await update_sample_batch_status(
+            sample_batch_ids=batches_elsewhere,
+            status="rematch",
+            independent_transaction=True,
+            never_lower=True,
+        )
+        await emit_record_reload(record_type="match_collection", room=batches_elsewhere)
     await emit_record_reload(record_type="workspace")
+    if collections:
+        await emit_record_reload(record_type="target_collection")
     if workspace.is_system:
         # As in remove_workspace_member.
         await emit_record_reload(

@@ -41,6 +41,7 @@ Everything below assumes an Ubuntu host provisioned with
 | Give stored matches the intensity of isotope lines that missed their ratio (once, after the upgrade; dry run first) | `DRY_RUN=1 mascope prod db script run reaggregate_ratio_gated_intensity`, then without `DRY_RUN` |
 | Audit a TOF instrument's m/z calibration | `TOF_AUDIT_INSTRUMENT=<name> mascope prod db script run audit_tof_calibration` |
 | Report the sample interval the stored TOF files record: per instrument, named by a letter, the files at each value, with none and with null (writes nothing) | `mascope prod db script run report_tof_sample_intervals` |
+| List the global target collections somebody built and the workspaces deleted, to find collections a deleted workspace left behind (once, after the upgrade; writes nothing) | `mascope prod db script run report_global_collections` |
 | Fill the model of instruments registered before it was read (once, after the upgrade) | `DRY_RUN=1 mascope prod db script run backfill_instrument_model`, then without `DRY_RUN` |
 | Recompute every sample's TIC as the mean per scan (after the upgrade that brings it, and again after the one that reads a stitched sample's TIC off its spectrum) | `DRY_RUN=1 mascope prod db script run fix_sample_item_tic`, then without `DRY_RUN` |
 | Give the copies made before origin keys one, where their window was not edited (count first) | `DRY_RUN=1 mascope prod db script run backfill_origin_keys`, then without `DRY_RUN` |
@@ -4061,6 +4062,35 @@ term for. A row that already has a model is never touched, so a file
 registered during the run wins and running it again changes nothing. A TOF
 instrument has no model to find, since a TofDaq file names its digitizer and
 not the instrument, and is only counted.
+
+### Collections left by deleted workspaces
+
+Deleting a workspace deletes its target collections. Before the upgrade that
+brought this, they stayed as global collections. The upgrade leaves those as
+they are, because nothing in the database tells them from a collection that
+was created global. Once, after that upgrade, list the candidates and go
+through them:
+
+```sh
+mascope prod db script run report_global_collections
+```
+
+It writes nothing, and prints two lists:
+
+- **The global collections not built from a reference list**, each with its
+  id, its type, its compounds, the batches that have it attached and the
+  ionization modes that name it. The calibration and diagnostic collections
+  Mascope ships are among them.
+- **The workspaces deleted**, with the time and the number of datasets that
+  went with each. They are read from the records of deleted datasets, so a
+  workspace that held no dataset, or was deleted before those records were
+  kept, is missing. **Settings** → **Deleted datasets** also shows who deleted
+  them.
+
+A collection with no batch and no mode, whose name fits a deleted workspace,
+is probably one of its own. As a global admin, delete it in the app, or edit
+it and choose the workspace it belongs to. The output holds the deployment's
+own names, so do not pass it on.
 
 ### Sample TIC as the mean per scan
 
