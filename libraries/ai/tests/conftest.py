@@ -148,8 +148,12 @@ class FakeAPI:
         does; False answers as one detected before them.
     :ivar no_series: Sample ID -> the IDs of its peaks with no time series,
         set through :meth:`drop_series`: a time-ranged peak read leaves them
-        out and warns how many, and a time-series request computes one. A
+        out and warns how many, and a time-series request computes one
+        (or, while ``bulk`` is True, as many as it names). A
         peak read with an m/z range keeps the peaks within it.
+    :ivar bulk: Whether the server has the route that computes many time
+        series in one request; False answers it with a 404, as a server that
+        predates it does.
     :ivar datasets: Dataset ID -> ``[name, workspace ID]``.
     :ivar batches: Batch ID -> ``(dataset ID, name)``.
     :ivar samples: Sample ID -> ``(batch ID, name)``.
@@ -177,6 +181,7 @@ class FakeAPI:
         self.scan_counts = True
         self.left_out: list[tuple[dict[str, Any], int | None]] = []
         self.no_series: dict[str, set[str]] = {}
+        self.bulk = True
         self.datasets = {d: [name, "ws1"] for d, name in DATASETS.items()}
         self.batches = dict(BATCHES)
         self.samples = dict(SAMPLES)
@@ -302,6 +307,10 @@ class FakeAPI:
                 return 200, self._aggregate(parts[2], parts[3])
             if re.fullmatch(r"samples/\w+/peaks/timeseries", path):
                 return 200, self._timeseries(parts[1], body)
+            if self.bulk and re.fullmatch(
+                r"samples/\w+/peaks/timeseries/compute", path
+            ):
+                return 200, self._compute_timeseries(parts[1], body)
             if re.fullmatch(r"match/aggregate/sample/\w+/compounds", path):
                 return self._match(parts[3], body)
             if path == "cheminfo/mz/query":
@@ -601,6 +610,21 @@ class FakeAPI:
                     count = SCANS if line["sample_peak_id"] else None
                     line["n_scans"] = line["n_scans_total"] = count
         return 200, {**RECORDED["match_compounds"], "data": data}
+
+    def _compute_timeseries(
+        self, sample_id: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        asked = set(body["peak_ids"])
+        new = asked & self.no_series.get(sample_id, set())
+        self.no_series.get(sample_id, set()).difference_update(new)
+        return _envelope(
+            {
+                "requested": len(asked),
+                "computed": len(new),
+                "already_computed": len(asked) - len(new),
+                "not_found": [],
+            }
+        )
 
     def _timeseries(self, sample_id: str, body: dict[str, Any]) -> dict[str, Any]:
         self.no_series.get(sample_id, set()).discard(body.get("peak_id"))

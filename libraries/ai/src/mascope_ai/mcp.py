@@ -342,7 +342,9 @@ class _Args:
             raise InvalidRequest(f"{name} is a list of strings, not {value!r}")
         return value or None
 
-    def int(self, name: str, default: int, *, high: int | None = None) -> int:
+    def int(
+        self, name: str, default: int | None, *, high: int | None = None
+    ) -> int | None:
         value = self._get(name)
         if value is None:
             return default
@@ -684,9 +686,10 @@ TOOLS: tuple[Tool, ...] = (
         "none, so that load_peaks_by_stage, called again, includes the peaks a "
         "stage left out. Peaks with a series are not asked for, so a call that "
         "stopped goes on when made again. The server keeps what it computes, "
-        "a cache of the sample's own data: no object changes. Each peak is a "
-        "request that reads the data file back, so a call over max_peaks is "
-        "refused before it computes any; narrow mz_range then. Returns the "
+        "a cache of the sample's own data: no object changes. A call over "
+        "max_peaks is refused before it computes any, and so is one for more "
+        f"than {DEFAULT_MAX_PEAKS:,} peaks on an older server, which reads the "
+        "data file back for each; narrow mz_range then. Returns the "
         "peaks in range, how many had a series and how many were computed.",
         {
             "sample": _SAMPLE,
@@ -701,9 +704,8 @@ TOOLS: tuple[Tool, ...] = (
             "max_peaks": {
                 "type": "integer",
                 "minimum": 1,
-                "description": "The most series to compute: at most the "
-                f"server's ceiling ({DEFAULT_MAX_PEAKS:,} unless it was "
-                "started with another), which is also the default.",
+                "description": "The most series to compute; no limit of its "
+                "own when left out.",
             },
         },
         "_compute_timeseries",

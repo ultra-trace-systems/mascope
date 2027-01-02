@@ -63,8 +63,9 @@ and columns" lays the tables out in full: each deployment serves it at
   tool (`load_peaks`, `load_timeseries`, `load_spectrum`,
   `load_peaks_by_stage`), then compute in Python (below). A stage that
   says it left peaks out (`TimeseriesNotComputed`) is made whole by
-  `compute_timeseries` on its sample, then loaded again; over its cap it
-  refuses, and a narrower `mz_range` goes through. A batch's time
+  `compute_timeseries` on its sample, then loaded again; an
+  older server refuses more than 500 peaks at once, and a narrower
+  `mz_range` goes through. A batch's time
   series, as Mascope draws it, is one point per sample: the ion's summed
   matched intensity, `intensity_ion` in the match tree. A sum of the
   ion's `load_peaks` rows is not it: a line that missed only its isotope

@@ -92,14 +92,15 @@ as the rows read pass the cap, raising `RowCapExceeded` with the rows
 reached and the samples left. A Frame above the cap is never made. Loads
 never prompt.
 
-**Computing time series.** `compute_timeseries` is one request per peak,
-in which the server reads the sample's data file back, so it is capped:
-it counts the peaks without a series first, and refuses with
-`InvalidRequest`, before it computes any, when they are more than
-`max_peaks`. Narrow `mz_range` and compute a range at a time. The cap is
-500 by default (`DEFAULT_MAX_PEAKS`), and that is also the most a call may
-ask for: `Toolkit(max_peaks=...)` sets the ceiling when the toolkit is
-built. Peaks that have a series are not asked for, so a call that stopped
+**Computing time series.** `compute_timeseries` sends up to 500 peaks per
+request, each request one pass over the sample's data file, and takes any
+number of peaks. A server that predates that route computes one peak per
+request and reads the file back for each. Only there is a ceiling applied
+by default: when more than 500 peaks (`DEFAULT_MAX_PEAKS`) lack a series,
+the call refuses with `InvalidRequest` before it computes any. Narrow
+`mz_range` and compute a range at a time. A limit of your own holds on
+every server: `max_peaks` for one call, or `Toolkit(max_peaks=...)` as a
+ceiling no call may exceed, which also replaces the 500. Peaks that have a series are not asked for, so a call that stopped
 goes on where it stopped. The server stores what it computes, a derived
 cache of the sample's data under the same guest access `load_timeseries`
 fills it with, so the call is treated as a read: no object changes, and no

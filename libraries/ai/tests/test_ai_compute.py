@@ -1,10 +1,11 @@
 """
-``compute_timeseries``: the time series a stage load left out, computed
-under a cap, so that the stage loaded again is whole.
+``compute_timeseries``: the time series a stage load left out, computed so
+that the stage loaded again is whole, and the limits on how many.
 
 Hermetic: the workspace of ``conftest.py`` behind a real SDK client. A
-sample's peaks lose their series through ``api.drop_series``, and each
-time-series request computes one again.
+sample's peaks lose their series through ``api.drop_series``, and a
+time-series request computes them again: many at once, or one where
+``api.bulk`` is False, an older server.
 """
 
 import pytest
@@ -16,7 +17,11 @@ TIMESERIES = r"samples/s21/peaks/timeseries"
 
 
 def computed_ids(api) -> list[str]:
-    return [call[3]["peak_id"] for call in api.requests_to(TIMESERIES, "POST")]
+    """The peaks the server was made to compute, by either route."""
+    chunks = api.requests_to(rf"{TIMESERIES}/compute", "POST") if api.bulk else []
+    return [peak_id for call in chunks for peak_id in call[3]["peak_ids"]] + [
+        call[3]["peak_id"] for call in api.requests_to(TIMESERIES, "POST")
+    ]
 
 
 class TestComputeTimeseries:
@@ -84,14 +89,49 @@ class TestComputeTimeseries:
 
         assert kit.compute_timeseries("s21", max_peaks=4)["computed"] == 4
 
-    def test_the_default_cap_is_the_toolkits_ceiling(self, kit, api):
-        assert kit.max_peaks == DEFAULT_MAX_PEAKS == 500
+    @pytest.mark.parametrize("max_peaks", [None, 600])
+    def test_more_than_500_peaks_are_computed(self, kit, api, max_peaks):
         api.peak_copies = 42  # 504 peaks
+        dropped = api.drop_series("s21")
+
+        out = kit.compute_timeseries("s21", max_peaks=max_peaks)
+
+        assert out["computed"] == len(dropped) == 504 > DEFAULT_MAX_PEAKS
+        assert sorted(computed_ids(api)) == sorted(dropped)
+        assert api.requests_to(TIMESERIES, "POST") == []
+
+    @pytest.mark.parametrize("max_peaks", [None, 600])
+    def test_more_than_500_are_refused_where_each_is_a_request(
+        self, kit, api, max_peaks
+    ):
+        api.bulk = False
+        api.peak_copies = 42
         api.drop_series("s21")
 
-        with pytest.raises(InvalidRequest, match="504 peak"):
-            kit.compute_timeseries("s21")
+        with pytest.raises(InvalidRequest) as caught:
+            kit.compute_timeseries("s21", max_peaks=max_peaks)
+
+        message = caught.value.message
+        assert message.startswith("504 peak(s) of ")
+        assert "more than the 500 a call may compute on this server" in message
+        assert "reads the data file back for each peak" in message
+        assert "Nothing was computed. Narrow mz_range" in message
         assert computed_ids(api) == []
+
+    def test_up_to_500_are_computed_where_each_is_a_request(self, kit, api):
+        api.bulk = False
+        dropped = api.drop_series("s21")
+
+        assert kit.compute_timeseries("s21")["computed"] == len(dropped)
+        assert sorted(computed_ids(api)) == sorted(dropped)
+
+    def test_the_toolkits_own_ceiling_replaces_the_500(self, kit, api, tmp_path):
+        api.bulk = False
+        api.peak_copies = 42
+        api.drop_series("s21")
+        raised = Toolkit(kit.client, session=Session("c", root=tmp_path), max_peaks=504)
+
+        assert raised.compute_timeseries("s21")["computed"] == 504
 
     def test_a_call_cannot_raise_the_ceiling(self, kit, api, tmp_path):
         capped = Toolkit(kit.client, session=Session("c", root=tmp_path), max_peaks=5)

@@ -427,7 +427,7 @@ load_timeseries(compound=None, ion=None, isotope=None, *,
                 dataset=None, batches=None) -> Frame
 load_spectrum(sample, mz_range=None) -> Frame
 load_peaks_by_stage(sample, stages) -> Frame
-compute_timeseries(sample, mz_range=None, *, max_peaks=500) -> dict
+compute_timeseries(sample, mz_range=None, *, max_peaks=None) -> dict
 ```
 
 `find` is one fuzzy entry point rather than four `list()` calls; it is backed
@@ -454,12 +454,13 @@ reached and the samples left unloaded so the model narrows the query itself.
 A Frame above the cap is never materialised. Loads never prompt.
 
 `compute_timeseries` (MAS-531) has the server compute the per-scan time series
-a stage left out, so that the stage loaded again is whole. Its cost is one
-request per peak, the data file read back for each, so its cap is in peaks:
-it counts the peaks without a series first and refuses before computing any
-when they are more than `max_peaks`, naming the count, so the model narrows
-`mz_range`. 500 is the default and the most a call may ask for; the ceiling
-is set when the toolkit is built.
+a stage left out, so that the stage loaded again is whole. The SDK
+sends up to 500 peaks per request, one pass over the data file each
+(MAS-1444), so there is no ceiling by default. A server without that route
+takes one request per peak and reads the file back for each: there the call
+refuses before computing any when more than 500 peaks lack a series, naming
+the count, so the model narrows `mz_range` (MAS-1781). `max_peaks`, on a call
+or when the toolkit is built, is a limit on any server.
 
 ### 3.3 Tool surface: the oracle
 

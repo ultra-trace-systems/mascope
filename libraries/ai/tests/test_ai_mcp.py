@@ -831,9 +831,13 @@ class TestFrames:
         out = refused(server, "compute_timeseries", sample="s21", max_peaks=11)
         assert out["error"] == "invalid_request"
         assert "12 peak(s)" in out["message"] and "Narrow mz_range" in out["message"]
-        out = refused(server, "compute_timeseries", sample="s21", max_peaks=501)
-        assert "at most 500" in out["message"]
-        assert api.requests_to(r"samples/s21/peaks/timeseries", "POST") == []
+        assert api.requests_to(r"samples/s21/peaks/timeseries.*", "POST") == []
+
+    def test_compute_timeseries_has_no_cap_of_its_own(self, api, server):
+        api.peak_copies = 42  # 504 peaks
+        api.drop_series("s21")
+        out = ok(server, "compute_timeseries", sample="s21")
+        assert out["computed"] == 504
 
 
 class TestTheHandle:
