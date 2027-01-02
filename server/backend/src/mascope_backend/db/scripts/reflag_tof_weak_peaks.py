@@ -78,7 +78,10 @@ zero. The run counts the files whose stored column differs from today's.
 
 **TOF files with their ``data.h5``** (``tof_h5``) only. A TOF file stored as
 zarr alone (``tof_zarr``, from before the converter kept the ``.h5``) is
-counted apart and left as it is: it has no recorded axis to compare with.
+counted apart and left as it is: it has no recorded axis to compare with. An
+Ionicon file (``ionicon_h5``) is counted as of no type read: the rule is
+older than the converter's support for those files, so their peaks were
+flagged by it when they were detected.
 
 **Bounded and resumable**, as the Orbitrap reflag is
 (``reflag_orbitrap_weak_peaks``). Every file read is recorded in its

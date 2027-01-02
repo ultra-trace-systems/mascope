@@ -3265,7 +3265,9 @@ mascope prod db script run reflag_tof_weak_peaks
   afresh under the rule, then calibrates and matches as a first processing
   does. Its peaks get new ids.
 - A TOF file kept as zarr alone, with no `data.h5` (from before the
-  converter kept it), is counted apart and left as it is.
+  converter kept it), is counted apart and left as it is. A file of an
+  Ionicon PTR-TOF is counted as *of no type read* and left too: its peaks
+  were detected under the rule.
 - Before a changed file's store is written, every batch holding one of its
   samples is set to **rematch**, and every match of those samples is
   removed, as applying a calibration does. Once the run is done, rematch

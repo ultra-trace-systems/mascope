@@ -16,8 +16,14 @@ import h5py
 import numpy as np
 import pytest
 import xarray as xr
+from ionitof_acquisition import (  # the tests root, on sys.path
+    CALIBRATION,
+    write_ionitof_sample,
+)
+from ionitof_acquisition import CUT as IONITOF_CUT
 
 import mascope_file.name as m_name
+import mascope_signal.compute as m_compute
 from mascope_backend.api.controllers.calibration.lib import acquisition_axis as axis
 from mascope_tofwerk.calibration import tof_to_mass
 
@@ -484,3 +490,30 @@ def test_a_raw_file_in_a_mode_the_trend_cannot_read_gives_no_axis(filestore):
         h5_file["FullSpectra"].attrs["MassCalibMode"] = np.array([3])
 
     assert axis.read_raw_axis(filename) is None
+
+
+def test_an_ionicon_files_axis_is_its_own_calibrations(filestore):
+    """IoniTOF's file holds no ``FullSpectra``: its calibration and its number
+    of time bins say where the stored axis lies."""
+    filename = write_ionitof_sample(FILENAME)
+
+    read = axis.read_raw_axis(filename)
+
+    assert read == {**CALIBRATION, "raw_index_offset": IONITOF_CUT}
+    stored = m_compute.get_sum_signal(filename).mz.values
+    for index in (0, 20000, stored.size - 1):
+        assert axis.mz_at(IONITOF_CUT + index, **CALIBRATION) == pytest.approx(
+            stored[index], rel=1e-12
+        )
+    # The stored axis's first m/z, which a first fit goes by, says the same
+    converter = axis.resolve(filename, CALIBRATION, FIRST_FIT, on_acquisition_axis=True)
+    assert converter == axis.Acquisition("converter", {"acquisition_axis": read})
+
+
+def test_a_refit_of_an_ionicon_file_reads_its_raw_file(filestore):
+    filename = write_ionitof_sample(FILENAME)
+
+    kept = axis.resolve(filename, FIRST_FIT, FIRST_FIT, on_acquisition_axis=False)
+
+    assert kept.source == "raw file"
+    assert kept.keys["acquisition_axis"]["raw_index_offset"] == IONITOF_CUT

@@ -2911,6 +2911,7 @@ flowchart LR
     backend --> file
     backend --> signal
     backend --> tofwerk
+    backend --> ionicon
     backend --> thermo
     backend --> tools
 
