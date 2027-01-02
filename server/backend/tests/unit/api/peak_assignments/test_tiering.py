@@ -36,7 +36,6 @@ from mascope_backend.api.new.peak_assignments.tiering import (
     DENSITY_LIMIT,
     DETECT_DEFAULT,
     DETECT_FROM_CURVE,
-    ENVELOPE_HEIGHT_TOLERANCE,
     FWHM_IN_SIGMA,
     HELD_CORROBORATED,
     HELD_LINE_TAKEN,
@@ -97,6 +96,7 @@ from mascope_tools.composition import formula_shape
 from mascope_tools.composition import profiles as presets
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
 from mascope_tools.composition.formula_structures import ENUM_RULES
+from mascope_tools.composition.line_model import LINE_EXPLAINS_AT_MOST
 
 
 #: A closed-shell neutral nothing in this module has an opinion about.
@@ -1355,11 +1355,11 @@ class TestTheNeighboursEnvelope:
     def test_the_tolerance_is_where_the_line_stops_accounting_for_the_peak(self):
         # The owner predicts its 13C line at 6.6% of its own, so 66 counts here.
         predicted = 1000.0 * 0.066
-        inside = self.pair(child_intensity=predicted * ENVELOPE_HEIGHT_TOLERANCE * 0.9)
+        inside = self.pair(child_intensity=predicted * LINE_EXPLAINS_AT_MOST * 0.9)
         run(inside)
         assert tier_of(inside, "pa-child") == "candidate"
 
-        outside = self.pair(child_intensity=predicted * ENVELOPE_HEIGHT_TOLERANCE * 1.5)
+        outside = self.pair(child_intensity=predicted * LINE_EXPLAINS_AT_MOST * 1.1)
         run(outside)
         assert tier_of(outside, "pa-child") == "assigned"
 
@@ -1906,7 +1906,7 @@ class TestTheRunsRecord:
     def test_the_thresholds_are_recorded_with_it(self):
         summary = run([row("pa-1")])
         assert summary["density_limit"] == DENSITY_LIMIT
-        assert summary["envelope_height_tolerance"] == ENVELOPE_HEIGHT_TOLERANCE
+        assert summary["envelope_height_tolerance"] == LINE_EXPLAINS_AT_MOST == 2.0
 
     def test_each_rule_reports_what_it_found(self):
         rows = [row("pa-1", RADICAL), row("pa-2", density=DENSITY_LIMIT, mz=200.0)]
@@ -2708,6 +2708,31 @@ class TestReadingALineAsTheNeighbours:
         )
         assert claim.released == ("pa-child-lost",)
 
+    @pytest.mark.parametrize(
+        "factor, carried", [(0.95, ["pa-child-18o"]), (1.05, [])], ids=["half", "less"]
+    )
+    def test_a_line_of_the_row_goes_with_it_up_to_the_shared_factor(
+        self, factor, carried
+    ):
+        # The neighbour's 18O line explains a peak it is at least half of, as
+        # the neighbour rule and the reagent pass read a line.
+        o18_mz, o18_share = predicted_line("18O")
+        rows = [
+            claiming_owner(),
+            on_the_line("pa-child"),
+            row(
+                "pa-child-18o",
+                ELSEWHERE,
+                role="iso_child",
+                owner="pa-child",
+                mz=o18_mz,
+                intensity=1000.0 * o18_share * LINE_EXPLAINS_AT_MOST * factor,
+                ppm=0.0,
+            ),
+        ]
+        (claim,), _ = claims_in(rows)
+        assert [line.row_id for line in claim.carried] == carried
+
     def test_a_line_of_the_row_the_neighbour_already_holds_is_released(self):
         o18_mz, _ = predicted_line("18O")
         rows = [
@@ -2831,7 +2856,7 @@ class TestALineIsAPeakTheFileResolves:
         # tall for the one, inside the other.
         c13_mz, c13_share = line_at(CLAIMING_ION, "13C")
         merged_mz, merged_share = line_at(CLAIMING_ION, "13C", tof)
-        height = 1000.0 * ENVELOPE_HEIGHT_TOLERANCE * (c13_share + merged_share) / 2
+        height = 1000.0 * LINE_EXPLAINS_AT_MOST * (c13_share + merged_share) / 2
 
         def ledger():
             return [
@@ -2858,7 +2883,7 @@ class TestALineIsAPeakTheFileResolves:
         c13_mz, _ = line_at(CLAIMING_ION, "13C", tof)
         o18_mz, o18_share = line_at(CLAIMING_ION, "18O")
         merged_mz, merged_share = line_at(CLAIMING_ION, "18O", tof)
-        height = 1000.0 * ENVELOPE_HEIGHT_TOLERANCE * (o18_share + merged_share) / 2
+        height = 1000.0 * LINE_EXPLAINS_AT_MOST * (o18_share + merged_share) / 2
 
         def claims(resolution):
             rows = [

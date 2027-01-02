@@ -16,6 +16,7 @@ from mascope_tools.composition import line_model
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
 from mascope_tools.composition.line_model import (
     DETECT_SNR_K,
+    LINE_EXPLAINS_AT_MOST,
     REL_DETECT_NO_SNR,
     TRACKING_WIDTHS,
     check_line,
@@ -200,6 +201,11 @@ class TestHeight:
         assert height_within(0.5, 1.0, at_least=0.5)
         assert not height_within(0.49, 1.0, at_least=0.5)
         assert height_within(100.0, 1.0)
+
+    def test_a_line_explains_a_peak_it_is_at_least_half_of(self):
+        assert LINE_EXPLAINS_AT_MOST == 2.0
+        assert height_within(1.0, 0.5, at_most=LINE_EXPLAINS_AT_MOST)
+        assert not height_within(1.0, 0.49, at_most=LINE_EXPLAINS_AT_MOST)
 
     def test_inside_the_admitted_band_a_share_is_no_deviation(self):
         assert height_deviation(0.1, 0.1, 50.0) == 0.0

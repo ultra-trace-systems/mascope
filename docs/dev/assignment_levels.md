@@ -1593,6 +1593,7 @@ review are kept here only so that older text can be followed.
 | | the mass scatter of committed rows against the width they were scored at, measured: MAS-1889, decision MAS-1985 | |
 | | Br-(HF) on a bromide source, and unexplained peaks a water above a committed ion, looked for and not found ("Br-(HF) and hydrates, looked for"): MAS-1896 | |
 | | channels and source ions let through by limits set against the base peak, where a scan starts above the reagent ion, measured ("Limits set against the base peak"): MAS-1980, decision MAS-2001 | |
+| | an isotope line explains a peak when it is at least half of it, one factor for the neighbour rule, the envelope claims and the reagent claim: MAS-1901, on the measurement of MAS-1052 | |
 | | two batch peaks with one consensus reading counted, then each marked with its principal (`shared_reading`): MAS-1732 | 12.8, item 25 |
 | | the fit score measured three ways on real and decoy rows ("The fit score three ways"): MAS-1888; the score kept, decision 47: MAS-1956; the method page and `fit_score.md` say what it does not do: MAS-1965 | |
 

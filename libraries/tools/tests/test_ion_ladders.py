@@ -14,12 +14,14 @@ from mascope_tools.composition.heuristic_filter import (
     predict_isotopes,
     predict_resolved_isotopes,
 )
+from mascope_tools.composition.line_model import LINE_EXPLAINS_AT_MOST
 from mascope_tools.composition.profiles import (
     POSITIVE_SOURCE_SOLVENTS,
     REAGENT_PROFILES,
 )
 from mascope_tools.composition.reagents import (
     DEFAULT_ISOTOPOLOGUE_MIN_RELATIVE,
+    DEFAULT_LADDER_MAX_RISE,
     FAMILIES,
     FAMILY_REAGENT,
     FAMILY_SOLVENT,
@@ -394,6 +396,35 @@ class TestClaimingARung:
 
         assert _claimed(rungs) == {}
         assert summary["held"][HELD_RISES] == 1
+
+    @pytest.mark.parametrize("rise, claimed", [(2.9, True), (3.1, False)])
+    def test_a_rung_s_rise_is_a_limit_of_its_own(self, rise, claimed):
+        """Three times the rung below, which an isotope line's factor does not
+        move: the rung below predicts no height for it."""
+        assert DEFAULT_LADDER_MAX_RISE == 3.0
+        rungs, _, _ = _climb(BEAM, ("C2H7O", 1, 1e5), ("C4H13O2", 1, rise * 1e5))
+
+        assert bool(_claimed(rungs)) is claimed
+
+    @pytest.mark.parametrize("excess, claimed", [(0.95, True), (1.05, False)])
+    def test_a_rungs_line_is_an_isotope_line(self, excess, claimed):
+        """It takes a peak by the isotope lines' shared factor."""
+        mz, intensity = _spectrum(BEAM, ("C2H7O", 1, 1e6), ("C4H13O2", 1, 2e6))
+        rung = ion_mz("C4H13O2", 1)
+        line = int(np.argmin(np.abs(mz - (rung + 1.00335))))
+        intensity[line] *= LINE_EXPLAINS_AT_MOST * excess
+        rungs, _ = match_ion_ladders(
+            ion_ladders("EASYIC_POS"),
+            mz,
+            intensity,
+            calibration=ReagentCalibration(0.0, ORBI_PPM),
+            taken=(),
+            channels=CHARGE_TRANSFER,
+            claim_ppm=ORBI_PPM,
+        )
+
+        assert rung == pytest.approx(rungs[0].mz, abs=1e-4)
+        assert (line in [hit.index for hit in rungs]) is claimed
 
     def test_the_masses_the_anchors_corrected(self):
         """A spectrum 6 ppm high, its beam anchoring the pass: the ladder is

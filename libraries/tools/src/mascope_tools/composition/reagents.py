@@ -59,6 +59,7 @@ from mascope_tools.composition.heuristic_filter import (
     senior_plausibility,
 )
 from mascope_tools.composition.line_model import (
+    LINE_EXPLAINS_AT_MOST,
     height_within,
     monoisotopic_index,
     nearest_peak,
@@ -1808,18 +1809,13 @@ DEFAULT_ANCHOR_MIN_RELATIVE_INTENSITY = 1e-3
 #: pre-pass claimed its parent and Stage A's target went with it, the untargeted
 #: stage read the freed peak as ethylene glycol on the urea channel.
 #:
-#: What protects an analyte is the excess gate below, not this floor: a peak
-#: taller than the envelope predicts is left alone whatever its predicted share.
+#: What protects an analyte is the excess gate, not this floor: a peak more than
+#: :data:`~mascope_tools.composition.line_model.LINE_EXPLAINS_AT_MOST` times its
+#: predicted height is mostly something else, and is left for the stages whatever
+#: its predicted share.
 #: So the floor is set low enough to SEE the lines a reagent ion really makes.
 #: At a 2e7-count base peak a 0.1% isotopologue is still 2e4 counts.
 DEFAULT_ISOTOPOLOGUE_MIN_RELATIVE = 1e-3
-
-#: How far above its predicted height an isotopologue may be observed and still
-#: be claimed. A reagent ion is bright, so its isotopologues are large in absolute
-#: terms and worth claiming - but a peak several times TALLER than the envelope
-#: predicts has an analyte co-eluting on top of it, and claiming that peak would
-#: bury the analyte. Above this ratio the peak is left for the stages.
-DEFAULT_ISOTOPOLOGUE_MAX_EXCESS = 3.0
 
 
 @dataclass(frozen=True)
@@ -2054,7 +2050,7 @@ def match_reagent_clusters(
     min_relative_intensity: float = DEFAULT_REAGENT_MIN_RELATIVE_INTENSITY,
     anchor_min_relative_intensity: float = DEFAULT_ANCHOR_MIN_RELATIVE_INTENSITY,
     isotopologue_min_relative: float = DEFAULT_ISOTOPOLOGUE_MIN_RELATIVE,
-    isotopologue_max_excess: float = DEFAULT_ISOTOPOLOGUE_MAX_EXCESS,
+    isotopologue_max_excess: float = LINE_EXPLAINS_AT_MOST,
     resolution: Callable[[float], float] | None = None,
     spread_cap_ppm: float | None = None,
 ) -> tuple[list[ReagentHit], ReagentCalibration]:
@@ -2176,7 +2172,7 @@ def match_batch_species(
     taken: Iterable[int] = (),
     purity: float | None = None,
     isotopologue_min_relative: float = DEFAULT_ISOTOPOLOGUE_MIN_RELATIVE,
-    isotopologue_max_excess: float = DEFAULT_ISOTOPOLOGUE_MAX_EXCESS,
+    isotopologue_max_excess: float = LINE_EXPLAINS_AT_MOST,
     resolution: Callable[[float], float] | None = None,
 ) -> list[ReagentHit]:
     """Claim the ions the file's batch decided present, where the file's own
@@ -2322,12 +2318,14 @@ HYDRIDE_CHANNEL = "[M-H]+"
 DEFAULT_LADDER_CORE_MIN_RELATIVE_INTENSITY = DEFAULT_ANCHOR_MIN_RELATIVE_INTENSITY
 
 #: How much taller than the rung below it a rung may stand and still be its
-#: ladder's: the allowance an isotope line gets over its prediction
-#: (:data:`DEFAULT_ISOTOPOLOGUE_MAX_EXCESS`). The heights fall along a ladder,
-#: but a proton-bound dimer is the more stable ion where the vapour is dense
-#: and can stand over its monomer, so the fall is not asked of one step to the
-#: count; a rung several times taller than the one below carries something else.
-DEFAULT_LADDER_MAX_RISE = DEFAULT_ISOTOPOLOGUE_MAX_EXCESS
+#: ladder's. The heights fall along a ladder, but a proton-bound dimer is the
+#: more stable ion where the vapour is dense and can stand over its monomer, so
+#: the fall is not asked of one step to the count; a rung several times taller
+#: than the one below carries something else. The rung below predicts no height
+#: for it, so this is not an isotope line's allowance and does not follow it.
+#: Unmeasured: on the bench all 15 claimed rungs stand under 0.8 times the rung
+#: below, so no set tells one limit from another (MAS-1052).
+DEFAULT_LADDER_MAX_RISE = 3.0
 
 #: The bar a rung's ladder clears to take a peak a stage could read as a
 #: molecule. A rung whose ion also reads as a closed-shell molecule through one
@@ -3089,7 +3087,7 @@ def match_ion_ladders(
     max_rise: float = DEFAULT_LADDER_MAX_RISE,
     displacement_margin: float = DEFAULT_LADDER_DISPLACEMENT_MARGIN,
     isotopologue_min_relative: float = DEFAULT_ISOTOPOLOGUE_MIN_RELATIVE,
-    isotopologue_max_excess: float = DEFAULT_ISOTOPOLOGUE_MAX_EXCESS,
+    isotopologue_max_excess: float = LINE_EXPLAINS_AT_MOST,
 ) -> tuple[list[ReagentHit], dict]:
     """Which peaks of this spectrum are rungs of the source's ladders.
 
@@ -3390,10 +3388,12 @@ def match_ion_ladders(
 
 
 #: How far above the literature's ratio a fragment may stand to its parent and
-#: still be claimed as the parent's: the allowance an isotopologue gets over its
-#: prediction (:data:`DEFAULT_ISOTOPOLOGUE_MAX_EXCESS`), for the same reason. A
-#: peak several times taller than the parent can make it carries something else.
-DEFAULT_FRAGMENT_MAX_EXCESS = DEFAULT_ISOTOPOLOGUE_MAX_EXCESS
+#: still be claimed as the parent's: a peak several times taller than the parent
+#: can make it carries something else. The ratio is another source's measurement,
+#: not an isotope prediction, so this does not follow an isotope line's
+#: allowance. Unmeasured: no bench profile has a fragment ladder, which only
+#: ``EASYIC_POS`` carries (MAS-1052).
+DEFAULT_FRAGMENT_MAX_EXCESS = 3.0
 
 
 @dataclass(frozen=True)
