@@ -117,6 +117,29 @@ async def default_match_params(sample_item_id: str):
     )
 
 
+async def sample_match_params(
+    sample_item_id: str, match_params: BaseMatchParams | None = None
+) -> BaseMatchParams:
+    """A full parameter set for a sample: the keys the caller set, over the
+    defaults of the sample's instrument.
+
+    A threshold the caller set is not checked against the default of the other
+    one: only a pair the caller sent is checked, when it is parsed.
+
+    :param sample_item_id: The sample
+    :type sample_item_id: str
+    :param match_params: The caller's parameters, full, partial or none
+    :type match_params: BaseMatchParams | None
+    :return: The parameters to match the sample with
+    :rtype: BaseMatchParams
+    """
+    provided = match_params.set_keys() if match_params else {}
+    if provided.keys() == BaseMatchParams.model_fields.keys():
+        return match_params
+    defaults = await default_match_params(sample_item_id)
+    return defaults.model_copy(update=provided)
+
+
 def apply_match_params(
     match_isotope_df,
     match_params: BaseMatchParams = None,
@@ -128,7 +151,8 @@ def apply_match_params(
 
     :param match_isotope_df: DataFrame containing match isotope data.
     :type match_isotope_df: pd.DataFrame
-    :param match_params: Optional; Pydantic model of filtering parameters.
+    :param match_params: Optional; Pydantic model of filtering parameters. A key
+        a partial set leaves out is resolved per row, as every key is without it.
     :type match_params: BaseMatchParams
     :param heights_within: Per row, whether the line's height passes a height
         test of the caller's, which then stands in for the parameters'
@@ -154,12 +178,10 @@ def apply_match_params(
         "probable_match_threshold",
         "possible_match_threshold",
     ]
-    provided_params = match_params.model_dump() if match_params else None
-    if provided_params:
-        params_df = pd.DataFrame(
-            {key: provided_params[key] for key in param_keys}, index=df.index
-        )
-    else:
+    provided = match_params.set_keys() if match_params else {}
+    unset_keys = [key for key in param_keys if key not in provided]
+    params_df = pd.DataFrame(index=df.index)
+    if unset_keys:
         instruments = df["instrument"].to_numpy()
         types = _instrument_types_in(df)
         defaults = {
@@ -179,11 +201,14 @@ def apply_match_params(
         else:
             row_params = [defaults[instrument] for instrument in instruments]
         params_df = pd.DataFrame(
-            [[params[key] for key in param_keys] for params in row_params],
+            [[params[key] for key in unset_keys] for params in row_params],
             index=df.index,
-            columns=param_keys,
+            columns=unset_keys,
             dtype=float,
         )
+    for key in param_keys:
+        if key in provided:
+            params_df[key] = provided[key]
 
     # --- Apply filtering logic (vectorized) ---
     # Rows with NaN in any field required for filtering are marked with a

@@ -36,7 +36,7 @@ from mascope_backend.api.new.ionization.modes.util import (
 )
 from mascope_backend.api.new.match.params import (
     apply_match_params,
-    default_match_params,
+    sample_match_params,
 )
 from mascope_backend.db import (
     IonizationMechanism,
@@ -63,7 +63,7 @@ async def aggregate_sample_match_ion(
     applying the provided filter parameters, and returning aggregated match data for ions and isotopes.
 
     Key Points:
-    - Ion-specific `match_params` are required; stored or default parameters are NOT used for filtering.
+    - A key `match_params` sets is used as it is; any other is the ion's stored one, else the instrument's default.
     - The function directly processes the aggregated match isotope data without unnecessary intermediate steps.
     - Response structure matches match records format with nested match data.
 
@@ -81,7 +81,7 @@ async def aggregate_sample_match_ion(
     :type target_ion_id: str
     :param target_collection_id: ID of the target collection to filter out duplicates.
     :type target_collection_id: str
-    :param match_params: Ion-specific filter parameters for match score and sample peak area filtering.
+    :param match_params: Ion-specific filter parameters for match score and sample peak area filtering, full or partial.
     :type match_params: BaseMatchParams
     :return: Dictionary containing aggregated match information for ions and isotopes.
     :rtype: dict
@@ -258,10 +258,8 @@ async def aggregate_sample_match_compound(
     :return: A dictionary containing aggregated match compounds, ions, and isotopes, each as a list of dictionaries.
     :rtype: dict
     """
-    # match param defaults depend on instrument
-    # so we use a helper to infer them:
-    if not match_params:
-        match_params = await default_match_params(sample_item_id)
+    # The defaults of what the caller did not set depend on the instrument
+    match_params = await sample_match_params(sample_item_id, match_params)
     # data retrieval
     async with async_session() as session:
         # Step 1: Fetch sample related data and verify its existence
@@ -400,10 +398,8 @@ async def aggregate_sample_match_compounds(
     :return: A dictionary containing aggregated match compounds, ions, and isotopes, each as a list of dictionaries.
     :rtype: dict
     """
-    # match param defaults depend on instrument
-    # so we use a helper to infer them:
-    if not match_params:
-        match_params = await default_match_params(sample_item_id)
+    # The defaults of what the caller did not set depend on the instrument
+    match_params = await sample_match_params(sample_item_id, match_params)
     # data retrieval
     async with async_session() as session:
         # Step 1: Fetch sample related data and verify its existence

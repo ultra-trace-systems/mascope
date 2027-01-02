@@ -6,6 +6,7 @@ from mascope_match.params import (
     TOF_DEFAULT_ISOTOPE_ABUNDANCE_THRESHOLD,
     BaseMatchParams,
     OrbiMatchParams,
+    PartialMatchParams,
     TofMatchParams,
 )
 
@@ -77,3 +78,46 @@ class TestUnknownKeys:
             "isotope_abundance_threshold",
         }
         assert model.model_validate(full) == model()
+
+
+class TestPartialMatchParams:
+    """A request's set holds the keys it was sent, and no default (#3766)."""
+
+    def test_it_has_the_keys_of_a_full_set(self):
+        assert PartialMatchParams.model_fields.keys() == (
+            BaseMatchParams.model_fields.keys()
+        )
+
+    @pytest.mark.parametrize("key", sorted(BaseMatchParams.model_fields))
+    def test_a_key_sent_alone_is_the_only_one_set(self, key):
+        value = OrbiMatchParams().model_dump()[key]
+        params = PartialMatchParams.model_validate({key: value})
+        assert params.set_keys() == {key: value}
+
+    def test_an_empty_object_sets_nothing(self):
+        assert PartialMatchParams.model_validate({}).set_keys() == {}
+
+    @pytest.mark.parametrize("model", [TofMatchParams, OrbiMatchParams])
+    def test_every_key_of_a_full_set_is_set(self, model):
+        full = model().model_dump()
+        assert model().set_keys() == full
+        assert PartialMatchParams.model_validate(full).set_keys() == full
+
+    def test_an_unknown_key_is_refused(self):
+        with pytest.raises(ValidationError) as caught:
+            PartialMatchParams.model_validate({"mz_tolerence": 3})
+        assert [error["loc"] for error in caught.value.errors()] == [("mz_tolerence",)]
+
+    @pytest.mark.parametrize("key", sorted(BaseMatchParams.model_fields))
+    def test_a_null_is_refused(self, key):
+        with pytest.raises(ValidationError):
+            PartialMatchParams.model_validate({key: None})
+
+    def test_the_thresholds_are_checked_only_as_a_pair(self):
+        # Each beyond the other one's default.
+        PartialMatchParams(possible_match_threshold=0.9)
+        PartialMatchParams(probable_match_threshold=0.4)
+        with pytest.raises(ValidationError, match="less than or equal to probable"):
+            PartialMatchParams(
+                possible_match_threshold=0.9, probable_match_threshold=0.4
+            )

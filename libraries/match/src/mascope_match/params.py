@@ -109,6 +109,15 @@ class BaseMatchParams(BaseModel):
             )
         return self
 
+    def set_keys(self) -> dict[str, float]:
+        """The keys that carry a value: every key of a full set, and of a
+        :class:`PartialMatchParams` only those the caller sent.
+
+        :return: Key to value
+        :rtype: dict[str, float]
+        """
+        return self.model_dump(exclude_none=True)
+
 
 class TofMatchParams(BaseMatchParams):
     """TOF instrument match parameters."""
@@ -151,6 +160,45 @@ class OrbiMatchParams(BaseMatchParams):
     )
     isotope_abundance_threshold: float = Field(
         ORBI_DEFAULT_ISOTOPE_ABUNDANCE_THRESHOLD,
+        description=(
+            "Minimum target isotope relative abundance for a match to be generated "
+            "and stored. Isotopes below this are skipped during matching."
+        ),
+    )
+
+
+class PartialMatchParams(BaseMatchParams):
+    """The match parameters of a request that may hold any subset of the keys.
+
+    A request body is parsed before its samples are known, so a key the caller
+    did not send cannot be filled in here: it stays None, and the reader takes
+    it from the ion's stored parameters or the defaults of the sample's own
+    instrument. A key that is sent needs a value; a null is refused. The two
+    thresholds are checked against each other only when both were sent.
+    """
+
+    possible_match_threshold: float = Field(
+        None,
+        description="Threshold score above which a match is considered possible, but below the probable match threshold.",
+    )
+    probable_match_threshold: float = Field(
+        None,
+        description="Threshold score above which a match is considered probable.",
+    )
+    mz_tolerance: int = Field(
+        None,
+        description="Tolerance for mass-to-charge ratio (m/z) error.",
+    )
+    isotope_ratio_tolerance: float = Field(
+        None,
+        description="Tolerance for the ratio of isotopic abundances.",
+    )
+    peak_min_intensity: float = Field(
+        None,
+        description="Minimum peak intensity threshold for considering a match.",
+    )
+    isotope_abundance_threshold: float = Field(
+        None,
         description=(
             "Minimum target isotope relative abundance for a match to be generated "
             "and stored. Isotopes below this are skipped during matching."
