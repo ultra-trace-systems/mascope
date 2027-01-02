@@ -2278,10 +2278,10 @@ def reloads(monkeypatch, recomputed):
     sent = []
     emit = records_service._emit
 
-    async def recording(event, room):
+    async def recording(event, room, *skipped):
         if (event.record_type, event.operation) == ("peak_assignment", "reload"):
             sent.append((room, len(recomputed)))
-        return await emit(event, room)
+        return await emit(event, room, *skipped)
 
     monkeypatch.setattr(records_service, "_emit", recording)
     return sent

@@ -82,9 +82,9 @@ class FakeSio:
     async def leave_room(self, sid, room, namespace="/"):
         self.held.get(sid, set()).discard(room)
 
-    async def emit(self, event, payload=None, room=None, namespace="/"):
+    async def emit(self, event, payload=None, room=None, skip_sid=None, namespace="/"):
         for sid, rooms in self.held.items():
-            if room in rooms or room == sid:
+            if (room in rooms or room == sid) and sid != skip_sid:
                 self.received.append((sid, event, room))
 
     def rooms(self, sid, namespace="/"):
@@ -527,15 +527,41 @@ async def test_a_factor_reset_evicts_and_tells_the_tab(
     assert ("sid-a", "user_me_updated", own_room) in sio.received
 
 
-@pytest.mark.asyncio
-async def test_a_confirmed_enrolment_lets_the_socket_back_in(
-    world, sio, editors_owe_a_factor, async_session_factory, monkeypatch
-):
+@pytest.fixture
+def any_code_enrols(async_session_factory, monkeypatch):
     async def confirm(user, code):
         await _update_user(async_session_factory, user, mfa_enabled=True)
         return ["a-recovery-code"]
 
     monkeypatch.setattr(mfa_service, "confirm_enrollment", confirm)
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_enrolment_tells_the_account_s_other_tabs(
+    world, sio, editors_owe_a_factor, any_code_enrols
+):
+    """Not the tab that enrolled, which is showing its recovery codes."""
+    cookie = f"{auth_settings.COOKIE_NAME}={_token(world.leaver)}"
+    own_room = f"user-{world.leaver.id}"
+    for sid in ("enrols", "waits"):
+        assert await connect(sid, {"HTTP_COOKIE": cookie})
+        await subscribe(sid, own_room)
+
+    async with _client(world.leaver) as client:
+        resp = await client.post(
+            "/api/auth/mfa/enroll/confirm",
+            json={"code": "123456"},
+            headers={"X-SID": "enrols"},
+        )
+    assert resp.status_code == 200, resp.text
+
+    assert sio.received == [("waits", "user_me_updated", own_room)]
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_enrolment_lets_the_socket_back_in(
+    world, sio, editors_owe_a_factor, any_code_enrols
+):
     cookie = f"{auth_settings.COOKIE_NAME}={_token(world.leaver)}"
     assert await connect("sid-a", {"HTTP_COOKIE": cookie})
     assert sio.held.get("sid-a", set()) == set()

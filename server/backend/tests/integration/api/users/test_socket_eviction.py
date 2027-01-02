@@ -340,8 +340,8 @@ def record_sio(sio):
     sio.leave_room.side_effect = lambda sid, room: calls.append(("leave", sid, room))
     server = MagicMock()
     server.emit = AsyncMock(
-        side_effect=lambda event, payload, room=None, namespace=None: calls.append(
-            ("emit", event, room, payload)
+        side_effect=lambda event, payload, room=None, skip_sid=None, namespace=None: (
+            calls.append(("emit", event, room, payload))
         )
     )
     with patch("mascope_backend.socket.records.service.sio", server):
