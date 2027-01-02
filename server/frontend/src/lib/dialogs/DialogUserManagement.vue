@@ -12,6 +12,7 @@ import Message from 'primevue/message'
 import { useConfirm } from 'primevue/useconfirm'
 
 import { api } from '@/api'
+import { getApiErrorMessage, needsMfaReauth } from '@/api/utils'
 import { useApp } from '@/stores'
 import { BaseCopyableField } from '@/lib/base'
 import { roles, prettyRoleName, roleLevel, ROLES } from '@/lib/roles'
@@ -23,11 +24,21 @@ import { useMfaReauth } from './useMfaReauth'
 const app = useApp()
 const confirm = useConfirm()
 
-// Resetting another account's second factor is a step-up action: the server may
-// ask the admin/owner for a current code first. runWithReauth opens the prompt
-// and replays the reset once a code is accepted.
+// Creating or saving a user and resetting a password or a second factor are
+// step-up actions: the server may ask the admin/owner for a current code first.
+// runWithReauth opens the prompt and replays the action once a code is accepted,
+// so an action holds everything that follows from its success.
 const { reauthVisible, runWithReauth, onVerified } = useMfaReauth()
-const onReauthVerified = onVerified()
+// The http layer reports any failure of the replay but a second request for a
+// code, which it leaves to its caller.
+const onReauthVerified = onVerified((e) => {
+  if (!needsMfaReauth(e)) return
+  app.ui.notification.push({
+    type: 'mfa_reauth',
+    status: 'error',
+    message: getApiErrorMessage(e, 'Could not complete the action.')
+  })
+})
 
 const visible = defineModel('visible')
 
@@ -100,17 +111,21 @@ const user = {
   cancel: reset,
   save: async () => {
     if (edited.value) {
-      await app.data.user.update(edited.value)
-      reset()
+      await runWithReauth(async () => {
+        await app.data.user.update(edited.value)
+        reset()
+      })
       return
     }
     if (created.value) {
-      const response = await app.data.user.create(created.value)
-      // Clear the form but hold the view open on the password: resetting here
-      // would discard the one copy of it that exists.
-      created.value = null
-      createdPassword.value = response?.temporary_password ?? null
-      if (!createdPassword.value) reset()
+      await runWithReauth(async () => {
+        const response = await app.data.user.create(created.value)
+        // Clear the form but hold the view open on the password: resetting here
+        // would discard the one copy of it that exists.
+        created.value = null
+        createdPassword.value = response?.temporary_password ?? null
+        if (!createdPassword.value) reset()
+      })
     }
   },
   delete: (data) => {
@@ -134,7 +149,9 @@ const user = {
     })
   },
   resetPassword: async (data) => {
-    password.value = (await app.data.user.resetPassword(data)).new_password
+    await runWithReauth(async () => {
+      password.value = (await app.data.user.resetPassword(data)).new_password
+    })
   },
   resetMfa: (data) => {
     confirm.require({
