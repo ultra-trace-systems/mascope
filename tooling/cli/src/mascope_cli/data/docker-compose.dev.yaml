@@ -10,7 +10,8 @@
 #
 # Both ports are published on 127.0.0.1 only: Redis has no password, and
 # Docker's published ports bypass ufw. MASCOPE_DB_BIND and MASCOPE_REDIS_BIND
-# set another address.
+# set to 0.0.0.0 open them to the network. Any other address cuts off the app
+# on this machine, which connects to 127.0.0.1.
 
 name: mascope_dev
 

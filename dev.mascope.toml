@@ -11,14 +11,16 @@ log_level = "debug"
 
 [backend.database]
 # --- PostgreSQL connection ---
-host = "localhost"
+# The address docker-compose.dev.yaml publishes the port on. Not "localhost",
+# which Windows tries as ::1 first, where nothing listens.
+host = "127.0.0.1"
 
 # --- SQLAlchemy pool for single worker dev setup (higher pool size) ---
 pool_size = 5
 max_overflow = 10
 
 [backend.redis]
-host = "localhost"  # Dev Redis runs on localhost
+host = "127.0.0.1"  # As for the database
 
 [file-converter]
 server = "localhost"  # Connect to dev backend

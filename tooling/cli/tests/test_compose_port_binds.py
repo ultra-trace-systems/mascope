@@ -7,6 +7,7 @@ open to the whole network. The files read are the packaged copies, which
 """
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -51,3 +52,10 @@ def test_the_bind_variable_opens_its_own_port(key, expected):
     assert all(
         p.startswith("127.0.0.1:") for ports in published.values() for p in ports
     )
+
+
+@pytest.mark.parametrize("section", ["database", "redis"])
+def test_the_dev_app_connects_to_the_address_the_port_is_on(section):
+    """Not ``localhost``: Windows tries ``::1`` first, where nothing listens."""
+    config = tomllib.loads((DATA_DIR / "dev.mascope.toml").read_text(encoding="utf-8"))
+    assert config["backend"][section]["host"] == "127.0.0.1"
