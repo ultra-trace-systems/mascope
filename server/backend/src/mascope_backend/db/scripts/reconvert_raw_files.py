@@ -127,6 +127,7 @@ from mascope_backend.file_converter.reconvert import (
 )
 from mascope_backend.method_keys import usable_streams
 from mascope_backend.runtime import runtime
+from mascope_backend.socket.notifications import without_audience
 
 
 #: Files whose props and store are looked at at once, and per gathered batch,
@@ -500,7 +501,10 @@ def main() -> None:
     # It is the backend's, as every script's is.
     runtime.logging.configure()
     try:
-        asyncio.run(run())
+        # Nobody asked for this run in the app, so nobody is told: the match
+        # removals have no user to report to, and say so at DEBUG
+        with without_audience():
+            asyncio.run(run())
     except KeyboardInterrupt:
         runtime.logger.info("Cancelled by user (Ctrl+C)")
     except Exception as e:
