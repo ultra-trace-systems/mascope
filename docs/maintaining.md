@@ -549,20 +549,32 @@ container. An image with another digest stops the update:
 Fast update to v1.18.3 refused: ghcr.io/ultra-trace-systems/mascope/backend:v1.18.3
 is sha256:4c1f..., but the release manifest names sha256:9a07.... No container was
 recreated. The release's tag may have been moved: find out why before installing
-it (docs/maintaining.md, 'An image that is not the release's'). --auto holds v1.18.3 until 'mascope prod update --confirm'.
+it (docs/maintaining.md, 'An image that is not the release's'). If its checkout
+or CLI was moved to v1.18.3 for this update, go back to the previous release's
+before a restart: 'mascope prod up' and a reboot do not check the images. --auto
+holds v1.18.3 until 'mascope prod update --confirm'.
 ```
 
 - The stack keeps running what it ran. The command exits 1 (`--auto` exits 2),
   and `.runtime/update/status.log` keeps the message.
 - The release is held as after any failed update, so the timer does not install
   it, and `mascope prod doctor` shows it as failed. `--confirm` only has it
-  checked again: an image that still does not match is refused again.
+  checked again: an image that still does not match is refused again. A
+  release candidate is not held, as the timer never installs one; a hold on
+  another release stays as it was.
 - The refused image loses its local tag. When the stack already ran that
   release, the tag goes back to the image that runs, so a reboot starts that
   one.
-- **If you checked the release's tag out first, check the previous release out
-  again** and reinstall its CLI. `mascope prod up` and a reboot start the
-  release the checkout names, and they do not compare digests.
+- **Go back to the previous release before a restart** if you moved the server
+  to this one for the update. `mascope prod up` and a reboot start the release
+  the checkout or the CLI names, and they do not compare digests.
+    - On a checkout whose tag you checked out first, which the fleet playbook
+      does too: check the previous release's tag out again and reinstall its
+      CLI.
+    - On a wheel install, always after an update by hand: reinstall the
+      previous release's CLI with `uv tool install mascope-cli==<calver>`.
+- A pull that fails halfway is checked as well: an image that did arrive and
+  does not match is refused in the same way.
 
 Then find out what moved the tag: compare the release on GitHub with the image
 in the registry, and install a later release or the same one once its tag is

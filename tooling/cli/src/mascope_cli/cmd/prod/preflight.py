@@ -266,15 +266,19 @@ def withdraw_image(image: str, container: str) -> bool:
     ``container`` runs when that was started from the same tag, and is removed
     otherwise. No container is touched.
     """
-    result = _run(
-        ["docker", "inspect", "--format", "{{.Image}} {{.Config.Image}}", container]
-    )
-    image_id, _, started_from = result.stdout.strip().partition(" ")
-    if result.returncode == 0 and started_from == image:
-        command = ["docker", "tag", image_id, image]
-    else:
-        command = ["docker", "image", "rm", image]
-    return _run(command).returncode == 0
+    try:
+        result = _run(
+            ["docker", "inspect", "--format", "{{.Image}} {{.Config.Image}}", container]
+        )
+        image_id, _, started_from = result.stdout.strip().partition(" ")
+        if result.returncode == 0 and started_from == image:
+            command = ["docker", "tag", image_id, image]
+        else:
+            command = ["docker", "image", "rm", image]
+        # Removing a new image deletes its layers, which can take minutes.
+        return _run(command, timeout=300).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
 
 
 def classify(image_changed: bool, migration_pending: bool) -> str:

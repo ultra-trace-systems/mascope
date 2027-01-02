@@ -9,6 +9,7 @@ image's registry digests and what each container was started from.
 """
 
 import datetime
+import http.client
 import importlib
 import json
 import shutil
@@ -27,6 +28,7 @@ prod_main = importlib.import_module("mascope_cli.cmd.prod.main")
 _HEAD = "abc123def456"
 _OLD_HEAD = "000000aaaaaa"
 _TAG = "v1.18.1"
+_CANDIDATE = "v1.18.2-rc.1"
 _BACKEND = prod_main._BACKEND_IMAGE
 _FRONTEND = prod_main._FRONTEND_IMAGE
 _BUILT = {_BACKEND: f"sha256:{'b' * 64}", _FRONTEND: f"sha256:{'f' * 64}"}
@@ -37,11 +39,18 @@ _CONTAINERS = {
 }
 
 
+# The real one: the `stack` fixture replaces it.
+_DOWNLOAD = au.download_manifest
+
+
 class FakeDocker:
     """The registry and the local docker, as far as an update reads them."""
 
     def __init__(self, running="v1.18.0"):
-        self.registry = {f"{n}:{_TAG}": d for n, d in _BUILT.items()}
+        self.registry = {
+            f"{n}:{tag}": d for n, d in _BUILT.items() for tag in (_TAG, _CANDIDATE)
+        }
+        self.unreachable = ()  # image names whose pull fails
         self.tags = {}  # local NAME:TAG -> image id
         self.digests = {}  # image id -> RepoDigests
         # container -> (image id, the NAME:TAG it was started from)
@@ -52,8 +61,11 @@ class FakeDocker:
             self.tags[ref] = image_id
         self.revision = _HEAD
         self.broken = ()  # docker subcommands that fail
+        self.takes = {}  # docker subcommand -> the seconds it needs
 
     def pull(self, image):
+        if image.rpartition(":")[0] in self.unreachable:
+            return False
         digest = self.registry[image]
         image_id = f"id-{digest}"
         self.tags[image] = image_id
@@ -64,11 +76,14 @@ class FakeDocker:
         ]
         return True
 
-    def run(self, cmd, timeout=None):
+    def run(self, cmd, timeout=30):
         def answer(out, code=0):
             return subprocess.CompletedProcess(cmd, code, stdout=out, stderr="")
 
         words = cmd[1:]
+        for subcommand, seconds in self.takes.items():
+            if " ".join(words).startswith(subcommand) and seconds > timeout:
+                raise subprocess.TimeoutExpired(cmd, timeout)
         if words[0] in self.broken:
             return answer("", 1)
         if words[:2] == ["image", "inspect"]:
@@ -119,6 +134,7 @@ def stack(monkeypatch, docker, mascope_home):
     stack.docker = docker
     stack.root = root
     stack.compose, stack.errors, stack.warnings = [], [], []
+    stack.infos = []
     stack.manifest = {
         "schema_version": 1,
         "app_version": _TAG,
@@ -139,8 +155,11 @@ def stack(monkeypatch, docker, mascope_home):
     def compose(args, building=False):
         stack.compose.append(args[0])
         if args[0] == "pull":
-            for name in _CONTAINERS:
-                docker.pull(f"{name}:{_TAG}")
+            tag = prod_main.os.environ.get("MASCOPE_VERSION", _TAG)
+            tag = _TAG if tag == "latest" else tag
+            # Every image is pulled, and one failure fails the command.
+            if not all([docker.pull(f"{name}:{tag}") for name in _CONTAINERS]):
+                raise typer.Exit(18)
 
     monkeypatch.setattr(au, "download_manifest", download)
     monkeypatch.setattr(au, "latest_release_tag", lambda repo: _TAG)
@@ -157,6 +176,7 @@ def stack(monkeypatch, docker, mascope_home):
     monkeypatch.setattr(prod_main.runtime, "parse_version", lambda **k: "v1.18.0")
     monkeypatch.setattr(prod_main.runtime.logger, "error", stack.errors.append)
     monkeypatch.setattr(prod_main.runtime.logger, "warning", stack.warnings.append)
+    monkeypatch.setattr(prod_main.runtime.logger, "info", stack.infos.append)
     monkeypatch.delenv("MASCOPE_UPDATE_WINDOW", raising=False)
     monkeypatch.delenv("MASCOPE_UPDATE_GRACE_DAYS", raising=False)
     monkeypatch.delenv("MASCOPE_UPDATE_REPO", raising=False)
@@ -355,6 +375,13 @@ def test_a_manifest_without_digests_updates_as_before(stack, cli_runner, images)
     assert stack.compose == ["pull", "up", "ps"]
 
 
+def test_a_manifest_without_digests_asks_docker_nothing_new(stack, cli_runner):
+    del stack.manifest["images"]
+    stack.docker.takes = {"image inspect": 3600}
+
+    assert _by_hand(cli_runner, "--version", _TAG).exit_code == 0
+
+
 def test_a_manifest_naming_only_one_image_refuses_the_other(stack):
     del stack.manifest["images"][_FRONTEND]
 
@@ -414,6 +441,78 @@ def test_a_refused_step_back_keeps_the_hold_on_the_newer_release(stack, cli_runn
     assert "--auto holds" not in stack.errors[0]
 
 
+def test_a_refused_candidate_keeps_the_hold_on_the_latest_release(stack, cli_runner):
+    """`--auto` never installs a candidate; it would reinstall the failed release."""
+    au.record_failure(stack.root, _TAG, _HEAD, "fast")
+    stack.docker.registry[f"{_BACKEND}:{_CANDIDATE}"] = _MOVED
+
+    stack.setenv("MASCOPE_VERSION", _CANDIDATE)
+    stack.setenv("_MASCOPE_VERSION_PINNED", "1")
+    assert _by_hand(cli_runner).exit_code == 1
+    stack.delenv("MASCOPE_VERSION")
+    stack.delenv("_MASCOPE_VERSION_PINNED")
+
+    assert _CANDIDATE in stack.errors[0] and "--auto holds" not in stack.errors[0]
+    pending = au.load_pending(stack.root)
+    assert pending.version == _TAG and pending.failed_at
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+
+
+def test_a_refused_candidate_is_not_recorded_as_held(stack, cli_runner):
+    stack.docker.registry[f"{_BACKEND}:{_CANDIDATE}"] = _MOVED
+
+    stack.setenv("MASCOPE_VERSION", _CANDIDATE)
+    stack.setenv("_MASCOPE_VERSION_PINNED", "1")
+    assert _by_hand(cli_runner).exit_code == 1
+
+    assert au.load_pending(stack.root) is None
+    assert stack.errors[0] in _status(stack)
+
+
+def test_a_refusal_says_to_go_back_before_a_restart(stack, cli_runner):
+    _move_tag(stack)
+    _by_hand(cli_runner, "--version", _TAG)
+    assert f"If its checkout or CLI was moved to {_TAG}" in stack.errors[0]
+    assert "go back to the previous release's before a restart" in stack.errors[0]
+
+
+def test_a_database_that_does_not_answer_still_leaves_the_record(stack, cli_runner):
+    _move_tag(stack)
+    stack.docker.takes = {"exec": 31}
+
+    assert _by_hand(cli_runner, "--version", _TAG).exit_code == 1
+
+    pending = au.load_pending(stack.root)
+    assert pending.failed_at and pending.kind == "migration"
+
+
+@pytest.mark.parametrize("seam", ["_http_get_json", "_http_download"])
+def test_an_answer_cut_off_warns_and_updates(stack, cli_runner, seam):
+    """`IncompleteRead` is an `HTTPException`, which is no `OSError`."""
+
+    def cut_off(*a, **k):
+        raise http.client.IncompleteRead(b"x", 10)
+
+    asset = {"name": rm.MANIFEST_FILENAME, "browser_download_url": "https://x/m"}
+    stack.setattr(au, "_http_get_json", lambda url, **k: {"assets": [asset]})
+    stack.setattr(au, seam, cut_off)
+    stack.setattr(au, "download_manifest", _DOWNLOAD)
+
+    assert _by_hand(cli_runner, "--version", _TAG).exit_code == 0
+    assert stack.compose == ["pull", "up", "ps"]
+    assert "could not be fetched" in stack.warnings[0]
+
+
+def test_a_manifest_that_is_not_utf8_warns_and_updates(stack, cli_runner, tmp_path):
+    path = tmp_path / "m.json"
+    path.write_bytes(b'{"app_version": "\xff"}')
+    stack.setattr(au, "download_manifest", lambda *a: path)
+
+    assert _by_hand(cli_runner, "--version", _TAG).exit_code == 0
+    assert stack.compose == ["pull", "up", "ps"]
+    assert "is invalid" in stack.warnings[0]
+
+
 def test_a_manifest_that_cannot_be_fetched_warns_and_updates(stack, cli_runner):
     def unreachable(*a):
         raise au.ManifestUnavailable("no network")
@@ -451,6 +550,108 @@ def test_the_manifest_comes_from_the_configured_repository(stack, cli_runner):
     assert repos == [prod_main._DEFAULT_UPDATE_REPO, "example/fork"]
 
 
+# --- a pull that fails halfway ---
+
+
+def _run_the_release(stack):
+    """Both containers run the images built for the release, under its tag."""
+    for name, container in _CONTAINERS.items():
+        stack.docker.pull(f"{name}:{_TAG}")
+        image_id = stack.docker.tags[f"{name}:{_TAG}"]
+        stack.docker.containers[container] = (image_id, f"{name}:{_TAG}")
+
+
+@pytest.mark.parametrize(
+    ("revision", "kind"), [(_HEAD, "fast"), (_OLD_HEAD, "migration")]
+)
+def test_auto_checks_what_a_failed_pull_fetched(stack, revision, kind):
+    """The next boot would start the backend's moved tag."""
+    _run_the_release(stack)
+    stack.docker.revision = revision
+    _move_tag(stack)
+    stack.docker.unreachable = (_FRONTEND,)
+
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+
+    assert stack.docker.tags[f"{_BACKEND}:{_TAG}"] == f"id-{_BUILT[_BACKEND]}"
+    assert "Failed to pull image" in stack.errors[0]
+    assert f"refused: {_BACKEND}:" in stack.errors[1]
+    assert _FRONTEND not in stack.errors[1]
+    pending = au.load_pending(stack.root)
+    assert pending.failed_at and pending.kind == kind
+    # Held the next night, when the same pull fails again.
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+    assert "not applying it again" in stack.errors[-1]
+
+
+def test_the_applys_failed_pull_is_checked_too(stack):
+    _move_tag(stack)
+    stack.docker.unreachable = (_FRONTEND,)
+
+    assert _auto(stack, pull=False) == (au.AUTO_ERROR, ["pull"])
+
+    assert f"{_BACKEND}:{_TAG}" not in stack.docker.tags
+    assert au.load_pending(stack.root).failed_at
+
+
+def test_a_failed_pull_by_hand_is_checked_too(stack, cli_runner):
+    _move_tag(stack)
+    stack.docker.unreachable = (_FRONTEND,)
+
+    assert _by_hand(cli_runner, "--version", _TAG).exit_code == 1
+
+    assert stack.compose == ["pull"]
+    assert f"{_BACKEND}:{_TAG}" not in stack.docker.tags
+    assert au.load_pending(stack.root).failed_at
+
+
+def test_a_check_whose_pull_fails_is_checked_too(stack, cli_runner, tmp_path):
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(stack.manifest), encoding="utf-8")
+    _move_tag(stack)
+    stack.docker.unreachable = (_FRONTEND,)
+
+    result = _by_hand(cli_runner, "--check", "--manifest", str(path))
+
+    assert result.exit_code == preflight.ERROR_EXIT_CODE
+    assert "would be refused" in stack.errors[1]
+    assert f"{_BACKEND}:{_TAG}" not in stack.docker.tags
+
+
+def test_a_check_whose_pull_fails_with_nothing_to_refuse(stack, cli_runner, tmp_path):
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(stack.manifest), encoding="utf-8")
+    stack.docker.unreachable = (_FRONTEND,)
+
+    result = _by_hand(cli_runner, "--check", "--manifest", str(path))
+
+    assert result.exit_code == preflight.ERROR_EXIT_CODE
+    assert len(stack.errors) == 1 and "Failed to pull image" in stack.errors[0]
+
+
+def test_a_failed_pull_of_the_releases_images_is_only_that(stack, cli_runner):
+    """Its own exit code, and no word of a check the frontend never had."""
+    stack.docker.unreachable = (_FRONTEND,)
+
+    assert _by_hand(cli_runner, "--version", _TAG).exit_code == 18
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+
+    assert f"{_BACKEND}:{_TAG}" in stack.docker.tags
+    assert au.load_pending(stack.root) is None
+    assert not [line for line in stack.infos if "match" in line]
+
+
+def test_a_failed_pull_says_nothing_of_an_image_it_did_not_fetch(stack, cli_runner):
+    """The release was built again, and the registry does not answer."""
+    _run_the_release(stack)
+    stack.manifest["images"] = {_BACKEND: _MOVED, _FRONTEND: _MOVED}
+    stack.docker.unreachable = tuple(_CONTAINERS)
+
+    assert _by_hand(cli_runner, "--version", _TAG).exit_code == 18
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+    assert au.load_pending(stack.root) is None
+
+
 # --- update --check --manifest ---
 
 
@@ -468,6 +669,19 @@ def test_check_reports_an_image_the_update_would_refuse(stack, cli_runner, tmp_p
     assert au.load_pending(stack.root) is None  # a check records nothing
     # Nothing was pulled, so there is nothing to hold against the manifest.
     assert _by_hand(cli_runner, *check, "--no-pull").exit_code == 10
+
+
+def test_check_reports_a_moved_image_that_was_here_already(stack, cli_runner, tmp_path):
+    """A pull that succeeds vouches for nothing by leaving the tag as it was."""
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(stack.manifest), encoding="utf-8")
+    _move_tag(stack)
+    stack.docker.pull(f"{_BACKEND}:{_TAG}")
+
+    result = _by_hand(cli_runner, "--check", "--manifest", str(path))
+
+    assert result.exit_code == preflight.ERROR_EXIT_CODE
+    assert "would be refused" in stack.errors[0]
 
 
 # --- the refused image's tag ---
@@ -503,6 +717,27 @@ def test_a_tag_that_cannot_be_taken_off_is_reported(stack):
     _move_tag(stack)
     assert _auto(stack) == (au.AUTO_ERROR, [])
     assert "Could not take the tag" in stack.warnings[0]
+
+
+def test_a_slow_removal_is_waited_for(stack):
+    """Deleting a new image's layers outlasts the usual docker command."""
+    stack.docker.takes = {"image rm": 240}
+    _move_tag(stack)
+
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+    assert f"{_BACKEND}:{_TAG}" not in stack.docker.tags
+    assert stack.warnings == []
+
+
+@pytest.mark.parametrize("subcommand", ["image rm", "inspect --format {{.Image}} {{"])
+def test_a_removal_that_never_ends_still_leaves_the_record(stack, subcommand):
+    stack.docker.takes = {subcommand: 3600}
+    _move_tag(stack)
+
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+    assert "Could not take the tag" in stack.warnings[0]
+    assert au.load_pending(stack.root).failed_at
+    assert "refused" in _status(stack)
 
 
 def test_withdraw_reports_a_docker_that_refuses(docker):
