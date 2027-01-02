@@ -16,11 +16,11 @@ from mascope_backend.api.lib.intensity_units import (
 
 ORBITRAP = {
     Quantity.SPECTRUM: "counts",
-    Quantity.SPECTRUM_SUM: "counts·s",
+    Quantity.SPECTRUM_SUM: None,
     Quantity.HEIGHT: "counts",
     Quantity.AREA: "counts·m/z",
     Quantity.INTENSITY: "counts",
-    Quantity.INTENSITY_SUM: "counts·s",
+    Quantity.INTENSITY_SUM: None,
 }
 TOF = {
     Quantity.SPECTRUM: "ions/s",
@@ -48,6 +48,14 @@ def test_the_intensity_is_a_height_on_an_orbitrap_and_an_area_on_a_tof():
     assert intensity_unit("tof", Quantity.INTENSITY) == intensity_unit(
         "tof", Quantity.AREA
     )
+
+
+def test_an_orbitrap_has_no_sum_mode():
+    """Its values are counts, not rates, so none is served times a length, and
+    the charts offer no Sum for it."""
+    units = intensity_units("orbi")
+    assert units["spectrum_sum"] is None
+    assert units["intensity_sum"] is None
 
 
 def test_a_quantity_is_also_named_by_its_string():

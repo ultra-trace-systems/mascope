@@ -32,7 +32,13 @@ vi.mock('@/stores', async () => {
   return { useApp: () => app }
 })
 
-vi.mock('@/lib/toolbars', () => ({ ToolbarIntensityScale: true }))
+vi.mock('@/lib/toolbars', () => ({
+  ToolbarIntensityScale: {
+    name: 'ToolbarIntensityScale',
+    props: ['modelValue', 'sumOffered'],
+    template: '<span />'
+  }
+}))
 vi.mock('@/lib/charts/ChartMatchTimeseries/data.js', () => ({
   useChartData: () => chart
 }))
@@ -42,7 +48,7 @@ vi.mock('@/lib/charts/BaseChartPlotly.vue', () => ({
   default: {
     props: ['id', 'title', 'data', 'layout'],
     methods: { resize, resetZoom: () => {} },
-    template: '<div class="plot" />'
+    template: '<div class="plot"><slot name="settings" /></div>'
   }
 }))
 
@@ -54,10 +60,13 @@ const { default: ChartMatchTimeseries } =
 // The scale is reactive, as the app's is: the chart turns its log axis on by
 // setting `log` on the scale it was handed when it mounts, and test-utils no
 // longer makes a plain object prop deeply reactive.
-function mountChart(attrs = {}) {
+function mountChart(props = {}) {
   return mount(ChartMatchTimeseries, {
-    props: { modelValue: reactive({ mode: 'average', max: null, log: false }) },
-    attrs
+    props: {
+      modelValue: reactive({ mode: 'average', max: null, log: false }),
+      sumOffered: true,
+      ...props
+    }
   })
 }
 
@@ -187,7 +196,10 @@ describe('ChartMatchTimeseries colours', () => {
   it('colours the summed scale too, in reverse order', async () => {
     chart.traces = [series('M0', 0), series('M1', 1)]
     const wrapper = mount(ChartMatchTimeseries, {
-      props: { modelValue: reactive({ mode: 'sum', max: null, log: false }) }
+      props: {
+        modelValue: reactive({ mode: 'sum', max: null, log: false }),
+        sumOffered: true
+      }
     })
     await nextTick()
 
@@ -223,5 +235,14 @@ describe('ChartMatchTimeseries unit', () => {
   it('names none where none was served', () => {
     chart.unit = ''
     expect(title()).toBe('Peak intensity')
+  })
+})
+
+// The Match tab says whether its charts offer the Sum mode; their one switch is
+// in this chart's settings.
+describe('ChartMatchTimeseries scale switch', () => {
+  it.each([true, false])('passes on whether Sum is offered: %s', (sumOffered) => {
+    const toolbar = mountChart({ sumOffered }).findComponent({ name: 'ToolbarIntensityScale' })
+    expect(toolbar.props('sumOffered')).toBe(sumOffered)
   })
 })

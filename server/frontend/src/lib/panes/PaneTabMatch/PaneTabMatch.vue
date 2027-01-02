@@ -6,6 +6,7 @@ import SplitterPanel from 'primevue/splitterpanel'
 
 import { BaseMatchTag } from '@/lib/base'
 import { ChartMatchSpectra, ChartMatchTimeseries } from '@/lib/charts'
+import { useSumOffered } from '@/lib/charts/sumMode'
 import { ToolbarMatchRating } from '@/lib/toolbars'
 import { useApp } from '@/stores'
 
@@ -19,6 +20,8 @@ const scale = ref({
   max: null,
   log: false
 })
+// The spectra and the time series share the scale, and its one switch
+const sumOffered = useSumOffered(scale, () => app.data.sample.selected, 'spectrum_sum')
 
 const loading = computed(() => app.data.match.visualized.isotopes === null)
 
@@ -72,7 +75,7 @@ const sidebarOpen = ref(false)
       </SplitterPanel>
       <SplitterPanel :size="50" :minSize="10">
         <div class="timeseries">
-          <ChartMatchTimeseries v-model="scale" />
+          <ChartMatchTimeseries v-model="scale" :sumOffered="sumOffered" />
         </div>
       </SplitterPanel>
     </Splitter>

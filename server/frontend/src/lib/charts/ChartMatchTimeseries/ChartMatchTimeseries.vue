@@ -17,6 +17,15 @@ const data = useChartData()
 
 const scale = defineModel()
 
+defineProps({
+  // Whether the Match tab's charts, which share this chart's scale switch,
+  // offer the Sum mode
+  sumOffered: {
+    type: Boolean,
+    required: true
+  }
+})
+
 const plot = ref(null)
 
 const sampleLength = computed(() =>
@@ -110,7 +119,7 @@ const layout = computed(() => ({
         :layout="layout"
       >
         <template v-slot:settings>
-          <ToolbarIntensityScale v-model="scale" />
+          <ToolbarIntensityScale v-model="scale" :sumOffered="sumOffered" />
         </template>
       </BaseChartPlotly>
     </div>

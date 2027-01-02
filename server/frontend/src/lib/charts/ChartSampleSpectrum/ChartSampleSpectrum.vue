@@ -10,6 +10,7 @@ import { peakAssignmentEnabled } from '@/lib/features'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { chartInk } from '../colors.js'
+import { useSumOffered } from '../sumMode.js'
 import { useChartData } from './data.js'
 
 const app = useApp()
@@ -59,6 +60,11 @@ const scale = ref({
   max: null,
   log: false
 })
+const sumOffered = useSumOffered(
+  scale,
+  () => (app.data.sample.focused ? [app.data.sample.focused] : []),
+  'spectrum_sum'
+)
 
 // The unit the backend serves: the spectrum route's for the average, and the
 // sample's own for the sum, which is the average times the sample's length
@@ -191,7 +197,7 @@ const config = {
     "
   >
     <template v-slot:settings>
-      <ToolbarIntensityScale v-model="scale" />
+      <ToolbarIntensityScale v-model="scale" :sumOffered="sumOffered" />
     </template>
   </BaseChartPlotly>
 </template>

@@ -10,6 +10,14 @@ import InputNumber from 'primevue/inputnumber'
 
 const scale = defineModel()
 
+defineProps({
+  // Whether the chart offers the Sum mode; without it there is no mode to pick
+  sumOffered: {
+    type: Boolean,
+    required: true
+  }
+})
+
 watch(
   () => [scale.value.mode, scale.value.log],
   () => {
@@ -19,8 +27,14 @@ watch(
 </script>
 
 <template>
-  <div class="row">
-    <SelectButton v-model="scale.mode" :options="['average', 'sum']" :allowEmpty="false" />
+  <!-- Without the mode switch the log scale toggle stays beside its label -->
+  <div class="row" :style="{ justifyContent: sumOffered ? null : 'flex-start' }">
+    <SelectButton
+      v-if="sumOffered"
+      v-model="scale.mode"
+      :options="['average', 'sum']"
+      :allowEmpty="false"
+    />
     <ToggleSwitch v-model="scale.log" />
     <span> log scale </span>
   </div>

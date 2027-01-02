@@ -97,6 +97,14 @@ An Orbitrap area integrates the fitted peak over m/z. A TOF area integrates
 it over its time of flight, in ns. The app, the API and the exports label
 their values with these units.
 
+**The charts' Sum mode is for TOF data only.** The settings of the sample,
+batch and match charts switch a TOF chart between *average* and *sum*. Sum
+multiplies each averaged value by its sample's length in seconds, which
+turns a rate into an amount: a spectrum point in ions/s becomes **ions**, and
+an intensity in ions/s·ns becomes **ions·ns**. An Orbitrap value is a count
+already, so its charts show averages and have no switch. Neither has the
+chart of a batch that holds samples of both instruments.
+
 **Which number Mascope calls the peak's intensity.** Where a result speaks
 of a peak's *intensity* rather than its height or area, as the matching
 and assignment results do (`sample_peak_intensity`, the intensity sums, the

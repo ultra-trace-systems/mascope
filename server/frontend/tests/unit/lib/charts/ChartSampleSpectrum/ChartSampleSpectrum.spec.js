@@ -46,7 +46,7 @@ vi.mock('@/lib/panes', () => ({
 vi.mock('@/lib/toolbars', () => ({
   ToolbarIntensityScale: {
     name: 'ToolbarIntensityScale',
-    props: ['modelValue'],
+    props: ['modelValue', 'sumOffered'],
     emits: ['update:modelValue'],
     template: '<span />'
   }
@@ -56,13 +56,19 @@ vi.mock('@/lib/features', () => ({ peakAssignmentEnabled: true }))
 // The boundaries of a stitched spectrum, as the chart's data gives them; none
 // for a spectrum of one range.
 // The unit the spectrum route served, and the units on the sample's row.
-const chartData = vi.hoisted(() => ({ shapes: undefined, unit: 'counts', sampleUnits: undefined }))
+// Reactive, so a case can focus a sample with other units in a mounted chart.
+const chartData = await vi.hoisted(async () => {
+  const { reactive } = await import('vue')
+  return reactive({ shapes: undefined, unit: 'counts', sampleUnits: undefined })
+})
 vi.mock('@/lib/charts/ChartSampleSpectrum/data.js', () => ({
   useChartData: () => ({
     traces: [],
     loading: false,
     shapes: chartData.shapes,
-    unit: chartData.unit
+    get unit() {
+      return chartData.unit
+    }
   })
 }))
 vi.mock('@/lib/charts/BaseChartPlotly.vue', () => ({
@@ -170,10 +176,9 @@ describe('ChartSampleSpectrum grid', () => {
 describe('ChartSampleSpectrum unit', () => {
   const mountChart = () => mount(ChartSampleSpectrum, { global: { directives: { help: {} } } })
   const title = (wrapper) => wrapper.findComponent(BaseChartPlotly).props('layout').yaxis.title.text
+  const toolbar = (wrapper) => wrapper.findComponent({ name: 'ToolbarIntensityScale' })
   const toSum = async (wrapper) => {
-    wrapper
-      .findComponent({ name: 'ToolbarIntensityScale' })
-      .vm.$emit('update:modelValue', { mode: 'sum', max: null, log: false })
+    toolbar(wrapper).vm.$emit('update:modelValue', { mode: 'sum', max: null, log: false })
     await wrapper.vm.$nextTick()
   }
 
@@ -197,5 +202,28 @@ describe('ChartSampleSpectrum unit', () => {
     expect(title(wrapper)).toBe('Signal intensity')
     await toSum(wrapper)
     expect(title(wrapper)).toBe('Signal intensity')
+  })
+
+  // The backend serves an Orbitrap no sum unit
+  it.each([
+    ['a TOF', { spectrum_sum: 'ions' }, true],
+    ['an Orbitrap', { spectrum_sum: null }, false]
+  ])('offers Sum by the focused sample: %s', (_, units, offered) => {
+    chartData.sampleUnits = units
+    expect(toolbar(mountChart()).props('sumOffered')).toBe(offered)
+  })
+
+  it('goes back to the average when a sample that has no Sum is focused', async () => {
+    chartData.unit = 'ions/s'
+    chartData.sampleUnits = { spectrum_sum: 'ions' }
+    const wrapper = mountChart()
+    await toSum(wrapper)
+
+    chartData.unit = 'counts'
+    chartData.sampleUnits = { spectrum_sum: null }
+    await wrapper.vm.$nextTick()
+
+    expect(toolbar(wrapper).props('modelValue').mode).toBe('average')
+    expect(title(wrapper)).toBe('Signal intensity [counts]')
   })
 })

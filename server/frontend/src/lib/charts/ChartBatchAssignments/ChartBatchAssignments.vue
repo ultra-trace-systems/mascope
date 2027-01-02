@@ -13,6 +13,7 @@ import { axisTitle, sampleUnit, sharedUnit } from '@/lib/intensityUnits'
 import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { chartInk } from '../colors.js'
 import { useSelectedSamplePoints } from '../selection'
+import { useSumOffered } from '../sumMode.js'
 import { focusSamplePeak, useSampleScroller } from '@/lib/panes/PaneBrowserSample/stores'
 import { useChartAssignmentsData } from './data'
 
@@ -30,6 +31,7 @@ const scale = ref({
   max: null,
   log: true
 })
+const sumOffered = useSumOffered(scale, () => app.data.sample.list, 'intensity_sum')
 
 const drawMode = ref('markers')
 
@@ -321,7 +323,7 @@ onUnmounted(() => {
       "
     >
       <template v-slot:settings>
-        <ToolbarIntensityScale v-model="scale" />
+        <ToolbarIntensityScale v-model="scale" :sumOffered="sumOffered" />
         <div style="height: 0.5rem" />
         <ToolbarDrawMode v-model="drawMode" />
         <div style="height: 0.5rem" />
