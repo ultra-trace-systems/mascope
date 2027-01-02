@@ -520,9 +520,13 @@ to run the commands against any instance and how to ask for a card.
   service moves a checkout kept for it alone to develop's head and runs
   `bench run origin/develop --baseline --decoys --fresh` from it, so
   develop's card is made by develop's comparison tool, made every night, and
-  carries the decoy arms; it waits on the lock behind a run in progress. A
-  run of develop's head with `--baseline` runs even without `--fresh`, so a
-  unit installed before the flag runs fresh too. The arms run every night on
+  carries the decoy arms; it waits on the lock behind the runs queued before
+  it, for as long as they take. Its limit, `--turn-limit-min`, counts from its
+  turn. The unit's `TimeoutStartSec=8h` before it counted the wait too, and
+  ended three of the first 46 nights with no card, two of them in the middle
+  of their run (2026-11-25, 2026-12-18 and 2027-01-02). A run of develop's
+  head with `--baseline` runs even without `--fresh`, so a unit installed
+  before the flag runs fresh too. The arms run every night on
   develop, and on a PR only where the step touches scoring (the plan owner,
   2026-11-20): `--decoys` on a PR only when the brief's `**Bench.**` line
   asks, and a brief asks only where the step changes the scorer, the tiering

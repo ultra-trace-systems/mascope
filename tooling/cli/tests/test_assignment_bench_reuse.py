@@ -937,7 +937,7 @@ def test_the_nightly_baseline_runs_fresh():
         / "systemd"
         / "bench-baseline.service"
     ).read_text()
-    assert "bench.py run origin/develop --baseline --decoys --fresh'" in service
+    assert "bench.py run origin/develop --baseline --decoys --fresh " in service
 
 
 # ------------------------------------------------------------ the dry ask

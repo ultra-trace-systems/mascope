@@ -19,6 +19,8 @@ holding the bench's port and its database migrated to a branch (MAS-1055).
   parent process; when the process that started the command is gone, it
   sends the command SIGHUP itself, which a starter killed with SIGKILL never
   does.
+- **A turn can have a limit.** Inside :func:`turn_limit` a command that
+  takes longer than it may sends itself SIGTERM, and ends the same way.
 - **A closed console is not an error.** Once the caller is gone, its pipe is
   too: :class:`QuietStream` drops what can no longer be printed, rather than
   fail the cleanup on the first line it says.
@@ -164,6 +166,31 @@ def watch_parent(
 
     threading.Thread(target=loop, name="bench-parent-watch", daemon=True).start()
     return done
+
+
+@contextlib.contextmanager
+def turn_limit(minutes: float | None, stopper: Stopper = STOPPER, kill=os.kill):
+    """Send this process SIGTERM when the block takes longer than ``minutes``.
+
+    The clock starts with the block. Entered once the bench's lock is held,
+    it limits how long a run holds the bench and leaves the wait for its turn
+    out. None is no limit.
+    """
+    if minutes is None:
+        yield
+        return
+    done = threading.Event()
+
+    def loop() -> None:
+        if not done.wait(minutes * 60):
+            stopper.why = f"it held the bench past its limit of {minutes:g} min"
+            kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=loop, name="bench-turn-limit", daemon=True).start()
+    try:
+        yield
+    finally:
+        done.set()
 
 
 class QuietStream(io.TextIOBase):

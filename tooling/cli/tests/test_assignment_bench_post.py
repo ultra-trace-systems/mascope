@@ -9,6 +9,7 @@ and the nightly baseline's units. No host, no server, no GitHub.
 
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -1636,16 +1637,37 @@ def test_the_nightly_baseline_runs_develop_s_head_from_develop_s_tool():
     assert "WantedBy=timers.target" in timer
 
 
-def test_the_nightly_baseline_s_command_is_one_bash_can_read(tmp_path):
+def _nightly_script():
     """The unit's shell line, as systemd hands it to bash: ``$$`` is a ``$``."""
     run = next(
         line
         for line in _unit("bench-baseline.service").splitlines()
         if line.startswith("ExecStart=")
     )
-    script = run.split("-lc '", 1)[1].rsplit("'", 1)[0].replace("$$", "$")
+    return run.split("-lc '", 1)[1].rsplit("'", 1)[0].replace("$$", "$")
+
+
+def test_the_nightly_baseline_s_command_is_one_bash_can_read(tmp_path):
+    script = _nightly_script()
     assert "$BENCH_CHECKOUT" in script and "$$" not in script
     subprocess.run(["bash", "-n", "-c", script], check=True)
+
+
+def test_the_nightly_baseline_waits_for_its_turn_and_has_a_limit_from_there(
+    monkeypatch,
+):
+    """A limit of the unit's would count the wait behind the runs queued before
+    it: eight hours of it ended three of 46 nights with no card."""
+    assert "TimeoutStartSec=infinity" in _unit("bench-baseline.service").splitlines()
+    # The command's options, as the bench itself reads them.
+    asked = []
+    monkeypatch.setattr(bench, "_main", lambda args: asked.append(args) or 0)
+    assert bench.main(shlex.split(_nightly_script().split("bench.py ", 1)[1])) == 0
+    (args,) = asked
+    assert (args.command, args.ref) == ("run", "origin/develop")
+    assert args.baseline and args.decoys and args.fresh
+    assert not args.no_wait
+    assert args.turn_limit_min
 
 
 def test_the_bench_s_units_are_not_a_deployment_s(monkeypatch):
