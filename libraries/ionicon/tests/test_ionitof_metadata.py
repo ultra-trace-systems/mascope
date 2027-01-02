@@ -232,7 +232,12 @@ class TestConditions:
     def test_whole_numbers_are_read_too(self, tmp_path):
         """And a cycle without one is missing, which no whole number can say."""
         path = _write(tmp_path)
-        _set_traces(path, REACTION, {"PrimIon_Act": ("", [0, 0, 1])}, dtype=np.int32)
+        _set_traces(
+            path,
+            REACTION,
+            {"PrimIon_Act": ("", [0, 0, 1]), "Udrift_Act": ("V", [600] * 3)},
+            dtype=np.int32,
+        )
         index = _conditions(path)["reagent_index"].values
         np.testing.assert_array_equal(index, [0, 0, 1, np.nan])
 
@@ -294,6 +299,53 @@ class TestCycles:
             {"first_cycle": 3, "last_cycle": 4, "reagent": None, "index": None},
         ]
 
+    @pytest.mark.parametrize("empty", [0.0, np.nan])
+    def test_a_row_of_zeros_was_never_written(self, tmp_path, empty):
+        """It is not H3O+ at 0 V. Row 1 has no time, so row 3 is cycle 2. A cycle
+        with one zero beside other values keeps it."""
+        path = _write(tmp_path, cycles=5)
+        _set_traces(
+            path,
+            REACTION,
+            {
+                "Udrift_Act": ("V", [500, 9, 0, 0, 600]),
+                "PrimIon_Act": ("Idx", [3, 9, 3, 0, 3]),
+                "Other_Act": ("", [1, 9, 1, empty, 1]),
+            },
+        )
+        with h5py.File(path, "a") as h5:
+            h5[TIMES][1] = 0.0
+        voltage = _conditions(path)["drift_voltage"].values
+        np.testing.assert_array_equal(voltage, [500, 0, np.nan, 600])
+        summary = _summary(path)
+        assert summary["conditions"]["drift_voltage"]["median"] == 500.0
+        assert summary["reagent"]["segments"] == [
+            {"first_cycle": 0, "last_cycle": 1, "reagent": "NO+", "index": 3},
+            {"first_cycle": 2, "last_cycle": 2, "reagent": None, "index": None},
+            {"first_cycle": 3, "last_cycle": 3, "reagent": "NO+", "index": 3},
+        ]
+
+    def test_a_group_of_zeros_is_passed_over(self, tmp_path):
+        path = _write(tmp_path)
+        zeros = {"Udrift_Act": ("V", [0] * 4), "PrimIon_Act": ("Idx", [0] * 4)}
+        _set_traces(path, REACTION, zeros)
+        _set_traces(
+            path,
+            INSTRUMENT,
+            {"Udrift_Act": ("V", [600] * 4), "PrimIon_Act": ("Idx", [1] * 4)},
+        )
+        conditions = _conditions(path)
+        for name, value, trace in (
+            ("drift_voltage", 600, "Udrift_Act"),
+            ("reagent_index", 1, "PrimIon_Act"),
+        ):
+            assert conditions[name].values.tolist() == [value] * 4
+            assert conditions[name].source == f"{INSTRUMENT}: {trace}"
+
+        _set_traces(path, INSTRUMENT, zeros)
+        assert set(_conditions(path).values()) == {None}
+        assert _summary(path)["reagent"] is None
+
     def test_an_acquisition_read_before_is_used(self, tmp_path):
         """And not read again: here it is of fewer cycles than the file holds."""
         other = _write(tmp_path, cycles=2)
@@ -335,6 +387,19 @@ class TestReagentSegments:
         path = _write(tmp_path, reagent=3)
         assert self._segments(path) == [ReagentSegment(0, 3, "NO+", 3)]
 
+    def test_a_name_goes_by_its_slot_in_the_table(self, tmp_path):
+        """Slot 1 is empty, so the table lists NO+ third and keeps it at 3."""
+        path = _write(tmp_path, reagent=3)
+        with h5py.File(path, "a") as h5:
+            h5["PTR-PrimaryIons/Masses_Factors"][1] = 0.0
+            h5["PTR-PrimaryIons/Descriptions"][1] = b""
+        assert [row["index"] for row in _read(path, get_primary_ions)["rows"]] == [
+            0,
+            2,
+            3,
+        ]
+        assert self._segments(path) == [ReagentSegment(0, 3, "NO+", 3)]
+
     def test_not_recorded_is_not_h3o(self, tmp_path):
         path = _write(tmp_path, REDUCED)
         assert self._segments(path) is None
@@ -346,7 +411,14 @@ class TestReagentSegments:
     def test_an_index_that_names_no_ion_has_no_name(self, tmp_path, value, index):
         """An index below zero does not count from the table's end."""
         path = _write(tmp_path)
-        _set_traces(path, REACTION, {"PrimIon_Act": ("Idx", [0, value, value, 0])})
+        _set_traces(
+            path,
+            REACTION,
+            {
+                "PrimIon_Act": ("Idx", [0, value, value, 0]),
+                "Udrift_Act": ("V", [600] * 4),
+            },
+        )
         assert self._segments(path) == [
             ReagentSegment(0, 0, "H3O+", 0),
             ReagentSegment(1, 2, None, index),
@@ -678,6 +750,19 @@ class TestSummary:
             "enabled": not on_off,
             "period_s": 60.0,
         }
+
+    def test_auto_calibration_traces_of_zeros_are_settings(self, tmp_path):
+        """Off, every 0 s: written, though the whole group is zero."""
+        path = _write(tmp_path)
+        _set_traces(
+            path,
+            "AddTraces/DataCollection",
+            {
+                "ACQ_SRV_AutoCalOnOff_Set": ("", [0] * 4),
+                "ACQ_SRV_AutoCalPeriod_sec_Set": ("", [0] * 4),
+            },
+        )
+        assert _summary(path)["auto_calibration"] == {"enabled": False, "period_s": 0.0}
 
 
 class TestTheFixture:
