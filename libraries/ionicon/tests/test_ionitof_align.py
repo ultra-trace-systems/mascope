@@ -139,7 +139,9 @@ class TestASumOverAStep:
 
     def test_a_row_left_out_is_not_measured(self, tmp_path):
         """And the cycles after it are measured on their own rows."""
-        path = _write(tmp_path, STEP)
+        # Two cycles are left of the moved period: enough counts in those.
+        peaks = [*DEFAULT_PEAKS[:3], Peak(137.1325, 300.0, 4000.0)]
+        path = _write(tmp_path, STEP, peaks=peaks)
         with h5py.File(path, "a") as h5:
             h5["SPECdata/Times"][1] = 0.0
         total, cycles = compute_sum_signal(path)
@@ -149,8 +151,9 @@ class TestASumOverAStep:
             assert centroid == pytest.approx(peak.mz, rel=1e-6)
 
     def test_what_lies_below_the_axis_is_not_followed(self, tmp_path):
-        """Here a peak at m/z 8 that moves while the others stay."""
-        peaks = [Peak(8.0, 5000.0, 4000.0), DEFAULT_PEAKS[2]]
+        """Here peaks below m/z 10 that move while the one above stays."""
+        light = [Peak(mz, 5000.0, 4000.0) for mz in (4.6, 6.2, 8.0, 9.5)]
+        peaks = [*light, DEFAULT_PEAKS[2]]
         path = _write(tmp_path, [BEFORE] * len(STEP), peaks=peaks)
         _claim(path, REDUCED, STEP)
         with h5py.File(path, "a") as h5:
@@ -282,6 +285,33 @@ class TestWhenTheMovementIsMeasured:
         assert len(measured) == 2
 
 
+def test_a_period_whose_ions_disagree_is_used_as_it_is_and_logged(tmp_path, caplog):
+    """The two ions of the file's first and third period moved apart."""
+    peaks = [DEFAULT_PEAKS[1], DEFAULT_PEAKS[2]]
+    path = _write(tmp_path, [BEFORE] * 9, peaks=peaks)
+    _claim(path, REDUCED, [AFTER] * 2 + [BEFORE] * 4 + [AFTER] * 3)
+    split = int((peak_centre(37.0284, *BEFORE) + peak_centre(59.0491, *BEFORE)) / 2)
+    with h5py.File(path, "a") as h5:
+        rows = h5[INTENSITIES][:]
+        for cycle in (0, 1, 6, 7, 8):
+            rows[cycle, split:] = np.roll(rows[cycle, split:], 8)
+        h5[INTENSITIES][:] = rows
+    with caplog.at_level(logging.INFO, logger="mascope_ionicon.ionitof"):
+        total, _ = compute_sum_signal(path)
+    np.testing.assert_array_equal(total.values, _raw_sum(path, total.mz.values))
+    assert [(r.levelname, r.message) for r in caplog.records] == [
+        (
+            "INFO",
+            "data.h5: the peaks moved in 0 of 9 cycles, over 3 calibration periods",
+        ),
+        (
+            "WARNING",
+            "data.h5: how far the peaks moved in 2 calibration periods is not "
+            "clear, so their 5 cycles are used as they are",
+        ),
+    ]
+
+
 def test_the_fixtures_step_is_too_small_to_follow():
     """Its calibration steps by 0.1 bin after the second cycle."""
     total, _ = compute_sum_signal(str(FIXTURE))
@@ -411,13 +441,24 @@ class TestMeasuring:
         np.testing.assert_allclose(movement.at(centres), 17.0, atol=0.1)
 
     def test_an_ion_of_more_counts_counts_for_more(self):
-        centres = self._centres([58.05, 61.05])
+        centres = self._centres([58.05, 65.05])
         counts = [50_000.0, 110.0]
         movement = self._measure(
-            self._spectrum(centres + [3.0, 3.3], counts),
+            self._spectrum(centres + [3.0, 3.6], counts),
             self._spectrum(centres, counts),
         )
-        assert movement.at(centres[0]) == pytest.approx(3.0, abs=0.06)
+        assert movement.at(centres[0]) == pytest.approx(3.15, abs=0.05)
+
+    def test_it_does_in_a_line_as_well(self):
+        """One strong ion among three weak ones, which are 0.8 bins off it."""
+        centres = self._centres([59.05, 66.05, 79.05, 93.07])
+        counts = [110.0, 110.0, 50_000.0, 110.0]
+        movement = self._measure(
+            self._spectrum(centres + [3.8, 3.8, 3.0, 3.8], counts),
+            self._spectrum(centres, counts),
+        )
+        # The mean of the four is 3.6.
+        assert movement.at(centres[2]) == pytest.approx(3.35, abs=0.1)
 
     def test_less_than_half_a_bin_is_left(self):
         centres = self._centres()
@@ -433,21 +474,30 @@ class TestMeasuring:
         np.testing.assert_allclose(movement.at(centres), 200.0, atol=0.05)
         assert self._measure(moved, reference) == STILL
 
-    def test_how_far_to_look_is_what_the_two_calibrations_differ_by(self):
-        """One percent in ``a`` and -240 in ``b`` are about 200 bins at these
-        ions. The peaks moved by 150, as they need not move as it says."""
+    @pytest.mark.parametrize(
+        "stored, offset",
+        # About 200 bins at these ions, and 300 to 330.
+        [((100.0, -240.0), 150.0), ((50.0, 80.0), 300.0)],
+        ids=["a and b against each other", "a and b together"],
+    )
+    def test_how_far_to_look_is_what_the_two_calibrations_differ_by(
+        self, stored, offset
+    ):
+        """The peaks need not have moved as the calibrations say. With the wrong
+        sign for what ``a`` changed by, the first is looked for too far and is
+        found, and the second not far enough."""
         centres = self._centres([19.02, 21.02, 24.03])
-        moved, reference = self._spectrum(centres + 150.0), self._spectrum(centres)
-        movement = self._measure(moved, reference, stored=(100.0, -240.0))
-        np.testing.assert_allclose(movement.at(centres), 150.0, atol=0.05)
+        moved, reference = self._spectrum(centres + offset), self._spectrum(centres)
+        movement = self._measure(moved, reference, stored=stored)
+        np.testing.assert_allclose(movement.at(centres), offset, atol=0.05)
 
     def test_it_is_not_looked_for_at_the_next_nominal_mass(self):
         """A calibration far off does not lead to a taller neighbour 1 Da up."""
-        light = self._centres([59.05])
-        both = self._centres([59.05, 60.05])
-        moved = self._spectrum(both + 2.0, [5000.0, 50_000.0])
+        light = self._centres([59.05, 79.05])
+        both = self._centres([59.05, 79.05, 60.05, 80.05])
+        moved = self._spectrum(both + 2.0, [5000.0, 5000.0, 50_000.0, 50_000.0])
         movement = self._measure(moved, self._spectrum(light), stored=(0.0, 700.0))
-        assert movement.at(light[0]) == pytest.approx(2.0, abs=0.1)
+        np.testing.assert_allclose(movement.at(light), 2.0, atol=0.1)
 
     def test_an_ion_that_goes_its_own_way_does_not_carry_the_line(self):
         centres = self._centres()
@@ -460,15 +510,119 @@ class TestMeasuring:
         centres = self._centres()
         apart = np.array([5.0, -6.0, 2.0, -3.0, 8.0, -8.0, 0.0])
         moved = self._spectrum(centres + apart)
-        assert self._measure(moved, self._spectrum(centres)) == STILL
+        movement = self._measure(moved, self._spectrum(centres))
+        assert movement == STILL
+        assert not movement.agreed
+
+    #: The larger of two ions of one nominal mass changes between the periods: 10
+    #: to 1 in the reference and 1 to 10 in the period.
+    ISOBARS = (69.0335, 69.0699)
+
+    def _swapped(self, others, offset=0.0, mass=0.0):
+        """The movement of a period in which the isobars changed places in size.
+
+        :param mass: How much heavier than at m/z 69 they are.
+        """
+        masses = [*others, *(mz + mass for mz in self.ISOBARS)]
+        centres = self._centres(masses)
+        larger, smaller = 5000.0, 500.0
+        rest = [5000.0] * len(others)
+        return self._measure(
+            self._spectrum(centres + offset, [*rest, smaller, larger]),
+            self._spectrum(centres, [*rest, larger, smaller]),
+        )
+
+    @pytest.mark.parametrize("offset", [0.0, 3.0])
+    @pytest.mark.parametrize(
+        "others",
+        [(), (21.02,), (21.02, 37.03), (59.05, 79.05)],
+        ids=["alone", "with one", "with two lighter", "between two"],
+    )
+    def test_few_ions_and_one_followed_wrongly_move_nothing(self, others, offset):
+        """It is 23 bins off. With so few others nothing says which one is, and it
+        is told that the ions do not agree."""
+        movement = self._swapped(others, offset)
+        assert movement == STILL
+        assert not movement.agreed
+
+    def test_three_ions_cannot_say_which_of_four_is_wrong(self):
+        movement = self._swapped((21.02, 30.0, 37.03), 3.0)
+        assert movement == STILL
+        assert not movement.agreed
+
+    @pytest.mark.parametrize("mass", [0.0, 68.0])
+    def test_four_ions_outvote_one_followed_wrongly(self, mass):
+        """It takes no part in the line, also where it is far from the others."""
+        others = (21.02, 30.0, 37.03, 45.03)
+        movement = self._swapped(others, 3.0, mass)
+        np.testing.assert_allclose(movement.at(self._centres(others)), 3.0, atol=0.05)
+        assert movement.slope == pytest.approx(0.0, abs=2e-6)
+        assert self._swapped(others, 0.0, mass).agreed
+
+    def test_half_of_the_ions_do_not_outvote_the_other_half(self):
+        centres = self._centres((*self.MASSES, 93.07))
+        moved = centres + [3.0, 3.0, 3.0, 3.0, -7.0, 9.0, -12.0, 14.0]
+        movement = self._measure(self._spectrum(moved), self._spectrum(centres))
+        assert movement == STILL
+        assert not movement.agreed
+
+    @pytest.mark.parametrize("masses", [(37.03, 59.05), (21.02, 59.05, 107.09)])
+    def test_few_ions_that_agree_give_a_level(self, masses):
+        centres = self._centres(masses)
+        apart = np.linspace(-0.2, 0.2, len(masses))
+        movement = self._measure(
+            self._spectrum(centres + 3.0 + apart), self._spectrum(centres)
+        )
+        assert movement.slope == 0.0
+        assert movement.offset == pytest.approx(3.0, abs=0.15)
+
+    def test_few_ions_have_to_agree_all(self):
+        """Here two of three do, and the third is four errors off."""
+        centres = self._centres([59.05, 79.05, 107.09])
+        movement = self._measure(
+            self._spectrum(centres + [3.0, 3.0, 4.5]), self._spectrum(centres)
+        )
+        assert movement == STILL
+        assert not movement.agreed
+
+    @pytest.mark.parametrize("offset", [3.0, -3.0])
+    def test_a_lone_ion_moves_nothing(self, offset):
+        centre = self._centres([19.02])
+        reference = self._spectrum(centre)
+        moved = self._measure(self._spectrum(centre + offset), reference)
+        assert moved == STILL
+        assert not moved.agreed
+        # Less than half a bin is nothing to tell, however well it is known.
+        assert self._measure(self._spectrum(centre + 0.45), reference).agreed
+
+    def test_a_lone_ion_off_by_its_counting_noise_did_not_move(self):
+        """110 counts a cycle put its centre within half a bin."""
+        centre = self._centres([59.05])
+        spectra = (self._spectrum(at, 110.0) for at in (centre + 0.9, centre))
+        assert self._measure(*spectra).agreed
+
+    def test_an_ion_across_two_parts_of_the_axis_is_one_ion(self):
+        """Taken for two it would confirm itself."""
+        parts = np.array_split(np.arange(12_000, self.BINS), 32)
+        centre = np.array([parts[15][-1] + 0.5])
+        reference = self._spectrum(centre)
+        # Each side of the edge has its tallest bin on this peak.
+        assert reference[parts[15]].argmax() == parts[15].size - 1
+        assert reference[parts[16]].argmax() == 0
+        assert self._measure(self._spectrum(centre + 3.0), reference) == STILL
 
     def test_ions_too_close_together_give_no_slope(self):
-        """The line through the two would be 20 bins off at the axis's end."""
-        centres = self._centres([58.05, 61.05])
-        moved = self._spectrum(centres + [2.5, 3.5])
-        movement = self._measure(moved, self._spectrum(centres))
-        assert movement.at(centres).mean() == pytest.approx(3.0, abs=0.05)
-        assert 0 < movement.slope < 0.5 / np.diff(centres)[0]
+        """The line through the four would be 9 bins off at the axis's end."""
+        centres = self._centres([54.05, 59.05, 64.05, 69.05])
+        apart = np.linspace(-1.0, 1.0, 4)
+        steep = 2.0 / (centres[-1] - centres[0])
+        spectra = (
+            self._spectrum(at, 110.0, resolution=1500.0)
+            for at in (centres + 3.0 + apart, centres)
+        )
+        movement = self._measure(*spectra)
+        assert movement.at(centres).mean() == pytest.approx(3.0, abs=0.1)
+        assert 0 < movement.slope < 0.5 * steep
 
     @pytest.mark.parametrize("few", ["moved", "reference"])
     def test_an_ion_of_few_counts_is_not_followed(self, few):
@@ -498,8 +652,8 @@ class TestMeasuring:
         )
 
     def test_a_hump_wider_than_any_peak_is_no_ion(self):
-        """300 bins at half its height, and it moved."""
-        centre = np.array([85_000.0])
+        """Two of 300 bins at half their height, and they moved."""
+        centre = np.array([80_000.0, 90_000.0])
         moved, reference = (
             self._spectrum(at, resolution=175.0) for at in (centre + 40.0, centre)
         )
@@ -507,9 +661,12 @@ class TestMeasuring:
 
     def test_ions_before_the_first_bin_are_not_followed(self):
         """Below the m/z the reader keeps there are no ions to trust."""
-        centres = np.array([5000.0, *self._centres([59.05])])
-        moved = self._spectrum(centres + [3.0, 0.0])
-        assert self._measure(moved, self._spectrum(centres)) == STILL
+        below = [2000.0, 5000.0, 8000.0, 11_000.0]
+        centres = np.array([*below, *self._centres([59.05])])
+        moved = self._spectrum(centres + [3.0, 3.0, 3.0, 3.0, 0.0])
+        reference = self._spectrum(centres)
+        assert self._measure(moved, reference) == STILL
+        assert self._measure(moved, reference, first_bin=0) != STILL
 
     @pytest.mark.parametrize(
         "bins",
