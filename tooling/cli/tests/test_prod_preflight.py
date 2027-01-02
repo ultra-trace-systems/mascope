@@ -7,6 +7,8 @@ call right is the whole point of the preflight, so the pure classification and
 the plan-building seams are covered here with docker fully stubbed.
 """
 
+import subprocess
+
 import pytest
 
 import mascope_cli.cmd.prod.preflight as preflight
@@ -96,6 +98,20 @@ def test_build_plan_unreadable_head_raises(monkeypatch):
     monkeypatch.setattr(preflight, "image_alembic_head", lambda image: None)
     with pytest.raises(preflight.PreflightError):
         preflight.build_plan(**{**_PLAN_KWARGS, "pull": True})
+
+
+@pytest.mark.parametrize("slow", ["run", "exec", "inspect", "image"])
+def test_build_plan_without_an_answer_raises(monkeypatch, slow):
+    """A timeout is neither a traceback nor a pending migration."""
+
+    def run(cmd, timeout=30):
+        if cmd[1] == slow:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        return subprocess.CompletedProcess(cmd, 0, stdout=_HEAD, stderr="")
+
+    monkeypatch.setattr(preflight, "_run", run)
+    with pytest.raises(preflight.PreflightError, match=f"'docker {slow}' did not"):
+        preflight.build_plan(**_PLAN_KWARGS)
 
 
 def test_plan_to_dict_roundtrip(monkeypatch):

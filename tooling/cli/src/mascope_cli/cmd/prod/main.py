@@ -1314,7 +1314,9 @@ def _update_kind(alembic_head: str) -> str:
             db_cfg.get_postgres_database_name(env_name=runtime.env.name),
         )
     except subprocess.TimeoutExpired:
-        applied = None  # unreadable, which the preflight reads as pending too
+        # The preflight gives up here; a refusal still has to be recorded, and
+        # as the kind that promises the operator less.
+        applied = None
     return "fast" if applied == alembic_head else "migration"
 
 
@@ -1456,6 +1458,7 @@ def _preflight(
 
     before = _tagged_images(target, data) if pull else None
     plan: Optional[preflight.UpdatePlan] = None
+    pull_failed = False
     try:
         plan = preflight.build_plan(
             target=target,
@@ -1470,12 +1473,13 @@ def _preflight(
             target_head=target_head,
         )
     except preflight.PreflightError as e:
+        pull_failed = isinstance(e, preflight.PullError)
         runtime.logger.error(str(e))
 
     # Only what was just pulled: --no-pull may find an image built here.
     mismatch = None
     if pull:
-        mismatch = _refuse_pulled_images(target, data, before if plan is None else None)
+        mismatch = _refuse_pulled_images(target, data, before if pull_failed else None)
     if mismatch is not None:
         runtime.logger.error(f"An update to {target} would be refused: {mismatch}.")
     if plan is None or mismatch is not None:
@@ -1917,6 +1921,7 @@ def _auto(*, pull: bool) -> None:
 
     before = _tagged_images(target, manifest) if pull else None
     plan: Optional[preflight.UpdatePlan] = None
+    pull_failed = False
     try:
         plan = preflight.build_plan(
             target=target,
@@ -1931,6 +1936,7 @@ def _auto(*, pull: bool) -> None:
             target_head=target_head,
         )
     except preflight.PreflightError as e:
+        pull_failed = isinstance(e, preflight.PullError)
         runtime.logger.error(str(e))
 
     # Checked here as well as where the update is applied: the pull above moved
@@ -1940,7 +1946,7 @@ def _auto(*, pull: bool) -> None:
     mismatch = None
     if pull:
         mismatch = _refuse_pulled_images(
-            target, manifest, before if plan is None else None
+            target, manifest, before if pull_failed else None
         )
     if mismatch is not None:
         kind = _update_kind(target_head)

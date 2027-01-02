@@ -63,6 +63,10 @@ class PreflightError(RuntimeError):
     """Raised when the update cannot be classified (e.g. a failed image pull)."""
 
 
+class PullError(PreflightError):
+    """Raised when an image could not be pulled; the other one may have arrived."""
+
+
 @dataclass
 class UpdatePlan:
     """The outcome of classifying a pending update."""
@@ -252,7 +256,10 @@ def refused_images(
         expected = digests.get(image.rpartition(":")[0])
         pulled = _image_digests(image)
         if expected not in pulled:
-            running = not _image_changed(image, container)
+            try:
+                running = not _image_changed(image, container)
+            except subprocess.TimeoutExpired:
+                running = False  # only worded in the refusal, which must stand
             refused.append(RefusedImage(image, expected, pulled, running))
     return refused
 
@@ -319,27 +326,34 @@ def build_plan(
     release manifest), which avoids spawning a throwaway container; otherwise it
     is read out of the backend image.
 
-    :raises PreflightError: if an image pull fails or the target migration head
-        cannot be read — the same conditions under which an actual update
-        would abort before touching the running stack.
+    :raises PullError: if an image pull fails.
+    :raises PreflightError: if the target migration head cannot be read, or the
+        database or docker does not answer in time. The images are pulled by
+        then, so the caller still has them to check.
     """
     if pull:
         for image in (backend_image, frontend_image):
             if not pull_image(image):
-                raise PreflightError(f"Failed to pull image '{image}'")
+                raise PullError(f"Failed to pull image '{image}'")
 
-    target_revision = target_head or image_alembic_head(backend_image)
-    if target_revision is None:
+    try:
+        target_revision = target_head or image_alembic_head(backend_image)
+        if target_revision is None:
+            raise PreflightError(
+                f"Could not read the Alembic head from image '{backend_image}'"
+            )
+        current_revision = db_current_revision(pg_container, db_user, db_name)
+        image_changed = _image_changed(
+            backend_image, backend_container
+        ) or _image_changed(frontend_image, frontend_container)
+    except subprocess.TimeoutExpired as e:
+        # Not read as "migration pending", as an unreadable revision is: a slow
+        # moment would turn a fast update into one that waits for its grace.
         raise PreflightError(
-            f"Could not read the Alembic head from image '{backend_image}'"
-        )
-
-    current_revision = db_current_revision(pg_container, db_user, db_name)
+            f"Could not classify the update to '{target}': "
+            f"'{' '.join(e.cmd[:2])}' did not answer within {e.timeout:g} s"
+        ) from e
     migration_pending = current_revision != target_revision
-
-    image_changed = _image_changed(backend_image, backend_container) or _image_changed(
-        frontend_image, frontend_container
-    )
 
     return UpdatePlan(
         target=target,
