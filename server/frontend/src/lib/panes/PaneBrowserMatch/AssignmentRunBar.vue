@@ -14,7 +14,7 @@ import { assignHoldReason, assignRefusalReason, useAssignmentLauncher } from './
 /**
  * Which run the assignment ledger is showing, and the way to start another one.
  *
- * Both used to sit in the ledger's own panel header, beside the view controls,
+ * Both used to sit in a header of the ledger's own, beside the view controls,
  * which left four controls competing for a pane that is often half a window
  * wide - the run selector was the first to be squeezed out of it. They belong a
  * row up regardless: the run is what the whole Assignments paradigm is reading,
@@ -121,7 +121,8 @@ const reasonId = useId()
            run is named rather than only after opening a menu. -->
       <template #value="{ value, placeholder }">
         <span v-if="value" class="run-option">
-          <span class="run-name">{{ runLabel(value) }}</span>
+          <!-- Named on hover too: a narrow bar cuts it. -->
+          <span class="run-name" v-tooltip.bottom="runLabel(value)">{{ runLabel(value) }}</span>
           <BaseRunProvenance :run="value" compact />
           <Tag
             v-if="isStale(value)"
@@ -191,20 +192,19 @@ const reasonId = useId()
 </template>
 
 <style scoped>
-/* Takes the width the switch beside it does not, so the run - the thing this
-   whole paradigm is reading - gets the room rather than a gap in the middle of
-   the bar. */
+/* Takes the width the switch and the count beside it do not, so the run - the
+   thing this whole paradigm is reading - gets the room rather than a gap in the
+   middle of the bar. Its basis is what the button and the selector at its
+   narrowest take: with less than that left, it moves to a line of its own
+   rather than off the edge of the column. */
 .run-bar {
   display: flex;
-  /* Wraps for the same reason the bar around it does: the selector stops
-     shrinking at 7rem, and past that the button has to move to its own line
-     rather than off the edge of the column. */
-  flex-flow: row wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.5rem;
-  flex: 1 1 auto;
+  gap: var(--space-2);
+  flex: 1 1 16rem;
   min-width: 0;
+  container: run-bar / inline-size;
 }
 
 /* Grows into that room and shrinks out of it again: the browser column is
@@ -214,6 +214,19 @@ const reasonId = useId()
 .run-select {
   flex: 0 1 auto;
   min-width: 7rem;
+}
+/* With no room for the whole selector, its chips show their icons alone: their
+   words leave the eye, not the page, and each chip's hover names it. The open
+   list, which is not in the bar, keeps them. */
+@container run-bar (max-width: 370px) {
+  .run-select :deep(.p-tag-label) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* Run label + its provenance chips, in the closed selector and the open list.

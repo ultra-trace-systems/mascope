@@ -139,18 +139,18 @@
   }
 
   * {
-    --p-listbox-background: var(--p-panel-background);
+    --p-listbox-background: var(--p-content-background);
     /* form input */
     --p-form-field-color: var(--p-dialog-color);
-    --p-select-background: var(--p-panel-background);
+    --p-select-background: var(--p-content-background);
     --p-select-color: var(--p-dialog-color);
-    --p-select-border-color: var(--p-panel-border-color);
-    --p-inputtext-background: var(--p-panel-background);
+    --p-select-border-color: var(--p-content-border-color);
+    --p-inputtext-background: var(--p-content-background);
     --p-inputtext-color: var(--p-dialog-color);
-    --p-inputtext-border-color: var(--p-panel-border-color);
-    --p-checkbox-background: var(--p-panel-background);
-    --p-checkbox-border-color: var(--p-panel-border-color);
-    --p-textarea-background: var(--p-panel-background);
+    --p-inputtext-border-color: var(--p-content-border-color);
+    --p-checkbox-background: var(--p-content-background);
+    --p-checkbox-border-color: var(--p-content-border-color);
+    --p-textarea-background: var(--p-content-background);
   }
 
   label {
@@ -172,7 +172,7 @@
   }
 
   body {
-    background-color: var(--p-panel-background);
+    background-color: var(--p-content-background);
   }
 
   .row {
@@ -576,8 +576,8 @@
    only apply when it is used inline, and this one is used as a modal. */
 .uppy-Dashboard-inner,
 .uppy-Dashboard--modal {
-  border: 1px solid var(--p-panel-border-color) !important;
-  background-color: var(--p-panel-background) !important;
+  border: 1px solid var(--p-content-border-color) !important;
+  background-color: var(--p-content-background) !important;
   border-radius: 12px;
   padding: 1.5rem;
   box-shadow: none !important;
@@ -596,7 +596,7 @@
 .uppy-DashboardContent-addMore,
 .uppy-Dashboard-browse {
   color: var(--p-button-primary-background) !important;
-  background-color: var(--p-panel-background) !important;
+  background-color: var(--p-content-background) !important;
   background-image: none !important;
   box-shadow: none !important;
 }
@@ -635,7 +635,7 @@
 
 .uppy-StatusBar-actionBtn,
 .uppy-StatusBar-actionBtn--upload {
-  color: var(--p-panel-background) !important;
+  color: var(--p-content-background) !important;
   background-color: var(--p-button-primary-background) !important;
   border: none !important;
 }

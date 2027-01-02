@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 
+import { LEDGER_COUNT_HOST } from '@/lib/ledger/scope.js'
+
 // The ledger column of the chemistry-first main area (MAS-713). With peak
 // assignment on, a bar with the scope switch - This sample, Whole batch - and
 // the scope's action, over the scope's ledger, in one flex column; the scope
@@ -135,6 +137,18 @@ describe('PaneBrowserMatch with peak assignment', () => {
     expect(children(wrapper)).toEqual(['switch-bar', 'PaneBrowserBatchPeaks'])
     expect(wrapper.find('.switch-bar .BatchAssignControl').exists()).toBe(true)
     expect(wrapper.find('.AssignmentRunBar').exists()).toBe(false)
+  })
+
+  // The ledger under the bar draws its count there (AssignmentLedger.vue).
+  it.each([
+    ['batch', 'BatchAssignControl'],
+    ['sample', 'AssignmentRunBar']
+  ])("gives the %s ledger's count a place between the switch and its action", (tab, action) => {
+    const wrapper = mountColumn({ tab, sample: { sample_item_id: 'si-1' } })
+    const host = wrapper.find('.switch-bar > .count-host').element
+    expect(wrapper.vm.$.provides[LEDGER_COUNT_HOST].value).toBe(host)
+    const order = [...wrapper.find('.switch-bar').element.children].map((el) => el.className)
+    expect(order).toEqual(['scope-switch-wrap', 'count-host', action])
   })
 
   it('swaps the ledger as the scope moves', async () => {

@@ -476,8 +476,8 @@ watch(
 :deep(.ytick) > text,
 :deep(.xtick) > text,
 :deep(.annotation-text) {
-  fill: var(--p-panel-color) !important;
-  color: var(--p-panel-color) !important;
+  fill: var(--p-content-color) !important;
+  color: var(--p-content-color) !important;
 }
 
 :deep(.bg) {

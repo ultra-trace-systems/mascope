@@ -383,7 +383,7 @@ async function mountPane(options = {}) {
   const wrapper = mount(PaneBrowserBatchPeaks, {
     global: {
       stubs: GLOBAL_STUBS,
-      directives: { tooltip: {}, help: {} }
+      directives: { tooltip: {}, help: options.help ?? {} }
     }
   })
   await wrapper.vm.$nextTick()
@@ -3119,9 +3119,9 @@ describe('PaneBrowserBatchPeaks selection across the fold', () => {
     expect(selectedIds()).toEqual(['bp-m0'])
   })
 
-  it('is toggled from Show, at the end of the filter bar', async () => {
-    // Where the sample ledger keeps it: behind Show at the end of the filter
-    // bar, rather than on the panel header it used to share with the compute
+  it('is toggled from Show, in the filter bar', async () => {
+    // Where the sample ledger keeps it: behind Show in the filter bar, rather
+    // than on the panel header it used to share with the compute
     // button. The toggle is inside the popover Show opens.
     wrapper = await mountPane({ peaks: [M0, ISO] })
 
@@ -5400,6 +5400,18 @@ describe('PaneBrowserBatchPeaks back from a sample', () => {
 // A batch pass sends several reload events, each a read of the same batch
 // and run: the rows on screen stay drawn through them, and only a load of
 // another batch or run puts the spinner in their place.
+describe('PaneBrowserBatchPeaks help mode', () => {
+  it('gives the ledger its help card', async () => {
+    const cards = []
+    const help = { mounted: (el, { value }) => cards.push([el, value]) }
+    const wrapper = await mountPane({ help })
+    const [, card] = cards.find(([el]) => el.classList.contains('ledger-pane'))
+    expect(card.message).toContain('<h1>Batch Peak Ledger</h1>')
+    expect(card.doc).toBe(helpStub.docUrl('how-it-works/peak-assignment/#batch-peaks'))
+    wrapper.unmount()
+  })
+})
+
 describe('PaneBrowserBatchPeaks through a reload', () => {
   const PEAKS = () => [peak('bp-1', 'assigned', 0.9), peak('bp-2', 'candidate', 0.5)]
   const ledgerOf = () => wrapper.findComponent({ name: 'AssignmentLedger' })

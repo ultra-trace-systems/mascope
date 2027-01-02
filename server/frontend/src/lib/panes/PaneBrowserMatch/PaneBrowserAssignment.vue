@@ -1251,7 +1251,7 @@ const tierCap = (row) => {
 // The bars of the intensity column are drawn over every peak of the run.
 const intensities = computed(() => assignments.value.list.map((row) => row.sample_peak_intensity))
 
-// The ledger's count, in its header line: the shell's breadcrumb names the
+// The ledger's count, in the bar above it: the shell's breadcrumb names the
 // batch and the sample.
 const count = computed(() => {
   const n = assignments.value.list.length
@@ -1286,11 +1286,9 @@ const HEADERS = {
     @row-contextmenu="rowMenu?.open($event)"
     scope="sample"
     label="Assignments"
-    icon="pi ph ph-list-magnifying-glass"
     :count="app.data.sample.focused && runs.list.length ? count : ''"
-    :panelPt="
-      app.ui.help.right(
-        `
+    :help="{
+      message: `
         <h1>Assignments</h1>
         <p>
         Every peak in the selected sample with its assignment from the
@@ -1302,9 +1300,8 @@ const HEADERS = {
         the <b>to verify</b> chip lists the assignments most worth checking,
         and <b>Assign sample</b>, in the bar above, starts a new run.
         </p>`,
-        { doc: app.ui.help.docUrl('how-it-works/peak-assignment/') }
-      )
-    "
+      doc: app.ui.help.docUrl('how-it-works/peak-assignment/')
+    }"
     :pending="ledgerSpinning"
     :error="assignments.error"
     errorFallback="Could not load this run."

@@ -29,3 +29,11 @@ export const SCOPE_LABELS = Object.freeze({
   [SCOPE_SAMPLE]: 'This sample',
   [SCOPE_BATCH]: 'Whole batch'
 })
+
+/**
+ * The place in the bar over the ledger, beside the scope switch, where the
+ * ledger draws its count: PaneBrowserMatch provides the element (a ref) under
+ * this key. The switch names the ledger, so the count needs no title and no
+ * row of its own (MAS-2017). A ledger mounted without the bar draws it in place.
+ */
+export const LEDGER_COUNT_HOST = Symbol('ledger count host')

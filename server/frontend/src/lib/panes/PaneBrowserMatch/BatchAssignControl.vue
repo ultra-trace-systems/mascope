@@ -85,6 +85,12 @@ const action = computed(() => {
 
 const running = computed(() => view.value.state === 'running')
 
+// The status whole, for the bar cuts it, and in a narrow column shows its mark
+// alone.
+const statusTooltip = computed(() =>
+  [view.value.line, view.value.detail].filter(Boolean).join('\n')
+)
+
 // Details is offered once the batch has a pass to tell of, or a run to go back
 // to: not on a ledger that holds known compositions only, or none.
 const offersDetails = computed(() => {
@@ -221,6 +227,7 @@ function toggleMenu(event) {
       :class="`tone-${view.tone}`"
       data-testid="assign-status"
       :data-state="view.state ?? ''"
+      v-tooltip.bottom="statusTooltip"
       v-help.bottom="{
         title: 'Batch Assignment',
         helpKey: 'batch-assignment',
@@ -293,27 +300,46 @@ function toggleMenu(event) {
 </template>
 
 <style scoped>
-/* Takes the width the switch beside it does not, so the control lands in the
-   bar's right corner - where Assign sample lands once a sample is focused. */
+/* Takes the width the switch and the count beside it do not, so the action
+   lands in the bar's right corner - where Assign sample lands on This sample.
+   With less room than its buttons and the status's mark take, it moves to a
+   line of its own. */
 .assign-control {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.6rem;
+  gap: var(--space-1);
   flex: 1 1 auto;
   min-width: 0;
 }
+/* The status takes what the controls leave, beside the count. */
 .assign-status {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: var(--space-1);
+  flex: 1 1 0;
   min-width: 0;
 }
 .status-text {
   display: inline-flex;
   flex-direction: column;
+  flex: 1 1 0;
   min-width: 0;
   line-height: 1.2;
+  container: status-text / inline-size;
+}
+/* Where a few letters are all that would show, the status is its mark alone:
+   its words leave the eye, not the page, and the hover and Details say them. */
+@container status-text (max-width: 4rem) {
+  .status-line,
+  .status-detail {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 .status-line,
 .status-detail {
@@ -350,9 +376,14 @@ function toggleMenu(event) {
 .tone-warn .status-dot {
   color: var(--p-orange-500);
 }
+.assign-details-toggle {
+  flex: none;
+  padding-inline: var(--space-1);
+}
 /* The two halves read as one split button. */
 .assign-split {
   display: inline-flex;
+  flex: none;
   align-items: stretch;
 }
 .assign-split > .assign-main-wrap :deep(.p-button) {

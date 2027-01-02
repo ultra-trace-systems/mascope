@@ -1,11 +1,17 @@
 <script setup>
-import { computed, useId, watch } from 'vue'
+import { computed, provide, ref, useId, watch } from 'vue'
 
 import SelectButton from 'primevue/selectbutton'
 
 import { useApp } from '@/stores'
 import { peakAssignmentEnabled } from '@/lib/features'
-import { SCOPE_BATCH, SCOPE_LABELS, SCOPE_SAMPLE, scopeOf } from '@/lib/ledger/scope.js'
+import {
+  LEDGER_COUNT_HOST,
+  SCOPE_BATCH,
+  SCOPE_LABELS,
+  SCOPE_SAMPLE,
+  scopeOf
+} from '@/lib/ledger/scope.js'
 
 import AssignmentRunBar from './AssignmentRunBar.vue'
 import BatchAssignControl from './BatchAssignControl.vue'
@@ -32,6 +38,11 @@ const app = useApp()
 // store's rules move it: a batch opens on Whole batch, and a sample unfocused
 // leaves This sample.
 //
+// The ledger under the bar draws its count in it, beside the switch: the switch
+// names the ledger, so the ledger has no header row of its own (MAS-2017).
+const countHost = ref(null)
+provide(LEDGER_COUNT_HOST, countHost)
+
 // The bar also carries the action that fills whichever ledger is showing: the
 // run selector and Assign sample on This sample (AssignmentRunBar), Assign
 // batch and where the batch stands on Whole batch (BatchAssignControl). Both
@@ -153,17 +164,16 @@ watch(
           message: `
             <h1>The ledger</h1>
             <p>
-            The assignment ledger, in one of two scopes. <b>This sample</b>
-            lists every peak of the focused sample with its assignment.
-            <b>Whole batch</b> lists the batch's batch peaks: each species
-            seen across its samples, with the formula they agree on.
-            </p>
-            <p>
-            The tier chips narrow the rows to a confidence, the
-            <b>Targets</b> chip to the rows a target compound names, and
-            <b>Show</b> chooses what the rows show. Each scope keeps its own
-            choices. The bar's right end holds the scope's action:
-            <b>Assign sample</b> and the run it shows, or <b>Assign batch</b>.
+            The assignments, in one of two scopes. <b>This sample</b> lists
+            every peak of the focused sample. <b>Whole batch</b> lists each
+            species seen across the batch's samples, with the formula they
+            agree on. Beside the switch are the count of rows and the scope's
+            action: the run shown and <b>Assign sample</b>, or where the batch
+            stands and <b>Assign batch</b>. Hover text that is cut short to
+            read it whole. Below, the search box and the tier chips narrow the
+            rows, the <b>Targets</b> chip keeps those a target compound names,
+            and <b>Show</b> chooses what they show. Each scope keeps its own
+            choices.
             </p>`,
           doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-assignment-ledger')
         }"
@@ -188,6 +198,8 @@ watch(
           />
         </span>
         <span v-if="noSample" :id="reasonId" hidden>{{ NO_SAMPLE_REASON }}</span>
+        <!-- The ledger's count is drawn in here by the ledger. -->
+        <span ref="countHost" class="count-host" />
         <template v-if="app.data.batch.focused">
           <BatchAssignControl v-if="scope === SCOPE_BATCH" />
           <AssignmentRunBar v-else />
@@ -214,23 +226,48 @@ watch(
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  container: ledger-column / inline-size;
 }
-/* One row: the scope switch on the left, then the ledger's own action - the
-   run selector and Assign sample, or Assign batch - pushed to the right by
-   its own `flex: 1`. Left rather than centred, so the switch keeps its place
-   whatever the action beside it. It wraps rather than overflows - the ledger
-   column is user-resizable, and a header that clips its own last control is
-   the thing this row exists to replace. */
+/* One row: the scope switch on the left, the ledger's count, then the scope's
+   own action - the run selector and Assign sample, or where the batch stands
+   and Assign batch - in the rest. Left rather than centred, so the switch
+   keeps its place whatever the action beside it. The action narrows to what
+   its controls need (its flex-basis) before the bar wraps, so the bar is one
+   row at the default column widths from a 1280 px window up. Below that it
+   wraps rather than overflows: the ledger column is user-resizable, and a
+   header that clips its own last control is what this row exists to replace. */
 .switch-bar {
   display: flex;
   flex-flow: row wrap;
   align-items: center;
   justify-content: flex-start;
-  gap: 0.5rem;
-  padding: 0.35rem;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1);
 }
-.scope-switch-wrap {
+.scope-switch-wrap,
+.count-host {
   display: inline-flex;
+  flex: none;
+}
+/* No gap for a count that is not drawn: no run, no rows, a failed load. */
+.count-host:empty {
+  display: none;
+}
+/* In a narrow column the count is its number alone: what it counts leaves the
+   eye, not the page, and its hover says it. The search box comes next there,
+   and needs no more room over it than its row's gap. */
+@container ledger-column (max-width: 560px) {
+  .switch-bar {
+    padding-bottom: 0;
+  }
+  .count-host :deep(.count-noun) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 .browser-switch > :not(.switch-bar) {
   flex: 1 1 auto;

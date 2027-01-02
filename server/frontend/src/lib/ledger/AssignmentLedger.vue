@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, useAttrs, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, useAttrs, watch } from 'vue'
 
 import Button from 'primevue/button'
 import Column from 'primevue/column'
@@ -11,13 +11,7 @@ import Popover from 'primevue/popover'
 import ProgressSpinner from 'primevue/progressspinner'
 import Select from 'primevue/select'
 
-import {
-  BaseEmptyState,
-  BaseLoadError,
-  BaseProvisionalMark,
-  BaseTabbedPanel,
-  BaseTierTag
-} from '@/lib/base'
+import { BaseEmptyState, BaseLoadError, BaseProvisionalMark, BaseTierTag } from '@/lib/base'
 import { num } from '@/lib/formatters'
 import { passMenuKey } from '@/lib/menuEvent'
 import { usePopoverFit } from '@/lib/popoverFit.js'
@@ -32,6 +26,7 @@ import LedgerVerdictCell from './LedgerVerdictCell.vue'
 import LedgerViewToggle from './LedgerViewToggle.vue'
 import { compactNumber, intensityBarShare, intensityDomain } from './intensity.js'
 import { LEDGER_ROW_HEIGHT } from './rows.js'
+import { LEDGER_COUNT_HOST } from './scope.js'
 import { useLedgerListing } from './useLedgerView.js'
 // The widths at which the ledger drops cells, by container query.
 import './narrow.css'
@@ -43,13 +38,16 @@ import './narrow.css'
  * rows and how they are read, the scope's extra columns and strip items, the
  * selection - and it draws what the two share, the same way in both:
  *
- * - the header line, the scope's title and its count;
- * - the filter bar (docs/dev/assignment_ledger_and_card.md, section 3.4): the
- *   search box, Show - the scope's menu of what the rows show - and the
- *   overflow menu, with the listing switch both scopes share and the scope's
- *   actions;
- * - the tier bar over its chips, multi-select, the Targets chip after them,
- *   and the scope's items at its right;
+ * - the count of what it lists, drawn in the bar above the ledger, beside the
+ *   scope switch that names it (`LEDGER_COUNT_HOST`), so the ledger spends no
+ *   row on a title of its own (MAS-2017);
+ * - the filter bar (docs/dev/assignment_ledger_and_card.md,
+ *   section 3.4): the search box, Show - the scope's menu of what the rows
+ *   show - and the overflow menu, with the listing switch both scopes share
+ *   and the scope's actions, then the tier chips under their bar,
+ *   multi-select, the Targets chip after them and the scope's items at their
+ *   right. One row where the ledger is wide enough, else the chips take a
+ *   second, so the Tab order is the reading order at either width;
  * - one inline spinner, one inline load error and one empty state where the
  *   table would be, so the strip and the bar above stay usable;
  * - the shared columns (section 3.2), sentence case, in this order: the
@@ -99,13 +97,15 @@ defineOptions({ inheritAttrs: false })
 
 const props = defineProps({
   scope: { type: String, required: true },
-  /** The panel's title, and the count of what the ledger lists. */
+  /**
+   * The ledger's accessible name, which the scope switch above shows, and the
+   * count of what it lists.
+   */
   label: { type: String, required: true },
-  icon: { type: String, default: null },
   count: { type: String, default: '' },
   countTooltip: { type: String, default: null },
-  /** Help mode's card for the panel. */
-  panelPt: { type: Object, default: null },
+  /** Help mode's card for the ledger (v-help's `{ message, doc }`). */
+  help: { type: Object, default: null },
 
   /** The run's or the ledger's rows are loading, or failed to. */
   pending: { type: Boolean, default: false },
@@ -220,6 +220,16 @@ const attrs = useAttrs()
 
 const app = useApp()
 const listingColumn = useLedgerListing()
+
+// Where the count is drawn: beside the scope switch, in the bar above. Null
+// until that bar has mounted, and where there is none: it is then drawn here.
+const countHost = inject(LEDGER_COUNT_HOST, ref(null))
+// The count's number and what it counts, apart: the bar above drops the second
+// from sight in a narrow column, and the hover still says it.
+const countWords = computed(() => {
+  const [, number, noun] = props.count.match(/^(\S*)(.*)$/)
+  return [number, noun]
+})
 
 const VIEW_MENU_IDS = { sample: 'assignment-view-menu', batch: 'batch-peak-view-menu' }
 const viewMenu = ref()
@@ -369,21 +379,26 @@ const engineChipTooltip = (row) =>
 </script>
 
 <template>
-  <BaseTabbedPanel :label="label" :icon="icon" :pt="panelPt">
-    <template #menu>
-      <!-- Not while the rows failed to load: the scope may still hold the last
-           good load's rows, and their count would read as this one's. -->
+  <section
+    class="browser ledger-pane"
+    :aria-label="label"
+    v-help.right="help ?? {}"
+    @contextmenu.prevent.stop
+  >
+    <!-- The `browser` class above is the data panes' own (style.css): the row
+         menus' column and the tables' rules key on it. -->
+
+    <!-- Not while the rows failed to load: the scope may still hold the last
+         good load's rows, and their count would read as this one's. -->
+    <Teleport :to="countHost" :disabled="!countHost">
       <span
         v-if="count && !error"
         class="ledger-count"
         data-testid="ledger-count"
-        v-tooltip.top="countTooltip"
-        >{{ count }}</span
+        v-tooltip.bottom="countTooltip ?? count"
+        >{{ countWords[0] }}<span class="count-noun">{{ countWords[1] }}</span></span
       >
-      <!-- The header line's right, after the count: room for the scope's
-           control of where it stands (the batch's pass, the sample's run). -->
-      <span v-if="$slots['header-end']" class="header-end"><slot name="header-end" /></span>
-    </template>
+    </Teleport>
 
     <!-- What the scope reports above everything: a refused launch. -->
     <slot name="notices" />
@@ -395,12 +410,12 @@ const engineChipTooltip = (row) =>
       v-else
       class="col ledger"
       :class="{ 'under-lens': lens }"
-      style="gap: 0.6rem; align-items: stretch"
+      style="gap: var(--space-1); align-items: stretch"
     >
       <slot name="above-strip" />
 
-      <!-- The filter bar. Drawn whenever the strip is, a failed load
-           included, so the search and the menus stay usable. -->
+      <!-- The filter bar. Drawn on a failed load too, the first one included,
+           so the search, the menus and the chips stay usable. -->
       <div v-if="strip || error" class="filter-bar">
         <IconField class="ledger-search">
           <InputIcon><i class="pi pi-search" /></InputIcon>
@@ -415,7 +430,7 @@ const engineChipTooltip = (row) =>
             @update:modelValue="$emit('update:search', $event ?? '')"
           />
         </IconField>
-        <span class="bar-end">
+        <span class="bar-menus">
           <Button
             class="view-menu-button"
             label="Show"
@@ -508,25 +523,23 @@ const engineChipTooltip = (row) =>
             </div>
           </Popover>
         </span>
-      </div>
 
-      <!-- Drawn on a failed load too, the first one included, so the chips
-           stay usable; its chips then show no number, for the same reason the
-           header shows no count. -->
-      <LedgerTierStrip
-        v-if="strip || error"
-        :chips="chips"
-        :counted="!error"
-        :active="activeTiers"
-        :engineView="engineView"
-        :engineTooltip="engineViewTooltip"
-        :targets="targets"
-        @toggle="$emit('toggle-tier', $event)"
-        @toggle-targets="$emit('toggle-targets')"
-      >
-        <!-- The scope's own items, at the strip's right. -->
-        <slot v-if="$slots.strip" name="strip" />
-      </LedgerTierStrip>
+        <!-- On a failed load its chips show no number, for the same reason the
+             bar above shows no count. -->
+        <LedgerTierStrip
+          :chips="chips"
+          :counted="!error"
+          :active="activeTiers"
+          :engineView="engineView"
+          :engineTooltip="engineViewTooltip"
+          :targets="targets"
+          @toggle="$emit('toggle-tier', $event)"
+          @toggle-targets="$emit('toggle-targets')"
+        >
+          <!-- The scope's own items, at the strip's right. -->
+          <slot v-if="$slots.strip" name="strip" />
+        </LedgerTierStrip>
+      </div>
 
       <slot name="above-table" />
 
@@ -951,24 +964,26 @@ const engineChipTooltip = (row) =>
 
       <slot name="popovers" />
     </div>
-  </BaseTabbedPanel>
+  </section>
 </template>
 
 <style scoped>
 .ledger-count {
-  margin-right: 0.6rem;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   color: var(--p-text-muted-color);
 }
 
-/* The panel body is a column: the banners and the tier strip take their
-   natural height and the table takes the rest, so whatever is shown above the
-   table shortens it instead of pushing it past the pane. */
-:deep(.p-panel-content) {
+/* A column: the banners and the filter bar take their natural height and the
+   table takes the rest, so whatever is shown above the table shortens it
+   instead of pushing it past the pane. */
+.ledger-pane {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  padding-right: var(--space-2);
+  user-select: none;
 }
 :deep(.p-message) {
   flex: 0 0 auto;
@@ -995,26 +1010,32 @@ const engineChipTooltip = (row) =>
   min-height: 10rem;
 }
 
-/* The filter bar: the search, then Show and the overflow at the right. */
+/* The filter bar: the search, its menus and the tier chips, on one row where
+   their natural widths fit. Where they do not, the chips take a second row
+   whole, and the first is the search's. */
 .filter-bar {
   display: flex;
+  flex-flow: row wrap;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0 0.4rem;
+  gap: var(--space-1) var(--space-2);
+  padding: 0 var(--space-1);
   flex: 0 0 auto;
 }
 .ledger-search {
   flex: 1 1 12rem;
-  max-width: 22rem;
+  min-width: 0;
 }
 .ledger-search :deep(input) {
   width: 100%;
 }
-.bar-end {
+.bar-menus {
   display: inline-flex;
   align-items: center;
-  gap: 0.2rem;
-  margin-left: auto;
+  flex: none;
+}
+.filter-bar > .tier-strip {
+  flex: 1000 1 auto;
+  min-width: 0;
 }
 /* A menu's panel: one labelled setting per row, in headed sections. */
 .view-menu {
@@ -1034,12 +1055,6 @@ const engineChipTooltip = (row) =>
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--p-text-muted-color);
-}
-
-.header-end {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
 }
 
 /* Every row 40 px (LEDGER_ROW_HEIGHT, the scroller's item size): the cells

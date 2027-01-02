@@ -96,7 +96,7 @@ function over(colour, ground) {
 const panelGround = (page) =>
   page.evaluate(() => {
     const probe = document.createElement('div')
-    probe.style.background = 'var(--p-panel-background)'
+    probe.style.background = 'var(--p-content-background)'
     document.body.append(probe)
     const colour = getComputedStyle(probe).backgroundColor
     probe.remove()

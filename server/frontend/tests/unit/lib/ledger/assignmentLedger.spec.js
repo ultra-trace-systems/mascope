@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { h, reactive } from 'vue'
+import { h, nextTick, reactive, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
+import { LEDGER_COUNT_HOST } from '@/lib/ledger/scope.js'
 import { ledgerTierChips } from '@/lib/ledger/useLedgerFilters.js'
 import { ledgerListing } from '@/lib/referenceListings'
 
@@ -22,10 +23,6 @@ vi.mock('@/stores', () => ({
   })
 }))
 vi.mock('@/lib/base', () => ({
-  BaseTabbedPanel: {
-    props: ['label', 'icon', 'pt'],
-    template: '<div class="panel" :data-label="label"><slot name="menu" /><slot /></div>'
-  },
   BaseEmptyState: { props: ['title'], template: '<div class="empty-state">{{ title }}</div>' },
   BaseLoadError: {
     props: ['error', 'fallback', 'onRetry'],
@@ -196,7 +193,7 @@ const SCOPES = {
 
 function mountLedger(
   scope,
-  { props = {}, slots = {}, stubs = {}, directives = {}, attachTo } = {}
+  { props = {}, slots = {}, stubs = {}, directives = {}, provide = {}, attachTo } = {}
 ) {
   const config = SCOPES[scope]
   const rows = props.rows ?? config.rows
@@ -229,7 +226,7 @@ function mountLedger(
     global: {
       stubs: { ...STUBS, ...stubs },
       directives: { tooltip: {}, help: {}, ...directives },
-      provide: { ledgerRows: { list: rows } }
+      provide: { ledgerRows: { list: rows }, ...provide }
     }
   })
 }
@@ -778,12 +775,93 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(fields(wrapper).at(-1)).toBe('')
   })
 
-  it("leaves room for the scope's control after the count in the header line", () => {
+  // The scope switch above shows the ledger's name, so no row of its own does:
+  // the name is the region's, for a screen reader.
+  it('spends no row on a title, and is a region named for the scope', () => {
+    const wrapper = mountLedger(scope)
+    const name = scope === 'sample' ? 'Assignments' : 'Batch peaks'
+    expect(wrapper.element.tagName).toBe('SECTION')
+    expect(wrapper.attributes('aria-label')).toBe(name)
+    expect(wrapper.text()).not.toContain(name)
+  })
+
+  // Off that title's panel, the ledger keeps what the panel gave it: the data
+  // panes' class, which style.css draws the row menus' column by, help mode's
+  // card, and no browser menu under a right-click.
+  it("keeps the panes' class, its help card and the browser's own menu off", () => {
+    const cards = []
+    const help = { message: 'What the ledger is', doc: '/docs/ledger/' }
     const wrapper = mountLedger(scope, {
-      slots: { 'header-end': () => h('button', { class: 'control' }) }
+      props: { help },
+      directives: { help: { mounted: (el, { value }) => cards.push([el, value]) } }
     })
-    expect(wrapper.find('.header-end .control').exists()).toBe(true)
-    expect(mountLedger(scope).find('.header-end').exists()).toBe(false)
+    expect(wrapper.classes()).toContain('browser')
+    expect(cards).toContainEqual([wrapper.element, help])
+    const click = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    wrapper.element.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+  })
+
+  // The bar above hands the ledger a place beside the scope switch. It has none
+  // until it has mounted, which is after the ledger has.
+  it('draws its count in the bar above, once that has a place for it', async () => {
+    const bar = document.createElement('span')
+    const host = ref(null)
+    const wrapper = mountLedger(scope, { provide: { [LEDGER_COUNT_HOST]: host } })
+    expect(wrapper.element.querySelector('[data-testid="ledger-count"]')).not.toBeNull()
+
+    host.value = bar
+    await nextTick()
+    expect(bar.textContent).toBe('2 rows')
+    expect(wrapper.element.querySelector('[data-testid="ledger-count"]')).toBeNull()
+
+    await wrapper.setProps({ count: '1,670 peaks' })
+    expect(bar.textContent).toBe('1,670 peaks')
+    await wrapper.setProps({ error: new Error('boom') })
+    expect(bar.textContent).toBe('')
+    await wrapper.setProps({ error: null })
+    wrapper.unmount()
+    expect(bar.textContent).toBe('')
+  })
+
+  // A narrow column takes the noun from sight (PaneBrowserMatch.vue): the hover
+  // says it, or what the scope has to say of the count.
+  it('sets what it counts apart from the number, and says both on hover', async () => {
+    const tooltip = (el, { value }) => (el.dataset.tooltip = value ?? '')
+    const wrapper = mountLedger(scope, {
+      props: { count: '1,670 batch peaks' },
+      directives: { tooltip: { mounted: tooltip, updated: tooltip } }
+    })
+    const count = wrapper.find('[data-testid="ledger-count"]')
+    expect(count.find('.count-noun').element.textContent).toBe(' batch peaks')
+    expect(count.element.textContent).toBe('1,670 batch peaks')
+    expect(count.attributes('data-tooltip')).toBe('1,670 batch peaks')
+    await wrapper.setProps({ countTooltip: '1,670 species; 2 isotopologue peaks' })
+    expect(count.attributes('data-tooltip')).toBe('1,670 species; 2 isotopologue peaks')
+  })
+
+  // The filter bar's controls, every one, in the one order Tab takes: the order
+  // they read in, on one row and with the chips wrapped to a second.
+  it('draws the search, the menus and the chips in reading order, in one bar', () => {
+    const wrapper = mountLedger(scope, {
+      props: { targets: { count: 4, active: false } },
+      slots: { strip: () => h('button', { class: 'queue-chip' }, '5 to verify') }
+    })
+    const controls = [...wrapper.find('.filter-bar').element.querySelectorAll('input, button')]
+      .filter((el) => !el.closest('.popover'))
+      .map((el) => el.getAttribute('aria-label') ?? (el.textContent.trim() || el.className))
+    expect(controls).toEqual([
+      'Search the ledger: a formula, a listed name or an m/z',
+      'cog view-menu-button',
+      'More ledger actions',
+      '1 assigned',
+      '3 candidate',
+      '2 reagent',
+      '4 Targets',
+      '5 to verify'
+    ])
+    // Positive tab stops would take Tab out of that order.
+    expect(wrapper.findAll('.filter-bar [tabindex]')).toHaveLength(0)
   })
 
   it('sorts the verdict column on its rank', () => {
@@ -800,7 +878,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(cell(wrapper, SCOPES[scope].fields.intensity, 'a').text()).not.toBe('')
   })
 
-  it('counts its rows in the header line', () => {
+  it('counts its rows', () => {
     const wrapper = mountLedger(scope)
     expect(wrapper.find('[data-testid="ledger-count"]').text()).toBe('2 rows')
   })
@@ -901,7 +979,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
 
   // Show takes the cog's place; the overflow holds the scope's actions and the
   // listing switch both scopes share.
-  it("puts Show and the overflow at the bar's end, the listing switch in the overflow", async () => {
+  it('puts Show and the overflow in the filter bar, the listing switch in the overflow', async () => {
     const wrapper = mountLedger(scope, {
       slots: {
         'view-menu': () => h('div', { class: 'show-item' }),
@@ -949,7 +1027,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
   })
 
   // The scope may still hold the last good load's rows: their count, in the
-  // header or on a chip, would read as this load's.
+  // bar above or on a chip, would read as this load's.
   it('shows no count and no chip counts while the rows failed to load', async () => {
     const wrapper = mountLedger(scope, { props: { error: new Error('boom') } })
     expect(wrapper.find('[data-testid="ledger-count"]').exists()).toBe(false)

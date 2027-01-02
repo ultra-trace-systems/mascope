@@ -2103,8 +2103,12 @@ flowchart LR
     - **Whole batch**: the batch's batch peaks, each species seen across its samples.
       A batch opens on it, so the ledger has rows as soon as the batch opens.
 
-    The bar beside the switch holds the scope's own action: the run shown and **Assign
-    sample** on **This sample**, **Assign batch** on **Whole batch**.
+    The bar beside the switch says how many rows the ledger has, then holds the scope's
+    own action: the run shown and **Assign sample** on **This sample**, and where the
+    batch stands, **Details** and **Assign batch** on **Whole batch**. In a narrow
+    column the bar keeps to one row by cutting its text: the count is its number alone,
+    the run's chips are their icons, and the batch's status is cut or shows its mark
+    alone. Hover any of them to read it whole.
 
     Drag the divider between the ledger and the detail to share out the width. Until
     you do, the ledger's width follows the window's. After that it keeps the share you
@@ -2156,8 +2160,8 @@ two scopes, **This sample** and **Whole batch**: a formula at an m/z with a tier
 peak of the sample or each batch peak of the batch. Where something means the same in
 both, it has the same column, the same mark and the same words.
 
-- **The header line** names the ledger and counts what it lists: the sample's peaks, or
-  the batch's batch peaks. A batch peak count is of species, an isotope line counted with
+- **The count** beside the switch says how many rows the ledger lists: the sample's peaks,
+  or the batch's batch peaks. A batch peak count is of species, an isotope line counted with
   its compound, and hovering it says how many lines are folded. The batch and the sample
   are the ones the top bar's breadcrumb names.
 - **Whole batch**, in the switch above the ledger, returns from a sample's ledger to the
@@ -2197,14 +2201,14 @@ both, it has the same column, the same mark and the same words.
   ledger, which opens the formula search for the peak under the spectrum, and in the
   batch's, the arrow that opens the brightest sample, the one where the species is best
   measured, on **This sample**.
-- **The filter bar and the tier bar** above the table narrow it: see *The filter bar*,
-  below. The **Tier** column has no filter of its own, and the **Compound** column none
-  either: the search box finds a formula or a listed name.
+- **The filter bar** above the table, with the tier chips in it, narrows it: see *The
+  filter bar*, below. The **Tier** column has no filter of its own, and the **Compound**
+  column none either: the search box finds a formula or a listed name.
 - **The Verdict column** sorts in both: confirmed first, then rejected and unsure, and the
   rows nobody has judged last. A sample's row sorts on the verdict it shows, its own or the
   batch-level one reaching it.
 - **A ledger whose rows fail to load** says so where the table would be, with *Retry*, and
-  the filter bar, the tier chips and the bar above stay usable. The header line shows no
+  the filter bar, the tier chips and the bar above stay usable. The bar shows no
   count and the chips no numbers until the rows load, since the ones on screen would be an
   earlier load's. An empty ledger says what fills it.
 
@@ -2299,9 +2303,11 @@ comes sooner.
 
 ### The filter bar
 
-The filter bar sits above the table, the same in both ledgers. Every choice in it is kept
-for that ledger: it holds when you switch between **This sample** and **Whole batch**,
-and after a reload. A sample's ledger and the batch's keep their own.
+The filter bar sits above the table, the same in both ledgers: the search box, **Show**
+and the **...** menu, then the tier chips. They share one row where the ledger is wide
+enough; on a narrower one the chips take a second row. Every choice in it is kept for
+that ledger: it holds when you switch between **This sample** and **Whole batch**, and
+after a reload. A sample's ledger and the batch's keep their own.
 
 ```mermaid
 flowchart LR
@@ -4784,7 +4790,7 @@ search box, and then select.
 One row per species, not per peak: a compound's isotopologue peaks are
 folded under its main peak and counted beside the caret before the formula, the
 same way the per-sample assignment ledger folds them. The caret unfolds one family, and
-**Isotopologue lines**, in the **Show** menu at the end of the filter bar, unfolds them
+**Isotopologue lines**, in the **Show** menu of the filter bar, unfolds them
 all, as sub-rows underneath. A line carries no box: its family's row plots it. The link is derived rather than given — a
 batch peak is an m/z anchor and carries no compound of its own — so a peak is folded
 only when its per-sample assignments agree, across most of the samples that assigned
