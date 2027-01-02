@@ -2415,6 +2415,22 @@ class TestEachSecondChannelConfigurationLiftsWhatItsTableSays:
         ]
         assert held["corroborated_by"] is None
 
+    @pytest.mark.parametrize("counted", [True, False])
+    def test_a_partner_the_reading_does_not_count_is_no_second_channel(self, counted):
+        """The reading's own channel is opportunistic, so without the partner
+        no row of its neutral is one the rule counts."""
+        reading = self._reading()
+        if not counted:
+            reading["provenance"]["uncounted_partners"] = [
+                {"partner_peak_assignment_id": "partner", "via": "[M+H]+"}
+            ]
+        read_cross_channel(
+            [reading, self._partner()],
+            notation_by_id=self.NOTATIONS,
+            minor_channels=self.MINOR,
+        )
+        assert reading["provenance"]["cross_channel"]["corroborated"] is counted
+
     def test_the_sample_shows_its_molecule_by_the_partner_configuration(self):
         for row in (
             self._partner(),

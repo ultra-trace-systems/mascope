@@ -1209,7 +1209,9 @@ def _as_the_row_counts(
     return ledger._replace(
         channels={
             **ledger.channels,
-            **channels_by_neutral(counted, notation_by_id, minor_channels),
+            neutral: channels_by_neutral(counted, notation_by_id, minor_channels).get(
+                neutral, {}
+            ),
         },
         partners={
             **ledger.partners,
