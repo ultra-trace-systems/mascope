@@ -759,7 +759,7 @@ class TestTheChargeTransferBeam:
         # row that names the ion and no analyte, so the brightest aromatic in
         # the spectrum never becomes a fluoranthene assignment.
         rows = _rows("EASYIC_POS", ("C16H10", 1, 1e6))
-        assert rows, "the reagent cation must be claimed"
+        assert rows, "the beam's cation must be claimed"
         assert rows[0]["role"] == ROLE_REAGENT
         assert rows[0]["ion_formula"] == "C16H10+"
         assert rows[0]["assigned_formula"] is None

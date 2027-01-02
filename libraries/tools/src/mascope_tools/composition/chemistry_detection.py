@@ -99,7 +99,7 @@ DECISIONS = (
     DECISION_NONE,
 )
 
-#: The profiles whose source is the fluoranthene beam of an Orbitrap's
+#: The profiles whose source is marked by the fluoranthene beam of an Orbitrap's
 #: internal-calibration source, read only on the instrument that has it.
 _CHARGE_TRANSFER = frozenset({"EASYIC_POS", "EASYIC_NEG"})
 

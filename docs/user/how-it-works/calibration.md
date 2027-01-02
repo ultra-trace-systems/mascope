@@ -11,7 +11,7 @@ A detected peak of the file is a candidate when its signal-to-noise ratio is at 
 
 The calibrants come from the ionization mode's calibration collection: each compound's ions through the mode's ionization mechanisms, and the exact $m/z$ of each ion's isotope lines.
 
-A chemistry that Mascope ships, when it has a reagent, comes with a calibration collection of its own: the reagent ion and its clusters, such as `[Br]-`, `[Br2]-` and `[Br3]-` for bromide, `[NO3]-` with one and two nitric acids for nitrate, or the fluoranthene ion of an Orbitrap's EASY-IC source for the charge-transfer (EASY-IC) chemistries.
+A chemistry that Mascope ships, when it has a reagent or a calibrant beam, comes with a calibration collection of its own: the reagent ion and its clusters, such as `[Br]-`, `[Br2]-` and `[Br3]-` for bromide, `[NO3]-` with one and two nitric acids for nitrate, or the fluoranthene ion of an Orbitrap's EASY-IC source for the charge-transfer (EASY-IC) chemistries.
 They are in every collection list, named after their chemistry (*Bromide, negative calibrants*), each beside a *reagent ions* collection that is matched in every file of the chemistry to follow the source.
 Each compound in them is named for the ion it stands for.
 Uronium's calibrants also hold compounds of a uronium source's background, the cyclic siloxanes D3 to D8 and caprolactam, for a scan window that starts above the urea series, as one from $m/z$ 122 does (the dimer is at 121, and the trimer is often at noise).

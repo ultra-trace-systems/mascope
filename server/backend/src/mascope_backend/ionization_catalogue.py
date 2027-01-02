@@ -27,7 +27,7 @@ read off their reference lists, and a file is fitted on the ones it holds.
 The third, a fit on the sample's own assignments (self-consistency), stays
 out. Where the first two fall short is known already. Protonation, deprotonation and the two ammonium chemistries have no
 reagent in the library and ship without collections. A charge-transfer mode's
-reagent is an Orbitrap's EASY-IC beam, whose one ion cannot fit a TOF axis,
+calibrant is an Orbitrap's EASY-IC beam, whose one ion cannot fit a TOF axis,
 which needs three points. The reagents with a cluster series give a TOF those
 three and no more, all at the low end of the range: one bad match fails the
 fit or keeps the wrong point, and the rest of the range is extrapolated. And a
@@ -624,10 +624,10 @@ def seeded_collections() -> tuple[SeededCollection, ...]:
 
     The chemistry is read off the mode's mechanisms as an Orbitrap's file
     would be (``detect_reagent_profile``). The reagents read the same on any
-    instrument, but electron transfer names a reagent only on an Orbitrap,
-    where it is the charge-transfer (EASY-IC) beam, whose one ion is the lock
-    mass. On a TOF the same mechanisms are an ambient-ion mode with no reagent,
-    and that one ion cannot fit a TOF axis, so a TOF file under a
+    instrument, but electron transfer names a source only on an Orbitrap,
+    where it is the charge-transfer (EASY-IC) one, whose beam's one ion is the
+    lock mass. On a TOF the same mechanisms are an ambient-ion mode with no
+    reagent, and that one ion cannot fit a TOF axis, so a TOF file under a
     charge-transfer mode is not calibrated, as it was not before.
 
     :return: Two collections per seeded chemistry with a reagent, calibrants
