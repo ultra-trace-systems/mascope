@@ -36,7 +36,7 @@ from typing import Any
 import pandas as pd
 
 from mascope_sdk import MascopeClient, _loaders
-from mascope_sdk.exceptions import ValidationError
+from mascope_sdk.exceptions import OneByOneLimitError, ValidationError
 from mascope_sdk.resources.samples import _EMPTY_RANGE_UNEXPLAINED
 
 from . import writes
@@ -87,10 +87,12 @@ DEFAULT_MAX_ROWS = 500_000
 #: running count during the load is what holds the cap.
 ROWS_PER_SAMPLE_ESTIMATE = 100
 
-#: The most time series one :meth:`Toolkit.compute_timeseries` call computes,
-#: unless the toolkit is built with another ceiling. Each is a request, and on
-#: a sample never matched the server reads its data file back for each: a
-#: whole-acquisition stage of a demo sample leaves out 229 to 364 peaks.
+#: The most time series one :meth:`Toolkit.compute_timeseries` call computes
+#: against a server that computes them one peak per request, unless the
+#: toolkit is built with another ceiling. Such a server reads the sample's
+#: data file back for each peak. One with ``POST /api/samples/{id}/peaks/
+#: timeseries/compute`` reads it once for every 500 peaks, so this does not
+#: apply there.
 DEFAULT_MAX_PEAKS = 500
 
 #: The statistics :meth:`Toolkit.reduce` computes over a column, by group or
@@ -514,7 +516,7 @@ class Toolkit:
         max_workers: int = 8,
         approver: Approver | None = None,
         plan_ttl: timedelta = PLAN_TTL,
-        max_peaks: int = DEFAULT_MAX_PEAKS,
+        max_peaks: int | None = None,
     ):
         """Open the toolkit over a client.
 
@@ -532,8 +534,10 @@ class Toolkit:
             approves a plan; a new one, of this toolkit alone, when None.
         :param plan_ttl: How long a plan stays appliable.
         :param max_peaks: The most time series one
-            :meth:`compute_timeseries` call computes: its default, and a
-            ceiling a call can go under but not over.
+            :meth:`compute_timeseries` call computes, on any server: a
+            ceiling a call can go under but not over. When None there is
+            no ceiling, but for :data:`DEFAULT_MAX_PEAKS` on a server that
+            computes one peak per request.
         """
         self.client = client or MascopeClient(
             workspace=workspace, service_name=service_name
@@ -543,7 +547,9 @@ class Toolkit:
         self.max_workers = max_workers
         self.approver = approver if approver is not None else Approver()
         self.plan_ttl = plan_ttl
-        self.max_peaks = _check_cap(max_peaks, "max_peaks")
+        self.max_peaks = (
+            None if max_peaks is None else _check_cap(max_peaks, "max_peaks")
+        )
         self._recording = False
         self._opened = False
 
@@ -1615,27 +1621,29 @@ class Toolkit:
 
         The server stores what it computes, but only as a derived cache of
         the sample's data, under the same guest access ``load_timeseries``
-        fills it with: no object of the user's changes. Its cost is the
-        bound: one request per peak, in which the server reads the data
-        file back. So the peaks to compute are counted first, and a call
-        that would compute more than *max_peaks* is refused before it
-        computes any.
+        fills it with: no object of the user's changes. It computes up to
+        500 peaks per request, in one pass over the data file, and any
+        number of peaks. An older server takes one request per peak and
+        reads the file back for each: there a call that would compute more
+        than :data:`DEFAULT_MAX_PEAKS` is refused before it computes any.
 
         :param mz_range: ``(mz_min, mz_max)``; every peak of the sample when
             None.
-        :param max_peaks: The most series to compute; the toolkit's
-            ceiling (:attr:`max_peaks`, :data:`DEFAULT_MAX_PEAKS` unless
-            it was built with another) when None, and never more.
+        :param max_peaks: The most series to compute, on any server; the
+            toolkit's ceiling (:attr:`max_peaks`), if it was built with
+            one, when None, and never more.
         :return: ``ref`` (the sample), ``mz_range``, ``peaks`` (the peaks
             in range), ``had_timeseries`` (those that had one already) and
             ``computed`` (the series computed now).
         :raises InvalidRequest: When more peaks lack a series than
-            *max_peaks*, with their count; narrow *mz_range*.
+            *max_peaks*, or than an older server's ceiling, with their
+            count; narrow *mz_range*.
         """
         if max_peaks is None:
             max_peaks = self.max_peaks
-        max_peaks = _check_cap(max_peaks, "max_peaks")
-        if max_peaks > self.max_peaks:
+        else:
+            max_peaks = _check_cap(max_peaks, "max_peaks")
+        if self.max_peaks is not None and max_peaks > self.max_peaks:
             raise InvalidRequest(
                 f"max_peaks is at most {self.max_peaks} on this toolkit, not "
                 f"{max_peaks}. Narrow mz_range to compute fewer at a time."
@@ -1664,17 +1672,36 @@ class Toolkit:
             )
             have = set(samples._peak_ids(sample.id, with_timeseries=True))
         missing = [peak_id for peak_id in wanted if peak_id not in have]
-        if len(missing) > max_peaks:
+        lacking = (
+            f"{len(missing)} peak(s) of {sample}"
+            f"{f' in m/z {mz_min:g}-{mz_max:g}' if mz_range else ''} have no "
+            "time series"
+        )
+        narrow = (
+            "Nothing was computed. Narrow mz_range, and compute the rest a "
+            "range at a time."
+        )
+        if max_peaks is not None and len(missing) > max_peaks:
             raise InvalidRequest(
-                f"{len(missing)} peak(s) of {sample}"
-                f"{f' in m/z {mz_min:g}-{mz_max:g}' if mz_range else ''} have no "
-                f"time series, more than max_peaks ({max_peaks}): each is a "
-                "request in which the server reads the data file back. Nothing "
-                "was computed. Narrow mz_range, and compute the rest a range "
-                "at a time."
+                f"{lacking}, more than max_peaks ({max_peaks}). {narrow}"
             )
         with self._errors("compute the time series of", sample):
-            computed = samples.compute_peak_timeseries(sample.id, missing)
+            try:
+                # Only the SDK knows, once it has asked, whether the server
+                # computes many peaks per request; the ceiling is for one
+                # that does not
+                computed = samples.compute_peak_timeseries(
+                    sample.id,
+                    missing,
+                    max_one_by_one=self.max_peaks or DEFAULT_MAX_PEAKS,
+                )
+            except OneByOneLimitError as e:
+                raise InvalidRequest(
+                    f"{lacking}, more than the {e.limit} a call may compute on "
+                    "this server: it predates computing many peaks in one "
+                    "request, and reads the data file back for each peak. "
+                    f"{narrow}"
+                ) from e
         return {
             "ref": sample.to_dict(),
             "mz_range": list(mz_range) if mz_range is not None else None,
