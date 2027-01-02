@@ -133,10 +133,11 @@ discharge, and sets none aside. Then:
   A halogenated compound is read from a list, or from its twin line (*Chlorine and
   bromine from their twin line*, below);
 - the context also weighs down formulas whose hydrogen, oxygen, nitrogen or
-  ring-and-double-bond count per carbon no such sample holds, in the manner of the
-  element-ratio rules of [Kind & Fiehn 2007][kf07]: such a formula is still searched,
-  and its plausibility falls the further it sits outside the window (*Plausibility*,
-  below);
+  ring-and-double-bond count per carbon no such sample holds: such a formula is still
+  searched, and its plausibility falls the further it sits outside the window
+  (*Plausibility*, below). The windows are those of the reference engine, peaky. They are
+  not the element-ratio ranges of [Kind & Fiehn 2007][kf07], which cover molecules of any
+  origin and set no range for rings and double bonds;
 - the context caps the window a reference list is matched in.
 
 A **Formula range** left empty follows the profile's grid, whatever the profile becomes.
@@ -361,9 +362,11 @@ run stands. The run selector's tooltip shows the narrowed window and the 10 ppm 
 from. A batch's *Search untargeted* narrows it the same way, by the width the sample's
 latest run measured.
 
-**Organonitrates on a nitrate run.** An organonitrate group (-ONO2) or a nitro group
-(-NO2) adds a nitrogen, two oxygens and a double bond to the carbon skeleton it hangs on
-[Perring et al. 2013][per13]. A dinitrate's oxygen-to-carbon ratio and a nitroaromatic's
+**Organonitrates on a nitrate run.** Organic compounds oxidized in air that holds nitrogen
+oxides form nitrates, with one nitrate group or several [Perring et al. 2013][per13].
+Counted against the alcohol, an organonitrate group (-ONO2) adds a nitrogen, two oxygens
+and a double bond, and so does a nitro group (-NO2) counted against the bare skeleton. A
+dinitrate's oxygen-to-carbon ratio and a nitroaromatic's
 double bonds per carbon then sit outside windows written for compounds of carbon,
 hydrogen and oxygen, and a dinitrate's eight oxygens on five carbons look like the oxygen
 lattice of a mass fit. So on a nitrate or 15N-nitrate run on an Orbitrap, in a context
@@ -376,7 +379,8 @@ not what it stands behind.
 
 **Chlorine and bromine from their twin line.** A chlorine atom puts a second line 1.997
 Da above its own at a third of its height, a bromine atom one 1.998 Da above at nearly its
-full height [Meija et al. 2016][mei16]. No other element makes that pair, and the
+full height (isotope masses, [Wang et al. 2012][wang12]; abundances, [Berglund & Wieser
+2011][bgw11]). No other element makes that pair, and the
 formula search cannot use it: no profile's grid holds chlorine or bromine, and on a
 15N-nitrate run a chlorinated ion has the same mass as a nitrate cluster with two more
 carbons. So a
@@ -578,11 +582,12 @@ C4H12O2, that is no molecule, so no stage can read it; acetone's dimer at m/z 11
 also protonated C6H12O2, an ordinary acid or ester, and a stage reads it as one. A
 source's solvent is not the sample. The charge-transfer and urea sources list water,
 methanol, ethanol and acetone, and the pass claims the rungs of their ladders that a work
-names: methanol's protonated dimer to tetramer [Grimsrud & Kebarle 1973][gri73], [Larson
-& McMahon 1982][lar82]; ethanol's protonated dimer and acetone's to its tetramer [Larson &
-McMahon 1982][lar82]; each solvent's protonated molecule with one water [Meot-Ner
-1984][mot84], and methanol's dimer with one; and ethanol and acetone less a hydride
-holding a second molecule, all in the ion clustering data of the [NIST WebBook][nist]. A
+names: the protonated dimers of methanol, ethanol and acetone [Larson & McMahon
+1982][lar82]; methanol's to its tetramer [Grimsrud & Kebarle 1973][gri73]; acetone's trimer
+and tetramer; each solvent's protonated molecule with one water [Meot-Ner 1984][mot84], and
+methanol's dimer with one; and ethanol and acetone less a hydride holding a second
+molecule. All are in the ion clustering data of the [NIST WebBook][nist], the one source for
+those without a paper here. A
 mixed cluster of two solvents, ethanol's trimer and methanol less a hydride are named by
 no work found and left to the stages.
 
@@ -608,18 +613,21 @@ hold:
   channels. Acetone's dimer displaces C6H12O2 on a spectrum where protonated acetone is
   loud and C6H12O2's radical cation is not there; where the molecule shows its own ion,
   the stages read the peak;
-- **a rung holding water never displaces a molecule.** A humid source hydrates every ion
-  it makes, the proton's own ladder first [Good et al. 1970a][good70] and the analytes'
-  ions with it [Sunner et al. 1988][sun88], so a step of one water is the commonest
-  spacing in a spectrum and no evidence that the lower peak is a solvent's. Ethanol on a
-  hydronium, whose neutral is no molecule, is claimed on its ladder; acetone on a
-  hydronium, which is also protonated C3H8O2, is left to the stages.
+- **a rung holding water never displaces a molecule.** In positive mode a humid source
+  hydrates the proton first [Good et al. 1970a][good70] and the analytes' ions with it
+  [Sunner et al. 1988][sun88]. In negative mode water clusters are seen on the ions of
+  oxygen, nitrogen oxides and carbon dioxide [Sekimoto & Takayama 2011][sek11]. So a step
+  of one water is the commonest spacing in a spectrum and no evidence that the lower peak
+  is a solvent's. Ethanol on a hydronium, whose neutral is no molecule, is claimed on its
+  ladder; acetone on a hydronium, which is also protonated C3H8O2, is left to the stages.
 
 On a nitrate source the reagent's acid dimer core, (HNO3)2.NO3- [Jokinen et al.
 2012][jok12], is rung zero of a water ladder of its own, on any instrument: its first
-three hydrates are claimed under the same rules, one water at a time above it. No work
-found names them, and their rows say what shows them: the ladder in the spectrum. How far
-a reagent's water ladder reaches over a batch is the batch's question, not one spectrum's.
+three hydrates are claimed under the same rules, one water at a time above it. Water
+clusters of this core are seen in a negative corona discharge [Sekimoto & Takayama
+2011][sek11]. The hydrates' rows say what shows them here: the ladder in the spectrum. How
+far a reagent's water ladder reaches over a batch is the batch's question, not one
+spectrum's.
 
 A rung's row names its ion and the works that name it, as a library ion's does, with its
 ladder beside them: the ion it grew from, the rung below and the step between them, and
@@ -675,6 +683,11 @@ its per-peak likelihoods unweighted and reads intensity errors on a log scale. T
 abundance weighting, the Gaussian on the linear share, the fixed penalty for a missing
 line and the detection-limit awareness are Mascope's own. The full mathematical model is
 in the developer reference, `libraries/tools/docs/fit_score.md`.
+
+**What a line is predicted from.** An isotope's mass is the Atomic Mass Evaluation's
+([Audi et al. 2003][aud03]; [Wang et al. 2012][wang12]) and its abundance that of the IUPAC
+table of 2009 ([Berglund & Wieser 2011][bgw11]). An ion's m/z also counts the mass of the
+electron it lost or gained ([Tiesinga et al. 2021][tie21]).
 
 The Gaussian's width and centre come from the run's **measurement model**: where the
 sample's masses sit and how widely they scatter, and how closely a line's height follows
@@ -802,7 +815,8 @@ that read differently are closer to natural for 93% of them.
 
 A missing line counts as on a file without the counts: from the signal-to-noise the run
 measured its lines to be present at. The count could set that threshold too, from where
-the scans holding the main line would have put the line in the peak list. As a yes-or-no
+the scans holding the main line would have put the line in the peak list: the mean of a
+normal distribution cut off at the noise ([Johnson, Kotz & Balakrishnan 1994][jkb94]). As a yes-or-no
 rule it charged lines the peak list holds only about half the time: the demo's lists hold
 42% of the predicted 13C lines at an expected signal-to-noise of 4.2 to 5, the rule's
 threshold on a file of four scans. It ranked the demo's true formulas a little lower, so
@@ -965,8 +979,10 @@ formulas its evidence could not separate. The run's configuration records how ma
 winners were measured and how long it took (`search_scope.winner_confidence`).
 
 This is the "which of the well-fitting compositions is most likely" problem — the core of
-identification. Reliability at scale is estimated with **target–decoy** methods, the
-established approach for large-scale MS annotation ([Scheubert et al. 2017][sch17]).
+identification. Reliability at scale is estimated with **target–decoy** methods. They are
+established for peptides ([Elias and Gygi 2007][eg07]), and were carried over to matching
+metabolites' fragment spectra against a library ([Scheubert et al. 2017][sch17]). Mascope
+applies the idea to formulas read from a mass and an isotope pattern (*Decoy runs*, below).
 
 ## MS2 support — what the fragments say of a formula
 
@@ -1069,7 +1085,7 @@ provisional one; a run read at such a curve serves its values with no other chan
 
 The evidence score ranks assignments, but a raw evidence of 0.85 is not "85% likely
 correct" — the calibration that closes that gap is **Platt scaling** ([Platt
-1999][platt]), a logistic curve `P = sigmoid(a·evidence + b)` fit on assignments
+2000][platt]), a logistic curve `P = sigmoid(a·evidence + b)` fit on assignments
 whose truth is known.
 
 In practice:
@@ -1110,7 +1126,10 @@ In practice:
   curve in force stays, and the answer says why.
 - **The adduct lift is measured, not assumed.** A real compound rarely appears as a single
   ion — it also shows up through other adducts (e.g. `[M+H]⁺` alongside `[M+NH₄]⁺`, or
-  `[M−H]⁻` alongside `[M+Br]⁻`), and each adduct's corroborating worth is *measured*: a
+  `[M−H]⁻` alongside `[M+Br]⁻`), and annotation tools read such groups as evidence: CAMERA groups
+  a compound's isotope and adduct peaks ([Kuhl et al. 2012][kuh12]), and IPA weighs them into
+  the probability of an annotation ([Del Carratore et al. 2019][dc19]). Here each adduct's
+  corroborating worth is *measured*: a
   chemically distinctive adduct like bromide corroborates strongly, while a generic one
   (ammonium, protonation) barely moves it. The lift is bounded, and — like the calibration
   curve — the per-adduct weights are specific to your instrument's reagent chemistry.
@@ -1280,8 +1299,9 @@ What caps a row at candidate:
 - **no oxygen to cluster on** — the peak was read as nitrate clustered with a neutral that
   has no oxygen. Nitrate holds on to a molecule by hydrogen bonds from its oxygen-bearing
   groups, and quantum-chemical modelling of what a nitrate source detects puts the bar at
-  two such hydrogen-bond donors ([Hyttinen et al. 2015][hy15]); a neutral with no oxygen
-  offers none of them. The row keeps its formula, since its mass and isotope pattern
+  two such hydrogen-bond donors ([Hyttinen et al. 2015][hy15]). That is why nitrate is the
+  reagent of choice for highly oxygenated molecules ([Bianchi et al. 2019][bia19]); a neutral
+  with no oxygen offers none of them. The row keeps its formula, since its mass and isotope pattern
   still fit. The rule covers every form of the nitrate channel: the plain and the
   15N-labelled ion, and their clusters with nitric acid. Carbonate clusters are not
   judged this way. A second ionization channel does not lift the cap. Every row is
@@ -1645,7 +1665,9 @@ below) and **possible in-source fragment**. An ion can shed a small neutral in t
 source - water, carbon monoxide or dioxide, formic acid, methanol, nitric acid from an
 organonitrate, sulfur trioxide from an organosulfate - and the fragment shows as a second,
 lighter peak of the same compound ([Xu et al. 2015][xu15]; [Domingo-Almenara et al.
-2019][da19]). Where the run commits a neutral through a channel and also commits that
+2019][da19]). Read as compounds of their own, such peaks make a sample seem to hold far more
+compounds than it does ([Broeckling et al. 2016][bro16]).
+Where the run commits a neutral through a channel and also commits that
 neutral less one of these losses through the same channel, on a shorter peak, the lighter
 row names the heavier one, the loss, and how tall its peak is against the heavier one's. A
 lighter peak as tall as the heavier or taller is not named: a fragment's ions come from its
@@ -2978,7 +3000,13 @@ the labels would echo the model instead of correcting it.
 ### Naming the structure
 
 A formula is not a compound. Many compounds share one formula, and a reference list's
-name beside a peak is a candidate, not an identification. A confirmation can say which
+name beside a peak is a candidate, not an identification. For a small formula, Mascope
+counts the structures it permits under fixed valence rules. It recognises two drawings of
+one structure by sorting their atoms by their neighbours ([Weisfeiler and Leman
+1968][wl68]). The count leaves out structures with an O-O bond where the formula has one
+without, and takes stereoisomers as one structure. So a count of one does not rule out a
+peroxide: CH4O2 counts one, methanediol, though methyl hydroperoxide has the same formula.
+The API serves the count in the row's detail (`formula_structures`). A confirmation can say which
 compound it is: an **identification claim**. Once you pick an evidence level, the form
 shows a **Structure** choice:
 
@@ -3156,10 +3184,10 @@ on a sample it has already assigned, its *control*, with one thing made wrong
 on purpose, and what still reaches *assigned* there estimates what the engine
 assigns falsely. It is an estimate, not a bound: it holds as far as a decoy
 reading is as easy to pass as a real wrong one, and it is one rate for the whole
-run, not a rate for any one row. This is the target-decoy idea of large-scale mass
-spectrometry annotation ([Elias and Gygi 2007][eg07],
-[Scheubert et al. 2017][sch17]), applied to the whole run; the reference
-engine, peaky, checks each of its releases with the same arms.
+run, not a rate for any one row. This is the target-decoy idea of peptide
+identification ([Elias and Gygi 2007][eg07]) and of fragment-spectrum matching
+([Scheubert et al. 2017][sch17]), applied here to formulas and to the whole run; the
+reference engine, peaky, checks each of its releases with the same arms.
 
 A decoy run takes one of three arms:
 
@@ -3777,9 +3805,10 @@ A soft-ionization source carries its reagent ions hydrated: Br-.(H2O)n, NO3-.(H2
 HNO3.NO3-.(H2O)n. How far a ladder reaches moves with the source and the humidity. On a
 long TOF batch a ladder that ends at a few waters before an instrument restart can run
 past fifteen after it. A sample's reagent pass claims a hydrate only as far as a work
-names it, and one water above a peak is no evidence on its own: a humid source hydrates
-every ion it makes [Good et al. 1970a][good70], [Sunner et al. 1988][sun88] (*The ions a
-source makes of itself*, above). So on a humid stretch the high rungs read as organics,
+names it, and one water above a peak is no evidence on its own: water clusters are seen on
+a source's negative ions, nitrate among them [Sekimoto & Takayama 2011][sek11], as on its
+positive ones (*The ions a source makes of itself*, above).
+So on a humid stretch the high rungs read as organics,
 or as nothing at all. The water ladders stage, *Measure water ladders*, the first of the
 list, reads each ladder on the batch's own samples instead, per ionization mode and instrument type:
 
@@ -4088,8 +4117,8 @@ row so, in its first half, *Strip isotopologue rows*:
 - **The lines.** Every batch peak whose consensus commits a formula predicts its 13C
   line and its diagnostic lines (15N, 18O, 34S, 29Si, 30Si, 37Cl, 81Br), at the
   median m/z of its members and its anchor's resolving power, as the stamping predicts
-  them [Łącki et al. 2017][lac17] [Meija et al. 2016][mei16]. A line a peak of that
-  width cannot show on its own is not read.
+  them [Łącki et al. 2017][lac17] [Wang et al. 2012][wang12]
+  [Berglund & Wieser 2011][bgw11]. A line a peak of that width cannot show on its own is not read.
 - **At the line.** A row that commits a formula of its own is read against a brighter
   compound below it where its median m/z is within four times the batch's mass scatter
   of the compound's line, and never under 1 ppm. The mass scatter is how far the batch's
@@ -4167,7 +4196,8 @@ isotopologues*:
 
 - **Predicted.** For every batch peak whose consensus commits a formula, the ion's
   envelope is predicted to its faintest diagnostic line [Łącki et al. 2017][lac17], with
-  the isotope masses and abundances of the IUPAC tables [Meija et al. 2016][mei16]. Each
+  the isotope masses of the Atomic Mass Evaluation [Wang et al. 2012][wang12] and the
+  abundances of the IUPAC table of 2009 [Berglund & Wieser 2011][bgw11]. Each
   diagnostic line sits its predicted offset above the parent's m/z: the median of the
   parent's members across the batch. A labelled reagent's atom, the 15N of a 15N-nitrate
   adduct, is the label's: it adds no 15N line, and the offsets are measured from the
@@ -4372,8 +4402,14 @@ together read as co-varying there. And where one of the two traces spreads by le
 0.02 in log10, about 5 %, it holds nothing to follow, and r against it is its noise's.
 Most single sets of a few samples are untestable throughout: co-variation needs a batch.
 
-The reading is shown, never weighed. No tier and no reason reads it until a benchmark
-against a null model has measured what it is worth as evidence. A pair running against
+The reading is shown, never weighed: no tier and no reason reads it. What it would be worth
+as evidence was measured against pairs that only chance relates, one compound's channel
+beside another's. Some pairs read as one compound are chance pairings too. Their share is
+read where chance pairs dominate, as [Storey 2002][sto02] reads the share of true null hypotheses, with
+the exact limits of a binomial share ([Clopper and Pearson 1934][cp34]), so that a handful of
+pairs cannot pass for an excess. A reading would count where it is ten times likelier for one
+compound than by chance, *strong* evidence on the scale of [Jeffreys 1961][jef61], on two
+different reagents. So far one reagent has reached that. A pair running against
 each other demotes nothing either: a correct composition can be anti-correlated with its
 own parent channel when the source state moves, as an acid read as its radical anion
 beside its deprotonated ion is over a multi-day batch. On the same twenty batches, two
@@ -4550,7 +4586,7 @@ ledger does not serve them, and no tier or level reads them yet.
 
 - **The halogen lock.** A compound holding chlorine or bromine carries its heavier
   isotope line two units up: one 37Cl atom at 32 % of a monochloride's height, one 81Br
-  at 97 % of a monobromide's, n atoms at n times that [Meija et al. 2016][mei16]. Such
+  at 97 % of a monobromide's, n atoms at n times that [Berglund & Wieser 2011][bgw11]. Such
   clusters are a classical mark of the element [McLafferty and Tureček 1993][mt93]
   [Kind and Fiehn 2007][kf07]. A compound whose 37Cl or 81Br line the stamping stamped
   is locked where that line also sits at the exact spacing: the median of its members'
@@ -4920,9 +4956,21 @@ engine found, and leave the rest of the table alone.
 - <a id="lac17"></a>Łącki, M. K.; Startek, M.; Valkenborg, D.; Gambin, A. *IsoSpec:
   hyperfast fine structure calculator.* Anal. Chem. 2017, 89(6):3272–3277.
   [link](https://doi.org/10.1021/acs.analchem.6b01459)
-- <a id="mei16"></a>Meija, J. et al. *Isotopic compositions of the elements 2013 (IUPAC
-  Technical Report).* Pure Appl. Chem. 2016, 88(3):293–306.
-  [link](https://doi.org/10.1515/pac-2015-0503)
+- <a id="bgw11"></a>Berglund, M.; Wieser, M. E. *Isotopic compositions of the elements 2009
+  (IUPAC Technical Report).* Pure Appl. Chem. 2011, 83(2):397–410.
+  [link](https://doi.org/10.1351/PAC-REP-10-06-02) (the isotope abundances).
+- <a id="aud03"></a>Audi, G.; Wapstra, A. H.; Thibault, C. *The AME2003 atomic mass
+  evaluation (II). Tables, graphs and references.* Nucl. Phys. A 2003, 729:337–676.
+  [link](https://doi.org/10.1016/j.nuclphysa.2003.11.003) (the isotope masses the formula
+  search adds up).
+- <a id="wang12"></a>Wang, M.; Audi, G.; Wapstra, A. H.; Kondev, F. G.; MacCormick, M.; Xu, X.;
+  Pfeiffer, B. *The AME2012 atomic mass evaluation (II). Tables, graphs and references.*
+  Chin. Phys. C 2012, 36(12):1603–2014.
+  [link](https://doi.org/10.1088/1674-1137/36/12/003) (the isotope masses of the predicted
+  isotope lines).
+- <a id="tie21"></a>Tiesinga, E.; Mohr, P. J.; Newell, D. B.; Taylor, B. N. *CODATA recommended
+  values of the fundamental physical constants: 2018.* Rev. Mod. Phys. 2021, 93:025010.
+  [link](https://doi.org/10.1103/RevModPhys.93.025010) (the electron's mass).
 - <a id="pea95"></a>Pearson, K. *Note on regression and inheritance in the case of two
   parents.* Proc. R. Soc. Lond. 1895, 58:240–242.
   [link](https://doi.org/10.1098/rspl.1895.0041)
@@ -4998,9 +5046,21 @@ engine found, and leave the rest of the table alone.
   3-61, 1984 (the censored normal's estimation).
 - <a id="tob58"></a>Tobin, J. *Estimation of relationships for limited dependent
   variables.* Econometrica 26, 24-36, 1958 (the censored normal's likelihood).
-- <a id="platt"></a>Platt, J. *Probabilistic outputs for support vector machines and
-  comparisons to regularized likelihood methods.* Advances in Large Margin Classifiers,
-  1999. [link](https://en.wikipedia.org/wiki/Platt_scaling)
+- <a id="jkb94"></a>Johnson, N. L.; Kotz, S.; Balakrishnan, N. *Continuous univariate
+  distributions*, vol. 1, 2nd ed. Wiley, 1994; chapter 13 (the truncated normal's moments).
+- <a id="platt"></a>Platt, J. C. *Probabilities for SV machines.* In Smola, A. J.; Bartlett,
+  P.; Schölkopf, B.; Schuurmans, D. (eds.), *Advances in Large-Margin Classifiers*, MIT
+  Press, 2000, 61–74. [link](https://doi.org/10.7551/mitpress/1113.003.0008) (often cited
+  by its 1999 title, *Probabilistic outputs for support vector machines and comparisons to
+  regularized likelihood methods*).
+- <a id="kuh12"></a>Kuhl, C.; Tautenhahn, R.; Böttcher, C.; Larson, T. R.; Neumann, S.
+  *CAMERA: an integrated strategy for compound spectra extraction and annotation of liquid
+  chromatography/mass spectrometry data sets.* Anal. Chem. 2012, 84(1):283–289.
+  [link](https://doi.org/10.1021/ac202450g)
+- <a id="dc19"></a>Del Carratore, F. et al. *Integrated probabilistic annotation: a
+  Bayesian-based annotation method for metabolomic profiles integrating biochemical
+  connections, isotope patterns, and adduct relationships.* Anal. Chem. 2019,
+  91(20):12799–12807. [link](https://doi.org/10.1021/acs.analchem.9b02354)
 - <a id="lg94"></a>Lewis, D. D.; Gale, W. A. *A sequential algorithm for training text
   classifiers.* Proceedings of the 17th Annual International ACM SIGIR Conference, 1994,
   3–12. [link](https://doi.org/10.1007/978-1-4471-2099-5_1)
@@ -5014,6 +5074,13 @@ engine found, and leave the rest of the table alone.
 - <a id="da19"></a>Domingo-Almenara, X. et al. *Autonomous METLIN-guided in-source
   fragment annotation for untargeted metabolomics.* Anal. Chem. 2019, 91(5):3246–3253.
   [link](https://doi.org/10.1021/acs.analchem.8b03126)
+- <a id="bro16"></a>Broeckling, C. D. et al. *Enabling efficient and confident annotation of
+  LC-MS metabolomics data through MS1 spectrum and time prediction.* Anal. Chem. 2016,
+  88(18):9226–9234. [link](https://doi.org/10.1021/acs.analchem.6b02479)
+- <a id="wl68"></a>Weisfeiler, B. Yu.; Leman, A. A. *The reduction of a graph to canonical form
+  and the algebra which appears therein* (in Russian). Nauchno-Tekhnicheskaya Informatsiya,
+  Ser. 2, 1968, 9:12–16.
+  [English translation](https://www.iti.zcu.cz/wl2018/pdf/wl_paper_translation.pdf)
 - <a id="sch14"></a>Schymanski, E. L. et al. *Identifying small molecules via high
   resolution mass spectrometry: communicating confidence.* Environ. Sci. Technol. 2014,
   48(4):2097–2098. [link](https://pubs.acs.org/doi/10.1021/es5002105)
@@ -5021,6 +5088,10 @@ engine found, and leave the rest of the table alone.
   Ehn, M.; Kurtén, T. *Modeling the charging of highly oxidized cyclohexene ozonolysis
   products using nitrate-based chemical ionization.* J. Phys. Chem. A 2015,
   119(24):6339–6345. [link](https://doi.org/10.1021/acs.jpca.5b01818)
+- <a id="bia19"></a>Bianchi, F. et al. *Highly oxygenated organic molecules (HOM) from
+  gas-phase autoxidation involving peroxy radicals: a key contributor to atmospheric
+  aerosol.* Chem. Rev. 2019, 119(6):3472–3509.
+  [link](https://doi.org/10.1021/acs.chemrev.8b00395)
 - <a id="wa21"></a>Wang, M.; He, X.-C.; Finkenzeller, H.; Iyer, S.; Chen, D.; Shen, J.;
   Simon, M.; Hofbauer, V.; Kirkby, J.; Curtius, J.; Maier, N.; Kurtén, T.; Worsnop, D. R.;
   Kulmala, M.; Rissanen, M.; Volkamer, R.; Tham, Y. J.; Donahue, N. M.; Sipilä, M.
@@ -5211,6 +5282,13 @@ engine found, and leave the rest of the table alone.
 - <a id="jef46"></a>Jeffreys, H. *An invariant form for the prior probability in
   estimation problems.* Proc. R. Soc. Lond. A 1946, 186:453–461.
   [link](https://doi.org/10.1098/rspa.1946.0056)
+- <a id="jef61"></a>Jeffreys, H. *Theory of Probability*, 3rd ed. Clarendon Press, Oxford,
+  1961; appendix B (the scale of evidence).
+- <a id="sto02"></a>Storey, J. D. *A direct approach to false discovery rates.* J. R. Stat.
+  Soc. B 2002, 64(3):479–498. [link](https://doi.org/10.1111/1467-9868.00346)
+- <a id="cp34"></a>Clopper, C. J.; Pearson, E. S. *The use of confidence or fiducial limits
+  illustrated in the case of the binomial.* Biometrika 1934, 26(4):404–413.
+  [link](https://doi.org/10.1093/biomet/26.4.404)
 - <a id="ber11"></a>Bertram, T. H.; Kimmel, J. R.; Crisp, T. A.; Ryder, O. S.; Yatavelli,
   R. L. N.; Thornton, J. A.; Cubison, M. J.; Gonin, M.; Worsnop, D. R. *A
   field-deployable, chemical ionization time-of-flight mass spectrometer.* Atmos. Meas.
@@ -5302,5 +5380,17 @@ engine found, and leave the rest of the table alone.
 [mw47]: #mw47
 [ww40]: #ww40
 [lac17]: #lac17
-[mei16]: #mei16
+[bgw11]: #bgw11
 [mt93]: #mt93
+[aud03]: #aud03
+[wang12]: #wang12
+[tie21]: #tie21
+[jkb94]: #jkb94
+[kuh12]: #kuh12
+[dc19]: #dc19
+[bro16]: #bro16
+[wl68]: #wl68
+[bia19]: #bia19
+[jef61]: #jef61
+[sto02]: #sto02
+[cp34]: #cp34
