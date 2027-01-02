@@ -1822,6 +1822,13 @@ upgrade has got. Correct a wrong instrument in that machine's `config.toml`
 and restart its agent - the server takes the agent's word for what it
 watches, so correcting it anywhere else would not stick.
 
+The token opens what an upload needs and nothing else: uploading raw files, the
+list of raw files, the server's version and the token's own renewal. Any other
+request with it is refused with a 401, whatever role the machine account has. A
+script that borrowed an agent's token to read or change data stops working for
+that reason, and needs a personal token instead
+([authorization.md](authorization.md#access-tokens)).
+
 Two consequences worth knowing before an upgrade:
 
 - **Revoking is per machine.** Revoking a device deactivates its machine account

@@ -461,6 +461,8 @@ def api_route(
                            If set to True, the endpoint is accessible via a Bearer token of any allowed service in addition
                            to standard JWT authentication. A tuple of service names opens it to those services' tokens
                            only, e.g. ``token_access=("file-converter",)``; any other service's token is refused with 401.
+                           A service with a route list of its own (``SERVICE_ROUTES`` in
+                           ``api/new/auth/access_token/service_routes.py``) also needs the route on that list.
     :type token_access: bool | tuple[str, ...], optional
     :param public: Flag to explicitly mark route as public (no auth)
     :type public: bool, optional

@@ -423,3 +423,45 @@ async def test_a_request_without_a_version_clears_the_stored_one(
     row = next(d for d in devices if d["device_id"] == device_id)
     assert row["last_seen_version"] is None
     assert row["last_seen_at"] is not None
+
+
+#: A batch that does not exist: a request let through the token check goes on
+#: to look it up, and answers something other than the check's 401.
+_BATCH_URL = "/api/sample/batches/no-such-batch"
+
+
+@pytest.mark.asyncio
+async def test_a_device_token_reaches_no_route_but_the_agents_own(
+    public_client, editor_client, fake_redis
+):
+    token, _ = await _pair(public_client, editor_client, "LISTED-PC")
+    headers = {"Authorization": f"Bearer {token}", "X-Service-Name": "file-agent"}
+
+    listing = await public_client.get("/api/sample/files", headers=headers)
+    renewed = await public_client.post("/api/auth/devices/token", headers=headers)
+    deleted = await public_client.delete(_BATCH_URL, headers=headers)
+    workspaces = await public_client.get("/api/workspaces", headers=headers)
+
+    assert listing.status_code == 200, listing.text
+    assert renewed.status_code == 200, renewed.text
+    assert deleted.status_code == 401, deleted.text
+    assert workspaces.status_code == 401, workspaces.text
+
+
+@pytest.mark.asyncio
+async def test_a_personal_token_is_not_bound_by_the_agents_list(
+    public_client, editor_client
+):
+    minted = await editor_client.post(
+        "/api/auth/access_token/regenerate", json={"service_name": "mascope_sdk"}
+    )
+    headers = {
+        "Authorization": f"Bearer {minted.json()['access_token']}",
+        "X-Service-Name": "mascope_sdk",
+    }
+
+    deleted = await public_client.delete(_BATCH_URL, headers=headers)
+    workspaces = await public_client.get("/api/workspaces", headers=headers)
+
+    assert deleted.status_code in (403, 404), deleted.text
+    assert workspaces.status_code == 200, workspaces.text

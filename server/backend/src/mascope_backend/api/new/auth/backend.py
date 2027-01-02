@@ -12,6 +12,9 @@ from fastapi_users.authentication import (
 )
 from rich.pretty import pretty_repr
 
+from mascope_backend.api.new.auth.access_token.service_routes import (
+    service_may_call,
+)
 from mascope_backend.api.new.auth.access_token.util import (
     resolve_token_context,
 )
@@ -157,13 +160,25 @@ async def get_enabled_backends(request: Request) -> list[AuthenticationBackend]:
         # Check if the endpoint allows for token access, and, where it is
         # narrowed to some services (api_route's token_access=("...",)), for
         # this token's service. A route stamped without the narrowing (the tus
-        # upload routes) has no token_services and is open to every service.
+        # upload routes) has no token_services and is not narrowed by it.
         token_services = getattr(route_func, "token_services", None)
         if hasattr(route_func, "token_access") and route_func.token_access:
             if token_services is not None and token_service_name not in token_services:
                 runtime.logger.info(
                     f"This endpoint is not configured for {token_service_name} "
                     f"access, only for {', '.join(sorted(token_services))}."
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Access denied. Resource is not available, please contact your administrator.",
+                )
+            # The same question from the token's side: a service with a list
+            # of routes of its own (SERVICE_ROUTES) reaches no other.
+            if not service_may_call(
+                token_service_name, request.app, request.method, route_func
+            ):
+                runtime.logger.info(
+                    f"This endpoint is not among the routes of {token_service_name}."
                 )
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
