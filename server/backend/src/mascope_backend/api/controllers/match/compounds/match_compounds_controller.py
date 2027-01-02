@@ -1,4 +1,3 @@
-import pandas as pd
 from sqlalchemy import (
     delete,
     select,
@@ -8,7 +7,9 @@ from mascope_backend.api.controllers.match.lib.match_upsert import (
     bulk_upsert_match_level,
     row_value,
 )
-from mascope_backend.api.controllers.match.lib.match_util import deduplicate_match_df
+from mascope_backend.api.controllers.match.lib.match_util import (
+    one_collection_per_match,
+)
 from mascope_backend.api.controllers.match.lib.match_write_lock import (
     acquire_match_write_locks,
 )
@@ -19,8 +20,11 @@ from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
-from mascope_backend.api.lib.utils import strings_json_safe
+from mascope_backend.api.lib.sorting import (
+    count_rows,
+    order_by_clauses,
+    order_distinct_on,
+)
 from mascope_backend.api.models.match.compounds.match_compound_pydantic_model import (
     MatchCompoundBase,
     MatchCompoundSortColumn,
@@ -59,11 +63,11 @@ async def get_match_compounds(
     1. Construct the base query for fetching match compounds from the database.
     2. Apply filters based on provided sample item ID, sample batch ID, target compound ID, and match category.
     3. Optionally join with the TargetCompound and TargetCollection tables if related data is requested.
+       If deduplication is requested with the collections, keep one row per compound and sample.
     4. Count the total entries that match the criteria for pagination purposes, before sorting.
     5. Apply sorting if a sort column and order are specified.
     6. Limit the query for pagination and fetch the results.
     7. Format the fetched data into a dictionary for the response.
-    8. If deduplication is requested and `show_target_collection` is True, deduplicate the compounds.
 
     :param sample_item_id: Filter matches by the associated sample item's ID, defaults to None.
     :type sample_item_id: str | None, optional
@@ -155,8 +159,15 @@ async def get_match_compounds(
                     TargetCollection.target_collection_name,
                     TargetCollection.target_collection_type,
                 )
-                .distinct()
             )
+            if deduplicate:
+                query = one_collection_per_match(
+                    query,
+                    MatchCompound.target_compound_id,
+                    MatchCompound.sample_item_id,
+                )
+            else:
+                query = query.distinct()
 
         # Step 4: Count total, before ordering (count_rows says why)
         total = await count_rows(session, query)
@@ -166,7 +177,13 @@ async def get_match_compounds(
         # its pages neither repeat nor skip a row (order_by_clauses says why).
         # With show_target_collection a match is listed once per collection,
         # so the collection follows its id.
-        if sort or limit is not None:
+        if deduplicate and show_target_collection:
+            # Listed once, in the order of its ids until a sort is named.
+            if sort:
+                query = order_distinct_on(
+                    query, MatchCompound, sort, order, MatchCompoundSortColumn
+                )
+        elif sort or limit is not None:
             extra = (
                 [TargetCompoundInTargetCollection.target_collection_id]
                 if show_target_collection
@@ -209,18 +226,6 @@ async def get_match_compounds(
             match_compound_data["target_collection_name"] = row.target_collection_name
             match_compound_data["target_collection_type"] = row.target_collection_type
         data.append(match_compound_data)
-
-    # Step 8: Deduplicate if requested and `show_target_collection` is True
-    if deduplicate and show_target_collection:
-        data_df = pd.DataFrame(data)
-        data_df = deduplicate_match_df(
-            data_df, id_keys=("target_compound_id", "sample_item_id")
-        )
-        # Nullable label columns come back as NaN under pandas 3's str dtype,
-        # which starlette cannot serialize.
-        data = strings_json_safe(data_df).to_dict(orient="records")
-        # Update total after deduplication
-        total = len(data)
 
     return {
         "message": "Match compounds retrieved successfully",
