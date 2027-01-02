@@ -417,13 +417,23 @@ def _measured_movements(path: str, mtime_ns: int, size: int) -> tuple[Movement, 
             acquisition.calibration,
             acquisition.mz_axis()[0],
         )
+    periods = acquisition.calibration.periods
     _log.info(
         "%s: the peaks moved in %d of %d cycles, over %d calibration periods",
         Path(path).name,
         sum(movement != STILL for movement in movements),
         len(movements),
-        len(acquisition.calibration.periods),
+        len(periods),
     )
+    unconfirmed = [p for p in periods if not movements[p.start].agreed]
+    if unconfirmed:
+        _log.warning(
+            "%s: how far the peaks moved in %d calibration periods is not clear, "
+            "so their %d cycles are used as they are",
+            Path(path).name,
+            len(unconfirmed),
+            sum(period.stop - period.start for period in unconfirmed),
+        )
     return tuple(movements)
 
 

@@ -17,7 +17,7 @@ over the reference period's bins by overlap.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -54,12 +54,20 @@ CENTRE_ERROR_FWHM = 0.02
 #: line level where the ions are too close together to give it a slope.
 SCALE_CHANGE = 1e-4
 
-#: From this many errors off the line, an ion counts for less.
-HUBER_ERRORS = 1.5
+#: An ion further off a line than this many errors does not agree with it. An ion
+#: is not always followed right: where the larger of two isobars changes between
+#: periods, the other one is found.
+MAX_ERRORS = 3.0
 
-#: When half the ions are further off the line than this many errors, they did
-#: not move together, and the line says nothing.
-MAX_MEDIAN_ERRORS = 3.0
+#: The fewest ions that have to agree on a line, and they have to be more than half
+#: of those followed. Two ions are always on one, and a far ion followed wrongly
+#: can be on one with two that are close together.
+LINE_IONS = 4
+
+#: With fewer ions than that a period can only have moved as a whole. That takes
+#: this many at the least, as a single ion has nothing to confirm it, and every one
+#: of them has to agree.
+LEVEL_IONS = 2
 
 #: A period that moved less than this is left as it is [bins]. Sharing a bin's
 #: counts over two widens a peak too: moving it by a part ``d`` of a bin adds
@@ -76,10 +84,14 @@ class Movement:
     """
     How far a period's spectra lie from the reference period's: what the
     reference has at bin ``x``, the period has at ``x + offset + slope * x``.
+
+    :param agreed: False when ions of the period moved but do not agree on a
+        movement. The period is then left as it is.
     """
 
     offset: float = 0.0
     slope: float = 0.0
+    agreed: bool = field(default=True, compare=False)
 
     def at(self, bins):
         """The displacement of what the reference has at ``bins`` [bins]."""
@@ -88,6 +100,9 @@ class Movement:
 
 #: The movement of a period that did not move.
 STILL = Movement()
+
+#: What is done with a period whose ions moved and do not agree on how.
+UNCONFIRMED = Movement(agreed=False)
 
 
 class Resampling:
@@ -202,6 +217,10 @@ def _ions(spectrum: np.ndarray, first_bin: int) -> list[_Ion]:
         if fwhm is None:
             continue
         centre, counts = _centre(spectrum, top, fwhm)
+        # A peak across the end of a part is the tallest of the next one too, and
+        # counted twice it would confirm itself.
+        if ions and centre - ions[-1].centre < fwhm:
+            continue
         if counts >= MIN_COUNTS:
             ions.append(_Ion(centre, fwhm, counts))
     return ions
@@ -282,9 +301,12 @@ def _movement(
     if not found:
         return STILL
     bins, moved, error = np.array(found).T
-    movement, off = _line(bins, moved, error)
-    if np.median(np.abs(off)) > MAX_MEDIAN_ERRORS:
-        return STILL
+    movement = _line(bins, moved, error)
+    if movement is None:
+        # Ions that are where they were, to within their errors, are no sign of a
+        # movement that was missed.
+        astray = np.abs(moved) > np.maximum(MAX_ERRORS * error, LEAST_MOVEMENT)
+        return UNCONFIRMED if astray.any() else STILL
     # Judged where there are ions, and not where the line only runs on.
     if np.abs(movement.at(bins)).max() < LEAST_MOVEMENT:
         return STILL
@@ -306,29 +328,37 @@ def _lag(
     return int(alike.argmax()) - reach
 
 
-def _line(
-    bins: np.ndarray, moved: np.ndarray, error: np.ndarray
-) -> tuple[Movement, np.ndarray]:
+def _line(bins: np.ndarray, moved: np.ndarray, error: np.ndarray) -> Movement | None:
     """
-    The line through the ions' displacements, and how many errors each is off it.
+    The line through the displacements of the ions that agree on one, None when
+    too few do.
 
-    Least squares with Huber's weights, so that an ion which is not followed
-    right, or is two ions, does not carry the line with it. The slope is held
-    near zero by ``SCALE_CHANGE``.
+    Every line through two of the ions is tried, and the one with the others
+    nearest to it is taken, an ion that is ``MAX_ERRORS`` off or more counting the
+    same however far off it is. A fit to all the ions would be drawn to one that
+    is not followed right, the more so the further it is from the rest.
+
+    The line is then fitted to the ions that agree with it, its slope held near
+    zero by ``SCALE_CHANGE``.
     """
     weight = 1 / error**2
-    for _ in range(100):
-        middle = np.average(bins, weights=weight)
+    if bins.size < LINE_IONS:
         level = np.average(moved, weights=weight)
-        x = bins - middle
-        slope = (weight * x * (moved - level)).sum() / (
-            (weight * x**2).sum() + 1 / SCALE_CHANGE**2
-        )
-        off = (moved - level - slope * x) / error
-        before = weight
-        weight = (
-            np.minimum(1.0, HUBER_ERRORS / np.maximum(np.abs(off), 1e-9)) / error**2
-        )
-        if np.allclose(weight, before, rtol=1e-6, atol=0.0):
-            break
-    return Movement(float(level - slope * middle), float(slope)), off
+        agree = np.abs(moved - level) < MAX_ERRORS * error
+        together = bins.size >= LEVEL_IONS and agree.all()
+        return Movement(float(level)) if together else None
+    one, other = np.triu_indices(bins.size, 1)
+    slopes = (moved[other] - moved[one]) / (bins[other] - bins[one])
+    lines = moved[one, None] + slopes[:, None] * (bins - bins[one, None])
+    off = np.minimum(np.abs(moved - lines) / error, MAX_ERRORS)
+    agree = off[(off**2).sum(axis=1).argmin()] < MAX_ERRORS
+    if agree.sum() < LINE_IONS or agree.sum() <= bins.size / 2:
+        return None
+    bins, moved, weight = bins[agree], moved[agree], weight[agree]
+    middle = np.average(bins, weights=weight)
+    level = np.average(moved, weights=weight)
+    x = bins - middle
+    slope = (weight * x * (moved - level)).sum() / (
+        (weight * x**2).sum() + 1 / SCALE_CHANGE**2
+    )
+    return Movement(float(level - slope * middle), float(slope))

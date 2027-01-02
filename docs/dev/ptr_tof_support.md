@@ -289,14 +289,25 @@ for both generations:
    need not be a pair that any cycle had.
 2. **Movement.** The tallest peak in each of 32 equal parts of the axis is looked for in the
    summed spectrum of every other period (up to ten cycles of each). A line in the bin is fitted
-   to how far they moved, robustly. Two calibrations of the form `a·√m + b` differ by such a line
+   to how far they moved. Two calibrations of the form `a·√m + b` differ by such a line
    and no more. The stored pairs only say how far to look.
 3. **Resampling.** The counts of a period that moved are shared out over the reference's bins by
    overlap, so none is made or lost. Those that land before the first bin the reader keeps
    (m/z 10) or past the last bin are left out, as the reader leaves out the raw ones there.
 4. **When nothing is done.** A file with one calibration is not measured. A period that moved by
    less than half a bin stays as it is, since sharing a bin's counts over two would widen its
-   peaks more than the movement does. So does one whose ions disagree.
+   peaks more than the movement does. So does one whose ions do not agree on a movement, and the
+   log says so when any of them did move.
+
+**The ions have to confirm the movement among themselves**, as one of them can be followed wrongly:
+where the larger of two isobars changes between periods, the other one is found. A line takes at
+least four ions that agree on it within three errors, and more than half of those followed. The
+ions that do not agree take no part in it. With two or three ions the period can only move as a
+whole, and all of them have to agree. A single ion moves nothing. So a file of few ions whose peaks
+stretch is left as it is. Both real files have 14 ions or more to follow, and each of their periods
+is clear. In a simulation where m/z 69.034 and 69.070 change places and nothing moved, one to four
+followed ions leave the period where it is. A robust fit to all of them put m/z 300 up to 166 bins
+off.
 
 The width of a peak in the sum, as a Gaussian's FWHM in bins with the standard error of the fit:
 
@@ -314,8 +325,8 @@ The width of a peak in the sum, as a Gaussian's FWHM in bins with the standard e
 | Fixture | 137.133 | 22.2 ± 1.8 | 22.2 ± 1.8 | 22.2 ± 1.8 |
 
 Aligned on the stored pairs, file A would lose a third of its resolution at m/z 30 and 59. On
-these two files the raw bins alone would do as well as the peaks: one of file A's three periods is
-moved, by 0.5 to 0.9 bins, and 3 of file B's 81, by less than a bin. The alignment is there for a
+these two files the raw bins alone would do as well as the peaks: two of file A's three periods are
+moved and 5 of file B's 81, all by about a bin or less. The alignment is there for a
 file whose peaks do step, which so far only the synthetic ones do. It is also what keeps such a
 file from being read on trust in its calibrations. Movement inside a period is not followed.
 
