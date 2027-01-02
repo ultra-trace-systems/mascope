@@ -441,6 +441,19 @@ def test_a_refused_step_back_keeps_the_hold_on_the_newer_release(stack, cli_runn
     assert "--auto holds" not in stack.errors[0]
 
 
+def test_a_refused_release_replaces_the_record_of_an_older_one(stack, cli_runner):
+    au.record_failure(stack.root, "v1.18.0", _OLD_HEAD, "migration")
+    _move_tag(stack)
+
+    assert _by_hand(cli_runner, "--version", _TAG).exit_code == 1
+
+    pending = au.load_pending(stack.root)
+    assert (pending.version, pending.kind) == (_TAG, "fast")
+    assert pending.failed_at
+    assert f"--auto holds {_TAG}" in stack.errors[0]
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+
+
 def test_a_refused_candidate_keeps_the_hold_on_the_latest_release(stack, cli_runner):
     """`--auto` never installs a candidate; it would reinstall the failed release."""
     au.record_failure(stack.root, _TAG, _HEAD, "fast")
@@ -548,6 +561,70 @@ def test_the_manifest_comes_from_the_configured_repository(stack, cli_runner):
     stack.setenv("MASCOPE_UPDATE_REPO", "example/fork")
     _by_hand(cli_runner, "--version", _TAG)
     assert repos == [prod_main._DEFAULT_UPDATE_REPO, "example/fork"]
+
+
+# --- docker or the database does not answer once the images are pulled ---
+
+# The database's revision, and what a container runs.
+_SLOW = pytest.mark.parametrize("slow", ["exec", "inspect"])
+
+
+@_SLOW
+@pytest.mark.parametrize("was_here", [False, True])
+def test_auto_refuses_a_moved_tag_without_an_answer(stack, slow, was_here):
+    _move_tag(stack)
+    if was_here:
+        stack.docker.pull(f"{_BACKEND}:{_TAG}")
+    stack.docker.takes = {slow: 31}
+
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+
+    unclassified, refused = stack.errors
+    assert f"'docker {slow}' did not answer within 30 s" in unclassified
+    assert "refused" in refused and _MOVED in refused
+    pending = au.load_pending(stack.root)
+    assert pending.version == _TAG and pending.failed_at
+
+
+def test_auto_puts_the_tag_back_without_an_answer_of_the_database(stack):
+    _run_the_release(stack)
+    _move_tag(stack)
+    stack.docker.takes = {"exec": 31}
+
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+
+    assert stack.docker.tags[f"{_BACKEND}:{_TAG}"] == f"id-{_BUILT[_BACKEND]}"
+
+
+@_SLOW
+def test_auto_without_an_answer_holds_no_release_whose_images_match(stack, slow):
+    stack.docker.takes = {slow: 31}
+
+    assert _auto(stack) == (au.AUTO_ERROR, [])
+
+    assert len(stack.errors) == 1
+    assert au.load_pending(stack.root) is None
+    stack.docker.takes = {}
+    assert _auto(stack) == (au.AUTO_OK, ["pull", "up", "ps"])
+
+
+@_SLOW
+@pytest.mark.parametrize("was_here", [False, True])
+def test_a_check_without_an_answer_reports_a_moved_image(
+    stack, cli_runner, tmp_path, slow, was_here
+):
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(stack.manifest), encoding="utf-8")
+    _move_tag(stack)
+    if was_here:
+        stack.docker.pull(f"{_BACKEND}:{_TAG}")
+    stack.docker.takes = {slow: 31}
+
+    result = _by_hand(cli_runner, "--check", "--manifest", str(path))
+
+    assert result.exit_code == preflight.ERROR_EXIT_CODE
+    assert "did not answer" in stack.errors[0]
+    assert "would be refused" in stack.errors[1]
 
 
 # --- a pull that fails halfway ---
