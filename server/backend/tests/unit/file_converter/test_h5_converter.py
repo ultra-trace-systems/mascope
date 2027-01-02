@@ -301,6 +301,72 @@ def test_one_worker_converts_the_files_of_both(streams, server):
         assert np.abs(found.mz.values / mz - 1).min() < 2e-5
 
 
+#: What a TofDaq file's spectra, times and settings cannot be read without.
+ATTRIBUTES = (
+    "Configuration File, IonMode, NbrWaveforms, FullSpectra/SampleInterval, "
+    "FullSpectra/Single Ion Signal, FullSpectra/MassCalibMode, "
+    "FullSpectra/MassCalibration nbrParameters, TimingData/AcquisitionTimeZero, "
+    "TimingData/TofPeriod"
+)
+
+
+def _only_ion_mode_lost(path):
+    with h5py.File(path, "r+") as h5_file:
+        del h5_file.attrs["IonMode"]
+
+
+def _only_timing_lost(path):
+    with h5py.File(path, "r+") as h5_file:
+        del h5_file["TimingData"]
+
+
+@pytest.mark.parametrize(
+    "lose, missing",
+    [
+        (_without_attributes, ATTRIBUTES),
+        (_only_ion_mode_lost, "IonMode"),
+        (_only_timing_lost, "the group TimingData"),
+    ],
+)
+def test_a_file_that_lost_its_attributes_is_refused_by_name(
+    streams, server, lose, missing
+):
+    """The uploader is told every one that is missing, and not the one h5py
+    was asked for first."""
+    path = _tofdaq(streams / "PtrTof_2026.01.01-12h00m00s_repacked.h5", ptr=True)
+    lose(path)
+    converter = H5Converter(
+        socket_client=server.client, file_queue=Queue(), shutdown_event=Event()
+    )
+
+    converter.convert(path)
+
+    ((_, told),) = [e for e in server.events if e[0] == "file_processing_error"]
+    assert told["error"] == (
+        f"The file lacks what a TofDaq file is read by: {missing}. A program that "
+        "copied or repacked the file may have left them out; upload it as the "
+        "acquisition software wrote it."
+    )
+    assert (streams / "failed_files" / Path(path).name).exists()
+    assert server.records == []
+
+
+def test_a_failure_of_another_kind_keeps_its_own_words(tmp_path, server):
+    """A file with all of them, but without a dataset."""
+    path = _tofdaq(tmp_path / "Tof_2026.01.01-12h00m00s_no_axis.h5")
+    with h5py.File(path, "r+") as h5_file:
+        del h5_file["FullSpectra/MassAxis"]
+    converter = H5Converter(
+        socket_client=server.client, file_queue=Queue(), shutdown_event=Event()
+    )
+
+    converter.convert(path)
+
+    ((_, told),) = [e for e in server.events if e[0] == "file_processing_error"]
+    assert "MassAxis" in told["error"]
+    assert "lacks" not in told["error"]
+
+
 def test_a_ptr_file_tofdaq_wrote_has_any_tofdaq_files_props(tmp_path):
     """The PTR groups change nothing of what is read."""
     converter = H5Converter(

@@ -26,6 +26,7 @@ from mascope_file.name import TOFWERK_H5, timestamp_from_filename
 from mascope_signal.noise import max_peak_snr
 from mascope_tofwerk.tofwerk import (
     NoScansRecordedError,
+    missing_from_file,
     open_h5_file,
     read_mz_calibration,
     recorded_scan_times,
@@ -333,6 +334,32 @@ class TofProcessor(BaseFileProcessor):
 
 class H5Processor(TofProcessor):
     """Read and process the h5 files of TOFWERK's TofDaq"""
+
+    def _get_sample_file_props(self) -> SampleFileProps:
+        """Extract the file's properties, saying what is missing where the file
+        lacks what they are read from.
+
+        :raises ValueError: When an attribute or a group is missing, with the
+            name of every one that is.
+        """
+        try:
+            return super()._get_sample_file_props()
+        except KeyError as e:
+            # h5py names the one it was asked for, in terms of its own
+            missing = self._missing_from_file()
+            if not missing:
+                raise
+            raise ValueError(
+                "The file lacks what a TofDaq file is read by: "
+                f"{', '.join(missing)}. A program that copied or repacked the "
+                "file may have left them out; upload it as the acquisition "
+                "software wrote it."
+            ) from e
+
+    @with_file_context
+    def _missing_from_file(self) -> list[str]:
+        """What the file lacks (:func:`~mascope_tofwerk.tofwerk.missing_from_file`)"""
+        return missing_from_file(self.file_handle)
 
     @property
     def source_format(self) -> str:
