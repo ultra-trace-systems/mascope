@@ -23,7 +23,11 @@ class SampleFileProps(BaseModel):
             "as text while OpenTFRaw parses them into typed scalars. Normalise "
             "per 'source' when analysing across a mixed corpus. The scans are "
             "sampled from every MS1 scan, so for a file with more than one scan "
-            "stream the summary mixes them; scan_streams holds one per stream."
+            "stream the summary mixes them; scan_streams holds one per stream. "
+            "An IoniTOF file has no trailer: its summary has keys of its own "
+            "('source' is 'ionitof'), among them 'conditions' of the PTR "
+            "reaction, 'reagent', 'primary_ions' and 'transmission' "
+            "(mascope_ionicon.metadata.get_acquisition_params)."
         ),
     )
 
@@ -51,7 +55,7 @@ class SampleFileProps(BaseModel):
             "followed the experiment carries none of those three and one "
             "stream per signature, whose key is its signature. A census "
             "stored only in .props: processing still pools every "
-            "MS1 scan of a polarity. Empty for TofDaq files, for files converted "
+            "MS1 scan of a polarity. Empty for TOF files, for files converted "
             "before the census existed, and when the reader cannot supply it."
         ),
     )
@@ -73,7 +77,7 @@ class SampleFileProps(BaseModel):
             "'extractor.params' say what computed it, so a document computed "
             "otherwise can be told apart and computed again. A measurement "
             "stored only in .props: Mascope never alters an m/z with it. "
-            "Empty for TofDaq files, for files converted before it existed or "
+            "Empty for TOF files, for files converted before it existed or "
             "with [backend] axis_fingerprint = 'off', and for a file with no "
             "scans."
         ),
@@ -105,7 +109,12 @@ class SampleFileProps(BaseModel):
 
     length: float = Field(description="Length of the sample file in seconds.")
 
-    method_file: str = Field(description="Method file name from the file.")
+    method_file: str | None = Field(
+        description=(
+            "Method file name from the file. None where the format names none, "
+            "as IoniTOF's does."
+        )
+    )
 
     mz_calibration: dict | None = Field(description="Mass calibration properties.")
 
@@ -179,7 +188,8 @@ class SampleFileProps(BaseModel):
         description=(
             "The instrument model the file names, as its reader reports it "
             "(a Thermo file's 'Model'). None where the file names none: a "
-            "TofDaq file records its digitizer, not its instrument, and a "
+            "TofDaq file records its digitizer, not its instrument. An IoniTOF "
+            "file's type and serial number are in acquisition_params alone. A "
             "file converted before the field existed has no value. Fills the "
             "instrument's own row, which outlives its files."
         ),

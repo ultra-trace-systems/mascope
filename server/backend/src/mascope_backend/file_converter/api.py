@@ -474,7 +474,8 @@ def create_instrument_config_db_record(
         "datetime_utc": _datetime_utc(sample_file_props),
         "peakshape": peakshape.model_dump(),
         "resolution_function": resolution_function,
-        "method_file": sample_file_props.method_file,
+        # The row's column takes no null, and a file may name no method
+        "method_file": sample_file_props.method_file or "",
     }
     if borrowed_from is not None:
         data["borrowed_from"] = borrowed_from

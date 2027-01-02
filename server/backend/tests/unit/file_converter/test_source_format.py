@@ -10,13 +10,18 @@ import pytest
 from mascope_backend.file_converter.base_processor import BaseFileProcessor
 from mascope_backend.file_converter.schema import SampleFileProps
 from mascope_file.name import IONICON_H5, THERMO_RAW, TOFWERK_H5
+from mascope_ionicon.processor import IoniconProcessor
 from mascope_thermo.processor import RawProcessor
 from mascope_tofwerk.processor import H5Processor
 
 
 @pytest.mark.parametrize(
     "processor, source_format",
-    [(H5Processor, "tofwerk_h5"), (RawProcessor, "thermo_raw")],
+    [
+        (H5Processor, "tofwerk_h5"),
+        (IoniconProcessor, "ionicon_h5"),
+        (RawProcessor, "thermo_raw"),
+    ],
 )
 def test_each_processor_records_the_format_it_reads(processor, source_format):
     assert processor.__new__(processor).source_format == source_format

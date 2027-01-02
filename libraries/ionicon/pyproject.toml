@@ -5,6 +5,7 @@ description = "Mascope's Ionicon PTR-TOF library"
 authors = [{ name = "Oskari Kausiala", email = "oskari.kausiala@ultratrace.eu" }]
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "mascope_file",
     "mascope_tofwerk",
     "dask",
     "h5py~=3.11",
