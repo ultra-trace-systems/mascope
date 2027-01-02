@@ -4635,9 +4635,13 @@ async def _undo(client, data: dict, row_id: str, formula: str):
     return response
 
 
-async def _give_run_levels(async_session_factory, data: dict) -> None:
+#: The rules' version a level of this scale names, as every run's does.
+THIS_SCALE = {"rules_version": 10}
+
+
+async def _give_run_levels(async_session_factory, data: dict, scale=THIS_SCALE) -> None:
     """The run states its rows' levels, the child's its M0's, and a reason."""
-    record = {"level": "4a", "evidence": "listed", "lift": "a standard"}
+    record = {"level": "4a", "evidence": "listed", "lift": "a standard", **scale}
     async with async_session_factory() as session:
         m0 = await session.get(PeakAssignment, data["m0_id"])
         m0.level = "4a"
@@ -4692,6 +4696,41 @@ async def test_an_undo_leaves_the_rows_equal_to_the_runs(
         row for row in listing.json()["data"] if row["peak_assignment_id"] == ids[0]
     ]
     assert (slim["source"], slim["manual_action"]) == ("database", None)
+
+
+@pytest.mark.asyncio
+async def test_an_undo_brings_no_level_of_an_older_scale_back(
+    editor_client, curated_run, async_session_factory
+):
+    """The edit was made before peaky's scale, and the undo comes after it: the
+    row's old level is kept apart, as a re-level keeps one, and its isotope
+    line shows that the row states none (MAS-1634)."""
+    await _give_run_levels(async_session_factory, curated_run, scale={})
+    ids = (curated_run["m0_id"], curated_run["child_id"])
+    body = {"action": "promote_alternative", "alternative_index": 0}
+    edit = await editor_client.patch(_url(curated_run, ids[0]), json=body)
+    assert edit.status_code == 200, edit.text
+
+    await _undo(editor_client, curated_run, ids[0], "C6H12O6")
+
+    m0, child = [await _row(async_session_factory, row_id) for row_id in ids]
+    assert (m0.source, m0.assigned_formula, m0.tier) == (
+        "database",
+        "C6H12O6",
+        "assigned",
+    )
+    assert m0.level is None and child.level is None
+    assert m0.provenance["identification_level_before"] == {
+        "level": "4a",
+        "evidence": "listed",
+        "lift": "a standard",
+    }
+    for row in (m0, child):
+        record = row.provenance["identification_level"]
+        assert (
+            record["evidence"] == "no level: put back with a level of an earlier scale"
+        )
+        assert record["lift"] == "assign the sample again"
 
 
 def _archived_readings(record: dict) -> dict:
@@ -4840,7 +4879,10 @@ async def test_undoing_a_second_hand_edit_restores_the_first_and_then_the_run(
         row.assigned_formula, row.ion_formula = "C9H9N", "C9H10N+"
         row.ionization_mechanism_id = curated_run["mechanism_id"]
         row.isotope_label, row.fit_score, row.level = "M0", 0.6, "5b"
-        row.provenance = {"evidence": 0.5, "identification_level": {"level": "5b"}}
+        row.provenance = {
+            "evidence": 0.5,
+            "identification_level": {"level": "5b", **THIS_SCALE},
+        }
         await session.commit()
     c13 = await _line_row(
         async_session_factory,

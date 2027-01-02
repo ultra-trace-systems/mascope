@@ -182,7 +182,7 @@ def inherited_level(owner_level: Optional[dict], owner_id: str) -> dict:
     # Copied, not stated: the owner's record was stated already, by the
     # engine or on an older scale, and an isotopologue only shows it. The
     # rules' version goes with it. A record of the older scale has none, and a
-    # re-level keeps the record that lacks it apart (``relevel.BEFORE``).
+    # re-level keeps the record that lacks it apart (:data:`BEFORE`).
     claim = owner_level.get("claim")
     version = owner_level.get("rules_version")
     return {
@@ -193,6 +193,45 @@ def inherited_level(owner_level: Optional[dict], owner_id: str) -> dict:
         **({"rules_version": version} if version is not None else {}),
         "inherited_from": owner_id,
     }
+
+
+#: Where a row keeps the level it stated on an older scale, beside the one this
+#: build derives, so nothing a run stated is lost (``relevel``).
+BEFORE = "identification_level_before"
+
+
+def of_an_older_scale(record: Any) -> bool:
+    """Whether a row's level record is of the scale before peaky's: it names no
+    rules' version, as every record of this scale does."""
+    return isinstance(record, dict) and record.get("rules_version") is None
+
+
+def keep_older_scale_apart(row: Any) -> None:
+    """Take a level of an older scale off a row that reads again what it read
+    before a person's edit (``row_archive.put_back``) or a batch's claim
+    (``batch_known_species.restore_row``): the state was kept on the day, and
+    that day may be before this scale. The level goes to :data:`BEFORE`, where a
+    re-level keeps one, and the row states none until its sample is assigned
+    again.
+
+    :param row: The row, its columns and its provenance put back; written into.
+    """
+    provenance = row.provenance if isinstance(row.provenance, dict) else {}
+    record = provenance.get(IDENTIFICATION_LEVEL)
+    if not of_an_older_scale(record):
+        return
+    row.provenance = {
+        **provenance,
+        IDENTIFICATION_LEVEL: {
+            "level": None,
+            "claim": scale.CLAIM_TENTATIVE,
+            "evidence": "no level: put back with a level of an earlier scale",
+            "lift": "assign the sample again",
+            "rules_version": RULES_VERSION,
+        },
+        BEFORE: record,
+    }
+    row.level = None
 
 
 #: What a record-made row whose competitors no run enumerated reads.
@@ -461,6 +500,7 @@ def level_fields(level: Any, provenance: Optional[dict]) -> dict:
 
 
 __all__ = [
+    "BEFORE",
     "CONTRACT_COLUMNS",
     "ENGINE_LEVELS",
     "IDENTIFICATION_LEVEL",
@@ -475,9 +515,11 @@ __all__ = [
     "inherited_level",
     "is_level",
     "is_stated",
+    "keep_older_scale_apart",
     "level_fields",
     "level_lines",
     "level_record",
     "level_rows",
     "members_level",
+    "of_an_older_scale",
 ]

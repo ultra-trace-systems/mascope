@@ -3916,8 +3916,10 @@ Nothing is relabelled. The release that brought peaky's rules (engine 0.6.0)
 changed what the letters mean, so a run levelled before it keeps its old
 level beside the new one (`provenance.identification_level_before`). A run
 made before its facts were recorded states no level after the script, and its
-summary says `needs_rerun`: assign its sample again to level it. A batch's
-own levels are stated again by its next pass of **Assign batch**.
+summary says `needs_rerun`: assign its sample again to level it. Undoing a
+hand edit made before the upgrade does not bring the old level back either:
+the peak states none until its sample is assigned again. A batch's own levels
+are stated again by its next pass of **Assign batch**.
 
 ### Instruments without a model
 
