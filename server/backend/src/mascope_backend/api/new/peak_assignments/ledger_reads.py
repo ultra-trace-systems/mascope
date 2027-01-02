@@ -42,6 +42,7 @@ from mascope_backend.api.new.peak_assignments.confidence_served import (
     served_p_correct,
 )
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
+from mascope_backend.api.new.peak_assignments.fluorine_facts import read_fluorine
 from mascope_backend.api.new.peak_assignments.fold_view import (
     derived_ledger,
     fold_detail,
@@ -438,6 +439,21 @@ def _manual_action(provenance: dict) -> str | None:
     return action if isinstance(action, str) else None
 
 
+def _row_scalars(record: dict, run_calibration: dict | None = None) -> dict:
+    """What a ledger row is served with beside its own columns: the scalars of
+    its provenance (:func:`_provenance_scalars`), and the 5b rules of the level
+    its facts name, which read its formula too (:func:`level_5b_facts`).
+
+    :param record: The row, with its ``provenance`` and ``assigned_formula``.
+    :param run_calibration: The run's ``confidence_calibration``.
+    """
+    provenance = record.get("provenance") or {}
+    return {
+        **_provenance_scalars(provenance, run_calibration),
+        "level_5b_facts": level_5b_facts(provenance, record.get("assigned_formula")),
+    }
+
+
 def _rule_records(provenance: dict) -> dict:
     """What the tiering rules recorded of a row, as the ledger serves it.
 
@@ -502,7 +518,6 @@ def _rule_records(provenance: dict) -> dict:
             if isinstance(separation, dict)
             else None
         ),
-        "level_5b_facts": level_5b_facts(provenance),
     }
 
 
@@ -519,22 +534,25 @@ LEVEL_5B_FACTS = (
 )
 
 
-def level_5b_facts(provenance: dict) -> list[str] | None:
+def level_5b_facts(provenance: dict, formula: str | None) -> list[str] | None:
     """The 5b rules a row's recorded facts name (:data:`LEVEL_5B_FACTS`),
     read off the facts, never off the level: what the card counts at 4 or
-    above, where any count is a break. None on a row with no facts record."""
+    above, where any count is a break. None on a row with no facts record.
+
+    :param provenance: The row's provenance.
+    :param formula: Its neutral: a refuted CF2 ladder is a 5b rule only where
+        the fluorine count was in doubt (``fluorine_facts.read_fluorine``).
+    """
     facts = provenance.get(PEAK_FACTS)
     if not isinstance(facts, dict):
         return None
     lines = ((facts.get("isotope_lines") or {}).get("source")) or {}
-    ladder = facts.get("cf2_ladder") or {}
     widened = (facts.get("competitors") or {}).get("widened") or {}
     z = provenance.get("mass_z")
     plausibility = provenance.get("plausibility")
     found = {
         "contradicted_own_lines": bool(lines.get("contradicted")),
-        "refuted_cf2_ladder": isinstance(ladder, dict)
-        and bool(ladder.get("refuted_by")),
+        "refuted_cf2_ladder": bool(read_fluorine(formula, facts).refuted_by),
         "outside_enumerable_space": isinstance(widened, dict)
         and widened.get("admitted") is False,
         "off_calibration": isinstance(z, (int, float)) and abs(z) > OFF_CALIBRATION_Z,
@@ -751,9 +769,8 @@ async def get_peak_assignments(
     data = []
     for row in rows:
         record = row._asdict()
-        record.update(
-            _provenance_scalars(record.pop("provenance", None), run_calibration)
-        )
+        record.update(_row_scalars(record, run_calibration))
+        record.pop("provenance", None)
         record["batch_peak_id"] = anchor_by_peak.get(str(record.get("sample_peak_id")))
         data.append(record)
     # What each row's target compound declares, beside what a list calls its
@@ -1009,7 +1026,7 @@ async def get_peak_assignment_detail(
     # scalars are carried here too and a client can treat it as a drop-in
     # replacement.
     record.update(detail_with_calibration(record, run_calibration))
-    record.update(_provenance_scalars(record["provenance"], run_calibration))
+    record.update(_row_scalars(record, run_calibration))
     async with async_session() as session:
         await with_target_listings(session, [record])
     return {

@@ -2384,10 +2384,13 @@ def read_rule_records(
         ]
         return pd.DataFrame(records, columns=RULE_RECORD_COLUMNS), True
     provenance = read_provenance(client, sample_id, ids)
+    formulas = dict(
+        zip(ledger["peak_assignment_id"].astype(str), ledger["assigned_formula"])
+    )
     records = [
         {
             "a_assignment_id": row_id,
-            **metrics.provenance_columns(record),
+            **metrics.provenance_columns(record, formulas.get(row_id)),
             "a_detail_failed": record is None,
         }
         for row_id, record in provenance.items()

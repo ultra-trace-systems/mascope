@@ -23,7 +23,10 @@ from mascope_backend.api.new.peak_assignments.confidence_served import (
     served_p_correct,
     serves_p_correct,
 )
-from mascope_backend.api.new.peak_assignments.ledger_reads import _provenance_scalars
+from mascope_backend.api.new.peak_assignments.ledger_reads import (
+    _provenance_scalars,
+    _row_scalars,
+)
 from mascope_backend.api.new.peak_assignments.model_readers import (
     detail_with_calibration,
     provenance_with_calibration,
@@ -322,7 +325,8 @@ class TestTheRuleRecordsOnTheLedger:
 _EVERY_5B_FACT = {
     "peak_facts": {
         "isotope_lines": {"source": {"contradicted": True}},
-        "cf2_ladder": {"refuted_by": ["13C"]},
+        "fluorine": {"f": 4, "confirmed_by": [], "unconfirmed": True},
+        "cf2_ladder": {"refuted_by": {"by": "13c_line"}},
         "competitors": {"widened": {"admitted": False}},
     },
     "mass_z": -6.5,
@@ -335,8 +339,13 @@ class TestTheLevelOnTheLedger:
     contract's three, and the 5b rules its facts name, which the card's G15
     counts at 4 or above."""
 
+    @staticmethod
+    def named(provenance, formula="C6H8F4O2"):
+        row = {"assigned_formula": formula, "provenance": provenance}
+        return _row_scalars(row)["level_5b_facts"]
+
     def test_every_5b_rule_its_facts_name(self):
-        assert _provenance_scalars(dict(_EVERY_5B_FACT))["level_5b_facts"] == [
+        assert self.named(dict(_EVERY_5B_FACT)) == [
             "contradicted_own_lines",
             "refuted_cf2_ladder",
             "outside_enumerable_space",
@@ -344,22 +353,27 @@ class TestTheLevelOnTheLedger:
             "plausibility_floor",
         ]
 
+    def test_a_perfluoro_acids_refuted_ladder_is_none_of_them(self):
+        assert "refuted_cf2_ladder" not in self.named(dict(_EVERY_5B_FACT), "C4HF7O2")
+
     def test_facts_that_name_none(self):
         provenance = {
             "peak_facts": {
                 "isotope_lines": {"source": {"contradicted": False}},
-                "cf2_ladder": {"refuted_by": []},
+                "fluorine": {"f": 4, "confirmed_by": [], "unconfirmed": True},
+                "cf2_ladder": {"refuted_by": None},
                 "competitors": {"widened": {"admitted": True}},
             },
             # At the line: z of 6 and the floor itself are no rule's.
             "mass_z": 6.0,
             "plausibility": 0.1,
         }
-        assert _provenance_scalars(provenance)["level_5b_facts"] == []
+        assert self.named(provenance) == []
 
     def test_a_row_with_no_facts_record_names_none_at_all(self):
         # Not measured, not "nothing found": a run before the facts.
-        assert _provenance_scalars({"mass_z": 9.0})["level_5b_facts"] is None
+        assert self.named({"mass_z": 9.0}) is None
+        assert self.named(None) is None
 
     def test_the_contract_columns_come_off_the_level_record(self):
         record = {
@@ -436,16 +450,20 @@ _RULE_SHAPES = {
 }
 
 
+#: A neutral whose fluorine the 5b rules doubt, and an acid of the perfluoro
+#: series, whose fluorine they do not.
+@pytest.mark.parametrize("formula", ["C6H8F4O2", "C4HF7O2"])
 @pytest.mark.parametrize("provenance", _RULE_SHAPES.values(), ids=list(_RULE_SHAPES))
-def test_the_card_reads_off_the_ledger_what_it_read_off_the_detail(provenance):
-    """The gate card read these four from each row's detail provenance; it now
+def test_the_card_reads_off_the_ledger_what_it_read_off_the_detail(provenance, formula):
+    """The gate card read these five from each row's detail provenance; it now
     reads them off the ledger where the server serves them. Both reads must
     give the card the same columns, or a card's readings would move with the
     server it ran against rather than with the engine."""
     metrics = _card_metrics()
-    assert metrics.ledger_columns(
-        _provenance_scalars(dict(provenance))
-    ) == metrics.provenance_columns(dict(provenance))
+    row = {"assigned_formula": formula, "provenance": dict(provenance)}
+    assert metrics.ledger_columns(_row_scalars(row)) == metrics.provenance_columns(
+        dict(provenance), formula
+    )
 
 
 def test_g12_knows_every_escape_of_the_tiering_rule():

@@ -95,7 +95,9 @@ from mascope_tools.composition.utils import parse_composition
 #: peaky's Low/Good boundary, 0.80, where 9 read Mascope's candidate band; and
 #: the split asked in the level's space, where 9 asked it in the search grid.
 #: 11 (MAS-1987): a radical only the formula search names, in an ion with an odd
-#: electron, held at 5a, where 10 read it 4c at most.
+#: electron, held at 5a, where 10 read it 4c at most; and the fluorine rules
+#: asked of the counts peaky asks them of (``fluorine_facts.read_fluorine``),
+#: where 10 asked a perfluorocarboxylic acid too.
 #: Up to 8 the level was Mascope's own derivation (rivals on the measured
 #: shortlist, the split from the cross-channel pass), on letters that are not
 #: the same letters for the same evidence: such a level is re-derived from its
@@ -273,7 +275,8 @@ class PairFacts:
         either (``cluster_partner.settle``).
     :ivar plausibility: The reading's stored plausibility, or None.
     :ivar mass_z: The largest absolute mass z over the pair's files, or None.
-    :ivar refuted_ladder: What refutes its CF2 ladder, or empty.
+    :ivar refuted_ladder: What refutes its unconfirmed fluorine's CF2 ladder,
+        or empty.
     :ivar exempt: Whether a list names the formula (``formula_shape.exempt``
         spares a named formula the shape setters).
     :ivar searched: Whether the formula search alone names the neutral: no
@@ -283,8 +286,9 @@ class PairFacts:
     :ivar lowconf: Whether every file's evidence is under 0.80
         (``fluorine_facts.LOWCONF_EVIDENCE``).
     :ivar fluorine_unconfirmed: F 4 or more with no own heavy line that
-        confirms it, in any file.
-    :ivar f_ladder_lift: A CF2 ladder that lifts the refusal and is not full.
+        confirms it and no ladder that lifts it, in any file
+        (``fluorine_facts.read_fluorine``, as the next).
+    :ivar f_ladder_lift: A CF2 ladder that lifts the reading and is not full.
     :ivar tof_off_window: The committed reading's own ion outside the TOF
         axis's window.
     :ivar tof_silicon: A TOF silicon reading off any siloxane chain.

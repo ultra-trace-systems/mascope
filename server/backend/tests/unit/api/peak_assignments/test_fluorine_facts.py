@@ -596,11 +596,16 @@ def test_a_sample_without_evidence_lifts_nothing():
     assert lowconf_fact({}) is None
 
 
-def member_facts(*, unconfirmed=True, lifts=False, full=False, refuted=None):
+def member_facts(*, unconfirmed=True, lifts=False, full=False, refuted=None, lines=()):
     return {
         FLUORINE: {"f": 15, "confirmed_by": [], "unconfirmed": unconfirmed},
         CF2_LADDER: {"lifts": lifts, "full": full, "refuted_by": refuted},
+        "isotope_lines": {"source": {"matched": {"lines": list(lines)}}},
     }
+
+
+#: A fluorine neutral whose count is in doubt: PFOA's hydroxyl for a hydrogen.
+IN_DOUBT = "C8H2F14O3"
 
 
 def test_a_pair_pools_its_fluorine_over_its_samples():
@@ -610,7 +615,8 @@ def test_a_pair_pools_its_fluorine_over_its_samples():
             "s2": {"facts": member_facts(lifts=True, full=True), "evidence": 0.9},
             "s3": {"facts": member_facts(refuted={"by": "13c_line"}), "evidence": 0.2},
             "s4": {"facts": None, "evidence": 0.2},
-        }
+        },
+        IN_DOUBT,
     )
     assert pooled["lowconf"]["lifted_by"] == ["s2"]
     assert pooled[FLUORINE] == {
@@ -626,15 +632,41 @@ def test_a_pair_pools_its_fluorine_over_its_samples():
 
 def test_a_ladder_full_wherever_it_lifts_is_no_f_ladder_lift():
     pooled = pair_facts(
-        {"s1": {"facts": member_facts(lifts=True, full=True), "evidence": 0.9}}
+        {"s1": {"facts": member_facts(lifts=True, full=True), "evidence": 0.9}},
+        IN_DOUBT,
     )
     assert pooled[FLUORINE]["f_ladder_lift"] is False
 
 
+def test_a_perfluoro_acids_ladder_is_no_f_ladder_lift():
+    # Its facts pool as they are; its count was never in doubt.
+    pooled = pair_facts(
+        {"s1": {"facts": member_facts(lifts=True), "evidence": 0.9}}, PFOA
+    )
+    assert pooled[FLUORINE]["unconfirmed_in"] == ["s1"]
+    assert pooled[FLUORINE]["ladder_lifts_in"] == ["s1"]
+    assert pooled[FLUORINE]["f_ladder_lift"] is False
+
+
+def test_a_partly_fluorinated_pair_is_held_by_a_sample_without_its_own_line():
+    def pooled(*lines_by_sample):
+        members = {
+            f"s{k}": {
+                "facts": member_facts(unconfirmed=False, lifts=True, lines=lines),
+                "evidence": 0.9,
+            }
+            for k, lines in enumerate(lines_by_sample)
+        }
+        return pair_facts(members, "C6H10F2O2")[FLUORINE]["f_ladder_lift"]
+
+    assert pooled(["13C"], ["13C"]) is False
+    assert pooled(["13C"], []) is True
+
+
 def test_a_pair_without_fluorine_records_the_lowconf_fact_alone():
-    pooled = pair_facts({"s1": {"facts": {}, "evidence": 0.9}})
+    pooled = pair_facts({"s1": {"facts": {}, "evidence": 0.9}}, "C10H16O4")
     assert set(pooled) == {"lowconf"}
-    assert pair_facts({}) is None
+    assert pair_facts({}, "C10H16O4") is None
 
 
 def test_a_batch_peak_pools_the_best_member_of_each_sample():
@@ -643,7 +675,7 @@ def test_a_batch_peak_pools_the_best_member_of_each_sample():
         MemberLevel("s1", "5a", None, PFOA_ION, facts=member_facts(), evidence=0.6),
         MemberLevel("s2", "5a", None, PFOA_ION, facts=None, evidence=0.1),
     ]
-    pooled = pooled_facts(members)
+    pooled = pooled_facts(members, PFOA)
     assert pooled["lowconf"]["samples"] == 2
     assert pooled["lowconf"]["lifted_by"] == ["s1"]
     assert pooled[FLUORINE]["not_recorded_in"] == ["s2"]

@@ -1881,7 +1881,8 @@ flowchart TD
       or more, holds no carbon, or holds no oxygen on an anion that binds through oxygen.
       A reference list that names the formula lifts the second and third of these.
     - Its mass lies more than six standard deviations off the sample's calibration.
-    - The lines of its own CF2 series refute its fluorine.
+    - It holds four fluorines or more that no isotope line confirms, and a line of the
+      spectrum refutes the CF2 series that would support them.
 - **Other ions (5a).** Every ion the search's elements can make inside the calibrated
   window competes, however well it fits. So does another compound's isotope line that
   explains half of the peak. An ion is out when its own isotope lines are missing or have
@@ -1895,7 +1896,9 @@ flowchart TD
       tier's, so an *assigned* row can read 5a.
     - It holds four fluorines or more, and no 34S, 37Cl or 81Br line confirms the formula.
       Fluorine has one isotope, so it has no line of its own. A CF2 series with three
-      assigned members or more lifts this, and a shorter one does not.
+      assigned members or more lifts this, and a shorter one does not. A shorter one also
+      holds a formula of one to three fluorines that has no isotope line of its own. The
+      perfluorocarboxylic acids, such as PFOA, are spared: they are a known series.
     - On a TOF, its mass lies outside the window of the fitted axis.
     - On a TOF, it holds silicon and belongs to no siloxane series.
     - It is a radical that only the formula search names, and its ion has an odd electron.

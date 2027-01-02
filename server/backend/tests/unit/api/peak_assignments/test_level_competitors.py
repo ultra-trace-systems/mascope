@@ -64,6 +64,14 @@ def ion(formula: str, channel: str) -> tuple[str, float]:
     return _ion_of(counts_of(formula), parse_ionization(channel))
 
 
+def in_doubt(refuted_by: str | None) -> dict:
+    """An unconfirmed fluorine count's facts, and what refutes its ladder."""
+    return {
+        "fluorine": {"f": 4, "confirmed_by": [], "unconfirmed": True},
+        "cf2_ladder": {"refuted_by": {"by": refuted_by} if refuted_by else None},
+    }
+
+
 def row(
     formula: str,
     mechanism: str = "m-h",
@@ -663,28 +671,24 @@ class TestTheSetters:
                 ("off_calibration",),
             ),
             ("C10H16O5", "m-no3", {"mass_z": 5.9}, False, ()),
-            # MAS-1708's refuted ladder, a test of the spectrum no list spares.
+            # MAS-1708's refuted ladder, a test of the spectrum no list spares,
+            # of a fluorine count in doubt: no perfluorocarboxylic acid's.
             (
-                "C4HF7O2",
+                "C6H8F4O2",
                 "m-h",
-                {PEAK_FACTS: {"cf2_ladder": {"refuted_by": "13c_line"}}},
+                {PEAK_FACTS: in_doubt("13c_line")},
                 False,
                 ("refuted_cf2_ladder",),
             ),
             (
-                "C4HF7O2",
+                "C6H8F4O2",
                 "m-h",
-                {PEAK_FACTS: {"cf2_ladder": {"refuted_by": "alias_twin"}}},
+                {PEAK_FACTS: in_doubt("alias_twin")},
                 True,
                 ("refuted_cf2_ladder",),
             ),
-            (
-                "C4HF7O2",
-                "m-h",
-                {PEAK_FACTS: {"cf2_ladder": {"refuted_by": None, "lifts": True}}},
-                False,
-                (),
-            ),
+            ("C6H8F4O2", "m-h", {PEAK_FACTS: in_doubt(None)}, False, ()),
+            ("C4HF7O2", "m-h", {PEAK_FACTS: in_doubt("13c_line")}, False, ()),
         ],
     )
     def test_each_setter_names_a_reading(
@@ -707,11 +711,11 @@ class TestTheSetters:
     def test_a_refuted_ladder_breaks_the_cf2_chain(self):
         chain = [
             row(formula, peak=f"p{n}", row_id=f"r{n}", evidence=0.9)
-            for n, formula in enumerate(["C4HF7O2", "C5HF9O2", "C6HF11O2"])
+            for n, formula in enumerate(["C6H8F4O2", "C7H8F6O2", "C8H8F8O2"])
         ]
         fluorine = file_families(LC.readings_of(chain, NOTATIONS))["F"]
         assert fluorine["evidence"] == "chain"
-        chain[1]["provenance"][PEAK_FACTS]["cf2_ladder"] = {"refuted_by": "13c_line"}
+        chain[1]["provenance"][PEAK_FACTS] = in_doubt("13c_line")
         fluorine = file_families(LC.readings_of(chain, NOTATIONS))["F"]
         assert fluorine["evidence"] is None
         assert [item["row"] for item in fluorine["assigned"]] == ["r0", "r2"]

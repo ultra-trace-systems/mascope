@@ -211,3 +211,31 @@ class TestTheExemptionRule:
         halves["odd_electron"] = formula_shape.HALF_COMPOSITION
         monkeypatch.setattr(formula_shape, "RULE_HALF", halves)
         assert formula_shape.exempt("odd_electron", list_named=True)
+
+
+@pytest.mark.parametrize(
+    ("formula", "acid"),
+    [
+        # Trifluoroacetic acid, and PFOA.
+        ("C2HF3O2", True),
+        ("C8HF15O2", True),
+        # One carbon is no member; more hydrogens, a hydrogen for a fluorine, a
+        # double bond and a third oxygen each leave the series.
+        ("CHFO2", False),
+        ("C8H3F15O2", False),
+        ("C8H2F14O2", False),
+        ("C8HF13O2", False),
+        ("C8HF15O3", False),
+        # So does any other element.
+        ("C8HF15O2S", False),
+        ("C8HF15NO2", False),
+        ("C10H16O4", False),
+    ],
+)
+def test_a_perfluoro_acid_is_its_series_and_nothing_else(formula, acid):
+    assert formula_shape.perfluoro_acid(element_counts(formula)) is acid
+
+
+def test_a_count_of_none_is_no_element_of_it():
+    counts = {"C": 2, "H": 1, "F": 3, "O": 2, "N": 0}
+    assert formula_shape.perfluoro_acid(counts) is True

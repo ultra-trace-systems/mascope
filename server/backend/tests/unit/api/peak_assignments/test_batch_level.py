@@ -236,23 +236,68 @@ def test_a_lowconf_fact_stored_at_another_bar_is_not_read():
     assert level(anchor(), record(lowconf=at_090), held=held).level == scale.LEVEL_4B
 
 
+def fluorinated(formula, *facts_by_sample) -> tuple[SimpleNamespace, dict, list]:
+    """A deprotonated fluorine neutral's batch peak, its members' rows with
+    these facts, and the record the batch pools of them."""
+    ion = _ion_of(counts_of(formula), parse_ionization("[M-H]-"))[0]
+    peak = anchor(formula=formula, ion=ion, mechanism="m-h")
+    held = [
+        member
+        for k, found in enumerate(facts_by_sample)
+        for member in members(1, sample_item_id=f"s-{k}", ion_formula=ion, facts=found)
+    ]
+    rec = record(
+        channel="[M-H]-", readings=[reading_entry(formula, "[M-H]-", committed=True)]
+    )
+    pooled = fact_records([peak], {peak.batch_peak_id: held})[peak.batch_peak_id]
+    rec["pair_facts"].update(pooled["pair_facts"])
+    return peak, rec, held
+
+
+def fluorine_facts(*, unconfirmed=True, lifts=False, full=False, refuted=None) -> dict:
+    return {
+        "fluorine": {"f": 4, "confirmed_by": [], "unconfirmed": unconfirmed},
+        "cf2_ladder": {
+            "lifts": lifts,
+            "full": full,
+            "refuted_by": {"by": refuted} if refuted else None,
+        },
+    }
+
+
+def fluorine_level(formula, *facts_by_sample):
+    peak, rec, held = fluorinated(formula, *facts_by_sample)
+    return level(peak, rec, held=held)
+
+
+NO_LADDER = fluorine_facts()
+PARTIAL = fluorine_facts(lifts=True)
+FULL = fluorine_facts(lifts=True, full=True)
+REFUTED = fluorine_facts(refuted="13c_line")
+
+
 def test_unconfirmed_fluorine_in_a_sample_its_ladder_does_not_lift_caps_at_5a():
-    lifted = record(
-        fluorine={
-            "unconfirmed_in": ["s-1"],
-            "ladder_lifts_in": ["s-1"],
-            "f_ladder_lift": False,
-        }
-    )
-    assert level(anchor(), lifted).level == scale.LEVEL_4B
-    unlifted = record(
-        fluorine={
-            "unconfirmed_in": ["s-1", "s-2"],
-            "ladder_lifts_in": ["s-1"],
-            "f_ladder_lift": False,
-        }
-    )
-    assert level(anchor(), unlifted).level == scale.LEVEL_5A
+    assert fluorine_level("C6H8F4O2", FULL, FULL).level == scale.LEVEL_4B
+    for other in (NO_LADDER, PARTIAL):
+        result = fluorine_level("C6H8F4O2", FULL, other)
+        assert result.level == scale.LEVEL_5A
+        assert result.ceilings == ("fluorine_ladder_incomplete",)
+
+
+def test_a_line_that_refutes_an_unconfirmed_counts_ladder_rejects_the_pair():
+    result = fluorine_level("C6H8F4O2", FULL, REFUTED)
+    assert result.level == scale.LEVEL_5B
+    assert result.rejected_by == ("chemistry_rule",)
+    # The sample whose ladder a line refutes is the one whose count is in
+    # doubt: a line that confirms the count there leaves the ladder nothing to
+    # say, and the other sample's count is unconfirmed.
+    confirmed = fluorine_facts(unconfirmed=False, refuted="13c_line")
+    assert fluorine_level("C6H8F4O2", NO_LADDER, confirmed).level == scale.LEVEL_5A
+
+
+@pytest.mark.parametrize("found", [NO_LADDER, PARTIAL, FULL, REFUTED])
+def test_a_perfluoro_acids_batch_peak_has_no_fluorine_ceiling(found):
+    assert fluorine_level("C4HF7O2", found, found).level == scale.LEVEL_4B
 
 
 def test_the_series_line_test_gives_the_elements_on_an_orbitrap():

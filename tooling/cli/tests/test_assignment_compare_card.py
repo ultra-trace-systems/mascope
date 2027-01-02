@@ -3647,6 +3647,35 @@ def test_a_ledger_with_only_some_records_falls_back_to_the_detail_read(served):
     assert read["a_reasons"].tolist() == [True, False]
 
 
+def test_the_detail_read_names_a_refuted_ladder_of_a_count_in_doubt_alone(served):
+    """As the server reads it: a line that refutes the CF2 ladder is a 5b rule
+    where no line confirms the fluorine count, and never of an acid of the
+    perfluoro series."""
+    formulas = {
+        "p1": "C6H8F4O2",
+        "p2": "C4HF7O2",
+        "p3": "C6H8F4O2S",
+        "p4": "C7H8F4O2",
+    }
+    ledger = pd.DataFrame(
+        _with_rule_records(
+            [_row(p, assigned_formula=f) for p, f in formulas.items()], {}
+        )
+    ).drop(columns=["peak_unseparated"])
+    for peak in formulas:
+        _Client.details[f"pa-{peak}"] = {
+            "peak_facts": {
+                "fluorine": {"f": 4, "unconfirmed": peak != "p3"},
+                "cf2_ladder": {"refuted_by": {"by": "13c_line"}}
+                if peak != "p4"
+                else {},
+            }
+        }
+    read, off_ledger = compare_runs.read_rule_records(_Client("w"), "s1", ledger)
+    assert not off_ledger
+    assert read["a_level_5b_facts"].tolist() == [["refuted_cf2_ladder"], [], [], []]
+
+
 def test_the_ledger_columns_read_a_frames_missing_values_as_no_record():
     """A frame stores a null count as NaN and a null flag as None or NaN; both
     are a row with no record, as the detail read gives one."""

@@ -30,7 +30,10 @@ from typing import Any, Optional
 
 from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_backend.api.new.peak_assignments.amine_facts import PROTECTED_HAND
-from mascope_backend.api.new.peak_assignments.fluorine_facts import LOWCONF_EVIDENCE
+from mascope_backend.api.new.peak_assignments.fluorine_facts import (
+    LOWCONF_EVIDENCE,
+    read_fluorine,
+)
 from mascope_backend.api.new.peak_assignments.level_competitors import (
     batch_spaces,
     opened_space,
@@ -76,8 +79,6 @@ from mascope_tools.composition.level_space import OUT, WINDOWS, LevelSpace, coun
 #: The per-row facts a sample's level reads, each a key of
 #: ``provenance.peak_facts``, recorded by the level stage before it reads them.
 ISOTOPE_LINES = "isotope_lines"
-FLUORINE = "fluorine"
-CF2_LADDER = "cf2_ladder"
 
 #: The facts a row of a calibrated, assessed sample must carry for its level
 #: to be read; a run whose rows lack one is marked for a re-run.
@@ -678,10 +679,7 @@ def sample_pair(row: dict, run: RunFacts, *, record_made: bool = False) -> PairF
         untestable = "nothing_enumerable"
     elif isinstance(widened, dict) and widened.get("admitted") is False:
         untestable = "outside_enumerable_space"
-    fluorine = facts.get(FLUORINE) or {}
-    ladder = facts.get(CF2_LADDER) or {}
-    lifts = bool(ladder.get("lifts"))
-    refuted = ladder.get("refuted_by")
+    fluorine = read_fluorine(neutral, facts)
     evidence = _number(provenance.get("evidence"))
     lines, texts = _lines(facts, orbitrap=(record or {}).get("class") == "orbitrap")
     structures = (facts.get(FORMULA_STRUCTURES) or {}).get("count")
@@ -698,14 +696,14 @@ def sample_pair(row: dict, run: RunFacts, *, record_made: bool = False) -> PairF
         contradicted=_contradicted(facts),
         plausibility=_number(provenance.get("plausibility")),
         mass_z=_number(provenance.get("mass_z")),
-        refuted_ladder=str(refuted.get("by")) if isinstance(refuted, dict) else "",
+        refuted_ladder=fluorine.refuted_by,
         exempt=named_by_a_list(row),
         searched=row.get("source") == SOURCE_UNTARGETED
         and not listed_by(run.spaces, neutral),
         nox_skeleton=run.nox_skeleton,
         lowconf=evidence is not None and evidence < LOWCONF_EVIDENCE,
-        fluorine_unconfirmed=bool(fluorine.get("unconfirmed")) and not lifts,
-        f_ladder_lift=lifts and not ladder.get("full"),
+        fluorine_unconfirmed=fluorine.unconfirmed,
+        f_ladder_lift=fluorine.held,
         untestable=untestable,
         competitors=_competitors(facts),
         ion_only=_ion_only(adduct, split, record_made=record_made),

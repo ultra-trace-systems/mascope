@@ -58,7 +58,7 @@ from dataclasses import replace
 from typing import Any
 
 from mascope_backend.api.new.peak_assignments.calibrated_window import K_SIGMA
-from mascope_backend.api.new.peak_assignments.fluorine_facts import CF2_LADDER
+from mascope_backend.api.new.peak_assignments.fluorine_facts import read_fluorine
 from mascope_backend.api.new.peak_assignments.line_reading import LINE_FOUND
 from mascope_backend.api.new.peak_assignments.mass_gate import (
     BELOW_ASSIGNABILITY_Z,
@@ -69,7 +69,6 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
     OWN_LINE_OPEN,
     PEAK_FACTS,
     PREDICTED_ENVELOPE,
-    fact_of,
     provenance_of,
 )
 from mascope_backend.api.new.peak_assignments.rival_set import ties_by_fit
@@ -203,9 +202,9 @@ def setters_of(
     which a list-named reading is spared as ``formula_shape.exempt`` spares
     it; an oxygen-free neutral on an oxygen-bound anion, an ion rule no list
     spares; the mass gate's z past ``mass_gate.BELOW_ASSIGNABILITY_Z``; and
-    a CF2 ladder its own lines refute (MAS-1708's ``fluorine_facts.
-    CF2_LADDER``, recorded by the tiering pass before the level stage), a
-    test of the spectrum no list spares either.
+    a refused fluorine count whose CF2 ladder its own lines refute
+    (``fluorine_facts.read_fluorine``, on the facts the tiering pass records
+    before the level stage), a test of the spectrum no list spares either.
     """
     formula = str(row.get("assigned_formula") or "")
     provenance = row.get("provenance") or {}
@@ -228,8 +227,7 @@ def setters_of(
     z = mass_z(row)
     if z is not None and abs(z) > BELOW_ASSIGNABILITY_Z:
         found.append(SETTER_OFF_CALIBRATION)
-    ladder, _ = fact_of(row, CF2_LADDER)
-    if isinstance(ladder, dict) and ladder.get("refuted_by"):
+    if read_fluorine(formula, provenance.get(PEAK_FACTS)).refuted_by:
         found.append(SETTER_REFUTED_LADDER)
     return tuple(found)
 

@@ -982,37 +982,104 @@ def test_lowconf_on_one_file_is_the_rows_own_evidence_under_the_bar():
     assert level_of(row(evidence=0.80))["level"] == scale.LEVEL_4B
 
 
-def test_unconfirmed_fluorine_and_an_incomplete_ladder_cap_at_5a():
-    record = level_of(
-        row(
-            peak_facts=facts(fluorine={"f": 5, "confirmed_by": [], "unconfirmed": True})
-        )
-    )
-    assert record["ceilings"] == ["fluorine_ladder_incomplete"]
-    lifts = facts(
-        fluorine={"f": 5, "confirmed_by": [], "unconfirmed": True},
-        cf2_ladder={"members": [], "lifts": True, "full": False, "refuted_by": None},
-    )
-    assert level_of(row(peak_facts=lifts))["ceilings"] == ["fluorine_ladder_incomplete"]
-    full = facts(
-        fluorine={"f": 5, "confirmed_by": [], "unconfirmed": True},
-        cf2_ladder={"members": [], "lifts": True, "full": True, "refuted_by": None},
-    )
-    assert level_of(row(peak_facts=full))["level"] == scale.LEVEL_4B
+#: A row's CF2 ladder as its run recorded it: one that lifts its fluorine and
+#: is not full, a full one, and one its own 13C line refutes.
+PARTIAL = {"members": [], "lifts": True, "full": False, "refuted_by": None}
+FULL = {"members": [], "lifts": True, "full": True, "refuted_by": None}
+REFUTED = {
+    "members": [],
+    "lifts": False,
+    "full": False,
+    "refuted_by": {"by": "13c_line", "carbons_read": 9},
+}
 
 
-def test_a_refuted_ladder_rejects_the_row():
-    refuted = facts(
-        cf2_ladder={
-            "members": [],
-            "lifts": False,
-            "full": False,
-            "refuted_by": {"by": "13c_line", "carbons_read": 9},
-        }
+def fluorinated(formula, ladder=None, *, lines=(), confirmed_by=()) -> dict:
+    """A deprotonated fluorine neutral's level in a space that holds fluorine,
+    its split pinned: its count, its ladder and its own lines in band as
+    recorded."""
+    fluorines = counts_of(formula)["F"]
+    tests = copy.deepcopy(facts()["isotope_lines"])
+    tests["source"]["matched"]["lines"] = list(lines)
+    recorded_facts = facts(
+        split=split_of(reading(formula, "[M-H]-", committed=True), own="[M-H]-"),
+        isotope_lines=tests,
+        fluorine={
+            "f": fluorines,
+            "confirmed_by": list(confirmed_by),
+            "unconfirmed": fluorines >= 4 and not confirmed_by,
+        },
+        **({} if ladder is None else {"cf2_ladder": ladder}),
     )
-    record = level_of(row(peak_facts=refuted))
-    assert record["level"] == scale.LEVEL_5B
-    assert "chemistry_rule" in record["rejected_by"]
+    ion = _ion_of(counts_of(formula), parse_ionization("[M-H]-"))[0]
+    return level_of(
+        row(formula=formula, mechanism="im-h", ion=ion, peak_facts=recorded_facts),
+        space=level_space(open=["F", "S"], shadow=["F", "S"]),
+    )
+
+
+#: With hydrogens to spare, and with the one a hydroxy acid's ion loses.
+@pytest.mark.parametrize("formula", ["C6H8F4O2", "C4HF7O3"])
+@pytest.mark.parametrize(
+    ("ladder", "level"),
+    [
+        (None, scale.LEVEL_5A),
+        (PARTIAL, scale.LEVEL_5A),
+        (FULL, scale.LEVEL_4B),
+        (REFUTED, scale.LEVEL_5B),
+    ],
+)
+def test_four_fluorines_or_more_are_in_doubt_until_a_full_ladder(
+    formula, ladder, level
+):
+    record = fluorinated(formula, ladder)
+    assert record["level"] == level
+    held = ["fluorine_ladder_incomplete"] if level == scale.LEVEL_5A else []
+    assert (record.get("ceilings") or []) == held
+    if level == scale.LEVEL_5B:
+        assert record["rejected_by"] == ["chemistry_rule"]
+        assert "refuted fluorine ladder" in record["evidence"]
+
+
+@pytest.mark.parametrize("ladder", [None, PARTIAL, FULL, REFUTED])
+def test_a_perfluoro_acids_fluorine_is_never_in_doubt(ladder):
+    # Peaky's ``cleanup._is_pfca``: a known series. Its ladder neither holds
+    # nor rejects it.
+    assert fluorinated("C4HF7O2", ladder)["level"] == scale.LEVEL_4B
+
+
+@pytest.mark.parametrize(
+    ("ladder", "lines", "level"),
+    [
+        # Under four fluorines no count is refused, so nothing rejects it ...
+        (None, (), scale.LEVEL_4B),
+        (REFUTED, (), scale.LEVEL_4B),
+        (FULL, (), scale.LEVEL_4B),
+        # ... and a ladder that is not full holds it, but for a line of its own.
+        (PARTIAL, (), scale.LEVEL_5A),
+        (PARTIAL, ("13C",), scale.LEVEL_4B),
+    ],
+)
+def test_a_partly_fluorinated_neutral_is_held_without_a_line_of_its_own(
+    ladder, lines, level
+):
+    assert fluorinated("C6H10F2O2", ladder, lines=lines)["level"] == level
+
+
+def test_a_neutral_with_one_hydrogen_is_not_partly_fluorinated():
+    assert fluorinated("C2HF3O3", PARTIAL)["level"] == scale.LEVEL_4B
+
+
+@pytest.mark.parametrize("ladder", [None, PARTIAL, REFUTED])
+def test_a_heavy_line_that_confirms_the_count_leaves_nothing_in_doubt(ladder):
+    record = fluorinated("C6H8F4O2S", ladder, confirmed_by=["34S"])
+    assert record["level"] == scale.LEVEL_4B
+
+
+def test_a_ladder_of_the_adducts_fluorine_says_nothing_of_the_neutral():
+    # The ladder is read on the ion: a neutral with no fluorine has no count.
+    record = level_of(row(peak_facts=facts(cf2_ladder=PARTIAL)))
+    assert record["level"] == scale.LEVEL_4B
 
 
 def test_the_mass_z_past_six_rejects_the_row():

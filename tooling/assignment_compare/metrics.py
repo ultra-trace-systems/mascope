@@ -45,7 +45,10 @@ from collections.abc import Set as AbstractSet
 import numpy as np
 import pandas as pd
 
-from mascope_tools.composition.formula_shape import PLAUSIBILITY_FLOOR
+from mascope_tools.composition.formula_shape import (
+    PLAUSIBILITY_FLOOR,
+    perfluoro_acid,
+)
 from mascope_tools.composition.heuristic_filter import oxygen_free_cluster
 from mascope_tools.composition.implausibility import (
     CARBON_FREE,
@@ -53,6 +56,7 @@ from mascope_tools.composition.implausibility import (
     implausible_signatures,
 )
 from mascope_tools.composition.reagents import reagent_library
+from mascope_tools.composition.utils import parse_composition
 
 
 ROLE_MAIN = "M0"
@@ -1281,10 +1285,11 @@ def detail_failed(frame: pd.DataFrame) -> dict:
     return reading(int(committed["a_detail_failed"].map(_true).sum()), len(committed))
 
 
-def provenance_columns(provenance: Mapping | None) -> dict:
+def provenance_columns(provenance: Mapping | None, formula: str | None = None) -> dict:
     """The card's columns from one committed row's provenance.
 
     :param provenance: The row's ``provenance`` (the detail read), or None.
+    :param formula: The row's neutral, which the 5b rules ask of its fluorine.
     :return: ``a_reasons`` (whether it carries a tier reason),
         ``a_mass_gate_corroborated`` (whether the mass gate names a
         corroboration), ``a_absent_lines`` (how many asked lines of its
@@ -1329,7 +1334,7 @@ def provenance_columns(provenance: Mapping | None) -> dict:
             isinstance(reason, Mapping) and reason.get("rule") == SERIES_ANCHOR
             for reason in reasons
         ),
-        "a_level_5b_facts": level_5b_facts_of(provenance),
+        "a_level_5b_facts": level_5b_facts_of(provenance, formula),
     }
 
 
@@ -1344,21 +1349,33 @@ LEVEL_5B_RULES = (
 )
 
 
-def level_5b_facts_of(provenance: Mapping) -> list[str] | None:
+def _refuted_fluorine(facts: Mapping, formula: str | None) -> bool:
+    """Whether a line refutes the CF2 ladder of a fluorine count in doubt: one
+    the row's fluorine fact calls unconfirmed, of no perfluorocarboxylic acid.
+    On any other row a refuted ladder is no rule of the level's (the server's
+    ``fluorine_facts.read_fluorine``)."""
+    return bool(
+        (facts.get("fluorine") or {}).get("unconfirmed")
+        and (facts.get("cf2_ladder") or {}).get("refuted_by")
+        and not perfluoro_acid(parse_composition(str(formula or "")))
+    )
+
+
+def level_5b_facts_of(
+    provenance: Mapping, formula: str | None = None
+) -> list[str] | None:
     """The 5b rules a row's provenance names (:data:`LEVEL_5B_RULES`), as the
     server reads them off its facts; None on a row with no facts record."""
     facts = provenance.get("peak_facts")
     if not isinstance(facts, Mapping):
         return None
     lines = ((facts.get("isotope_lines") or {}).get("source")) or {}
-    ladder = facts.get("cf2_ladder") or {}
     widened = (facts.get("competitors") or {}).get("widened") or {}
     z = provenance.get("mass_z")
     plausibility = provenance.get("plausibility")
     found = {
         "contradicted_own_lines": bool(lines.get("contradicted")),
-        "refuted_cf2_ladder": isinstance(ladder, Mapping)
-        and bool(ladder.get("refuted_by")),
+        "refuted_cf2_ladder": _refuted_fluorine(facts, formula),
         "outside_enumerable_space": isinstance(widened, Mapping)
         and widened.get("admitted") is False,
         "off_calibration": isinstance(z, (int, float)) and abs(z) > 6.0,
