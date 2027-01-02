@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
 
 // The plot's resize, which the chart calls as the Sample tab comes forward.
 const { plotResize } = vi.hoisted(() => ({ plotResize: vi.fn() }))
@@ -10,9 +10,34 @@ const focus = await vi.hoisted(async () => {
   return reactive({ peak: null, preview: null, dark: false, instrument: 'orbitrap', view: 'peak' })
 })
 
+// The assignments the chart asks for the focused family's prediction: no row for
+// any peak unless a case gives some.
+const ledger = await vi.hoisted(async () => {
+  const { reactive } = await import('vue')
+  return reactive({ run: null, rows: {} })
+})
+const { loadDetail, loadEvidence } = vi.hoisted(() => ({
+  loadDetail: vi.fn(async () => null),
+  loadEvidence: vi.fn(async () => null)
+}))
+
 vi.mock('@/stores', () => ({
   useApp: () => ({
     data: {
+      peakAssignment: {
+        peak: {
+          get run() {
+            return ledger.run
+          },
+          forPeak: (peakId) => ledger.rows[peakId] ?? null,
+          m0Of: (row) =>
+            Object.values(ledger.rows).find(
+              (other) => other.peak_assignment_id === row.owner_peak_assignment_id
+            ) ?? row,
+          loadDetail,
+          loadEvidence
+        }
+      },
       sample: {
         focused: {
           length: 60,
@@ -112,6 +137,9 @@ const { default: ChartSampleSpectrum } =
   await import('@/lib/charts/ChartSampleSpectrum/ChartSampleSpectrum.vue')
 const { default: BaseChartPlotly } = await import('@/lib/charts/BaseChartPlotly.vue')
 const { ink } = await import('@/lib/charts/colors.js')
+
+// A chart left mounted would go on asking for what a later case focuses.
+enableAutoUnmount(afterEach)
 
 describe('ChartSampleSpectrum boundaries', () => {
   const layoutOf = () =>
@@ -430,5 +458,87 @@ describe('ChartSampleSpectrum view', () => {
   it('offers no switch with peak assignment off', () => {
     features.enabled = false
     expect(mountChart().find('[data-testid="spectrum-view"]').exists()).toBe(false)
+  })
+})
+
+// The prediction is on no list row, and the inspector card, which reads it too, is
+// not on screen on Whole batch: the chart is mounted alone here.
+describe("ChartSampleSpectrum's request for the prediction", () => {
+  const head = { peak_assignment_id: 'a-0', assigned_formula: 'C6H5Br' }
+  const isotope = {
+    peak_assignment_id: 'a-1',
+    owner_peak_assignment_id: 'a-0',
+    assigned_formula: 'C6H5Br'
+  }
+  const mountChart = () =>
+    mount(ChartSampleSpectrum, { global: { directives: { help: {}, tooltip: {} } } })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ledger.run = { engine: 'mascope' }
+    ledger.rows = { 'p-1': head, 'p-2': isotope }
+    focus.peak = { peak_id: 'p-2', mz: 260.98, height: 780 }
+  })
+  afterEach(() => {
+    features.enabled = true
+    ledger.run = null
+    ledger.rows = {}
+    focus.peak = null
+  })
+
+  it("asks for the M0's record with an isotope focused", () => {
+    mountChart()
+    expect(loadDetail.mock.calls).toEqual([[head]])
+    expect(loadEvidence).not.toHaveBeenCalled()
+  })
+
+  it('asks for the measurement instead on a sample the batch ledger serves', () => {
+    ledger.run = { engine: 'batch' }
+    mountChart()
+    expect(loadEvidence.mock.calls).toEqual([[head]])
+    expect(loadDetail).not.toHaveBeenCalled()
+  })
+
+  it('asks for no measurement of a row with no formula', () => {
+    ledger.run = { engine: 'batch' }
+    ledger.rows = { 'p-2': { peak_assignment_id: 'a-9', assigned_formula: null } }
+    mountChart()
+    expect(loadEvidence).not.toHaveBeenCalled()
+  })
+
+  it("asks for a reagent ion's record, which has an ion formula alone", () => {
+    const reagent = { peak_assignment_id: 'a-8', assigned_formula: null, ion_formula: 'Br3-' }
+    ledger.rows = { 'p-2': reagent }
+    mountChart()
+    expect(loadDetail.mock.calls).toEqual([[reagent]])
+  })
+
+  it('asks as a peak is focused, and again as its rows are reloaded', async () => {
+    focus.peak = null
+    const wrapper = mountChart()
+    expect(loadDetail).not.toHaveBeenCalled()
+
+    focus.peak = { peak_id: 'p-1', mz: 258.98, height: 800 }
+    await wrapper.vm.$nextTick()
+    expect(loadDetail).toHaveBeenCalledTimes(1)
+
+    ledger.rows = { 'p-1': { ...head } }
+    await wrapper.vm.$nextTick()
+    expect(loadDetail).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves a failed request to the http layer', async () => {
+    const rejection = Promise.reject(new Error('503'))
+    const caught = vi.spyOn(rejection, 'catch')
+    loadDetail.mockReturnValueOnce(rejection)
+    mountChart()
+    expect(caught).toHaveBeenCalledTimes(1)
+    await caught.mock.results[0].value
+  })
+
+  it('asks for nothing with peak assignment off', () => {
+    features.enabled = false
+    mountChart()
+    expect(loadDetail).not.toHaveBeenCalled()
   })
 })

@@ -2117,8 +2117,8 @@ flowchart LR
     - In the middle, the focused sample's spectrum, zoomed to the focused peak, with
       the isotopes predicted for its formula drawn over it. The switch on the chart
       chooses how much you see: **Peak** is the focused peak alone, and **Pattern** is
-      every isotope the card lists, scaled to the tallest line in view. Your browser
-      remembers the choice. A peak with no formula has no pattern, so **Pattern** is off
+      every isotope predicted for its formula, found or not, scaled to the tallest line
+      in view. Your browser remembers the choice. A peak with no formula has no pattern, so **Pattern** is off
       there. While no sample is focused, as when a batch opens, it says how
       to bring one in: a sample picked in the strip, or a point of the batch chart.
     - At the bottom, the focused peak's time series over the acquisition: one line per

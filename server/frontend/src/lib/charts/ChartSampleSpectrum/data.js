@@ -6,6 +6,7 @@ import { api } from '@/api'
 import { usePreview } from '@/lib/panes'
 import { peakAssignmentEnabled } from '@/lib/features'
 import {
+  NOT_ASKED_LIST_FLOOR,
   listableNotAsked,
   notAskedLines,
   notFoundLines,
@@ -101,6 +102,18 @@ export function ledgerErrors(record) {
       abundance_error: found.abundance_error
     }
   }
+}
+
+// The predicted m/z of every isotope the measurement of a ledger-served family
+// holds, those that paired with no peak included, down to the share of M0 the
+// inspector's list stops at. The measurement gives each as a share of the
+// pattern's tallest isotope, so M0's own share is what they are read against.
+function measuredIsotopeMzs(record) {
+  const isotopologues = record?.isotopologues ?? []
+  const m0Share = isotopologues.find((iso) => iso.isotope_label === 'M0')?.relative_abundance
+  return isotopologues
+    .filter((iso) => iso.relative_abundance >= NOT_ASKED_LIST_FLOOR * m0Share)
+    .map((iso) => iso.mz)
 }
 
 export const useChartData = defineStore('chart.sample.spectrum', () => {
@@ -285,9 +298,8 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
   // 3.4e) has no row to recover it from, so it is drawn from the prediction its
   // M0 records: an empty circle at its predicted m/z and at the M0's height
   // times its predicted share, with no stick, since nothing was measured there.
-  // The record is on the M0's detail, which the inspector beside the chart
-  // fetches for the focused peak's family; it is read here as the store caches
-  // it.
+  // The record is on the M0's detail, which the chart asks for as a peak is
+  // focused (ChartSampleSpectrum.vue); it is read here as the store caches it.
   const envelopeTrace = computed(() => {
     if (!peakAssignmentEnabled) return []
     const focused = app.data.peak.focused
@@ -319,7 +331,7 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
     const m0ToHeight = toHeight(m0) ?? 1
     // A sample the batch ledger serves: its rows store no errors, so read as a
     // run's they would put each "theoretical" circle on the measured stick.
-    // The errors come from the measurement the inspector takes for the view
+    // The errors come from the measurement taken of the family on focus
     // (`evidenceOf`, through the M0), and a row it gives none for is not drawn
     // until it does. Its circles are the prediction alone: no run of the
     // sample measured it, and the hover says so.
@@ -401,11 +413,12 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
 
   // The m/z span of the isotope pattern predicted for the focused assignment:
   // its family's peaks, and every isotope the M0's record lists, asked for or
-  // not, so that each line of the inspector's list falls inside it. The
-  // measured m/z stands in for the predicted one of a found line, a few ppm
-  // away: a sample the batch ledger serves has no predicted one until the
-  // inspector has measured it. A reagent ion has an ion formula alone. Null where
-  // there is no formula to predict from.
+  // not, so that each line of the inspector's list falls inside it. A sample the
+  // batch ledger serves has no such record, and its isotopes come from the
+  // measurement taken of the family on focus. The measured m/z stands in for the
+  // predicted one of a found line, a few ppm away, so the span holds the found
+  // lines before either has arrived. A reagent ion has an ion formula alone.
+  // Null where there is no formula to predict from.
   const pattern = computed(() => {
     const focused = app.data.peak.focused
     if (!peakAssignmentEnabled || !focused) return null
@@ -414,10 +427,13 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
     if (!assignment?.assigned_formula && !assignment?.ion_formula) return null
     const m0 = assignments.m0Of(assignment)
     const provenance = assignments.detailOf?.(m0?.peak_assignment_id)?.provenance
+    const measured =
+      assignments.run?.engine === 'batch' ? assignments.evidenceOf?.(m0?.peak_assignment_id) : null
     const mzs = [
       ...assignments.familyOf(assignment).map((iso) => iso.sample_peak_mz),
       ...predictedLines(provenance).map((line) => line.predicted_mz),
-      ...listableNotAsked(notAskedLines(provenance)).listed.map((line) => line.predicted_mz)
+      ...listableNotAsked(notAskedLines(provenance)).listed.map((line) => line.predicted_mz),
+      ...measuredIsotopeMzs(measured)
     ].filter(Number.isFinite)
     return mzs.length ? { low: Math.min(...mzs), high: Math.max(...mzs) } : null
   })
