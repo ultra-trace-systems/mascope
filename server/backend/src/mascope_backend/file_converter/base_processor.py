@@ -406,7 +406,7 @@ class BaseFileProcessor(FileWorker, ABC, metaclass=FileProcessorMeta):
 
     #: Whether a file of this kind may take its instrument functions from a
     #: neighbouring file (``instrument_configs.borrow``): a TOF file may
-    #: (``H5Processor``), an Orbitrap file never.
+    #: (``TofProcessor``), an Orbitrap file never.
     borrows_instrument_functions = False
 
     @property

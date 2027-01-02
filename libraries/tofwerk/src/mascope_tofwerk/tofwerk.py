@@ -83,7 +83,7 @@ def recorded_scan_times(buf_times) -> np.ndarray:
 
     Every reader below trims the same way, so they agree on which scans the
     file holds; the ingestion path adds the further conditions it needs to
-    measure a time axis (see ``H5Processor._recorded_scan_times``).
+    measure a time axis (see ``TofProcessor._recorded_scan_times``).
 
     :param buf_times: The ``TimingData/BufTimes`` dataset.
     :return: 1-D array of recorded scan start times.
