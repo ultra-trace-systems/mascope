@@ -84,6 +84,29 @@ const mzHalfWindow = computed(() =>
   sampleInstrumentType(app.data.sample.focused) === 'tof' ? 0.3 : 0.05
 )
 
+// What the predicted isotopes are read from, asked for as a peak is focused: the
+// record on its M0's detail, or on a sample the batch ledger serves, whose rows
+// have none, the family measured against the sample. The inspector card asks for
+// the same, but it is not on screen on Whole batch. The store caches both and
+// shares a request in flight, so the two together fetch each once.
+watch(
+  () =>
+    peakAssignmentEnabled
+      ? app.data.peakAssignment.peak.forPeak(app.data.peak.focused?.peak_id)
+      : null,
+  (assignment) => {
+    const assignments = app.data.peakAssignment.peak
+    const m0 = assignment && assignments.m0Of(assignment)
+    if (!m0) return
+    const ledger = assignments.run?.engine === 'batch'
+    if (ledger && !m0.assigned_formula) return
+    // Failures already toast via the http layer; the found isotopes stay drawn.
+    const request = ledger ? assignments.loadEvidence(m0) : assignments.loadDetail(m0)
+    request.catch(() => {})
+  },
+  { immediate: true }
+)
+
 // The view a focused peak gets: the peak, or its formula's whole isotope
 // pattern. A peak with no formula has no pattern, so it is shown by itself
 // whatever the choice, which is kept for the next peak.

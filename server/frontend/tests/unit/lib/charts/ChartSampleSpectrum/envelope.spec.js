@@ -373,6 +373,51 @@ describe('the span of the predicted pattern', () => {
     expect(chart.pattern).toEqual({ low: 99.0, high: 103.001 })
   })
 
+  it("takes in a line found on another compound's peak, no row of the family", async () => {
+    details.set('a-0', record({ lines: [line(101.998, 0.97, 'found')] }))
+    await open([named(m0)])
+    expect(chart.pattern).toEqual({ low: 100.001, high: 101.998 })
+  })
+
+  // Shares as the measurement serves them: of the tallest isotope, here M+2,
+  // against which M0 stands at a half.
+  const isotope = (isotope_label, mz, relative_abundance) => ({
+    isotope_label,
+    mz,
+    relative_abundance,
+    sample_peak_id: null
+  })
+  const measurement = {
+    isotopologues: [
+      isotope('M-2', 98.003, 0.0004),
+      isotope('M-1', 99.002, 0.0006),
+      isotope('M0', 100.001, 0.5),
+      isotope('M+2', 101.998, 1),
+      isotope('M+3', 103.001, null)
+    ]
+  }
+
+  it('takes in the measured isotopes with no peak on a sample the ledger serves', async () => {
+    run = { peak_assignment_run_id: 'r-1', engine: 'batch' }
+    evidence.set('a-0', measurement)
+    await open([named(m0), named(m1)], [], named(m1))
+    // 99.002 is over 0.1% of M0, 98.003 under it
+    expect(chart.pattern).toEqual({ low: 99.002, high: 101.998 })
+  })
+
+  it('runs over the found isotopes until that measurement arrives', async () => {
+    run = { peak_assignment_run_id: 'r-1', engine: 'batch' }
+    await open([named(m0), named(m1)])
+    expect(chart.pattern).toEqual({ low: 100.001, high: 101.004 })
+  })
+
+  it('reads no measurement beside the record of a run of its own', async () => {
+    run = { peak_assignment_run_id: 'r-1', engine: 'mascope' }
+    evidence.set('a-0', measurement)
+    await open([named(m0)])
+    expect(chart.pattern).toEqual({ low: 100.001, high: 100.001 })
+  })
+
   it('runs over a reagent ion, which has an ion formula alone', async () => {
     await open([
       { ...m0, ion_formula: 'Br3-' },
