@@ -65,6 +65,20 @@ class ClientFacingDetail:
     """
 
 
+class ReportedAtSource:
+    """
+    Marks an exception whose cause was logged as an error where it was raised.
+
+    ``process_exception`` then logs the answer at INFO, whatever its status. For
+    a refusal every request gets while something is down: a second error for each
+    would report the same outage twice, and its traceback takes some tenths of a
+    second to render, during which the worker serves nobody.
+
+    Declared here for the same reason as CodedHTTPException above: the auth
+    package imports this module, so the dependency only runs one way.
+    """
+
+
 class ResponseRenderError(RuntimeError):
     """
     A route's result could not be rendered as its JSON response.
@@ -402,10 +416,10 @@ def process_exception(e: Exception, context_message: str) -> ApiException:
     # message redacted: its str()/traceback render the offending request
     # "input" values, which can be credentials. A third-party library's
     # ValueError logs at WARNING: answered as a bad request, and likely a
-    # fault here.
+    # fault here. One that was reported where it was raised is not again.
     expected_client_error = is_expected_client_error(e, status_code)
     with runtime.logger.contextualize(status_code=status_code, error_id=error_id):
-        if expected_client_error:
+        if expected_client_error or isinstance(e, ReportedAtSource):
             runtime.logger.info(error_message)
         elif (raising := _third_party_raise(e)) is not None:
             kind = type(e).__name__

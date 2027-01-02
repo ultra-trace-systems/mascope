@@ -16,11 +16,14 @@ import pytest
 from fastapi import Depends, FastAPI
 from httpx import ASGITransport, AsyncClient
 from redis.exceptions import TimeoutError as RedisTimeoutError
+from test_utils import captured_logs
 
 from mascope_backend import db as db_module
+from mascope_backend.api.lib.exceptions.api_exceptions import process_exception
 from mascope_backend.api.new.auth import login as login_module
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.auth.dependencies import _authenticated_active_user
+from mascope_backend.api.new.auth.exceptions import SessionCheckUnavailableException
 from mascope_backend.api.new.auth.strategies import get_jwt_strategy
 from mascope_backend.api.new.users.user_manager.service import UserManager
 
@@ -154,3 +157,13 @@ async def test_a_check_made_for_another_session_does_not_count(asked, account_re
     manager = UserManager(None)
     manager.open_session_id = "another"
     assert await strategy.read_token(token, manager) is None
+
+
+def test_the_503_is_not_a_second_error_with_a_traceback():
+    # The failed check is the error. Rendering a traceback for every request
+    # refused during an outage blocks the worker for everyone else.
+    with captured_logs(level="INFO") as records:
+        answer = process_exception(SessionCheckUnavailableException(), "Request failed")
+    assert answer.status_code == 503
+    assert "cannot be checked right now" in answer.user_message
+    assert [(r["level"].name, r["exception"]) for r in records] == [("INFO", None)]

@@ -3,6 +3,7 @@ from fastapi import HTTPException, status
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     ClientFacingDetail,
     CodedHTTPException,
+    ReportedAtSource,
 )
 
 
@@ -83,13 +84,15 @@ class AgentCredentialRefusedException(InvalidTokenException, ClientFacingDetail)
     """
 
 
-class SessionCheckUnavailableException(HTTPException):
+class SessionCheckUnavailableException(HTTPException, ReportedAtSource):
     """
     The server cannot tell whether a web session has been ended (503).
 
     Ended sessions are on record in Redis, and Redis did not answer. Not 401:
     the browser keeps its cookie and stays where it is, as the session is most
     likely good and signing in again could not be checked either.
+
+    Raise it where the failure has been logged (``log_control_failure``).
     """
 
     def __init__(
