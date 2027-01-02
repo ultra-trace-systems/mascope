@@ -22,7 +22,7 @@ from mascope_backend.api.new.workspaces.dependencies import (
     check_target_collection_access,
     check_workspace_access,
     collection_batch_scope,
-    workspace_scope_for_user,
+    target_list_scope,
 )
 
 
@@ -39,13 +39,22 @@ async def get_target_collections_route(
 ):
     """Retrieve a list of target collections.
 
+    The list holds the collections the caller can read: the global ones and
+    those of the workspaces they are a member of (superusers see all). A named
+    ``sample_batch_id`` needs the guest role on the batch's workspace, as the
+    other target lists do.
+
     :param query_params: Query parameters for filtering, sorting, and pagination.
     :param user: The current authenticated user.
     :return: A dictionary containing the total count and list of target collections.
     """
+    ws_ids = await target_list_scope(
+        user,
+        sample_batch_id=query_params.sample_batch_id,
+        show_target_collection=True,
+    )
     return await get_target_collections(
-        **query_params.model_dump(),
-        accessible_workspace_ids=await workspace_scope_for_user(user),
+        **query_params.model_dump(), accessible_workspace_ids=ws_ids
     )
 
 

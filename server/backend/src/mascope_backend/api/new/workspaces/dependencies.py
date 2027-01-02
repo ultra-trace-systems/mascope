@@ -1156,12 +1156,14 @@ async def target_list_scope(
     target_collection_id: str | None = None,
     show_target_collection: bool = False,
 ) -> WorkspaceScope | None:
-    """Check a target ion, compound or isotope list's filters for ``user``.
+    """Check a target list's filters for ``user``: ions, compounds, isotopes
+    or collections.
 
     A named batch or collection needs the guest role on its workspace (a
     global collection is readable by anyone signed in). Returns the scope that
     ``show_target_collection`` lists collections in, or None when it is off,
-    so the workspace lookup runs only when its result is used.
+    so the workspace lookup runs only when its result is used. The collection
+    list always shows collections, so it always passes it on.
 
     :raises ForbiddenAccessException: When ``user`` cannot read the batch or
         the collection.

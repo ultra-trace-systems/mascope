@@ -13,6 +13,8 @@ collection needs the guest role on its workspace, as
 its workspace, as the association routes do. ``show_target_collection`` tags
 each row with its collections, so it lists only the collections the caller
 can read: the global ones and those of their workspaces.
+``GET /api/target/collections`` takes the same ``sample_batch_id`` filter and
+makes the same check on it.
 
 Fixtures used:
 - ``alpha_batch`` in ``ws_alpha`` (every test user is a member)
@@ -60,8 +62,12 @@ from mascope_backend.db.id import gen_id
 IONS = "/api/target/ions"
 COMPOUNDS = "/api/target/compounds"
 ISOTOPES = "/api/target/isotopes"
+COLLECTIONS = "/api/target/collections"
 
 EVERY_LIST = pytest.mark.parametrize("url", [IONS, COMPOUNDS, ISOTOPES])
+EVERY_BATCH_FILTER = pytest.mark.parametrize(
+    "url", [IONS, COMPOUNDS, ISOTOPES, COLLECTIONS]
+)
 
 
 @pytest_asyncio.fixture
@@ -167,6 +173,16 @@ def _expected(url: str, scope, name: str) -> list[str]:
     return [getattr(scope, _ROW_KEY[url][1])[name]]
 
 
+def _collections(scope, resp) -> set[str]:
+    """The fixture's collections among the rows' (other tests leave their own)."""
+    ours = set(scope.collection.values())
+    return {
+        row["target_collection_id"]
+        for row in resp.json()["data"]
+        if row.get("target_collection_id") in ours
+    }
+
+
 # --- A named target collection ----------------------------------------------
 
 
@@ -221,7 +237,7 @@ async def test_a_superuser_reads_a_collection_of_any_workspace(
 
 
 @pytest.mark.asyncio
-@EVERY_LIST
+@EVERY_BATCH_FILTER
 async def test_a_guest_naming_another_workspaces_batch_is_refused(
     guest_client, beta_batch, url
 ):
@@ -231,7 +247,7 @@ async def test_a_guest_naming_another_workspaces_batch_is_refused(
 
 
 @pytest.mark.asyncio
-@EVERY_LIST
+@EVERY_BATCH_FILTER
 async def test_a_guest_reads_by_a_batch_of_their_workspace(
     guest_client, alpha_batch, url
 ):
@@ -241,7 +257,7 @@ async def test_a_guest_reads_by_a_batch_of_their_workspace(
 
 
 @pytest.mark.asyncio
-@EVERY_LIST
+@EVERY_BATCH_FILTER
 async def test_a_batch_that_does_not_exist_is_refused(guest_client, url):
     resp = await guest_client.get(url, params={"sample_batch_id": gen_id()})
 
@@ -265,6 +281,67 @@ async def test_a_readable_batch_does_not_open_another_workspaces_collection(
     assert resp.status_code == 403, resp.text
 
 
+@pytest_asyncio.fixture
+async def attached(async_session_factory, scope, alpha_batch, beta_batch):
+    """Each batch uses the global collection and its own workspace's."""
+    async with async_session_factory() as session:
+        for batch_id, own in ((alpha_batch, "alpha"), (beta_batch, "beta")):
+            for name in (own, "global"):
+                session.add(
+                    TargetCollectionInSampleBatch(
+                        target_collection_id=scope.collection[name],
+                        sample_batch_id=batch_id,
+                    )
+                )
+        await session.commit()
+    yield
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(TargetCollectionInSampleBatch).where(
+                TargetCollectionInSampleBatch.target_collection_id.in_(
+                    scope.collection.values()
+                )
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_guest_lists_the_collections_of_a_batch_of_their_workspace(
+    guest_client, scope, attached, alpha_batch
+):
+    resp = await guest_client.get(COLLECTIONS, params={"sample_batch_id": alpha_batch})
+
+    assert resp.status_code == 200, resp.text
+    assert _collections(scope, resp) == {
+        scope.collection["alpha"],
+        scope.collection["global"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_refused_batch_does_not_name_the_global_collections_it_uses(
+    guest_client, scope, attached, beta_batch
+):
+    resp = await guest_client.get(COLLECTIONS, params={"sample_batch_id": beta_batch})
+
+    assert resp.status_code == 403, resp.text
+    assert scope.collection["global"] not in resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_superuser_lists_the_collections_of_any_batch(
+    owner_client, scope, attached, beta_batch
+):
+    resp = await owner_client.get(COLLECTIONS, params={"sample_batch_id": beta_batch})
+
+    assert resp.status_code == 200, resp.text
+    assert _collections(scope, resp) == {
+        scope.collection["beta"],
+        scope.collection["global"],
+    }
+
+
 # --- No scope filter --------------------------------------------------------
 
 
@@ -284,16 +361,6 @@ async def test_the_unfiltered_library_stays_open_to_a_guest(guest_client, scope,
 # --- show_target_collection -------------------------------------------------
 
 
-def _collections(url: str, scope, resp) -> set[str]:
-    """The fixture's collections the rows are tagged with."""
-    ours = set(scope.collection.values())
-    return {
-        row["target_collection_id"]
-        for row in resp.json()["data"]
-        if row.get("target_collection_id") in ours
-    }
-
-
 @pytest.mark.asyncio
 @EVERY_LIST
 async def test_show_target_collection_hides_another_workspaces_collection(
@@ -303,7 +370,7 @@ async def test_show_target_collection_hides_another_workspaces_collection(
     resp = await guest_client.get(url, params={"show_target_collection": "true"})
 
     assert resp.status_code == 200, resp.text
-    assert _collections(url, scope, resp) == {
+    assert _collections(scope, resp) == {
         scope.collection["alpha"],
         scope.collection["global"],
     }
@@ -318,7 +385,7 @@ async def test_show_target_collection_lists_every_collection_to_a_superuser(
     resp = await owner_client.get(url, params={"show_target_collection": "true"})
 
     assert resp.status_code == 200, resp.text
-    assert _collections(url, scope, resp) == set(scope.collection.values())
+    assert _collections(scope, resp) == set(scope.collection.values())
 
 
 # --- The scope is explicit --------------------------------------------------
