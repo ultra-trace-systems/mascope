@@ -510,6 +510,25 @@ def test_an_ionicon_files_axis_is_its_own_calibrations(filestore):
     assert converter == axis.Acquisition("converter", {"acquisition_axis": read})
 
 
+def test_an_ionicon_file_recalibrated_as_it_ran_keeps_its_stored_axis(filestore):
+    """IoniTOF calibrates again while it acquires. The axis kept is the one the
+    stored signal is on, and not that of the first cycle, of the last, or of the
+    cycles' mean calibration."""
+    first, most, last = (1e4, -20_000.0), (10_002.0, -20_010.0), (10_005.0, -20_030.0)
+    filename = write_ionitof_sample(
+        FILENAME, cycles=5, calibration=[first, most, most, most, last]
+    )
+
+    read = axis.read_raw_axis(filename)
+
+    assert read["par"] == list(most)
+    stored = m_compute.get_sum_signal(filename).mz.values
+    for index in (0, 20000, stored.size - 1):
+        assert axis.mz_at(
+            read["raw_index_offset"] + index, read["mode"], read["par"]
+        ) == pytest.approx(stored[index], rel=1e-12)
+
+
 def test_a_refit_of_an_ionicon_file_reads_its_raw_file(filestore):
     filename = write_ionitof_sample(FILENAME)
 
