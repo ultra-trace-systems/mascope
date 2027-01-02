@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+from abc import abstractmethod
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -53,8 +54,13 @@ NOISE_THRESHOLD_FACTOR = 5
 BLANK_SNR_THRESHOLD = 10
 
 
-class H5Processor(BaseFileProcessor):
-    """Read and process TOF h5 files"""
+class TofProcessor(BaseFileProcessor):
+    """Process the ``.h5`` file of a TOF, whichever software wrote it.
+
+    What does not depend on how the file is laid out is here, so that it is
+    the same for every TOF. A subclass reads the files of one software
+    (:class:`H5Processor` reads TofDaq's).
+    """
 
     #: A TOF file whose own spectrum cannot carry its peak width and shape
     #: takes them from a neighbouring file of a mode with calibrants
@@ -77,15 +83,6 @@ class H5Processor(BaseFileProcessor):
         :rtype: str
         """
         return ".h5"
-
-    @property
-    def source_format(self) -> str:
-        """The format the file is read in again once it is stored: TofDaq's
-
-        :return: Source format
-        :rtype: str
-        """
-        return TOFWERK_H5
 
     @property
     def filename(self) -> str:
@@ -136,25 +133,10 @@ class H5Processor(BaseFileProcessor):
         return f"{stem}_{stamp}"
 
     @property
-    def acquisition_params(self) -> dict:
-        """Acquisition parameters reported by the instrument.
-
-        Not implemented for TofDaq h5 files yet, so reported as empty. The h5
-        root attributes and the untouched ``Instrument Data`` group (voltages,
-        pressures, temperatures) are the natural source when the Orbitrap
-        capture has shown which parameters are worth modelling; there is no
-        committed h5 fixture to develop it against today.
-
-        :return: Empty dict
-        :rtype: dict
-        """
-        return {}
-
-    @property
     def scan_streams(self) -> list[dict]:
-        """The file's scan streams: none recorded for TofDaq h5 files.
+        """The file's scan streams: none recorded for TOF h5 files.
 
-        A TofDaq acquisition is one stream: a single ion mode and one mass
+        A TOF acquisition is one stream: a single ion mode and one mass
         axis, with no per-scan filter to tell scans apart. The census exists
         for Orbitrap files, whose methods can alternate what they measure.
 
@@ -165,7 +147,7 @@ class H5Processor(BaseFileProcessor):
 
     @property
     def axis_fingerprint(self) -> dict:
-        """The axis fingerprint: none for TofDaq h5 files.
+        """The axis fingerprint: none for TOF h5 files.
 
         It reads the frequency bands of an Orbitrap's m/z axis, which a
         time-of-flight axis does not have.
@@ -214,10 +196,18 @@ class H5Processor(BaseFileProcessor):
         # the answer's type would depend on which branch produced it.
         return bool(max_signal_to_noise < BLANK_SNR_THRESHOLD)
 
-    @with_file_context
+    @abstractmethod
     def _read_recorded_scan_times(self) -> np.ndarray:
+        """Read the start time [s] of every scan the file holds.
+
+        :raises EmptyAcquisitionError: When the file holds no scan.
         """
-        Read the recorded scan times and refuse what cannot be measured.
+        raise NotImplementedError
+
+    def _recorded_scan_times(self) -> np.ndarray:
+        """
+        Recorded scan start times for the file being processed, refusing what
+        cannot be measured.
 
         The reader decides which scans the file holds; this adds the two
         further conditions ingestion needs, because a sample is stored with an
@@ -225,15 +215,21 @@ class H5Processor(BaseFileProcessor):
         refusals rather than repairs: a fabricated time axis would be stored
         and believed.
 
+        Cached: ``interval`` and ``length`` are separate schema fields, so the
+        props collector asks for both and would otherwise open the h5 file
+        twice and read its scan times twice for one answer. The cache is
+        emptied as each file is picked up, so it cannot outlive the file it
+        describes.
+
         :return: Recorded scan start times, at least two long and all finite
         :rtype: numpy.ndarray
         :raises EmptyAcquisitionError: When no measurable time axis was
             recorded.
         """
-        try:
-            recorded = recorded_scan_times(self.file_handle["TimingData"]["BufTimes"])
-        except NoScansRecordedError as e:
-            raise EmptyAcquisitionError(EMPTY_ACQUISITION_MESSAGE) from e
+        recorded = self._per_file_cache.get("recorded_scan_times")
+        if recorded is not None:
+            return recorded
+        recorded = self._read_recorded_scan_times()
         if recorded.size < 2:
             # One scan gives no inter-scan spacing to average; the mean of an
             # empty diff is NaN, which pydantic accepts, so it would be stored
@@ -245,26 +241,8 @@ class H5Processor(BaseFileProcessor):
             # last recorded scan rather than after it. The reader trims the
             # tail, so what is left here is a hole in the middle of the axis.
             raise EmptyAcquisitionError(UNUSABLE_SCAN_TIMES_MESSAGE)
+        self._per_file_cache["recorded_scan_times"] = recorded
         return recorded
-
-    def _recorded_scan_times(self) -> np.ndarray:
-        """
-        Recorded scan start times for the file being processed.
-
-        Cached: ``interval`` and ``length`` are separate schema fields, so the
-        props collector asks for both and would otherwise open the h5 file
-        twice and read all of ``BufTimes`` twice for one answer. The cache is
-        emptied as each file is picked up, so it cannot outlive the file it
-        describes.
-
-        :return: Recorded scan start times
-        :rtype: numpy.ndarray
-        """
-        cached = self._per_file_cache.get("recorded_scan_times")
-        if cached is None:
-            cached = self._read_recorded_scan_times()
-            self._per_file_cache["recorded_scan_times"] = cached
-        return cached
 
     @property
     def interval(self) -> float:
@@ -286,6 +264,114 @@ class H5Processor(BaseFileProcessor):
         # Total length of the sample file is the difference between
         # starts of the first and the last scan + mean interval between scans
         return float(recorded[-1] - recorded[0]) + _mean_interval(recorded)  # [s]
+
+    def _offset_outside_the_file(self, acquired_utc: datetime) -> tuple[float, str]:
+        """The UTC offset of a file that does not declare one.
+
+        Order: the zone the uploading agent reported for the instrument PC,
+        evaluated at the acquisition instant ("agent"); else the zone of the
+        browser a web upload came from ("browser"), a weaker hint, since that
+        machine may stand anywhere; else the converter host's zone at that
+        instant ("guess") - the legacy fallback, wrong whenever the instrument
+        PC and the converter host disagree on timezone or DST.
+
+        :param acquired_utc: The acquisition's start, as an aware datetime.
+        :type acquired_utc: datetime
+        :return: UTC offset [s] and its source ("agent", "browser" or "guess")
+        :rtype: tuple[float, str]
+        """
+        zone, source = self._reported_timezone()
+        if zone is not None:
+            offset = acquired_utc.astimezone(zone).utcoffset()
+            return offset.total_seconds(), source
+        # astimezone() with no argument attaches the host's zone at that
+        # instant; total_seconds() keeps west-of-UTC offsets negative.
+        offset = acquired_utc.astimezone().utcoffset()
+        return offset.total_seconds(), "guess"
+
+    @staticmethod
+    def _file_context_manager(file_path: str):
+        """Context manager for h5 files
+
+        :param file_path: Path to the h5 file
+        :type file_path: str
+        :return: Context manager for h5 file
+        :rtype: context manager
+        """
+        return open_h5_file(file_path)
+
+    def _process_instrument_config(
+        self, sample_file_props: SampleFileProps
+    ) -> tuple[any, any, any, any]:
+        """Fit instrument functions"""
+        dmz = 0.5
+        fit_params = InstrumentConfigFitParams()
+        (
+            peakshape_numpy,
+            resolution_function_partial,
+            _,
+        ) = fit_instrument_functions(
+            sample_file_props.filename, r_sq_thres=fit_params.threshold, dmz=dmz
+        )
+
+        # Convert peakshape to lists to be serialized
+        peakshape = PeakShape(
+            x=peakshape_numpy["x"].tolist(), y=peakshape_numpy["y"].tolist()
+        )
+
+        # Get resolution function coefficients
+        partial_coefficients = resolution_function_partial.keywords
+        resolution_function = [partial_coefficients["a"], partial_coefficients["b"]]
+
+        return (
+            peakshape,
+            resolution_function,
+            peakshape_numpy,
+            resolution_function_partial,
+        )
+
+
+class H5Processor(TofProcessor):
+    """Read and process the h5 files of TOFWERK's TofDaq"""
+
+    @property
+    def source_format(self) -> str:
+        """The format the file is read in again once it is stored: TofDaq's
+
+        :return: Source format
+        :rtype: str
+        """
+        return TOFWERK_H5
+
+    @property
+    def acquisition_params(self) -> dict:
+        """Acquisition parameters reported by the instrument.
+
+        Not implemented for TofDaq h5 files yet, so reported as empty. The h5
+        root attributes and the untouched ``Instrument Data`` group (voltages,
+        pressures, temperatures) are the natural source when the Orbitrap
+        capture has shown which parameters are worth modelling; there is no
+        committed h5 fixture to develop it against today.
+
+        :return: Empty dict
+        :rtype: dict
+        """
+        return {}
+
+    @with_file_context
+    def _read_recorded_scan_times(self) -> np.ndarray:
+        """
+        Read the recorded scan times. The reader decides which scans the file
+        holds.
+
+        :return: Recorded scan start times
+        :rtype: numpy.ndarray
+        :raises EmptyAcquisitionError: When the file holds no scan.
+        """
+        try:
+            return recorded_scan_times(self.file_handle["TimingData"]["BufTimes"])
+        except NoScansRecordedError as e:
+            raise EmptyAcquisitionError(EMPTY_ACQUISITION_MESSAGE) from e
 
     @property
     @with_file_context
@@ -417,13 +503,8 @@ class H5Processor(BaseFileProcessor):
         """Resolve the UTC offset, preferring what the file itself declares.
 
         Order: the LocalTimeOffsetToUTC attribute the acquisition software
-        wrote ("file"); else the zone the uploading agent reported for the
-        instrument PC, evaluated at the acquisition instant ("agent"); else
-        the zone of the browser a web upload came from ("browser"), a weaker
-        hint, since that machine may stand anywhere; else the converter
-        host's zone at that instant ("guess") - the legacy fallback, wrong
-        whenever the instrument PC and the converter host disagree on
-        timezone or DST. Requires an open file handle.
+        wrote ("file"); else what is known beside the file
+        (:meth:`_offset_outside_the_file`). Requires an open file handle.
 
         :return: UTC offset [s] and its source ("file", "agent", "browser"
             or "guess")
@@ -442,15 +523,7 @@ class H5Processor(BaseFileProcessor):
         except KeyError:
             pass
 
-        acquired_utc = self._acquisition_instant_utc()
-        zone, source = self._reported_timezone()
-        if zone is not None:
-            offset = acquired_utc.astimezone(zone).utcoffset()
-            return offset.total_seconds(), source
-        # astimezone() with no argument attaches the host's zone at that
-        # instant; total_seconds() keeps west-of-UTC offsets negative.
-        offset = acquired_utc.astimezone().utcoffset()
-        return offset.total_seconds(), "guess"
+        return self._offset_outside_the_file(self._acquisition_instant_utc())
 
     @property
     @with_file_context
@@ -471,44 +544,3 @@ class H5Processor(BaseFileProcessor):
         :rtype: str
         """
         return self._resolve_utc_offset()[1]
-
-    @staticmethod
-    def _file_context_manager(file_path: str):
-        """Context manager for h5 files
-
-        :param file_path: Path to the h5 file
-        :type file_path: str
-        :return: Context manager for h5 file
-        :rtype: context manager
-        """
-        return open_h5_file(file_path)
-
-    def _process_instrument_config(
-        self, sample_file_props: SampleFileProps
-    ) -> tuple[any, any, any, any]:
-        """Fit instrument functions"""
-        dmz = 0.5
-        fit_params = InstrumentConfigFitParams()
-        (
-            peakshape_numpy,
-            resolution_function_partial,
-            _,
-        ) = fit_instrument_functions(
-            sample_file_props.filename, r_sq_thres=fit_params.threshold, dmz=dmz
-        )
-
-        # Convert peakshape to lists to be serialized
-        peakshape = PeakShape(
-            x=peakshape_numpy["x"].tolist(), y=peakshape_numpy["y"].tolist()
-        )
-
-        # Get resolution function coefficients
-        partial_coefficients = resolution_function_partial.keywords
-        resolution_function = [partial_coefficients["a"], partial_coefficients["b"]]
-
-        return (
-            peakshape,
-            resolution_function,
-            peakshape_numpy,
-            resolution_function_partial,
-        )
