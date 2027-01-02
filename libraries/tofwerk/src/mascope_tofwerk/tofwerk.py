@@ -100,6 +100,43 @@ def recorded_scan_times(buf_times) -> np.ndarray:
     return times[: written[-1] + 1]
 
 
+#: The attributes every TofDaq file is read by, under the group that has them.
+#: Without any one of them the file cannot be converted.
+NEEDED_ATTRIBUTES = {
+    "/": ("Configuration File", "IonMode", "NbrWaveforms"),
+    "FullSpectra": (
+        "SampleInterval",
+        "Single Ion Signal",
+        "MassCalibMode",
+        "MassCalibration nbrParameters",
+    ),
+    "TimingData": ("AcquisitionTimeZero", "TofPeriod"),
+}
+
+
+def missing_from_file(h5_file) -> list[str]:
+    """
+    What a file lacks of what a TofDaq file is read by.
+
+    A tool that copies a file's datasets can leave their attributes behind, and
+    a file of other software has neither the groups nor the attributes.
+
+    :param h5_file: An open HDF5 file (:func:`open_h5_file`).
+    :return: Each missing attribute as ``<group>/<name>``, without the group
+        for the file's own, and ``the group <name>`` for a whole group. Empty
+        when the file has them all.
+    """
+    missing = []
+    for path, names in NEEDED_ATTRIBUTES.items():
+        group = h5_file.get(path)
+        if group is None:
+            missing.append(f"the group {path}")
+            continue
+        prefix = "" if path == "/" else f"{path}/"
+        missing += [prefix + name for name in names if name not in group.attrs]
+    return missing
+
+
 def read_mz_calibration(h5_file) -> dict:
     """
     The acquisition software's mass calibration, as a TofDaq file records it.
