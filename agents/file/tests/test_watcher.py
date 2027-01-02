@@ -353,6 +353,32 @@ def test_windows_refuses_a_rename_of_an_open_file_as_in_use(waiting, tmp_path):
     assert ready == [str(sample)]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has share modes")
+@pytest.mark.parametrize("share", ["none", "read", "write"])
+def test_windows_refuses_a_rename_whatever_the_writer_shares_but_deleting(
+    growing, tmp_path, share
+):
+    """Another program's open file, shared for reading or for writing too.
+
+    A rename needs the right to delete, so the file is in use to it unless the
+    program that holds it shares that as well, which hardly any does.
+    """
+    sample = tmp_path / "x.h5"
+    with growing(sample, share=share):
+        with pytest.raises(PermissionError) as e:
+            os.rename(sample, sample)
+        assert e.value.winerror == 32
+    os.rename(sample, sample)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has share modes")
+def test_windows_renames_an_open_file_shared_for_deleting(growing, tmp_path):
+    """The one share the watcher does not see: the uploader's wait holds it."""
+    sample = tmp_path / "x.h5"
+    with growing(sample, share="delete"):
+        os.rename(sample, sample)
+
+
 # The tests below start the watcher itself: a real observer, on the test's own
 # folder, whose emitter is told to fail as watchdog 7's Windows one does.
 
