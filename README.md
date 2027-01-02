@@ -10,10 +10,11 @@ calibration, and explore results in the web UI or from Python.
   <img alt="Mascope web UI" src="docs/assets/mascope-ui-dark.png">
 </picture>
 
-Mascope ingests Thermo Orbitrap (`.raw`) and Tofwerk TOF (`.h5`) data, processes it
-through a peak-detection + calibration + targeted-matching pipeline, and serves
-it through a multi-user web application and a Python SDK. It is built for
-laboratories that need reproducible, high-throughput analysis of complex spectra.
+Mascope ingests Thermo Orbitrap (`.raw`), Tofwerk TOF (`.h5`) and Ionicon PTR-TOF
+(`.h5`) data, processes it through a peak-detection + calibration +
+targeted-matching pipeline, and serves it through a multi-user web application
+and a Python SDK. It is built for laboratories that need reproducible,
+high-throughput analysis of complex spectra.
 
 ## Try it in 5 minutes
 
@@ -51,7 +52,7 @@ also run the demo from source with `mascope demo` (see
 | **Backend**            | Python, FastAPI, Uvicorn, Socket.IO, PostgreSQL 16, SQLAlchemy 2 (async), Alembic, Redis, Pydantic |
 | **Frontend**           | Vue 3, PrimeVue, Vite, served by nginx                                                             |
 | **SDK**                | Python (`mascope_sdk`) for notebooks and scripts                                                   |
-| **Instrument readers** | OpenTFRaw (Thermo `.raw`), h5py (Tofwerk `.h5`)                                                    |
+| **Instrument readers** | OpenTFRaw (Thermo `.raw`), h5py (Tofwerk and Ionicon `.h5`)                                        |
 | **Tooling & deploy**   | uv workspace, Docker / Docker Compose, GHCR images, the `mascope` CLI                              |
 
 ## Documentation
