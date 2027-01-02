@@ -367,7 +367,7 @@ As built (`batch_stages.py`):
   `stale_stages`, which MAS-1013's status read builds on. A record a stage writes
   carries the version it was written at.
 - A member a stage rewrote carries `batch_written`: the stage, the version and what the
-  member read before. A withdrawn decision (a known species no longer present, a rung no
+  member read before, left out where it read nothing (MAS-1920). A withdrawn decision (a known species no longer present, a rung no
   longer passing) puts that back, and the in-app rows from what they kept under
   `provenance.batch_written_before`, but for a row assigned by hand since.
 - After a rewriting stage, every sample it wrote in is judged again through the stage

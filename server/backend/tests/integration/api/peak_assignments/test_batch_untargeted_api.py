@@ -465,6 +465,9 @@ async def test_the_search_runs_on_the_brightest_member_and_annotates_the_anchor(
     assert s1["p1"].fit_score == pytest.approx(0.88)
     # The batch's mark on what the search wrote, which outlives its record.
     assert s1["p1"].batch_written["stage"] == "search"
+    # The fold left the peak unassigned, so the mark keeps nothing of it: the
+    # fold's blank member is the one the short mark stands for (MAS-1920).
+    assert set(s1["p1"].batch_written) == {"stage", "version"}
     assert [name for name, _ in stubbed_engine["seeded_fits"]] == ["S1"]
     assert role_name(s1["p2"].role) == "iso_child"
     assert s1["p2"].owner_batch_peak_id == glucose.batch_peak_id
