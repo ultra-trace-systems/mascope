@@ -24,6 +24,7 @@ anonymous rate limit. Both calls go through small seams that tests stub.
 """
 
 import datetime
+import http.client
 import json
 import math
 import os
@@ -494,8 +495,8 @@ def download_manifest(repo: str, tag: str, dest_dir: Path) -> Optional[Path]:
     predating the manifest).
 
     :raises ManifestUnavailable: The release or its manifest could not be
-        fetched (no network, a rate limit, a server error), so whether it
-        has one is not known.
+        fetched (no network, a cut-off answer, a rate limit, a server
+        error), so whether it has one is not known.
     """
     dest_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -504,7 +505,7 @@ def download_manifest(repo: str, tag: str, dest_dir: Path) -> Optional[Path]:
         if e.code == 404:
             return None
         raise ManifestUnavailable(f"reading release {tag} of '{repo}': {e}") from e
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except (OSError, http.client.HTTPException, ValueError) as e:
         raise ManifestUnavailable(f"reading release {tag} of '{repo}': {e}") from e
 
     asset_url = next(
@@ -521,7 +522,7 @@ def download_manifest(repo: str, tag: str, dest_dir: Path) -> Optional[Path]:
     path = dest_dir / MANIFEST_FILENAME
     try:
         _http_download(asset_url, path)
-    except (urllib.error.URLError, OSError) as e:
+    except (OSError, http.client.HTTPException) as e:
         raise ManifestUnavailable(f"downloading {tag}'s manifest: {e}") from e
     if not path.exists():
         raise ManifestUnavailable(f"downloading {tag}'s manifest: nothing written")

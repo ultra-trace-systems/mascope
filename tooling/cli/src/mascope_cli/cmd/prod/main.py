@@ -1304,14 +1304,18 @@ def _release_images(target: str) -> dict[str, str]:
     }
 
 
-def _applied_revision() -> Optional[str]:
-    """The Alembic revision the live database is at, or None if unreadable."""
+def _update_kind(alembic_head: str) -> str:
+    """Whether moving the live database to ``alembic_head`` is fast or migrates."""
     db_cfg = runtime.full_config.backend.database
-    return preflight.db_current_revision(
-        db_cfg.get_postgres_container_name(mode=_MODE),
-        db_cfg.user,
-        db_cfg.get_postgres_database_name(env_name=runtime.env.name),
-    )
+    try:
+        applied = preflight.db_current_revision(
+            db_cfg.get_postgres_container_name(mode=_MODE),
+            db_cfg.user,
+            db_cfg.get_postgres_database_name(env_name=runtime.env.name),
+        )
+    except subprocess.TimeoutExpired:
+        applied = None  # unreadable, which the preflight reads as pending too
+    return "fast" if applied == alembic_head else "migration"
 
 
 def _fetch_manifest(
@@ -1339,7 +1343,22 @@ def _fetch_manifest(
     return None, unread
 
 
-def _refuse_pulled_images(target: str, manifest: Optional[dict]) -> Optional[str]:
+def _tagged_images(target: str, manifest: Optional[dict]) -> dict[str, Optional[str]]:
+    """
+    The image each of ``target``'s local tags names before a pull.
+
+    Empty when the manifest names no digests: nothing is checked then.
+    """
+    if not (manifest or {}).get("images"):
+        return {}
+    return {image: preflight._image_id(image) for image in _release_images(target)}
+
+
+def _refuse_pulled_images(
+    target: str,
+    manifest: Optional[dict],
+    before: Optional[dict[str, Optional[str]]] = None,
+) -> Optional[str]:
     """
     Hold the images just pulled for ``target`` against its release manifest.
 
@@ -1349,15 +1368,25 @@ def _refuse_pulled_images(target: str, manifest: Optional[dict]) -> Optional[str
 
     :param manifest: The release's manifest. Without one, or when it names no
         digests, nothing is checked.
+    :param before: Given when the pull failed: what `_tagged_images` read ahead
+        of it. Only an image whose tag the pull moved is checked then; the
+        others never arrived.
     :return: What does not match, or None when nothing is refused.
     """
     digests = (manifest or {}).get("images")
     if not digests:
         return None
     images = _release_images(target)
+    if before is not None:
+        images = {
+            image: container
+            for image, container in images.items()
+            if preflight._image_id(image) != before[image]
+        }
     refused = preflight.refused_images(images, digests)
     if not refused:
-        runtime.logger.info(f"The images of {target} match its release manifest.")
+        if before is None:
+            runtime.logger.info(f"The images of {target} match its release manifest.")
         return None
     for found in refused:
         if not preflight.withdraw_image(found.image, images[found.image]):
@@ -1366,6 +1395,27 @@ def _refuse_pulled_images(target: str, manifest: Optional[dict]) -> Optional[str
                 "'mascope prod up' would start it."
             )
     return "; ".join(str(found) for found in refused)
+
+
+def _pull_release(target: str, manifest: Optional[dict]) -> Optional[str]:
+    """
+    Pull the stack's images and hold ``target``'s against its manifest.
+
+    A pull that fails on one image has already moved the tags of those that
+    arrived, so these are checked before the failure is passed on.
+
+    :return: What `_refuse_pulled_images` found.
+    :raises typer.Exit: The pull failed, and nothing it fetched is refused.
+    """
+    before = _tagged_images(target, manifest)
+    try:
+        _run_compose(["pull"])
+    except typer.Exit:
+        mismatch = _refuse_pulled_images(target, manifest, before)
+        if mismatch is None:
+            raise
+        return mismatch
+    return _refuse_pulled_images(target, manifest)
 
 
 def _preflight(
@@ -1404,6 +1454,8 @@ def _preflight(
     backend_cfg = runtime.full_config.backend
     frontend_cfg = runtime.full_config.frontend
 
+    before = _tagged_images(target, data) if pull else None
+    plan: Optional[preflight.UpdatePlan] = None
     try:
         plan = preflight.build_plan(
             target=target,
@@ -1419,12 +1471,14 @@ def _preflight(
         )
     except preflight.PreflightError as e:
         runtime.logger.error(str(e))
-        raise typer.Exit(preflight.ERROR_EXIT_CODE)
 
     # Only what was just pulled: --no-pull may find an image built here.
-    mismatch = _refuse_pulled_images(target, data) if pull else None
+    mismatch = None
+    if pull:
+        mismatch = _refuse_pulled_images(target, data, before if plan is None else None)
     if mismatch is not None:
         runtime.logger.error(f"An update to {target} would be refused: {mismatch}.")
+    if plan is None or mismatch is not None:
         raise typer.Exit(preflight.ERROR_EXIT_CODE)
 
     if as_json:
@@ -1470,10 +1524,9 @@ def _apply_update(
 
     check_data_dirs(_MODE)
     runtime.logger.info(f"Applying {kind} update to '{target}'")
-    # A failed pull leaves the stack as it was: nothing to hold.
-    _run_compose(["pull"])
-    # Again, after the preflight's check: this pull is the one that is started.
-    mismatch = _refuse_pulled_images(target, manifest)
+    # A failed pull leaves the stack as it was: nothing to hold. Its images are
+    # checked again, after the preflight's: these are the ones started.
+    mismatch = _pull_release(target, manifest)
     if mismatch is not None:
         _refuse_update(
             target,
@@ -1586,8 +1639,10 @@ def _refuse_update(
     Stop an update whose images are not the ones its release built.
 
     Nothing was started, so the stack runs on as it was. Recorded as a failed
-    update is, so that `--auto` holds the release - unless the record is of a
-    newer release, which a refused step back to an older one must not replace.
+    update is, so that `--auto` holds the release. There is one record, so it is
+    left alone where `--auto` would not install ``target`` anyway: a
+    pre-release, which it never follows, or a step back from the newer release
+    the record is of.
 
     :param mismatch: What `_refuse_pulled_images` found.
     """
@@ -1597,15 +1652,18 @@ def _refuse_update(
         and is_release_tag(pending.version)
         and release_sort_key(pending.version) > release_sort_key(target)
     )
+    prerelease = is_release_tag(target) and "-" in target
     held = ""
-    if not newer:
+    if not newer and not prerelease:
         _record_failure(target, mascope_path, kind=kind, alembic_head=alembic_head)
         held = f" --auto holds {target} until 'mascope prod update --confirm'."
     message = (
         f"{kind.capitalize()} update to {target} refused: {mismatch}. No "
         "container was recreated. The release's tag may have been moved: find "
         "out why before installing it (docs/maintaining.md, 'An image that is "
-        f"not the release's').{held}"
+        f"not the release's'). If its checkout or CLI was moved to {target} for "
+        "this update, go back to the previous release's before a restart: "
+        f"'mascope prod up' and a reboot do not check the images.{held}"
     )
     runtime.logger.error(message)
     auto_update.record_status(mascope_path, message)
@@ -1857,6 +1915,8 @@ def _auto(*, pull: bool) -> None:
     # Classifying the update pulls the target images; guard the disk first.
     _abort_if_low_disk(auto=True)
 
+    before = _tagged_images(target, manifest) if pull else None
+    plan: Optional[preflight.UpdatePlan] = None
     try:
         plan = preflight.build_plan(
             target=target,
@@ -1872,14 +1932,18 @@ def _auto(*, pull: bool) -> None:
         )
     except preflight.PreflightError as e:
         runtime.logger.error(str(e))
-        raise typer.Exit(auto_update.AUTO_ERROR)
 
     # Checked here as well as where the update is applied: the pull above moved
     # the local tags, which a `prod up` before the window would start, and a
     # wheel install hands over to the release's CLI before it applies anything.
-    mismatch = _refuse_pulled_images(target, manifest) if pull else None
+    # A pull that failed halfway moved some of them too.
+    mismatch = None
+    if pull:
+        mismatch = _refuse_pulled_images(
+            target, manifest, before if plan is None else None
+        )
     if mismatch is not None:
-        kind = "migration" if plan.classification == "migration-update" else "fast"
+        kind = _update_kind(target_head)
         _hold_if_failed(
             auto_update.load_pending(mascope_path),
             target,
@@ -1889,16 +1953,18 @@ def _auto(*, pull: bool) -> None:
                 if kind == "migration"
                 else auto_update.AUTO_OK
             ),
-            running=plan.classification == "up-to-date",
+            running=plan is not None and plan.classification == "up-to-date",
         )
         _refuse_update(
             target,
             mascope_path,
             mismatch,
             kind=kind,
-            alembic_head=plan.target_revision,
+            alembic_head=target_head,
             exit_code=auto_update.AUTO_ERROR,
         )
+    if plan is None:
+        raise typer.Exit(auto_update.AUTO_ERROR)
 
     if plan.classification == "up-to-date":
         # A failed apply leaves the stack on the target's images, so the next
@@ -2134,15 +2200,14 @@ def update(
     if is_release_tag(target):  # `latest` and a pinned build have no manifest
         repo = os.environ.get("MASCOPE_UPDATE_REPO", _DEFAULT_UPDATE_REPO)
         release, _ = _fetch_manifest(repo, target, os.environ["MASCOPE_PATH"])
-    _run_compose(["pull"])
-    mismatch = _refuse_pulled_images(target, release)
+    mismatch = _pull_release(target, release)
     if mismatch is not None:
         head = release["alembic_head"]
         _refuse_update(
             target,
             os.environ["MASCOPE_PATH"],
             mismatch,
-            kind="fast" if _applied_revision() == head else "migration",
+            kind=_update_kind(head),
             alembic_head=head,
             exit_code=1,
         )
