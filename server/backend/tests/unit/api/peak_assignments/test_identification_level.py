@@ -33,6 +33,10 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     level_lines,
     members_level,
 )
+from mascope_backend.api.new.peak_assignments.known_species import (
+    Species,
+    listed_species_row,
+)
 from mascope_backend.api.new.peak_assignments.level_competitors import (
     record_level_space,
 )
@@ -1245,6 +1249,29 @@ def test_a_record_made_row_with_its_facts_reads_the_ion_formula_at_best():
     record = level_of(one)
     assert record["level"] == scale.LEVEL_4C
     assert record["ion_only_why"].startswith("record-made row")
+
+
+@pytest.mark.parametrize(
+    "run_read, level",
+    [
+        # The run read the compound itself: the batch lifted its tier alone.
+        ({"tier": "below_assignability"}, scale.LEVEL_4B),
+        # It read another formula, or none: the batch wrote the compound.
+        ({"assigned_formula": "C9H12O5"}, scale.LEVEL_5A),
+        ({"role": "unassigned", "assigned_formula": None}, scale.LEVEL_5A),
+    ],
+)
+def test_a_row_a_batch_only_lifted_keeps_its_runs_level(run_read, level):
+    compound = Species(
+        kind="listed",
+        ion_formula="C10H16NO7-",
+        formula="C10H16O4",
+        ionization_mechanism_id="im-no3",
+    )
+    one = {**row(), "sample_peak_mz": 262.0, **run_read}
+    one.update(listed_species_row(one, {}, compound, {"batch_peak_id": "T"}))
+    assert one["tier"] == "candidate"
+    assert level_of(one)["level"] == level
 
 
 def test_the_engine_states_no_3a_and_no_level_1():

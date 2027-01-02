@@ -303,6 +303,27 @@ def test_a_run_from_before_the_facts_is_marked_for_a_rerun():
     assert one["provenance"][BEFORE] == old
 
 
+def test_a_row_no_stage_elected_reads_its_level_again_and_asks_no_rerun():
+    # A person's row and one a batch wrote: their run enumerated no competitor
+    # of theirs, which is what they read, not a fact the run failed to record.
+    hand = row("hand", source="manual", peak_facts={})
+    hand["source"] = "manual"
+    written = row("written", peak_facts={}, batch_known_species={"batch_peak_id": "T"})
+    rows = [stored(), hand, written, line_of(hand)]
+    for one in (hand, written):
+        del one["provenance"]["peak_facts"]
+        record = identification_level.hand_level(one)
+        one["level"] = record["level"]
+        one["provenance"][IDENTIFICATION_LEVEL] = record
+    stated = copy.deepcopy([hand, written])
+    summary = relevel_rows(rows, CONFIG, NOTATIONS)
+    assert [hand, written] == stated
+    assert hand["level"] == scale.LEVEL_5A
+    assert "needs_rerun" not in summary
+    assert summary["levels"] == {"4a": 1, "5a": 2}
+    assert summary["isotopologue_levels"] == {"5a": 1}
+
+
 def test_a_run_from_before_any_level_record_is_stale():
     assert rules_version_of({}) is None
     assert is_stale({})

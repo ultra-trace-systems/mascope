@@ -304,7 +304,9 @@ def level_rows(
 
     A row the rules cannot read (a fact missing from its run's record) is
     levelled none, and the run's summary names what is missing: a re-run
-    records it. Nothing is relabelled.
+    records it. A row no stage of the run elected lacks none: its run never
+    enumerated its competitors, which is what it reads (:func:`hand_level`).
+    Nothing is relabelled.
     """
     m0 = m0 if m0 is not None else [r for r in rows if r.get("role") == ROLE_M0]
     levels: Counter = Counter()
@@ -313,8 +315,9 @@ def level_rows(
     by_id: dict[str, dict] = {}
     for row in m0:
         row_id = str(row.get("peak_assignment_id"))
-        lacking = missing_facts(row, run)
-        if lacking:
+        if _record_made(row):
+            record = hand_level(row, run)
+        elif lacking := missing_facts(row, run):
             missing.update(lacking)
             record = {
                 "level": None,
@@ -327,8 +330,6 @@ def level_rows(
                 "scale": f"peaky {scale.SCALE_RELEASE}",
                 "needs_rerun": True,
             }
-        elif _record_made(row):
-            record = hand_level(row, run)
         else:
             pair = sample_pair(row, run)
             record = level_record(decide(pair, options), pair)
@@ -373,11 +374,19 @@ BATCH_KNOWN_SPECIES = "batch_known_species"
 
 def _record_made(row: dict) -> bool:
     """Whether no stage of the run elected the row: a person's row, or one a
-    batch pass rewrote as the listed compound its batch decided present."""
+    batch pass rewrote as the listed compound its batch decided present. A row
+    that read the compound already is its run's: the batch lifted its tier, and
+    its record names that tier alone (``known_species.listed_species_row``)."""
     if row.get("source") == SOURCE_MANUAL:
         return True
-    provenance = row.get("provenance") or {}
-    return isinstance(provenance, dict) and BATCH_KNOWN_SPECIES in provenance
+    provenance = row.get("provenance")
+    listed = (
+        provenance.get(BATCH_KNOWN_SPECIES) if isinstance(provenance, dict) else None
+    )
+    if not isinstance(listed, dict):
+        return False
+    read_as = listed.get("read_as")
+    return not isinstance(read_as, dict) or "formula" in read_as
 
 
 def members_level(counts: Optional[dict[str, int]]) -> Optional[str]:
