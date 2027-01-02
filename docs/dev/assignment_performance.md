@@ -5,7 +5,8 @@
 - **Tracked in:** [Assignment speed and fold-in](https://linear.app/ultra-trace/project/assignment-speed-and-fold-in-7a4f821da666)
   (Linear, P-MAS-28 since 2026-12-14, before that the Assignment quality plan;
   MAS-1179 the first measurement, MAS-1199 the second, on
-  develop after MAS-1172, and the third, after MAS-1346 (#3697); MAS-1363
+  develop after MAS-1172, and the third, after MAS-1346 (#3697); MAS-1917
+  the fourth, section 2.2; MAS-1363
   the grid's rivals in the batch steps, section 5.2; MAS-1929 what a pass
   rewrites in the batch peaks' records, section 10; MAS-1931 a fillfactor
   for the members' table, section 10.2; the
@@ -70,7 +71,7 @@ span, and the process's peak memory. A py-spy profile (`profile_report.py`)
 names the functions: of each second run in the first measurement, of the
 curve's runs in the second and the third.
 
-**Three measurements.** The first (MAS-1179, 2026-11-23) on develop at
+**Four measurements.** The first (MAS-1179, 2026-11-23) on develop at
 `0ffcef511`; the second (MAS-1199, 2026-11-27 and 28) on develop at
 `7e7a8f8dc`, the timing script's own commit on top of it (`55eb0f231`)
 for the curve; the third (MAS-1199, 2026-11-30) on develop at `7e778f53f`,
@@ -79,7 +80,10 @@ build. Every build ran on a copy of the same demo env, migrated to
 that build's schema. The env holds the twelve compound reference lists the
 demo ships with (783 compounds, every list active) and no spectral library:
 the lists are what a fold and a first judging read of the reference
-sources (MAS-1274, MAS-1282). Sections 3 to 5 are the third measurement's,
+sources (MAS-1274, MAS-1282). The fourth (MAS-1917, 2027-01-02) runs
+three builds side by side, `7e778f53f`, `faf1fba94` and develop at
+`a2c119542`, at N = 4 and 20, to say what the rules added since the third
+cost; it is in 2.2 alone. Sections 3 to 5 are the third measurement's,
 and 3 and 4 have the earlier totals beside it. 2.2 says what changed from
 one to the next, and 2.3 whether the work stayed the same. The second
 measurement's tables are in this file's history.
@@ -349,6 +353,128 @@ arrivals beside them.
   to 634 s (19 to 22 %, its CPU time 27 to 29 %). At N = 4 the fold-in's
   pass reads 85 to 97 s against 95 s, and the whole pass 126 to 131 s
   against 136 s.
+
+**From the third to the fourth** (MAS-1917). 648 commits, from `7e778f53f`
+to develop at `a2c119542`. Between them lies `faf1fba94`, which #4269
+measured 13 to 17 % slower than the third measurement's build. The three
+builds ran side by side, three rounds, each from a `git archive` copy of its
+commit in an env of its own at its own schema. Every run was under py-spy.
+The fastest round is in bold, and the other tables read that one. Where a
+cell holds three numbers, they are `7e778f53f` / `faf1fba94` / `a2c119542`.
+
+| N | use | build | load at the start | wall, each run | CPU | SQL | statements |
+| -- | -- | -- | -- | -- | -- | -- | -- |
+| 4 | whole pass | `7e778f53f` | 25, 14, 124 | 176, **175**, 346 s | 201 s | 7.7 s | 3,735 |
+| 4 | whole pass | `faf1fba94` | 25, 14, 124 | **209**, 212, 452 s | 234 s | 11.4 s | 6,874 |
+| 4 | whole pass | `a2c119542` | 25, 14, 124 | 181, **177**, 356 s | 199 s | 10.7 s | 7,011 |
+| 4 | fold-in: arrival, then its pass | `7e778f53f` | 17, 40, 112 | 9.9 + 125, **9.4 + 117**, 16.9 + 290 s | 125 s | 9.6 s | 2,811 |
+| 4 | fold-in: arrival, then its pass | `faf1fba94` | 17, 40, 112 | 9.1 + 156, **8.7 + 141**, 16.1 + 359 s | 147 s | 16.4 s | 3,469 |
+| 4 | fold-in: arrival, then its pass | `a2c119542` | 17, 40, 112 | 9.6 + 139, **8.7 + 126**, 16.4 + 323 s | 130 s | 15.7 s | 3,334 |
+| 20 | whole pass | `7e778f53f` | 24, 18, 100 | **843**, 1,046, 1,481 s | 944 s | 27.8 s | 13,492 |
+| 20 | whole pass | `faf1fba94` | 24, 18, 100 | **1,012**, 1,309, 1,711 s | 1,112 s | 35.2 s | 28,816 |
+| 20 | whole pass | `a2c119542` | 24, 18, 100 | **831**, 1,026, 1,469 s | 902 s | 36.4 s | 28,633 |
+
+Other workers' runs made the load, and it moved between the rounds: compare
+the builds within a round, not the rounds.
+
+- **A whole pass is as fast as at the third measurement again**: 177 s
+  against 175 s at N = 4, and 831 s against 843 s at N = 20. `faf1fba94`
+  was 19 % and 20 % slower. The fold-in's pass is still 8 % slower than
+  the third's, where `faf1fba94` was 21 %.
+- **Two changes took it back.** MAS-1363 (`0f72cc2d0`) lets a stage's
+  propagation measure through the pass's store: at N = 20 the judging after
+  the search fell from 250 to 122 s. MAS-1915 (`d1366eecb`) keeps an ion's
+  fine structure for the pass: `predict_isotopes` fell from 68 to 15 s.
+- **The rules added since the third measurement still cost what they did.**
+  The judging after the isotope lines shows it best, as it measures no
+  reading again. Its 20 samples at N = 20 took 57 / 76 / 82 s, of which the
+  caps 14 / 23 / 25 s and the level 1 / 6 / 7 s.
+
+Where the seconds are, by function. "Price of a rule" names the commit that
+added the work on purpose:
+
+| function, inclusive | N = 4 | N = 20 | what it is |
+| -- | -- | -- | -- |
+| `seeded_scoring.build_seeded_isotopes_df` | 18.9 / 28.0 / 17.3 s | 92.8 / 143.7 / 78.6 s | price of a rule: `77d379021` |
+| `target_ions_compute.generate_target_ions_from_composition` | 21.3 / 28.9 / 18.5 s | 90.9 / 137.8 / 75.8 s | price of a rule: `77d379021` |
+| `target_ions_compute.group_target_isotopes` | 7.0 / 13.2 / 10.3 s | 36.5 / 68.1 / 42.9 s | price of a rule: `77d379021` |
+| `target_ions_compute._resolved_target_lines` | 10.1 / 15.7 / 11.9 s | 50.1 / 81.4 / 51.8 s | price of a rule: `77d379021` |
+| `judging_loop.Judging.cap` | 23.6 / 22.8 / 19.9 s | 118.5 / 129.7 / 103.2 s | price of rules: `77d379021`, `9e58629b8` |
+| `line_model.resolve_lines`, all callers | 24.3 / 30.1 / 23.3 s | 127.8 / 158.1 / 99.8 s | price of a rule: `77d379021` |
+| `stage_elect._elect_given` | 5.3 / 4.0 / 5.4 s | 29.1 / 26.7 / 27.9 s | no new cost: moved from `pipeline.py` (`fa3375b9f`) |
+| `list_election.record_same_ion_readings` | 3.9 / 2.4 / 3.2 s | 19.6 / 18.4 / 19.9 s | no new cost: moved from `engine.py` (`becc61617`) |
+| the event loop's thread | 21.7 / 32.0 / 29.4 s | 94.9 / 126.3 / 149.5 s | price of rules: `77d379021`, `2ea21f355`; and the pass's store read back, `0f72cc2d0` |
+| `absent_line.ask_absent_line` | 6.8 / 5.8 / 8.9 s | 33.4 / 39.7 / 46.8 s | price of rules: `9e58629b8`, `a78eb64f4`; and the row below |
+| of it `line_model.line_detectable` | 5.0 / 3.3 / 5.9 s | 25.1 / 21.8 / 29.4 s | **unexplained**: as many calls in every build, #4451 |
+| of it `line_facts._line_entry` (new) | 0.0 / 0.0 / 0.6 s | 0.0 / 0.0 / 4.5 s | price of a rule, `a78eb64f4`, at more than it needs: #4451 |
+| `kept_measurement.score_kept` | 3.4 / 4.2 / 5.2 s | 17.1 / 26.4 / 33.4 s | price of a rule, `77d379021`, and the store, `0f72cc2d0` |
+| `split_facts.record_splits` (new) | 0.0 / 1.2 / 1.8 s | 0.0 / 6.7 / 9.2 s | price of a rule: `ee37805e8` |
+| `name_universe.record_name_universe` (new) | 0.0 / 0.9 / 0.7 s | 0.0 / 6.9 / 5.3 s | price of a rule: `0a7af3823` |
+| `fluorine_facts.record_fluorine_facts` (new) | 0.0 / 0.5 / 0.4 s | 0.0 / 3.6 / 3.2 s | price of a rule: `093efa545` |
+| `peak_facts.record_formula_structures` (new) | 0.0 / 1.9 / 1.2 s | 0.0 / 2.5 / 1.9 s | price of a rule: `93e0dc64f` |
+| `shared_lines.mark_shared_lines` (new) | 0.0 / 0.2 / 0.4 s | 0.0 / 3.6 / 2.3 s | price of a rule: `3450dd793` |
+| the batch's vetoes, windows and route facts (new) | 0.0 / 1.4 / 1.0 s | 0.0 / 3.5 / 4.8 s | price of rules: `bb094ef9a`, `55f65d2a6`, `f14a76709` |
+| `batch_rejudge.write_level` (new) | 0.0 / 0.5 / 0.8 s | 0.0 / 3.2 / 3.4 s | price of a rule, `2ea21f355`, at more than it needs: #4450 |
+| busy time, all threads | 144.7 / 170.7 / 146.8 s | 686.1 / 816.3 / 666.7 s |  |
+
+- **The seeded measurement got more to do, and one commit is why.** At N = 4
+  a pass asks for a compound's target ions 9,307 times on the parent of
+  `77d379021` and 14,591 times on it, as on `faf1fba94`: a rival set now
+  holds every formula the search scored. At N = 20 the ions whose lines are
+  grouped went from 60,627 to 90,383, and each has a third more lines. That
+  is the doubling of `group_target_isotopes`. On develop they are 57,428
+  again, as a pass measures fewer readings twice (MAS-1363).
+- **One row is unexplained.** `line_detectable` is called as often in every
+  build, 3.40 / 3.48 / 3.47 million times at N = 20, and still takes the most
+  seconds on develop, in all three rounds. It asks a pattern line by
+  line, and one call per row would cost a tenth: #4451.
+  `_line_entry` beside it is a rule's price, paid for lines the record then
+  leaves out, and in the same issue.
+- **Two rows of #4269 were moved code, not new work.** `_elect_given` and
+  `record_same_ion_readings` ran in the third measurement's build too, in
+  `pipeline.py` and `engine.py`, for the same seconds.
+- **The doubled statement count is one write.** At N = 20 a pass sends
+  13,492 / 28,816 / 28,633 statements, and about 13,500 of the added ones set
+  a batch member's level. Since `2ea21f355` a judging keeps the level on the
+  members no run stands behind. The ORM sends rows together only while
+  consecutive ones change the same columns, and some members change four and
+  some two: 13,500 statements carry 35,495 rows. That is 4.4 s of
+  SQL at N = 20. The same write builds a set of the sample's readings again
+  for every member, 3.4 s on the event loop. The level is the price of a
+  rule, and the statements and the set are not: #4450.
+- **The fold-in's SQL time rose from 9.6 to 15.7 s**, and half of that is
+  reading whole `batch_peak` rows: 3.6 to 6.5 s, for 83 and 85 reads. A row's
+  `provenance` grew from 1.7 to 3.2 kB of text, with the isotope vetoes
+  (`bb094ef9a`), the route fact (`f14a76709`) and the calibrated window
+  (`55f65d2a6`). #4415 would read fewer columns.
+
+**What a pass still predicts twice**, the three places of #4268, counted with
+`repeats.py` in runs of their own. "Worked out again" is a call whose answer
+the pass already had and did not use; its seconds are their share of the
+function's:
+
+| N, use | place | calls | distinct questions | worked out again | their seconds |
+| -- | -- | -- | -- | -- | -- |
+| 4, whole | target ions | 9,307 / 14,600 / 11,175 | 5,442 / 8,090 / 7,411 | 2,847 / 5,514 / 3,046 | 12 % / 28 % / 19 % |
+| 4, whole | the finder's envelope | 11,578 / 11,591 / 9,716 | 6,376 / 6,376 / 6,376 | 4,661 / 4,736 / 2,648 | 28 % / 33 % / 15 % |
+| 4, whole | the rules' envelope | 77,930 / 78,170 / 78,170 | 5,449 / 5,450 / 5,450 | 6,666 / 6,468 / 2,634 | 43 % / 43 % / 31 % |
+| 4, fold-in | target ions | 6,598 / 8,852 / 6,851 | 5,369 / 7,339 / 6,809 | 1,193 / 1,404 / 41 | 22 % / 8 % / 0 % |
+| 4, fold-in | the finder's envelope | 4,995 / 5,015 / 4,494 | 4,458 / 4,462 / 4,462 | 521 / 522 / 30 | 11 % / 7 % / 1 % |
+| 4, fold-in | the rules' envelope | 70,443 / 70,604 / 70,604 | 6,634 / 6,635 / 6,635 | 2,443 / 2,436 / 283 | 29 % / 24 % / 3 % |
+| 20, whole | target ions | 40,413 / 68,505 / 43,478 | 22,666 / 39,790 / 37,056 | 17,555 / 28,410 / 6,327 | 33 % / 33 % / 9 % |
+| 20, whole | the finder's envelope | 54,346 / 54,480 / 40,167 | 34,246 / 34,231 / 34,231 | 19,845 / 20,042 / 5,807 | 29 % / 31 % / 9 % |
+| 20, whole | the rules' envelope | 423,891 / 429,617 / 429,617 | 29,050 / 29,058 / 29,058 | 34,259 / 34,462 / 9,969 | 50 % / 52 % / 28 % |
+
+- **The same two changes already took most of it.** From `faf1fba94` to
+  develop at N = 20, the calls worked out again fell from 28,410 to 6,327,
+  from 20,042 to 5,807 and from 34,462 to 9,969. In the fold-in's pass
+  hardly any are left.
+- **What is left at N = 20**, taking those shares of the profile's seconds:
+  about 7 s in the target ions (MAS-1916), 2 s in the finder's envelope
+  (MAS-1927) and 10 s in the rules' envelope (MAS-1932), of 667 s busy.
+- The target ions' distinct questions stay higher than the third
+  measurement's, 37,056 against 22,666: that part is the wider rival sets',
+  and no memo takes it back.
 
 ### 2.3 The same work
 
