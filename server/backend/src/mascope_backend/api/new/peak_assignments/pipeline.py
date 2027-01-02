@@ -127,6 +127,7 @@ from mascope_backend.api.new.peak_assignments.tiering import ask_absent_line
 from mascope_backend.api.new.peak_assignments.tiers import TIER_ASSIGNED, TIER_CANDIDATE
 from mascope_backend.api.new.peak_assignments.untargeted_rows import untargeted_seeds
 from mascope_backend.runtime import runtime
+from mascope_tools.composition import fine_structure_memo
 from mascope_tools.composition.custom_elements import labelled_purity
 
 
@@ -699,7 +700,9 @@ async def run_stages(ctx: RunContext) -> RunContext:
     stages = ctx.path.stages()
     purity = await sample_label_purity(ctx.sample.sample_item_id)
     graded, grading = ExitStack(), ctx.path.rules is Rules.RUN
-    with labelled_purity(purity), open_memo(kept_measurement.envelopes_of(ctx)), graded:
+    envelopes = open_memo(kept_measurement.envelopes_of(ctx))
+    fine = fine_structure_memo.open_memo(kept_measurement.fine_structures_of(ctx))
+    with labelled_purity(purity), envelopes, fine, graded:
         index = 0
         while index < len(stages):
             stage = stages[index]

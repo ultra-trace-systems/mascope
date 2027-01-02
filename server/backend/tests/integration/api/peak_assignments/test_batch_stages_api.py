@@ -1474,6 +1474,43 @@ async def test_each_stage_runs_with_the_passs_store_set(folded, judgings, stand_
     assert PASS_KEPT.get() is None
 
 
+async def test_the_fold_and_every_stage_share_the_passs_fine_structures(
+    folded, judgings, stand_ins, monkeypatch
+):
+    """MAS-1915: the pass keeps one memo of fine structures, open to the fold
+    and to each stage it runs, and the one its judgings are handed with the
+    store; once the pass ends none is open, and the next pass has its own."""
+    from mascope_tools.composition.fine_structure_memo import open_memo
+
+    opened = []
+
+    def record():
+        # Reads through the memo open here, or opens one of its own.
+        with open_memo() as memo:
+            opened.append(memo)
+
+    async def rebuild(*args, **kwargs):
+        record()
+        return await rebuild_batch_ledger(*args, **kwargs)
+
+    async def stage(call):
+        record()
+
+    monkeypatch.setattr(batch_stages, "rebuild_batch_ledger", rebuild)
+    for name in ("search", "series"):
+        stand_ins["hooks"][name] = stage
+    batch_id = folded["batch_id"]
+    await assign_batch(sample_batch_id=batch_id, fold="always", process_id="pass-1")
+    record()
+    fold, search, series, after = opened
+    assert fold is judgings["judged"][0][1].fine_structures
+    assert search is fold and series is fold
+    assert after is not fold
+
+    await _run(batch_id, from_stage="series")
+    assert opened[-1] is not fold
+
+
 async def test_a_refused_pass_whose_close_is_refused_too_answers_its_refusal(
     folded, monkeypatch
 ):
