@@ -126,7 +126,7 @@ class ServerCapabilities:
                 verify=self._verify,
                 timeout=REQUEST_TIMEOUT,
             )
-        except requests.exceptions.RequestException as e:
+        except OSError as e:  # a requests error, or a CA bundle that is gone
             self._logger.debug(f"Could not ask the server what it can do: {e}")
             return None
         if resp.status_code >= 500 or resp.status_code in ASK_AGAIN_FOR:

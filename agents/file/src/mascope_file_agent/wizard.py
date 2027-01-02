@@ -128,7 +128,7 @@ def check_credential(
         )
     except requests.exceptions.Timeout:
         return False, f"The server at {base_url(host)} did not respond in time."
-    except requests.exceptions.RequestException as e:
+    except OSError as e:  # a requests error, or a CA bundle that is gone
         return False, (
             f"Could not connect to {base_url(host)}.\n"
             f"Details: {e.__class__.__name__}: {e}"
@@ -238,7 +238,8 @@ def _prompt_ca_bundle(default: str) -> str:
     print(
         "  If the server's certificate comes from your organisation's own\n"
         "  certificate authority (CA), enter the full path of a PEM file with\n"
-        "  the CA's certificate. Otherwise press Enter."
+        "  the root CA's certificate. An issuing CA's alone does not work.\n"
+        "  Otherwise press Enter."
     )
     if default:
         print(f"  Answer {CLEAR_ANSWER} to stop using the file below.")
@@ -603,7 +604,7 @@ def start_pairing(
             verify=verify,
             timeout=VERIFY_TIMEOUT,
         )
-    except requests.exceptions.RequestException as e:
+    except OSError as e:  # a requests error, or a CA bundle that is gone
         print(f"Could not reach the server: {e.__class__.__name__}: {e}")
         return None
     if resp.status_code == 404:
@@ -690,7 +691,7 @@ def _await_approval(
                 verify=verify,
                 timeout=VERIFY_TIMEOUT,
             )
-        except requests.exceptions.RequestException:
+        except OSError:  # a requests error, or a CA bundle that is gone
             print("!", end="", flush=True)  # transient; keep polling
             continue
         if resp.status_code != 200:
@@ -756,10 +757,20 @@ def run_setup_wizard(settings: dict) -> dict:
         bool(settings.get("verify_tls", True)),
     )
     # Nothing to verify against when nothing is verified. A bundle set before
-    # stays in the settings, for whoever turns verification on again.
+    # stays in the settings, for whoever turns verification on again, unless
+    # it is one the agent would refuse to start with.
     ca_bundle = settings.get("ca_bundle") or ""
     if verify_tls:
         ca_bundle = _prompt_ca_bundle(ca_bundle)
+    else:
+        try:
+            validate_ca_bundle(ca_bundle)
+        except ConfigError as e:
+            print(
+                f"{e}\nThe agent would not start with it, so 'ca_bundle' is "
+                "removed from the configuration."
+            )
+            ca_bundle = ""
     verify = request_verify(verify_tls, ca_bundle)
 
     # The local questions come first and pairing last: pairing needs a second

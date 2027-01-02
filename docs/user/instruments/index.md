@@ -36,8 +36,9 @@ uploads them to your Mascope server automatically.
    server's address. With verification on, it asks for a **CA certificate
    file**. Press Enter, unless your organization issued the server's
    certificate itself. In that case ask your IT department for the
-   certificate of its certificate authority (CA) as a PEM file, save it on
-   this PC and enter its full path. Installing the CA in Windows is not
+   certificate of its **root** certificate authority (CA) as a PEM file,
+   save it on this PC and enter its full path. The certificate of an
+   issuing CA alone does not work. Installing the CA in Windows is not
    enough, because the agent does not read the Windows certificate store.
 
    Setup then asks for the **folder to watch** for new data files (any
@@ -143,7 +144,7 @@ All settings live in one file on the instrument PC:
 | `source`          | Full path of the folder watched for new data files                 |
 | `recursive`       | `true` to also watch subfolders of `source` (default `false`)      |
 | `verify_tls`      | `true` to verify the server's TLS certificate (default `true`). `false` is for a self-signed test server only; the agent's log warns of it at every start |
-| `ca_bundle`       | Full path of a PEM file of CA certificates. When set, the server's certificate must come from a CA in this file, and no other is trusted. Empty (the default) trusts the public certificate authorities. The agent refuses to start when the file is missing or holds no certificate. Not used when `verify_tls` is `false` |
+| `ca_bundle`       | Full path of a PEM file with the root CA certificate of your organization. When set, the server's certificate must lead back to a root CA in this file, and no other is trusted. An issuing CA's certificate alone does not work. Empty (the default) trusts the public certificate authorities. The agent refuses to start when the file is missing or holds no certificate. Not used when `verify_tls` is `false` |
 | `timezone`        | IANA timezone of this machine, e.g. `Europe/Helsinki` (auto-detected when empty) |
 | `instrument`      | Name of the instrument this machine watches, e.g. `Orbi-Lab2` (letters, digits and hyphens); reported when pairing and with each upload. The agent refuses to start on a name the server would not accept |
 | `mask`            | Pattern of the files to upload, e.g. `*.raw`                       |
@@ -363,10 +364,12 @@ instrument wrote.
   server, or a proxy in front of it, answers that it is unavailable, busy,
   out of disk space or limiting requests (HTTP 408, 425, 429, 502, 503, 504
   or 507), and when a CDN or tunnel in front of it answers that the server
-  is down or unreachable (HTTP 520, 521, 522, 523, 524 or 530). Stopping
-  the agent ends the wait at once. A file still waiting then stays in the
-  watched folder, the log says it was not uploaded, and the agent uploads
-  it when it starts again.
+  is down or unreachable (HTTP 520, 521, 522, 523, 524 or 530). It holds
+  too when the `ca_bundle` file is gone, for example with a network drive
+  that dropped: the warning then names the file. Stopping the agent ends the
+  wait at once. A file still waiting then stays in the watched folder, the
+  log says it was not uploaded, and the agent uploads it when it starts
+  again.
 - If an upload keeps failing for another reason, the file is copied to a
   `failed_uploads` subfolder inside the watched folder. That is a server
   error on the file (HTTP 500), tried 10 times 30 seconds apart, or a refusal

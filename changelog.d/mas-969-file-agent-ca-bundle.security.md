@@ -1,8 +1,8 @@
 - **The File Agent can verify a server whose certificate comes from your own
   CA.** The new setting `ca_bundle` in its `config.toml`, which the guided
-  setup asks for, names a PEM file of CA certificates. When it is set, the
-  agent trusts the certificates in that file and no others, for pairing,
-  token renewal and every upload. Until now the agent did not see a CA
+  setup asks for, names a PEM file with your root CA's certificate. When it is
+  set, the agent trusts the certificates in that file and no others, for
+  pairing, token renewal and every upload. Until now the agent did not see a CA
   installed in Windows, and the only way out the documentation gave was
   `verify_tls = false`, which sends the agent's access token and the raw files
   to whoever answers at the server's address. **If you turned verification off
