@@ -127,6 +127,9 @@ def test_a_worker_that_died_is_replaced_beside_one_that_hangs(supervise):
     supervisor = supervise(workers=2)
     hung, dead = supervisor.processes
     _hang(hung)
+    # The first round only asks. The next one looks for the hung worker's
+    # answer, which is where it could wait.
+    assert _one_round(supervisor) == []
     os.kill(dead.pid, signal.SIGKILL)
     dead.join()
 
