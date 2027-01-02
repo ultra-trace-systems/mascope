@@ -39,7 +39,7 @@ const model = defineModel({ type: Boolean, default: false })
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   white-space: nowrap;
   flex-direction: row-reverse;
 }

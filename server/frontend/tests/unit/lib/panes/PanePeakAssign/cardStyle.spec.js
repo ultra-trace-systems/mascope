@@ -34,8 +34,6 @@ describe('the card’s type and colour', () => {
 
   it('sets its type in three sizes', () => {
     const sizes = new Set(values('font-size').map(({ value }) => value))
-    // The batch's mark on a borrowed verdict is the design note's 9px glyph.
-    sizes.delete('9px')
     expect([...sizes].sort()).toEqual([
       'inherit',
       'var(--card-text-base)',

@@ -36,12 +36,12 @@ export const SPLIT_KEYS = {
  * pixels. The sample table and the collections fit from 420px, and the widest
  * table under them, a collection's ions, at 670px. The ledger, which is 24px
  * narrower than its column, fits its rows from 492px, the menu button at their
- * end included (MAS-157), and shows its every column past 1060px
+ * end included (MAS-157), and shows its every column past 1080px
  * (lib/ledger/narrow.css, MAS-1791).
  */
 export const LEFT_COLUMN = {
   columns: { min: 420, share: 0.41, max: 670 },
-  main: { min: 520, share: 0.42, max: 1090 }
+  main: { min: 520, share: 0.42, max: 1110 }
 }
 
 /** The default sizes, in percent, of a column splitter `width` pixels wide. */

@@ -36,7 +36,7 @@ defineProps({
   border: 1px solid var(--state-warning);
   border-radius: 3px;
   color: var(--state-warning);
-  font-size: 0.62rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: lowercase;

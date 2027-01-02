@@ -688,7 +688,7 @@ defineExpose({
 
 .version {
   margin-left: 0.5rem;
-  font-size: 0.7rem;
+  font-size: var(--text-sm);
 }
 
 .mechanism-tag {
@@ -696,7 +696,7 @@ defineExpose({
   color: var(--p-primary-900);
   padding: 0.25rem 0.5rem;
   border-radius: 0.375rem;
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   font-weight: 500;
 }
 </style>

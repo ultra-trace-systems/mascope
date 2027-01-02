@@ -1,14 +1,21 @@
 import { describe, it, expect, afterAll } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import theme from '@/theme'
 import {
+  BASE_PX,
+  FLOOR_PX,
+  SRC,
+  belowFloor,
   compareToBaseline,
   countLiterals,
   countTree,
+  fontSizePx,
   formatBaseline,
   planBaseline,
-  readBaseline
+  readBaseline,
+  treeBelowFloor
 } from '../../scripts/style-literals.js'
 
 // The font-size and spacing literals left in src/ may only fall.
@@ -26,6 +33,10 @@ import {
 // The command refuses when either total would rise, so a rename or a split
 // goes through and a new literal does not. A PR never raises a total, and a
 // baseline edited upward by hand is a review finding.
+//
+// Nothing in the app reads under 11px (section 1), so a font-size literal under
+// it fails whatever the count: a badge that cannot take `--text-sm` changes its
+// padding or its shape.
 
 describe('countLiterals', () => {
   const fontSize = (css, opts) => countLiterals(css, opts).font_size
@@ -144,6 +155,49 @@ describe('countLiterals', () => {
   })
 })
 
+describe('belowFloor', () => {
+  it.each([
+    ['0.84rem'],
+    ['.7rem'],
+    ['10.9px'],
+    ['8pt'],
+    ['8px !important'],
+    ['0.8em'],
+    ['80%'],
+    ['smaller'],
+    ['x-small'],
+    ['XX-SMALL']
+  ])('reports %s', (value) => {
+    expect(belowFloor(`.a { font-size: ${value}; }`)).toEqual([value])
+  })
+
+  it.each([
+    ['0.85rem'],
+    ['11px'],
+    ['9pt'],
+    ['0.85em'],
+    ['85%'],
+    ['small'],
+    ['1rem'],
+    ['inherit'],
+    ['var(--text-sm)'],
+    ['calc(var(--text-sm) * 0.9)']
+  ])('lets %s through', (value) => {
+    expect(belowFloor(`.a { font-size: ${value}; }`)).toEqual([])
+  })
+
+  it('reads no other property, no comment and no JavaScript', () => {
+    const vue = [
+      '<script setup>',
+      "const style = 'font-size: 9px'",
+      '</script>',
+      '<template><b style="font-size: 9px">x</b></template>',
+      '<style>.a { width: 9px; /* font-size: 8px; */ }</style>'
+    ].join('\n')
+    expect(belowFloor(vue, { isVue: true })).toEqual(['9px'])
+  })
+})
+
 describe('countTree', () => {
   const dir = mkdtempSync(join(tmpdir(), 'style-literals-'))
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -156,6 +210,12 @@ describe('countTree', () => {
   writeFileSync(join(dir, 'lib', 'A.vue'), '<style>.a { font-size: 12px; font-size: 1em }</style>')
   writeFileSync(join(dir, 'lib', 'Clean.vue'), '<style>.a { padding: var(--space-1) }</style>')
   writeFileSync(join(dir, 'notes.js'), "const s = 'font-size: 12px'")
+
+  it('names the file of each literal under the floor', () => {
+    writeFileSync(join(dir, 'lib', 'Small.vue'), '<style>.a { font-size: 9px }</style>')
+    expect(treeBelowFloor(dir)).toEqual([{ path: 'lib/Small.vue', value: '9px' }])
+    rmSync(join(dir, 'lib', 'Small.vue'))
+  })
 
   it('keys files by their path under the folder, sorted, and leaves out a file with none', () => {
     const counts = countTree(dir)
@@ -238,6 +298,39 @@ describe('formatBaseline', () => {
     expect(text).toBe(
       '{\n  "font_size": {\n    "a.vue": 2,\n    "b.vue": 1\n  },\n  "spacing": {}\n}\n'
     )
+  })
+})
+
+describe('the 11px floor', () => {
+  it('has no font-size literal in src/ under it', () => {
+    const lines = treeBelowFloor().map(
+      ({ path, value }) =>
+        `  ${path}: font-size ${value} is under ${FLOOR_PX}px - use var(--text-sm) ` +
+        '(docs/dev/frontend_design_system.md, section 1)'
+    )
+    expect(lines, `Text under the floor:\n${lines.join('\n')}\n`).toEqual([])
+  })
+
+  // PrimeVue's own text: Aura sets a badge and a floating label smaller.
+  it('has no component size in the theme under it', () => {
+    const under = []
+    const walk = (node, path) => {
+      for (const [key, value] of Object.entries(node)) {
+        if (value && typeof value === 'object') walk(value, [...path, key])
+        else if (key === 'fontSize' && (fontSizePx(value) ?? FLOOR_PX) < FLOOR_PX)
+          under.push(`${[...path, key].join('.')}: ${value}`)
+      }
+    }
+    walk(theme, [])
+    expect(under).toEqual([])
+  })
+
+  it('has its tokens at or over it', () => {
+    const css = readFileSync(join(SRC, 'style.css'), 'utf8')
+    const tokens = [...css.matchAll(/--text-[\w-]+:\s*([^;]+);/g)].map(([, value]) => value)
+    expect(tokens).toHaveLength(3)
+    for (const value of tokens) expect(fontSizePx(value)).toBeGreaterThanOrEqual(FLOOR_PX)
+    expect(css).toContain(`font-size: ${BASE_PX}px;`)
   })
 })
 

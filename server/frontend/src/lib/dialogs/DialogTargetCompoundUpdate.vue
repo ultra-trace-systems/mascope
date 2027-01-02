@@ -367,7 +367,7 @@ const save = () => {
 }
 .structure-lookup-key {
   font-family: monospace;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 .structure-lookup-source {
   color: var(--p-text-muted-color);

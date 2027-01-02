@@ -43,7 +43,7 @@ const links = legalLinks()
   justify-content: center;
   gap: 0.25rem 1rem;
   margin-top: 2rem;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.7;
 }
 

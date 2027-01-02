@@ -33,7 +33,7 @@ describe('defaultSplit', () => {
     [1171, 520],
     [1627, 683],
     [2267, 952],
-    [3547, 1090]
+    [3547, 1110]
   ])('gives the ledger, in %i px, %i px', (width, px) => {
     expect(left(width)).toBe(px)
   })

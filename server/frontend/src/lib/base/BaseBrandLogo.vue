@@ -55,6 +55,6 @@ div {
   white-space: nowrap;
   opacity: 0.5;
   pointer-events: none; /* Prevents the logo from affecting layout interactions */
-  font-size: 10px;
+  font-size: var(--text-sm);
 }
 </style>

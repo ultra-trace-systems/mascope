@@ -322,7 +322,7 @@ function toggleMenu(event) {
   white-space: nowrap;
 }
 .status-detail {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   color: var(--p-text-muted-color);
 }
 .status-dot {

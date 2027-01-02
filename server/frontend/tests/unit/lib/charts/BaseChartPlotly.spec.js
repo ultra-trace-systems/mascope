@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { SRC } from '../../../../scripts/style-literals.js'
 
 // Plotly is stubbed down to the calls BaseChartPlotly makes. A draw leaves two
 // things on the graph div that matter here: Plotly's event hook, and the full
@@ -538,5 +541,26 @@ describe('BaseChartPlotly top-left corner', () => {
 
   it('is absent where a chart has neither', () => {
     expect(mountWith({}).find('.topleft').exists()).toBe(false)
+  })
+})
+
+// Plotly draws a log axis's ticks between decades at 0.75 of the tick size, as
+// an inline style; the component's own rule lifts them to the 11px floor.
+describe('the small ticks of a log axis', () => {
+  const source = readFileSync(join(SRC, 'lib', 'charts', 'BaseChartPlotly.vue'), 'utf8')
+  const [, selector] = source.match(
+    /:deep\((:is\(\.xtick.*)\) \{\s*font-size: var\(--text-sm\) !important;/
+  )
+  const tick = (axis, size) => {
+    const svg = document.createElement('div')
+    svg.innerHTML = `<svg><g class="${axis}"><text style="font-size: ${size}px; fill: red">2</text></g></svg>`
+    return svg.querySelector('text')
+  }
+
+  it.each(['xtick', 'ytick'])('take the small size on %s', (axis) => {
+    for (const size of [12, 11]) {
+      expect(tick(axis, size * 0.75).matches(selector), `of ${size}px`).toBe(true)
+      expect(tick(axis, size).matches(selector), `${size}px itself`).toBe(false)
+    }
   })
 })

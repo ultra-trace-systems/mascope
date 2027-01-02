@@ -23,9 +23,9 @@
  * ledger would weigh more than these (its data attribute) and win.
  *
  * Under a lens (`.under-lens` on `.ledger`) a Channel or Step column comes
- * first in the row, and each step comes sooner by its width: 96 px, the
- * channel lens's column measured on the demo with its labels alone (91 px; a
- * series lens's Step column took 65). The order is the same. The note under a
+ * first in the row, and each step comes sooner by its width: 104 px, the
+ * channel lens's column measured on the demo with its labels alone (a series
+ * lens's Step column takes less). The order is the same. The note under a
  * label that differs from its group (`.lens-differs`) shortens to its word
  * "differs" from the first step, its hover giving the rest, and with the
  * intensity's bar the label itself is cut, its full text on hover.
@@ -33,8 +33,8 @@
  * The widths are measured on the demo's two batches: each step comes where the
  * widest row with the cells still shown, its two action buttons included, no
  * longer fits. Past the bar no cell is left to drop, so the cells narrow: the
- * Ion's text first, then the padding, the formula and a list's name. With that
- * the row fits from a 1280 px window up (MAS-1791).
+ * Ion's text first, then the padding, the m/z, the formula and a list's name.
+ * With that the row fits from a 1280 px window up (MAS-1791).
  *
  * Plain CSS in a file of its own, so the unit spec reads these rules
  * themselves (tests/unit/lib/ledger/narrow.spec.js): jsdom evaluates no
@@ -51,6 +51,18 @@
   min-width: 5rem;
 }
 
+.ledger .col-mz {
+  min-width: 5.5rem;
+}
+
+.ledger .col-ion {
+  min-width: 5rem;
+}
+
+.ledger .col-verdict {
+  min-width: 3rem;
+}
+
 .ledger .col-lens {
   min-width: 5rem;
 }
@@ -59,32 +71,32 @@
   max-width: 15rem;
 }
 
-/* Above 1060 px, not from 1061: a ledger's width is fractional, and at
-   1060.5 px neither 1060's rule (the Level column, below) nor a 1061 one would
+/* Above 1080 px, not from 1081: a ledger's width is fractional, and at
+   1080.5 px neither 1080's rule (the Level column, below) nor a 1081 one would
    hold, so a row would show its level twice. */
-@container ledger (width > 1060px) {
+@container ledger (width > 1080px) {
   .ledger:not(.under-lens) .tier-level {
     display: none;
   }
 }
 
-@container ledger (width > 1156px) {
+@container ledger (width > 1184px) {
   .ledger.under-lens .tier-level {
     display: none;
   }
 }
 
 /* The Intensity header's short label, shown only where its full one goes
-   from sight (below). Above 680 px, not from 681: a ledger's width is
-   fractional, and at 680.5 px neither 680's rule nor a 681 one would hold,
+   from sight (below). Above 710 px, not from 711: a ledger's width is
+   fractional, and at 710.5 px neither 710's rule nor a 711 one would hold,
    so the header would show both labels. */
-@container ledger (width > 680px) {
+@container ledger (width > 710px) {
   .ledger:not(.under-lens) .intensity-label-short {
     display: none;
   }
 }
 
-@container ledger (width > 776px) {
+@container ledger (width > 814px) {
   .ledger.under-lens .intensity-label-short {
     display: none;
   }
@@ -93,31 +105,31 @@
 /* The Tier header's provisional mark in short, an asterisk, shown only where
    its word goes from sight (below), at the step that takes the tier chips'
    words: the header then holds the column no wider than its cells. */
-@container ledger (width > 720px) {
+@container ledger (width > 770px) {
   .ledger:not(.under-lens) .provisional-short {
     display: none;
   }
 }
 
-@container ledger (width > 816px) {
+@container ledger (width > 874px) {
   .ledger.under-lens .provisional-short {
     display: none;
   }
 }
 
-@container ledger (max-width: 1060px) {
+@container ledger (max-width: 1080px) {
   .ledger .col-level {
     display: none;
   }
 }
 
-@container ledger (max-width: 960px) {
+@container ledger (max-width: 980px) {
   .ledger .col-samples {
     display: none;
   }
 }
 
-@container ledger (max-width: 880px) {
+@container ledger (max-width: 900px) {
   .ledger .col-across {
     display: none;
   }
@@ -137,7 +149,7 @@
   }
 }
 
-@container ledger (max-width: 720px) {
+@container ledger (max-width: 770px) {
   /* The tier's word leaves the eye, not the page: it stays the chip's
      accessible name, and the chip's hover names the tier first. A role chip
      has no dot and keeps its word (BaseTierTag marks only a tier's). */
@@ -164,7 +176,7 @@
   }
 }
 
-@container ledger (max-width: 680px) {
+@container ledger (max-width: 710px) {
   .ledger .intensity-bar {
     display: none;
   }
@@ -184,11 +196,10 @@
 }
 
 /* The Ion cell's text is cut, its full ion on hover, so the column narrows to
-   its own 5 rem and no further (the Column's inline minimum width, which no
-   query lowers; the cell's 4 rem is that less the cell's padding, measured on
-   the demo). The text is the scope's `ion-text`; the xN pill beside it stays
-   whole. */
-@container ledger (max-width: 630px) {
+   its own 5 rem (the cell's 4 rem is that less the cell's padding, measured on
+   the demo), and at the last step to the cell. The text is the scope's
+   `ion-text`; the xN pill beside it stays whole. */
+@container ledger (max-width: 670px) {
   .ledger .ion-cell {
     display: inline-flex;
     align-items: baseline;
@@ -201,25 +212,32 @@
   }
 }
 
-/* The last step drops nothing: every cell's side padding narrows, the formula
-   is set at `--text-sm` and cut past about 13 characters, and a list's name
-   under it is cut sooner. The hover gives either whole, and the actions keep
-   the width their buttons take. Measured on the demo: with it the ledger fits
-   its 468 px in a 1280 px window, which it does not with `--space-1`. Under a
-   lens the same step comes closest, and the ledger still scrolls sideways. */
-@container ledger (max-width: 550px) {
+/* The last step drops nothing: every cell's side padding narrows, the m/z and
+   the formula are set at `--text-sm`, the formula is cut past about 12
+   characters, and a list's name under it is cut sooner. The hover gives either
+   whole, and the columns keep no more than their cells take. Measured on the
+   demo: with it the ledger fits down to 468 px, the sample's row menu
+   included; it has 497 px in a 1280 px window. Under a lens the same
+   step fits those 497 px, and a narrower ledger scrolls sideways. */
+@container ledger (max-width: 600px) {
   .ledger .p-datatable-tbody > tr > td,
   .ledger .p-datatable-thead > tr > th {
     padding-inline: var(--space-tight);
   }
+  .ledger .col-mz,
+  .ledger .col-ion,
+  .ledger .col-verdict,
   .ledger .col-actions {
     min-width: 0;
+  }
+  .ledger .p-datatable-tbody > tr > .col-mz {
+    font-size: var(--text-sm);
   }
   .ledger .compound-formula .formula {
     font-size: var(--text-sm);
   }
   .ledger .compound-formula .field > span {
-    max-width: 6.75rem;
+    max-width: 6.25rem;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -244,9 +262,9 @@
   }
 }
 
-/* Under a lens: the same steps, each 96 px sooner, in the same order. */
+/* Under a lens: the same steps, each 104 px sooner, in the same order. */
 
-@container ledger (max-width: 1156px) {
+@container ledger (max-width: 1184px) {
   .ledger.under-lens .col-level {
     display: none;
   }
@@ -257,13 +275,13 @@
   }
 }
 
-@container ledger (max-width: 1056px) {
+@container ledger (max-width: 1084px) {
   .ledger.under-lens .col-samples {
     display: none;
   }
 }
 
-@container ledger (max-width: 726px) {
+@container ledger (max-width: 774px) {
   .ledger.under-lens .ion-cell {
     display: inline-flex;
     align-items: baseline;
@@ -276,7 +294,7 @@
   }
 }
 
-@container ledger (max-width: 976px) {
+@container ledger (max-width: 1004px) {
   .ledger.under-lens .col-across {
     display: none;
   }
@@ -292,7 +310,7 @@
   }
 }
 
-@container ledger (max-width: 816px) {
+@container ledger (max-width: 874px) {
   .ledger.under-lens .tier-cell .tier-word {
     position: absolute;
     width: 1px;
@@ -314,7 +332,7 @@
   }
 }
 
-@container ledger (max-width: 776px) {
+@container ledger (max-width: 814px) {
   .ledger.under-lens .intensity-bar {
     display: none;
   }
@@ -341,19 +359,25 @@
   }
 }
 
-@container ledger (max-width: 646px) {
+@container ledger (max-width: 704px) {
   .ledger.under-lens .p-datatable-tbody > tr > td,
   .ledger.under-lens .p-datatable-thead > tr > th {
     padding-inline: var(--space-tight);
   }
+  .ledger.under-lens .col-mz,
+  .ledger.under-lens .col-ion,
+  .ledger.under-lens .col-verdict,
   .ledger.under-lens .col-actions {
     min-width: 0;
+  }
+  .ledger.under-lens .p-datatable-tbody > tr > .col-mz {
+    font-size: var(--text-sm);
   }
   .ledger.under-lens .compound-formula .formula {
     font-size: var(--text-sm);
   }
   .ledger.under-lens .compound-formula .field > span {
-    max-width: 6.75rem;
+    max-width: 6.25rem;
     overflow: hidden;
     text-overflow: ellipsis;
   }

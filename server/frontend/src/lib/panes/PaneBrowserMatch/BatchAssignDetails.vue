@@ -358,7 +358,7 @@ function stateWords(row) {
   gap: 0.4rem;
 }
 .phase-name {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -398,7 +398,7 @@ function stateWords(row) {
   white-space: nowrap;
 }
 .stage-note {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   color: var(--p-text-muted-color);
 }
 .stage-note.error {
@@ -428,7 +428,7 @@ function stateWords(row) {
   color: var(--p-text-muted-color);
 }
 .tier-change {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   padding: 0.1rem 0.45rem;
   border-radius: 999px;
   background: var(--p-content-hover-background);
@@ -450,7 +450,7 @@ function stateWords(row) {
   font-weight: normal;
   color: var(--p-text-muted-color);
   margin-left: 0.4rem;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 .settings dl {
   display: grid;

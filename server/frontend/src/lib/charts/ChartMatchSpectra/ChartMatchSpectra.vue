@@ -277,7 +277,7 @@ const layout = computed(() => {
     right: 1rem;
     display: none;
     :deep(*) {
-      font-size: smaller;
+      font-size: var(--text-sm);
     }
   }
 

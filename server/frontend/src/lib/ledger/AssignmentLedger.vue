@@ -626,7 +626,7 @@ const engineChipTooltip = (row) =>
 
         <!-- The header tooltips sit on a span in the header slot, never on the
              Column itself: Column renders no element of its own. -->
-        <Column :field="fields.mz" sortable style="min-width: 5.5rem">
+        <Column :field="fields.mz" sortable headerClass="col-mz" bodyClass="col-mz">
           <template #header>
             <span v-tooltip.top="headers.mz">m/z</span>
           </template>
@@ -733,7 +733,7 @@ const engineChipTooltip = (row) =>
              slot marks its text `ion-text`, with the full ion as its hover:
              on a narrow ledger ./narrow.css cuts that text, never the xN pill
              beside it. -->
-        <Column :field="fields.ion" sortable style="min-width: 5rem">
+        <Column :field="fields.ion" sortable headerClass="col-ion" bodyClass="col-ion">
           <template #header>
             <span v-tooltip.top="headers.ion">Ion</span>
           </template>
@@ -899,7 +899,7 @@ const engineChipTooltip = (row) =>
 
         <!-- Sorts on the rank the scope gives each row's verdict, confirmed
              first and unjudged last, as the tier column sorts on its rank. -->
-        <Column field="verdictRank" sortable style="min-width: 3rem">
+        <Column field="verdictRank" sortable headerClass="col-verdict" bodyClass="col-verdict">
           <template #header>
             <span
               class="pi ph ph-seal-check"
@@ -957,7 +957,7 @@ const engineChipTooltip = (row) =>
 <style scoped>
 .ledger-count {
   margin-right: 0.6rem;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   color: var(--p-text-muted-color);
 }
@@ -1029,7 +1029,7 @@ const engineChipTooltip = (row) =>
   gap: 0.5rem;
 }
 .view-menu :deep(.menu-heading) {
-  font-size: 0.68rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1054,7 +1054,7 @@ const engineChipTooltip = (row) =>
 /* An isotopologue line: a quiet sub-row, its label, m/z and intensity a step
    smaller and muted. It inherits the rest from the row above it. */
 .ledger :deep(tr.ledger-line > td) {
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   color: var(--p-text-muted-color);
 }
 
@@ -1068,7 +1068,7 @@ const engineChipTooltip = (row) =>
   border: 1px solid var(--p-content-border-color);
   border-radius: 6px;
   background: var(--p-content-hover-background);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
 }
 .lens-icon {
   color: var(--p-text-muted-color);
@@ -1082,7 +1082,7 @@ const engineChipTooltip = (row) =>
 }
 .lens-label {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
   color: var(--p-text-muted-color);
 }
 /* Under the label, on the row's second line. The word "differs" comes first,
@@ -1093,7 +1093,7 @@ const engineChipTooltip = (row) =>
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.7rem;
+  font-size: var(--text-sm);
   line-height: 1.2;
 }
 
@@ -1103,7 +1103,7 @@ const engineChipTooltip = (row) =>
 .ledger :deep(tr.ledger-absent > td),
 .ledger :deep(tr.ledger-reference > td) {
   color: var(--p-text-muted-color);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
 }
 .ledger :deep(tr.ledger-gap > td) {
   font-style: italic;
@@ -1114,7 +1114,7 @@ const engineChipTooltip = (row) =>
   gap: 0.4rem;
 }
 .pseudo-note {
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
 }
 .pseudo-mz {
   font-family: var(--font-mono);
@@ -1144,7 +1144,7 @@ const engineChipTooltip = (row) =>
   cursor: pointer;
 }
 .group-line .pi {
-  font-size: 0.7rem;
+  font-size: var(--text-sm);
 }
 .group-line:focus-visible {
   outline: 2px solid var(--p-primary-color);
@@ -1154,7 +1154,7 @@ const engineChipTooltip = (row) =>
   padding: 0 0.45rem;
   border: 1px solid var(--p-content-border-color);
   border-radius: 100px;
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -1194,7 +1194,7 @@ const engineChipTooltip = (row) =>
   line-height: 1.2;
 }
 .compound-listing {
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
   color: var(--p-text-muted-color);
 }
 .line-cell {
@@ -1203,7 +1203,7 @@ const engineChipTooltip = (row) =>
 }
 .ion {
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
 }
 
 /* The intensity: the compact number, then its bar on a log scale. */
@@ -1293,11 +1293,11 @@ const engineChipTooltip = (row) =>
   color: var(--p-text-muted-color);
   font: inherit;
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 .family-caret .pi {
-  font-size: 0.6rem;
+  font-size: var(--text-sm);
 }
 .family-caret:hover {
   background: var(--p-content-hover-background);

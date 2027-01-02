@@ -361,13 +361,6 @@ section:not(:first-child) {
   font-size: 1.2rem;
 }
 
-:deep(.p-badge) {
-  font-size: 8px !important;
-  line-height: 8px !important;
-  height: 10px !important;
-  min-width: 10px !important;
-}
-
 .row {
   align-items: baseline;
 
