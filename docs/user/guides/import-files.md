@@ -27,6 +27,7 @@ and makes you its owner.
 | --- | --- | --- |
 | Orbitrap | `.raw` | 5 GB* |
 | Tofwerk TOF | `.h5` | 5 GB* |
+| Ionicon PTR-TOF | `.h5` | 5 GB* |
 
 *For one file, from the web app or the File Agent. This is the server's
 default; your administrator can raise it.
@@ -275,7 +276,9 @@ re-process the file, or choose its chemistry. A file with no status was
 processed by an older release. When an Orbitrap method runs more than one
 experiment in one polarity - alternating scan ranges or scan modes, or the same
 scan defined twice - the detail also says that peak detection pools those scan
-streams into one peak list.
+streams into one peak list. When an Ionicon PTR-TOF switched its reagent ion
+during a file, the detail says that the file's spectrum pools the reagents, and
+names them.
 
 ### Choose the chemistry of a file that needs one
 

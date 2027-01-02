@@ -62,7 +62,7 @@ access tokens for the SDK — is documented in
 ## Sample files vs. samples
 
 - A **sample file** is the raw, unmodified file an instrument wrote — one Orbitrap
-  `.raw` or one Tofwerk `.h5`. It can span minutes or hours of acquisition and is
+  `.raw` or one TOF `.h5`. It can span minutes or hours of acquisition and is
   stored once, shared across workspaces.
 - A **sample** is the result of *processing* a sample file: a chosen time window
   (`t0`–`t1`) of that file whose spectra are summed, peak-detected, calibrated,
@@ -282,7 +282,7 @@ Instruments drift, so measured *m/z* values carry a small systematic error.
 compounds to their exact theoretical masses. Mascope uses the calibrant
 collection named by the sample's ionization mode, and the correction is
 instrument-specific — a single-point scaling for Orbitrap, a multi-point
-regression for Tofwerk TOF. Accurate calibration is what makes the *m/z* errors
+regression for a TOF. Accurate calibration is what makes the *m/z* errors
 in matching meaningful.
 
 Calibration runs automatically when a file is processed into samples. A batch

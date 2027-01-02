@@ -219,10 +219,11 @@ What it means for the two checks and the converter:
   ptairData files have `AddTraces/PTR-Instrument`. File B has no `PTR-Reaction`, and the
   primary-ion tables change name between layouts, so neither can be the test. Root attributes
   cannot either, since a file can lose them.
-* **The converter's third case is real.** These files go to `H5Processor`, which reads their
-  spectra, times, calibration and polarity as they are. Only the vendor and the PTR metadata
-  differ, so a check inside `H5Processor` is enough and a subclass is not needed (MAS-1603). A
-  file without its attributes fails, as a TOFWERK file without them does.
+* **The converter has no third case.** These files go to `H5Processor`, which reads their
+  spectra, times, calibration and polarity as they are, and converts them as any TofDaq file
+  (MAS-1603). Only the vendor (MAS-1604) and the PTR metadata (MAS-1963) differ. A file without
+  its attributes is refused, as a TOFWERK file without them is, with a message that names each
+  one that is missing.
 
 ptairMS also shows two things of IoniTOF's acquisition layout that file A does not. It handles
 an empty `CALdata/Spectrum` by solving `(a, b)` from the first two points of `CALdata/Mapping`
@@ -341,11 +342,13 @@ memory. A five-cycle copy of file B compresses to about 530 kB
 
 ## 3. How Mascope reads TOF data today
 
-* **One extension, one reader.** The converter
+* **One extension, two readers.** The converter
   (`server/backend/src/mascope_backend/file_converter/service.py`) watches `*.h5` for
-  `H5Processor` (`libraries/tofwerk/src/mascope_tofwerk/processor.py`) and `*.raw` for
-  `RawProcessor`. An Ionicon `.h5` reaches `H5Processor`, which fails: `polarity` needs
-  `IonMode`, and the spectra are read from `FullSpectra`.
+  `H5Converter` (`h5_converter.py` beside it) and `*.raw` for `RawProcessor`. `H5Converter` looks
+  into each file and converts it with `IoniconProcessor`
+  (`libraries/ionicon/src/mascope_ionicon/processor.py`) when `is_ionitof` says so, else with
+  `H5Processor` (`libraries/tofwerk/src/mascope_tofwerk/processor.py`). What the two share is in
+  `TofProcessor`, beside the second (MAS-1603).
 * **The class is a two-valued string.** `instrument_type` is `tof` or `orbi`, from
   `INSTRUMENT_TYPE_BY_EXTENSION` (`libraries/file/src/mascope_file/name.py`), and code branches
   on it in about 60 places:
@@ -541,9 +544,10 @@ Out of scope here, possible follow-ups:
   does not know is one more accessor (MAS-1599).
 * **PTR files written through TofDaq exist.** All thirteen files of the public ptairData package
   have TofDaq's spectra and Ionicon's PTR groups (section 2.6, MAS-1894). The TOFWERK reader
-  reads one that has kept its attributes. Without the third case, `H5Processor` would record it
-  as TOFWERK and drop its PTR metadata: MAS-1599 adds `is_ptr` and MAS-1603 routes on it. Two
-  things are not known. No untouched file has been seen, so the reading of real spectra in ions
+  reads one that has kept its attributes, and `H5Processor` converts it. It records it as
+  TOFWERK's and leaves its PTR metadata in the file: `is_ptr` (MAS-1599) tells such a file for
+  MAS-1604, which sets the vendor, and MAS-1963, which reads the metadata. Two things are not
+  known. No untouched file has been seen, so the reading of real spectra in ions
   is unchecked. And the file that kept its settings has TofDaq recalibrating every 60 writes,
   which none of these short files reaches: a longer one may carry an axis that moves within the
   file (section 2.7), which `H5Processor` does not follow.
@@ -551,10 +555,14 @@ Out of scope here, possible follow-ups:
   the reader divides them by the cycle length. Files A and B have 1 s cycles, where the two are
   the same number, so neither shows it, and what file B's `CPS` attribute (1) means is not known.
   A file with another cycle length would show it (MAS-1618).
-* **Files open during acquisition.** IoniTOF keeps a file open while acquiring. The
-  converter's watcher already holds a file until its size is stable across a poll, so the
-  File Agent is where a half-written file could be sent (MAS-1605). The content check must not
-  fail on a locked file (MAS-1603).
+* **Files open during acquisition.** IoniTOF keeps a file open while acquiring. An upload
+  reaches the converter's folder whole, by a rename. A file written there directly is held until
+  its size is stable across a poll (3 s by default). In files A and B each cycle is a chunk of its
+  own, 40 kB or more, and the chunks lie in the file in the order of the cycles. So the file grew
+  about once a cycle, and the check holds it while cycles are shorter than the poll. HDF5 refuses
+  to open a file that another process has open for writing, unless it is asked to take no lock. The
+  content check asks for that, so such a file is still told as IoniTOF's (MAS-1603). The File
+  Agent is where a half-written file could be sent (MAS-1605).
 * **Size.** A 1.1 GB file must stream. A file that was recalibrated is read once more to measure
   how its cycles moved (section 2.7), up to ten cycles of each period. `TofPeakDetector` has not met 580k-bin spectra (MAS-1609).
 * **Resolution.** PTR-TOFs run from about R 1,000 to above 10,000. The peak assignment
