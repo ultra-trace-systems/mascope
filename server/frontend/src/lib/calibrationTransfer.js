@@ -17,8 +17,12 @@
  * one `extrapolated` issue under `quality_issues`, whose message names the
  * sources and their spans: the file's axis outside them is not checked. A
  * record made before sources kept their issues has neither and reads as it
- * always did.
+ * always did. A source fitted on its instrument's fixed mass curve names the
+ * exponent too (`@/lib/calibrationCurve`), which the transferred calibration
+ * then holds.
  */
+
+import { fixedCurveText } from '@/lib/calibrationCurve'
 
 const minutes = (seconds) => {
   const value = Math.round(seconds / 60)
@@ -36,9 +40,9 @@ const issuesText = (mzCalibration) =>
     .filter((message) => typeof message === 'string' && message.length > 0)
 
 /**
- * The sentences that say where a transferred calibration came from, and what
- * its sources leave unchecked when one extrapolates, or null for any other
- * record.
+ * The sentences that say where a transferred calibration came from, the fixed
+ * mass curve it is on where there is one, and what its sources leave unchecked
+ * when one extrapolates, or null for any other record.
  *
  * @param {object|null|undefined} mzCalibration - `sample.mz_calibration`
  * @returns {string|null}
@@ -54,5 +58,8 @@ export function transferText(mzCalibration) {
         `instrument, interpolated in time${gap ? ` (the nearer ${gap} away)` : ''}.`
       : 'm/z calibration transferred from the nearest fitted file of the instrument' +
         `${gap ? `, ${gap} away` : ''}.`
-  return [from, ...issuesText(mzCalibration)].join(' ')
+  const curve = fixedCurveText(mzCalibration)
+  return [from, curve ? `It is on ${curve}.` : null, ...issuesText(mzCalibration)]
+    .filter(Boolean)
+    .join(' ')
 }

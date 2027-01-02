@@ -68,7 +68,32 @@ def _fit_mode2(
     return result.x
 
 
-def mz_calibrate(peak_tof, peak_mz, exact_mz, mode: int = 0):
+def _fit_mode2_held(
+    peak_tof: np.ndarray, exact_mz: np.ndarray, p3: float
+) -> np.ndarray:
+    """Mode 2's parameters with p3 held: p1 and p2 fitted, p3 as given.
+
+    The index is linear in ``m**p3``, as mode 0's is in ``sqrt(m)``, so the
+    fit is mode 0's with that exponent: the linear fit, then the soft-L1
+    loss from there. Nothing bends the axis but the p3 given.
+    """
+    X = np.vstack([np.power(exact_mz, p3), np.ones_like(exact_mz)]).T
+    p_init, _, _, _ = np.linalg.lstsq(X, peak_tof, rcond=None)
+
+    result = least_squares(
+        lambda par, m, tof: _residuals_mode2(np.append(par, p3), m, tof),
+        x0=p_init,
+        args=(exact_mz, peak_tof),
+        method="trf",
+        loss="soft_l1",
+        max_nfev=1000,
+    )
+    if not result.success:
+        raise ValueError(f"Calibration failed: {result.message}")
+    return np.append(result.x, p3)
+
+
+def mz_calibrate(peak_tof, peak_mz, exact_mz, mode: int = 0, p3: float | None = None):
     """
     Calibrate m/z values using known peak positions and exact m/z values.
 
@@ -81,9 +106,15 @@ def mz_calibrate(peak_tof, peak_mz, exact_mz, mode: int = 0):
     :param mode: The Tofwerk mode to fit, a key of :data:`FITTED_MODES`: 0,
         ``i = p1 * sqrt(m) + p2``, or 2, ``i = p1 * m**p3 + p2``.
     :type mode: int
+    :param p3: Mode 2's exponent, held at this value while p1 and p2 are
+        fitted; None to fit it with them.
+    :type p3: float, optional
     :raise ValueError: If the mode is not one this function fits.
-    :raise ValueError: If fewer calibration points are provided than the mode
-        has parameters: two for mode 0, three for mode 2.
+    :raise ValueError: If p3 is given for a mode other than 2, or is not a
+        positive number.
+    :raise ValueError: If fewer calibration points are provided than the fit
+        has free parameters: two for mode 0 and for mode 2 with p3 held,
+        three for mode 2.
     :raise ValueError: If the calibration optimization fails.
     :return: Tuple containing the mass calibration parameters and calibration statistics.
     :rtype: tuple(dict, dict)
@@ -97,16 +128,25 @@ def mz_calibrate(peak_tof, peak_mz, exact_mz, mode: int = 0):
             f"Mass calibration mode {mode} cannot be fitted; "
             f"fitted: {', '.join(str(fitted) for fitted in FITTED_MODES)}."
         )
-    n_parameters = FITTED_MODES[mode]
+    if p3 is not None and mode != 2:
+        raise ValueError(f"Mass calibration mode {mode} has no exponent p3 to hold.")
+    if p3 is not None and not (np.isfinite(p3) and p3 > 0):
+        raise ValueError(f"The exponent p3 must be a positive number, not {p3}.")
+    n_parameters = FITTED_MODES[mode] - (p3 is not None)
     if peak_tof.shape[0] < n_parameters:
         raise ValueError(
             f"At least {_COUNT_WORDS[n_parameters]} calibration points are "
-            f"required for mode {mode}."
+            f"required for mode {mode}{'' if p3 is None else ' with p3 held'}."
         )
 
-    calibration_parameters = _fit_mode0(peak_tof, exact_mz)
-    if mode == 2:
-        calibration_parameters = _fit_mode2(peak_tof, exact_mz, calibration_parameters)
+    if p3 is not None:
+        calibration_parameters = _fit_mode2_held(peak_tof, exact_mz, float(p3))
+    else:
+        calibration_parameters = _fit_mode0(peak_tof, exact_mz)
+        if mode == 2:
+            calibration_parameters = _fit_mode2(
+                peak_tof, exact_mz, calibration_parameters
+            )
 
     mz_calibration_result = {
         "mode": mode,

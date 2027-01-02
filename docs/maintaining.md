@@ -41,6 +41,7 @@ Everything below assumes an Ubuntu host provisioned with
 | Give stored matches the intensity of isotope lines that missed their ratio (once, after the upgrade; dry run first) | `DRY_RUN=1 mascope prod db script run reaggregate_ratio_gated_intensity`, then without `DRY_RUN` |
 | Audit a TOF instrument's m/z calibration | `TOF_AUDIT_INSTRUMENT=<name> mascope prod db script run audit_tof_calibration` |
 | Report the sample interval the stored TOF files record: per instrument, named by a letter, the files at each value, with none and with null (writes nothing) | `mascope prod db script run report_tof_sample_intervals` |
+| Which mass curve each TOF instrument's files are calibrated on (`TOF_CURVE_INSTRUMENT` and `TOF_CURVE_P3` to fix or clear one: [the exponent](#fixing-the-exponent-of-a-tof-instruments-mass-curve)) | `mascope prod db script run set_tof_mass_curve --skip-backup` |
 | Fill the model of instruments registered before it was read (once, after the upgrade) | `DRY_RUN=1 mascope prod db script run backfill_instrument_model`, then without `DRY_RUN` |
 | Recompute every sample's TIC as the mean per scan (after the upgrade that brings it, and again after the one that reads a stitched sample's TIC off its spectrum) | `DRY_RUN=1 mascope prod db script run fix_sample_item_tic`, then without `DRY_RUN` |
 | Give the copies made before origin keys one, where their window was not edited (count first) | `DRY_RUN=1 mascope prod db script run backfill_origin_keys`, then without `DRY_RUN` |
@@ -3458,8 +3459,10 @@ lands on the stored fit to 0.01 ppm on every file the node fitted, and says why
 where it does not. That refit is in the model the node then fitted: the
 square-root model alone for a record of node version 1 or with no version; for
 one of versions 2 and 3, the three-parameter model where it predicted the
-calibrants better by more than 0.5 ppm, as those versions chose; and the
-square-root model for a later one, which keeps it for every file.
+calibrants better by more than 0.5 ppm, as those versions chose; and for a
+later one the square-root model, or the three-parameter one with the exponent
+the record says its fit held, whatever the instrument has now
+([below](#fixing-the-exponent-of-a-tof-instruments-mass-curve)).
 A file whose record is the converter's own calibration, as on a mode with no
 calibrants or after a failed fit, has no `stored` fit: those coefficients count
 samples from the start of the raw file's axis, not the stored TOF index the
@@ -3504,7 +3507,7 @@ Everything is set through the environment:
 | `TOF_AUDIT_PER_DAY` | Files per day, spread over the day; `0` (the default) for every file |
 | `TOF_AUDIT_MODE` | Only the files of the ionization mode of this name |
 | `TOF_AUDIT_SETS` | Named calibrant sets as JSON: a name to a list of compound formulas, which the mode's mechanisms make ions of as a collection would, or to `{"collection": "<id or name>"}`. The mode's own collection is always audited, as `collection` |
-| `TOF_AUDIT_MODELS` | The models to fit, comma-separated: `0` (the square-root model) or `2` (the three-parameter one) for that model alone, its calibrants selected with it too, and `node` for the node's own fit, which is the square-root model's since node version 4, the same fit as `0`; default `0`. A fit is reported by its set and model: `collection/mode2`, `proposed/node` |
+| `TOF_AUDIT_MODELS` | The models to fit, comma-separated: `0` (the square-root model) or `2` (the three-parameter one) for that model alone, its calibrants selected with it too, and `node` for the node's own fit, which is the square-root model's since node version 4, the same fit as `0`, or, on an instrument with a fixed exponent, the fit that holds it: `0,node` compares the two there. Default `0`. A fit is reported by its set and model: `collection/mode2`, `proposed/node` |
 | `TOF_AUDIT_BANDS` | Mass band edges in Th; default `40,100,150,200,300,500` |
 | `TOF_AUDIT_FAMILIES` | Mechanisms whose CHO family is measured, comma-separated (`[M+NO3]-,[M-H]-`); default the mode's |
 | `TOF_AUDIT_SERIES` | Cluster series as JSON, a name to `{"core": "HSO4", "unit": "H2SO4", "n": 4, "charge": "-"}`, or `none`; default the three negative-ion series |
@@ -3516,6 +3519,74 @@ Everything is set through the environment:
 
 The TOF mass calibration plan ([tof_calibration.md](dev/tof_calibration.md))
 is where the audit's readings go and what they decide.
+
+### Fixing the exponent of a TOF instrument's mass curve
+
+A TOF file is calibrated as `i = p1*sqrt(m) + p2`. On some instruments the
+true curve is `i = p1*m^p3 + p2` with a `p3` a few hundred-thousandths off
+0.5, which puts the axis tens of ppm off well above the calibrants, alike in
+every file. Such an instrument can carry its `p3`: every calibration of its
+files then holds it, and fits `p1` and `p2` as before
+([calibration page](user/how-it-works/calibration.md#an-instruments-fixed-exponent)).
+No instrument has a value until you set one.
+
+**The value is a measurement of that instrument**: the exponent under which
+ions of known formula, well above the calibrants, sit at their exact m/z over
+many of its files. Instruments of one model differ, so never take it from
+another. Never take it from one file's three-parameter fit either: that `p3`
+follows the noise of the file's few calibrants.
+
+**See what there is.** With nothing set, the script lists every TOF
+instrument, its value, and how many of its files were calibrated on which
+curve; `TOF_CURVE_INSTRUMENT` alone lists one:
+
+```sh
+mascope prod db script run set_tof_mass_curve --skip-backup
+```
+
+```
+<name>: p3 fixed at 0.50003
+  4210 file(s): the square root
+  96 file(s): p3 fixed at 0.50003
+  12 file(s): transferred, p3 fixed at 0.50003
+  3 file(s): not calibrated
+```
+
+**Set, change or clear it.** `none` clears it:
+
+```sh
+TOF_CURVE_INSTRUMENT=<name> TOF_CURVE_P3=0.50003 \
+    mascope prod db script run set_tof_mass_curve --skip-backup
+TOF_CURVE_INSTRUMENT=<name> TOF_CURVE_P3=none \
+    mascope prod db script run set_tof_mass_curve --skip-backup
+```
+
+`--skip-backup`, because the script writes one value, and its log names the
+one it replaced. It refuses a name that is not an instrument's, an
+instrument that has registered no TOF file, and a value outside 0.499 to
+0.501; then it writes nothing and exits 1. `<name>` is the first part of the
+instrument's file names, in their spelling.
+
+**Then re-calibrate the files the instrument has.** The value holds from the
+next file on, with no restart. Every file calibrated before keeps its axis,
+and is now due for
+[`recalibrate_tof`](#re-calibrating-a-tof-instruments-stored-files), so until
+that has run the instrument's files lie on two curves, which part above the
+calibrants.
+
+1. Set the value.
+2. Run the dry run of `recalibrate_tof`. It says that the instrument's
+   exponent is fixed and at what, and its axis change per mass band is what
+   the value does to the files.
+3. If that is not what the measurement said, clear the value. The files are
+   on target again, as nothing was applied, except those measured in between.
+4. Otherwise run it.
+
+To compare the two curves on the calibrants themselves, run the
+[audit](#auditing-a-tof-instruments-mass-calibration) with
+`TOF_AUDIT_MODELS=0,node` once the value is set. Where the fit that holds it
+is the worse one on the calibrants of more than a few files, the value is
+wrong for the instrument.
 
 ### Detecting a TOF instrument's ambient files again
 
@@ -3751,9 +3822,13 @@ is what undoes a run (step 3).
 - **Which files.** The instrument's TOF files that ingest calibrates, newest
   first: those whose one acquisition sample is in a mode with a calibration
   collection. A file whose record this version of the node fitted from the
-  collection as it is now is already on target, and is skipped. A new node
+  collection as it is now, on the mass curve the instrument has now, is
+  already on target, and is skipped. So
+  [setting, changing or clearing the instrument's exponent](#fixing-the-exponent-of-a-tof-instruments-mass-curve)
+  puts its files off target, those the ledger has an outcome for included; an
+  instrument with no value has none put off by it. A new node
   version puts every record of an earlier one off target: node version 4,
-  which keeps the square-root model for every file, refits the
+  which no longer chooses the model file by file, refits the
   three-parameter fits versions 2 and 3 stored, with every other file those
   versions fitted. A file the
   live ingest is still processing is left to it, counted as `being processed
@@ -3775,7 +3850,8 @@ is what undoes a run (step 3).
   nearest fitted files of the instrument and polarity before and after the
   file, within 30 minutes, interpolated in time when there are two. Only a
   neighbour on target lends, one this node fitted from its mode's collection
-  as it is now, so the transfer reads the new parameters; a neighbour kept on
+  and on the instrument's mass curve as they are now, so the transfer reads
+  the new parameters; a neighbour kept on
   an older record lends nothing, and the next one on target on that side
   lends instead. A transfer replaces the converter's record or an earlier
   transfer, never a fit of the file itself nor a failed fit's marker.

@@ -38,6 +38,7 @@ from mascope_backend.api.models.target.compounds.target_compound_pydantic_model 
 )
 from mascope_backend.db import (
     Dataset,
+    Instrument,
     InstrumentFunction,
     IonizationMechanism,
     IonizationMode,
@@ -569,6 +570,45 @@ async def test_a_mode_is_audited_with_its_collection_and_the_named_sets(
 
 
 @pytest.mark.asyncio
+async def test_a_mode_is_audited_with_the_exponent_of_the_files_instrument(
+    site, filestore, async_session_factory
+):
+    """The node's own fits hold it, as the calibration of a sample does, and
+    the report says so. On an instrument without one neither is there."""
+    from mascope_backend.db import async_session
+
+    filename = support.write_file(filestore, support.calibrant_peaks())
+    row = Instrument(
+        instrument_id=gen_test_id(),
+        name=filename.split("_")[0],
+        instrument_type="tof",
+        tof_fixed_p3=0.50003,
+    )
+    async with async_session() as session:
+        mode = await session.get(IonizationMode, site["mode_id"])
+    config = _config(site["instrument"])
+
+    without = await script.prepare_mode(mode, config, filename)
+    async with async_session_factory() as session:
+        session.add(row)
+        await session.commit()
+    try:
+        fixed = await script.prepare_mode(mode, config, filename)
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(Instrument).where(Instrument.instrument_id == row.instrument_id)
+            )
+            await session.commit()
+
+    assert fixed.params.fixed_p3 == 0.50003
+    assert without.params.fixed_p3 is None
+    (note,) = set(fixed.notes) - set(without.notes)
+    assert not any("exponent" in said for said in without.notes)
+    assert note.startswith("The instrument's exponent is fixed at p3 = 0.50003")
+
+
+@pytest.mark.asyncio
 async def test_named_families_replace_the_mode_mechanisms(site, filestore):
     from mascope_backend.db import async_session
 
@@ -711,6 +751,45 @@ async def test_a_node_fit_is_reproduced_with_the_record_own_refine_window(filest
     # The audit's own refit searches for the axis the calibrants agree on,
     # where the stronger peak is no candidate, and keeps the calibrant's own
     assert len(file.retained["collection/mode0"]) == 5
+
+
+@pytest.mark.parametrize("held", [0.49997, None])
+@pytest.mark.parametrize("now", [0.49997, 0.50003, None])
+@pytest.mark.asyncio
+async def test_a_record_is_reproduced_with_the_exponent_its_own_fit_held(
+    filestore, held, now
+):
+    """Not with the one the instrument has now: a value set, changed or
+    cleared since the fit leaves the record as its node made it."""
+    peaks = support.bent_peaks(SEVEN, support.bent_axis(0.49997))
+    support.write_file(filestore, peaks)
+    made = await audit.refit(
+        audit.read_stored_peaks(support.FILENAME),
+        support.params(fixed_p3=held),
+        support.isotopes(SEVEN),
+        support.resolution,
+        model=None,
+    )
+    assert made.fit["mode"] == (0 if held is None else 2)
+    model = {"mode": made.fit["mode"]}
+    if held is not None:
+        model["fixed_p3"] = held
+    record = {
+        **made.fit,
+        "quality": {
+            "n_points": len(made.retained),
+            "node_version": TOF_CALIBRATION_NODE_VERSION,
+            "model": model,
+        },
+        "status": "ok",
+    }
+    mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
+    mode_audit.params = support.params(fixed_p3=now)
+
+    file = await _audit(filestore, peaks, record, mode_audit)
+
+    assert file.reproduction["reproduced"]
+    assert file.reproduction["difference_ppm"] <= script.REPRODUCED_PPM
 
 
 @pytest.mark.asyncio

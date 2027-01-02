@@ -39,8 +39,9 @@
  * A TOF fit's record also says what it was fitted on (`@/lib/calibrationPoints`):
  * every calibrant line it chose from in `quality.points`, the m/z span of the
  * lines it kept in `quality.span`, and the calibration collection's version,
- * the model and the node's version. The badge names the span; a record from
- * before these keys, and an Orbitrap one, says what it always did.
+ * the model and the node's version. The badge names the span, and the exponent
+ * where the instrument's mass curve is fixed (`@/lib/calibrationCurve`); a
+ * record from before these keys, and an Orbitrap one, says what it always did.
  *
  * The sample list says, per sample, whether that collection version is still
  * the one the sample's ionization mode offers a fit
@@ -50,6 +51,7 @@
  * fine then reads `stale` (warn); any other applied fit's tooltip says it too.
  */
 
+import { fixedCurveText } from '@/lib/calibrationCurve'
 import { carriedSegmentsText } from '@/lib/calibrationSegments'
 import { calibrationSpanText } from '@/lib/calibrationPoints'
 import { isTransferred, transferText } from '@/lib/calibrationTransfer'
@@ -168,6 +170,7 @@ function recordStatus(mzCalibration) {
 
   const quality = mzCalibration.quality
   const span = calibrationSpanText(mzCalibration)
+  const curve = fixedCurveText(mzCalibration)
   const detail = quality
     ? [
         `${quality.n_points} point${quality.n_points === 1 ? '' : 's'}${span ? ` over ${span}` : ''}`,
@@ -175,7 +178,8 @@ function recordStatus(mzCalibration) {
           ? `${ppm(quality.pre_fit_mz_error_ppm)} → ${
               ppm(quality.post_fit_mz_error_ppm) ?? '?'
             } mean |m/z error|`
-          : null
+          : null,
+        curve ? `on ${curve}` : null
       ]
         .filter(Boolean)
         .join(', ')

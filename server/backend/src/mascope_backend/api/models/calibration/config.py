@@ -128,7 +128,9 @@ class CalibrationConfig(BaseModel):
     # three-parameter mode 2 four: the model check of MAS-183 kept mode 2 on
     # most files of the fleet's propylamine TOF, on five. The node fits on no
     # fewer points than these (TOF_MINIMUM_CALIBRATION_POINTS); a record of a
-    # mode not listed is held to the largest.
+    # mode not listed is held to the largest. A mode-2 fit whose p3 is the
+    # instrument's fixed one (quality.model.fixed_p3) fits two terms, so it
+    # is held to mode 0's.
     TOF_MIN_VERIFIED_CALIBRATION_POINTS: dict[int, int] = {0: 3, 2: 4}
     TOF_MIN_VERIFIED_CALIBRATION_IONS: dict[int, int] = {0: 3, 2: 4}
     # A TOF fit must keep at least this share of the distinct lines its

@@ -1,7 +1,7 @@
 # TOF mass calibration
 
 - **Status:** building
-- **As of:** 2027-01-01
+- **As of:** 2027-01-02
 - **Tracked in:** [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142) (Linear, MAS-171 to MAS-197)
 - **What:** TOF mass calibration across the analysed range: measure, fix calibrants, model, re-calibrate.
 
@@ -20,7 +20,8 @@ axis (MAS-948).
 Site B's sets were screened at their low end too, and all five are kept (MAS-1676). Of the node's changes (milestone 2), the record that says what a fit was made on (MAS-182), the
 three-parameter model (MAS-183) and the search that finds the calibrants however far the acquisition
 axis drifts (MAS-951) are in; the rest are still to come. The node fits mode 2 but keeps mode 0 for
-every file since MAS-1805 (section 3, "The fit"). How the existing data is re-calibrated is
+every file since MAS-1805, unless the instrument has a fixed exponent, which its fits then hold
+(MAS-2006; section 3, "The fit"). How the existing data is re-calibrated is
 decided (MAS-192, section 6), which stored files a refit can read is counted (MAS-193, section 6),
 and the runner that refits them is built (MAS-195, section 6). Sites are named by letter and
 instruments by neutral labels (TOF H, TOF M, B1–B3) throughout, as everywhere in this repository.
@@ -751,7 +752,7 @@ mode 2 gives the samples before it no mass.
 
 Node versions 2 and 3 kept mode 2 when its held-out error was more than 0.5 ppm below mode 0's
 (MAS-181). Since MAS-1805 (node version 4) the node keeps mode 0 for every file and records both
-errors (`quality.model.compared`), the evidence for a later rule per instrument. The choice was made
+errors (`quality.model.compared`). The choice was made
 file by file, on calibrants that end at 188 Th (nitrate) and about 240 Th (bromide) on B1, and it
 decided the axis to 700 Th. The `recalibrate_tof` dry runs at sites A and B on v1.18.2 kept mode 2
 on 805 of 9,034 B1 nitrate fits and 1,282 of 9,008 B1 bromide fits, moving 300–500 Th by a median
@@ -766,6 +767,36 @@ same files (55 of 102 nitrate, 63 of 89 bromide). Given up: TOF H at 41–58 Th 
 4 puts every version-3 record off the re-calibration's target, so the stored mode-2 fits are refit;
 until then they apply and lend to a transfer like any other. The audit reproduces a record of
 versions 2 and 3 by their rule (`gain_rule`, `GAIN_RULE_MIN_GAIN_PPM` in `tof_calibration_audit`).
+
+**An instrument's fixed exponent** (MAS-2006). The curvature is the instrument's, so it is measured
+once, on ions of known formula above the calibrants over many files, and held in every fit. The
+measured values are 0.49998 on TOF H, 0.50001 on TOF M, 0.50003 on B1 and 0.5000125 on B2. One value
+serves an instrument's modes, though not equally well: B1's bromide files alone ask for about 0.50002
+and its nitrate files for about 0.50004. None fits B3, where ions at nearly the same m/z disagree by
+about 20 ppm, so it keeps the square root.
+
+The value is a nullable column, `instrument.tof_fixed_p3`, set per server with the script
+`set_tof_mass_curve`; no value is in the code. Where it is set, the node searches for the
+calibrants, selects them and fits them in mode 2 with p3 held (`mz_calibrate(..., p3=)`), which is a
+linear model in `m^p3` with mode 0's two free terms. So it needs mode 0's three points from three
+ions, and its residuals compare with mode 0's as they are. The record has `mode: 2` and
+`par: [p1, p2, p3]`, so `tof_to_mass` and every reader of an axis take it unchanged, and
+`quality.model.fixed_p3` says that p3 was held and not fitted. The held-out errors gain a third entry,
+with `fixed_p3`. Without a value, a file's record is what it was, so the node is still version 4.
+
+- *The re-calibration* compares the exponent a record held with the instrument's now, in
+  `on_target` and in the ledger's target, where the key is absent without a value. So setting,
+  changing or clearing it makes the instrument's files due, and no other instrument's.
+- *A transfer* takes the exponent from its sources, exactly where they agree; `transfer.sources`
+  names each one's.
+- *The audit* reproduces a record with the exponent the record names, and fits a mode's files with
+  the instrument's under the model `node`.
+
+On 154 files of B1 and B2, the fit that holds the value leaves less on its own calibrants than mode
+0 in every mode (median RMS 3.9 to 2.7 ppm and 4.5 to 3.4 ppm on B1, 2.2 to 1.6 and 0.9 to 0.1 on
+B2), and moves the axis by −14 and −20 ppm at 433 Th on B1 and by −6 and −9 on B2 (bromide and
+nitrate). One file of the 154 reads worse on its calibrants by more than 0.5 ppm: by 4, having kept a
+line more.
 
 A fit needs at least three matched points; fewer leaves the file with the warning "Not enough
 calibration peaks". A fit in one model alone, as the audit makes, takes one point more than the
@@ -809,9 +840,9 @@ A fit whose mean post-fit residual exceeds 15 ppm, or whose points all come from
 The fit is sealed (`seal_fit`) and judged against the quality bar (`calibration_quality_issues`):
 for TOF a post-fit residual of at most 7 ppm (`TOF_MAX_POST_FIT_MZ_ERROR_PPM`; 10 ppm until MAS-189),
 one point more than the model has parameters, from as many ions (three for mode 0 and four for
-mode 2, `TOF_MIN_VERIFIED_CALIBRATION_POINTS` and `_IONS`; until MAS-189 three points from two
-ions), 40% of the collection's lines (`TOF_MIN_KEPT_LINE_SHARE`), the coverage check of MAS-184,
-and no calibrant-to-TIC floor. The deployment's
+mode 2, `TOF_MIN_VERIFIED_CALIBRATION_POINTS` and `_IONS`, and mode 0's three for a mode-2 fit
+whose p3 was held; until MAS-189 three points from two ions), 40% of the collection's lines
+(`TOF_MIN_KEPT_LINE_SHARE`), the coverage check of MAS-184, and no calibrant-to-TIC floor. The deployment's
 `calibration_quality_gate` (`warn` by default, or `enforce`) decides whether a fit below the bar is
 stored `verified`; the record's `status` is `ok` or `poor`. A pre-fit error above 50 ppm
 (`TOF_ACQUISITION_DRIFT_WARNING_PPM`) is reported as acquisition drift, at most once a day per
@@ -1356,9 +1387,9 @@ the answers.
   *Changed* (2027-01-01, MAS-1805): the node keeps mode 0 for every file, and the comparison stays
   in the quality block. Chosen file by file on calibrants that end at 188–240 Th, mode 2 put files
   minutes apart on axes 25 to 76 ppm apart at 300–500 Th, and overcorrected the curvature mode 0
-  leaves there (section 3, "The fit"). The low-end losses are accepted. Open, and not a decision
-  yet: following the curvature another way, such as one exponent per instrument, which needs a
-  measurement of its own.
+  leaves there (section 3, "The fit"). The low-end losses are accepted. *Since* (MAS-2006): the
+  curvature is followed by one exponent per instrument, measured on ions above the calibrants and
+  held in every fit of its files. An instrument has none until one is measured and set.
 - **What calibrates files whose mode has no calibrants** (site B ambient and zero, about 16,000
   files) (MAS-178). Options: (a) a calibrant list per such mode from ions ambient or zero spectra
   reliably show (NO3−, HSO4− and their clusters), which needs the customer's chemistry and measured

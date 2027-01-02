@@ -19,11 +19,12 @@ per day), and for each ionization mode they were acquired in, it:
 3. checks that the refit under the mode's collection, with the tolerance and
    refine window the record was fitted with, in the model the node then
    fitted (mode 0 alone up to its version 1, mode 0 or mode 2 by their
-   held-out errors in versions 2 and 3, mode 0 since) and
-   matching as it then matched (within the refine window up to its version 2,
-   by the search for the axis the calibrants agree on since, each candidate
-   weighed against the other lines of its ion since version 4), lands on the
-   stored fit to 0.01 ppm, on every file the node fitted;
+   held-out errors in versions 2 and 3, mode 0 since, or mode 2 with the
+   exponent held that the record says its fit held) and matching as it then
+   matched (within the refine window up to its version 2, by the search for
+   the axis the calibrants agree on since, each candidate weighed against the
+   other lines of its ion since version 4), lands on the stored fit to
+   0.01 ppm, on every file the node fitted;
 4. evaluates every fit, and the stored record, on every ion any set or
    cluster series matched in the file, and on the file's strong peaks against
    the CHO family of each of the mode's mechanisms.
@@ -82,8 +83,10 @@ Configuration, all through the environment:
 - ``TOF_AUDIT_MODELS``: the models to fit, comma separated: a Tofwerk mode
   the node fits (``0``, ``2``) for that mode alone, its calibrants selected
   under it too, or ``node`` for the node's own fit: mode 0 since its version
-  4, the same fit as ``0``; default ``0``. A fit is named by its set and model: ``collection/mode2``,
-  ``proposed/node``.
+  4, the same fit as ``0``, or, on an instrument with a fixed exponent
+  (``set_tof_mass_curve``), the fit that holds it, which only ``node`` is:
+  ``0,node`` compares it with the square root. Default ``0``. A fit is named
+  by its set and model: ``collection/mode2``, ``proposed/node``.
 - ``TOF_AUDIT_BANDS``: mass band edges in Th; default
   ``40,100,150,200,300,500``.
 - ``TOF_AUDIT_FAMILIES``: mechanisms whose CHO family is measured, comma
@@ -137,12 +140,14 @@ from mascope_backend.api.controllers.calibration.lib import (
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     TOF_MODEL_EQUATIONS,
     TofCalibrationHandler,
+    recorded_fixed_p3,
 )
 from mascope_backend.api.models.calibration.calibration_pydantic_model import (
     CalibrationFitParams,
     TofCalibrationParams,
 )
 from mascope_backend.api.new.instrument_configs.lib import read_instrument_functions
+from mascope_backend.api.new.instruments.mass_curve import instrument_fixed_p3
 from mascope_backend.db import (
     IonizationMechanism,
     IonizationMode,
@@ -172,7 +177,8 @@ STORED = "stored"
 #: The calibrant set every mode is audited with: its calibration collection.
 COLLECTION = "collection"
 #: The model ``TOF_AUDIT_MODELS`` and the fit names call the node's own fit
-#: (``audit.MODELS``' None): mode 0, with mode 2 compared beside it.
+#: (``audit.MODELS``' None): mode 0, with mode 2 compared beside it, or mode 2
+#: with the instrument's fixed exponent held.
 NODE = "node"
 #: The last node version that fitted mode 0 alone (``quality.node_version``;
 #: a record from before the key was, too). A later one compares mode 2 with
@@ -180,7 +186,8 @@ NODE = "node"
 _MODE0_ONLY_NODE_VERSION = 1
 #: The last node version that kept mode 2 where its held-out error was the
 #: lower by more than ``audit.GAIN_RULE_MIN_GAIN_PPM``. Its records, and
-#: version 2's, are reproduced by that rule; a later one keeps mode 0.
+#: version 2's, are reproduced by that rule; a later one keeps mode 0, or the
+#: exponent its record says it held.
 _GAIN_RULE_NODE_VERSION = 3
 #: The last node version that matched each calibrant within the refine
 #: window of where the file's axis put it (a record from before the key was,
@@ -545,12 +552,14 @@ async def prepare_mode(
     """The sets, families and series a mode's files are measured with.
 
     :param filename: One of the mode's files, which tells the instrument type
-        the isotopes are read at.
+        the isotopes are read at, and the instrument whose fixed exponent the
+        node's own fits hold.
     """
     params = CalibrationFitParams(
         calibration_collection_id=mode.calibration_collection_id,
         ionization_mechanism_ids=mode.ionization_mechanism_ids,
         polarity=mode.ionization_mode_polarity,
+        fixed_p3=await instrument_fixed_p3(filename),
         **TofCalibrationParams().model_dump(),
     )
     async with async_session() as session:
@@ -569,6 +578,11 @@ async def prepare_mode(
         )
 
     notes = []
+    if params.fixed_p3 is not None:
+        notes.append(
+            f"The instrument's exponent is fixed at p3 = {params.fixed_p3}: the "
+            f"'{NODE}' fits hold it, and a model asked for by its number does not."
+        )
     sets = {}
     if mode.calibration_collection_id:
         isotopes = await _collection_isotopes(
@@ -821,14 +835,17 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
                 "refine_window": int(
                     quality.get("refine_window") or mode_audit.params.refine_window
                 ),
+                # The exponent the record's fit held, or none: not the one
+                # the instrument has now, which may be set or cleared since
+                "fixed_p3": recorded_fixed_p3(quality),
             }
         )
         isotopes = mode_audit.sets[COLLECTION]
         # The node that made the record fitted mode 0 alone up to version 1,
         # chose between mode 0 and mode 2 in versions 2 and 3, and keeps
-        # mode 0 since; it matched within the refine window up to version 2,
-        # and searched for the axis since, weighing each candidate against
-        # its ion's other lines since 4
+        # mode 0 since, or the exponent the record names; it matched within
+        # the refine window up to version 2, and searched for the axis since,
+        # weighing each candidate against its ion's other lines since 4
         node_version = quality.get("node_version") or _MODE0_ONLY_NODE_VERSION
         model = 0 if node_version <= _MODE0_ONLY_NODE_VERSION else None
         windowed = node_version <= _WINDOWED_NODE_VERSION

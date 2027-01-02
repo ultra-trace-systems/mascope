@@ -140,6 +140,9 @@ _FORWARDED_ENV_VARS = [
     "TOF_RECAL_BANDS",
     "TOF_RECAL_LEDGER",
     "TOF_RECAL_JSON",
+    # set_tof_mass_curve
+    "TOF_CURVE_INSTRUMENT",
+    "TOF_CURVE_P3",
     # redetect_tof_borrowed_peaks
     "TOF_REDETECT_INSTRUMENT",
     "TOF_REDETECT_MODES",

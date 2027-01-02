@@ -53,6 +53,13 @@ not line up by chance, while a reagent ion whose own line sits further than
 the tolerance from the axis the others agree on is one the fit would drop
 anyway.
 
+An instrument with a fixed exponent (``instrument.tof_fixed_p3``) is fitted on
+``i = p1 * m**p3 + p2``, and its calibrants are searched for on that axis too:
+the same search with ``m**p3`` in place of ``sqrt(m)``, so that the lines are
+held to the tolerance on the axis they are then fitted on. Lines between 46 and
+240 Th on a curve of p3 = 0.50003 sit up to 13 ppm off the square root fitted
+to them, most of the 15 ppm tolerance.
+
 This is a RANSAC search ([Fischler and Bolles, 1981](https://doi.org/10.1145/358669.358692)),
 exhaustive rather than random: a TOF collection offers a handful of lines and a
 few candidates each, so every pair is tried.
@@ -94,7 +101,8 @@ class Candidates:
 class Consensus:
     """The axis most calibrant ions agree on, and the peak each line takes."""
 
-    #: The mode-0 axis, ``i = p1 * sqrt(m) + p2``.
+    #: The mode-0 axis, ``i = p1 * sqrt(m) + p2``, or the one of the p3 the
+    #: search was given, ``i = p1 * m**p3 + p2``.
     p1: float
     p2: float
     #: Each line's peak, as an index into the peaks searched, or -1 where
@@ -108,23 +116,32 @@ class Consensus:
     n_uncontradicted_ions: int
 
 
+def linear_mass(mz: np.ndarray, p3: float | None) -> np.ndarray:
+    """What the TOF index is linear in: ``sqrt(m)``, or ``m**p3`` on an
+    instrument whose exponent is fixed."""
+    return np.sqrt(mz) if p3 is None else np.power(mz, p3)
+
+
 def search(
     candidates: Candidates,
     reference_p1: float,
     tolerance_ppm: float,
     tight_ppm: float,
     p1_prior: float,
+    p3: float | None = None,
 ) -> Consensus | None:
     """The axis on which the most calibrant ions find a peak.
 
     :param candidates: Each line's candidates.
-    :param reference_p1: The slope p1 of the file's own axis.
+    :param reference_p1: The slope p1 of the file's own axis, against the
+        same :func:`linear_mass`.
     :param tolerance_ppm: How far a candidate may sit from an axis and still
         count, in ppm of its line's exact m/z: the fit's residual tolerance.
     :param tight_ppm: The tighter tolerance that tells apart axes finding as
         many ions.
     :param p1_prior: The share of ``reference_p1`` a hypothesis' slope may
         differ from it by.
+    :param p3: The instrument's fixed exponent; None for a square root.
     :return: The winning axis and the peak each line takes from it; None
         when no two candidates of two ions make a hypothesis within the
         prior.
@@ -132,7 +149,7 @@ def search(
     n_lines, n_candidates = candidates.tof.shape
     flat = np.flatnonzero(np.isfinite(candidates.tof.ravel()))
     line = flat // n_candidates
-    x = np.sqrt(candidates.exact_mz)[line]
+    x = linear_mass(candidates.exact_mz, p3)[line]
     y = candidates.tof.ravel()[flat]
     ion = candidates.ion[line]
 
@@ -155,6 +172,7 @@ def search(
             p2[start : start + _CHUNK],
             tolerance_ppm,
             tight_ppm,
+            p3,
         )
         if best is None or chunk[0] > best[0]:
             best = chunk
@@ -182,16 +200,17 @@ def _score(
     p2: np.ndarray,
     tolerance_ppm: float,
     tight_ppm: float,
+    p3: float | None,
 ) -> tuple[tuple, tuple[float, float], np.ndarray]:
     """The best of some hypotheses, refitted to the lines each finds.
 
     :return: The best one's score, its refitted axis, and the column of the
         candidate each line takes under it, -1 for none.
     """
-    _, chosen = _within(candidates, p1, p2, tolerance_ppm)
-    p1, p2 = _refit(candidates, p1, p2, chosen)
-    error, chosen = _within(candidates, p1, p2, tolerance_ppm)
-    tight, _ = _within(candidates, p1, p2, tight_ppm)
+    _, chosen = _within(candidates, p1, p2, tolerance_ppm, p3)
+    p1, p2 = _refit(candidates, p1, p2, chosen, p3)
+    error, chosen = _within(candidates, p1, p2, tolerance_ppm, p3)
+    tight, _ = _within(candidates, p1, p2, tight_ppm, p3)
     found = chosen >= 0
 
     n_uncontradicted = _ions(
@@ -284,7 +303,11 @@ def contradicted(
 
 
 def _within(
-    candidates: Candidates, p1: np.ndarray, p2: np.ndarray, tolerance_ppm: float
+    candidates: Candidates,
+    p1: np.ndarray,
+    p2: np.ndarray,
+    tolerance_ppm: float,
+    p3: float | None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Each candidate's error under each axis, and each line's pick.
 
@@ -295,7 +318,7 @@ def _within(
     tof = candidates.tof[None, :, :]
     flight = (tof - p2[:, None, None]) / p1[:, None, None]
     with np.errstate(invalid="ignore"):
-        mz = flight**2
+        mz = flight**2 if p3 is None else flight ** (1 / p3)
         error = 1e6 * (mz / candidates.exact_mz[None, :, None] - 1.0)
         # Mode 0 squares the flight time: a peak before the offset p2 would
         # read a mirrored mass, which is no reading
@@ -307,7 +330,11 @@ def _within(
 
 
 def _refit(
-    candidates: Candidates, p1: np.ndarray, p2: np.ndarray, chosen: np.ndarray
+    candidates: Candidates,
+    p1: np.ndarray,
+    p2: np.ndarray,
+    chosen: np.ndarray,
+    p3: float | None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Each axis refitted by least squares to the lines it found.
 
@@ -319,7 +346,7 @@ def _refit(
     found = chosen >= 0
     lines = np.arange(found.shape[1])[None, :]
     weight = found.astype(np.float64)
-    x = np.sqrt(candidates.exact_mz)[None, :]
+    x = linear_mass(candidates.exact_mz, p3)[None, :]
     y = np.where(found, candidates.tof[lines, np.where(found, chosen, 0)], 0.0)
     sw = weight.sum(axis=1)
     sx = (weight * x).sum(axis=1)

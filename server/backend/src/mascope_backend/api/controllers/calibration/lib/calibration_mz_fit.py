@@ -156,6 +156,12 @@ LARGE_SAMPLE_SIZE_THRESHOLD = 5
 #: purpose: a fit made at the first attempt is the same before and after
 #: that change, and only a file whose fit needed a wider tolerance now gets
 #: none, and keeps the axis it has.
+#:
+#: Nor did the exponent an instrument can be given (``instrument.tof_fixed_p3``,
+#: MAS-2006): without one a fit is version 4's as it was, and no file of such
+#: an instrument is due again. A record says which exponent its fit held
+#: (``quality.model.fixed_p3``), and the re-calibration compares that with the
+#: instrument's.
 TOF_CALIBRATION_NODE_VERSION = 4
 
 #: The TOF models the node fits, by Tofwerk mode, as a TOF fit's record names
@@ -1150,10 +1156,12 @@ class TofCalibrationHandler(BaseCalibrationHandler):
 
     :param model: None for the node's own fit: the calibrants selected and
         fitted under mode 0, with mode 2 compared beside it for the record
-        (:meth:`_choose_model`). A key of :data:`TOF_MODEL_EQUATIONS` for a
-        fit in that mode alone, the calibrants selected under it too, as the
-        calibration audit refits a file in one model
-        (``tof_calibration_audit``).
+        (:meth:`_choose_model`); or, where the parameters carry the
+        instrument's fixed exponent (``fixed_p3``), searched, selected and
+        fitted on that curve, p1 and p2 free. A key of
+        :data:`TOF_MODEL_EQUATIONS` for a fit in that mode alone, the
+        calibrants selected under it too, as the calibration audit refits a
+        file in one model (``tof_calibration_audit``).
     """
 
     def __init__(
@@ -1177,6 +1185,14 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         #: window, and how many lines and ions the winning axis found
         #: (:meth:`_match_isotopes`); None until a search ran.
         self.search: dict | None = None
+
+    @property
+    def _fixed_p3(self) -> float | None:
+        """The exponent this fit holds: the instrument's, for the node's own
+        fit; None without one, and for a fit asked for in one model alone."""
+        if self.model is not None or self.params is None:
+            return None
+        return self.params.fixed_p3
 
     @property
     def _marks_contradicted(self) -> bool:
@@ -1230,11 +1246,12 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         Each line at the abundance floor or above has as candidates the
         :data:`calibration_config.TOF_SEARCH_CANDIDATES` most intense peaks
         within a window of where the file's axis puts it. The consensus
-        (``tof_calibrant_search``) finds the mode-0 axis on which the most
-        ions have a candidate within the residual tolerance that no other
-        line of the ion contradicts, then the most ions in all, and each line
-        takes its most intense candidate within the tolerance of that axis,
-        contradicted or not. A candidate is contradicted when another line
+        (``tof_calibrant_search``) finds the mode-0 axis, or the one of the
+        instrument's fixed exponent, on which the most ions have a candidate
+        within the residual tolerance that no other line of the ion
+        contradicts, then the most ions in all, and each line takes its most
+        intense candidate within the tolerance of that axis, contradicted or
+        not. A candidate is contradicted when another line
         of its ion should show beside it at the same ppm offset, at the S/N
         gate (``snr_threshold``) or above, and no peak the search was given
         is there within the residual tolerance. A line with no candidate on
@@ -1281,7 +1298,11 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         if not offered.any() or np.unique(peak_mz).size < 2:
             return match_df
 
-        reference_p1 = float(np.polyfit(np.sqrt(peak_mz), peak_tof, 1)[0])
+        reference_p1 = float(
+            np.polyfit(
+                tof_calibrant_search.linear_mass(peak_mz, self._fixed_p3), peak_tof, 1
+            )[0]
+        )
         tolerance = float(self.params.mz_error_tolerance)
 
         lines, ion, abundance = self._search_lines(match_df[offered])
@@ -1293,6 +1314,7 @@ class TofCalibrationHandler(BaseCalibrationHandler):
                 tolerance_ppm=tolerance,
                 tight_ppm=tolerance * calibration_config.TOF_SEARCH_TIGHT_SHARE,
                 p1_prior=calibration_config.TOF_SEARCH_P1_PRIOR,
+                p3=self._fixed_p3,
             )
 
         consensus = consensus_within(near_window)
@@ -1421,11 +1443,14 @@ class TofCalibrationHandler(BaseCalibrationHandler):
 
     @property
     def _selection_mode(self) -> int:
-        """The mode the calibrants are selected under."""
+        """The mode the calibrants are selected under, where no exponent is
+        fixed (:attr:`_fixed_p3`)."""
         return 0 if self.model is None else self.model
 
     @property
     def _minimum_calibration_points(self) -> int:
+        """One more than the terms fitted: on a fixed exponent mode 0's, the
+        node's own, as p1 and p2 are all such a fit has free too."""
         return TOF_MINIMUM_CALIBRATION_POINTS[self._selection_mode]
 
     async def _resolve_calibration_isotopes(self) -> pd.DataFrame | None:
@@ -1463,17 +1488,25 @@ class TofCalibrationHandler(BaseCalibrationHandler):
     ) -> tuple[dict, dict]:
         """Fit the m/z calibration model to the matched peaks using the tofwerk mz_calibrate function.
 
-        :param mode: The Tofwerk mode to fit; the one the calibrants are
-            selected under when None.
+        :param mode: The Tofwerk mode to fit, every parameter of it free;
+            None for the fit the calibrants are selected under: mode 2 with
+            the instrument's exponent held where it has one, else
+            :attr:`_selection_mode`.
         """
+        if mode is None and self._fixed_p3 is not None:
+            model = {"mode": 2, "p3": self._fixed_p3}
+        else:
+            model = {"mode": self._selection_mode if mode is None else mode}
         return mz_calibrate(
             matches_df["sample_peak_tof"],
             matches_df["sample_peak_mz"],
             matches_df["mz"],
-            mode=self._selection_mode if mode is None else mode,
+            **model,
         )
 
-    def _held_out_error(self, matches_df: pd.DataFrame, mode: int) -> float | None:
+    def _held_out_error(
+        self, matches_df: pd.DataFrame, mode: int | None
+    ) -> float | None:
         """How well a model predicts calibrants it was not fitted on.
 
         The model is fitted on the lines of every calibrant ion but one, in
@@ -1483,7 +1516,7 @@ class TofCalibrationHandler(BaseCalibrationHandler):
 
         :param matches_df: The calibrant lines, of at least
             :data:`TOF_MODE2_MIN_IONS` ions.
-        :param mode: The Tofwerk mode.
+        :param mode: The Tofwerk mode, as :meth:`_fit_matches` takes it.
         :return: The mean size of the errors, one per line, in ppm; None
             when a fit fails or puts a line at no mass.
         """
@@ -1509,11 +1542,14 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         :data:`TOF_MODE2_MIN_IONS` ions or more. Mode 2 has no error where
         its fit to them all fails, or does not give every sample of the axis
         a mass: an offset p2 at or past the first sample leaves the samples
-        before it with none, where mode 0 has one.
+        before it with none, where mode 0 has one. Where the instrument's
+        exponent is fixed, the fit that holds it is compared beside the two:
+        whether the curve suits the file's own calibrants.
 
         :param retained: The calibrants kept.
         :return: Each model's mode and held-out error in ppm, mode 0 first,
-            the error None where the model has none; None when there were
+            the error None where the model has none, and last the fixed
+            curve's, which also names its ``fixed_p3``; None when there were
             too few calibrant ions to compare.
         """
         if retained.target_ion_id.nunique() < TOF_MODE2_MIN_IONS:
@@ -1525,27 +1561,41 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         held_out = {0: self._held_out_error(retained, 0), 2: None}
         if mode2 is not None and _axis_starts_after_its_offset(mode2):
             held_out[2] = self._held_out_error(retained, 2)
-        return [
+        compared = [
             {"mode": mode, "held_out_ppm": _finite_or_none(error)}
             for mode, error in held_out.items()
         ]
+        if self._fixed_p3 is not None:
+            compared.append(
+                {
+                    "mode": 2,
+                    "fixed_p3": self._fixed_p3,
+                    "held_out_ppm": _finite_or_none(
+                        self._held_out_error(retained, None)
+                    ),
+                }
+            )
+        return compared
 
     def _choose_model(
         self, fit: dict, retained: pd.DataFrame
     ) -> tuple[dict, pd.DataFrame, list[dict] | None]:
-        """The node's model: mode 0's fit to the calibrants kept, for every file.
+        """The node's model: the fit its calibrants were selected under, mode
+        0's, or the one of the instrument's fixed exponent, for every file.
 
         Node versions 2 and 3 kept mode 2 where its held-out error was the
         lower by more than 0.5 ppm (MAS-181). The calibrants end far below
         the top of most axes, so that choice, made file by file, put files
         minutes apart on axes tens of ppm apart above them
         (:data:`TOF_CALIBRATION_NODE_VERSION`). Mode 2 is still compared,
-        and the record keeps both errors (:meth:`_compare_models`): the
-        evidence for a later rule per instrument. The calibration audit
-        reproduces the records of versions 2 and 3 with their rule
+        and the record keeps both errors (:meth:`_compare_models`): evidence
+        for an instrument's fixed exponent, which bends the axis above the
+        calibrants alike in every file (:attr:`_fixed_p3`). The calibration
+        audit reproduces the records of versions 2 and 3 with their rule
         (``tof_calibration_audit.AuditCalibrationHandler``).
 
-        :param fit: The mode-0 fit to the calibrants kept.
+        :param fit: The fit to the calibrants kept, mode 0's or the fixed
+            exponent's.
         :param retained: The calibrants kept, with their residuals under it.
         :return: The fit kept, the calibrants with their residuals under it,
             and each model's mode and held-out error in ppm for the record;
@@ -1674,6 +1724,16 @@ class TofCalibrationHandler(BaseCalibrationHandler):
                 self.stats = selected_matches_df.to_dict("records")
                 self.error = "Calibration failed"
                 return
+            if self._fixed_p3 is not None and not _axis_starts_after_its_offset(
+                self.fit_result
+            ):
+                self.fit_result = None
+                self.stats = selected_matches_df.to_dict("records")
+                self.error = (
+                    "Calibration failed: on the instrument's fixed mass curve "
+                    "(p3) the start of the axis has no mass"
+                )
+                return
 
             self.stats = selected_matches_df.to_dict("records")
             summary_row = self._get_summary_row(selected_matches_df)
@@ -1751,6 +1811,8 @@ class TofCalibrationHandler(BaseCalibrationHandler):
           fitted on (:meth:`_compare_models`), None where the fit kept too
           few calibrants to compare them. A record of node version 2 or 3
           also has ``min_gain_ppm``, the gain mode 2 then needed to be kept.
+          ``fixed_p3`` is there only when p3 was not fitted: the instrument's
+          exponent, which the fit held.
         - ``search``: how the calibrants were found (:meth:`_match_isotopes`):
           the window around where the file's axis put each line that the
           axis the search chose was found in, in ppm (``window_ppm``), and how
@@ -1814,6 +1876,9 @@ class TofCalibrationHandler(BaseCalibrationHandler):
                 "mode": mode,
                 "equation": TOF_MODEL_EQUATIONS.get(mode),
                 "compared": self.model_comparison,
+                # Absent, not None, without one: the record of an instrument
+                # with no fixed exponent is what it was before there were any
+                **({} if self._fixed_p3 is None else {"fixed_p3": self._fixed_p3}),
             },
             "search": self.search,
             "node_version": TOF_CALIBRATION_NODE_VERSION,
@@ -3277,6 +3342,8 @@ def _point_issues(quality: dict, vouched: bool = False) -> list[dict]:
 
 #: How a TOF fit's quality issues name its model, by Tofwerk mode
 _TOF_MODEL_NAMES = {0: "the square-root model", 2: "the three-parameter model"}
+#: ...and the model of a mode-2 fit that held its instrument's exponent
+_TOF_FIXED_MODEL_NAME = "the fixed-exponent model"
 
 
 def tof_fit_mode(quality: dict) -> int:
@@ -3294,6 +3361,21 @@ def tof_fit_mode(quality: dict) -> int:
     return mode if isinstance(mode, int) else 0
 
 
+def recorded_fixed_p3(quality: dict | None) -> float | None:
+    """
+    The exponent a TOF fit's record says it held, its instrument's fixed p3.
+
+    :param quality: A TOF fit's ``quality`` block (see :func:`fit_quality`).
+    :return: ``model.fixed_p3``; None for a fit that held none: the
+        square-root model, and a three-parameter fit that fitted its p3.
+    """
+    model = quality.get("model") if isinstance(quality, dict) else None
+    value = model.get("fixed_p3") if isinstance(model, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
 def _tof_point_issues(quality: dict) -> list[dict]:
     """
     Whether a TOF fit kept enough calibrants, from enough ions, for its model.
@@ -3304,7 +3386,9 @@ def _tof_point_issues(quality: dict) -> list[dict]:
     (``TOF_MIN_VERIFIED_CALIBRATION_POINTS``) and draw its points from as
     many ions (``TOF_MIN_VERIFIED_CALIBRATION_IONS``), by the model it
     fitted (:func:`tof_fit_mode`); a mode neither lists is held to the
-    larger of each. No correction makes up for too few: the node never fits
+    larger of each. A fit that held its instrument's exponent
+    (:func:`recorded_fixed_p3`) fitted two terms, and is held to mode 0's. No
+    correction makes up for too few: the node never fits
     a TOF on fewer points than its model needs, so a record that has fewer
     was not made by it. An ion count the block does not carry is not held
     against it. A TOF file is fitted whole, never stream by stream, so no
@@ -3315,6 +3399,10 @@ def _tof_point_issues(quality: dict) -> list[dict]:
     """
     mode = tof_fit_mode(quality)
     model = _TOF_MODEL_NAMES.get(mode, f"Tofwerk mode {mode}")
+    parameters = "its parameters"
+    if recorded_fixed_p3(quality) is not None:
+        mode, model = 0, _TOF_FIXED_MODEL_NAME
+        parameters = "the two it fits"
     by_points = calibration_config.TOF_MIN_VERIFIED_CALIBRATION_POINTS
     by_ions = calibration_config.TOF_MIN_VERIFIED_CALIBRATION_IONS
     min_points = by_points.get(mode, max(by_points.values()))
@@ -3330,7 +3418,7 @@ def _tof_point_issues(quality: dict) -> list[dict]:
                 "message": (
                     f"Fitted on {n_points} calibration point"
                     f"{'' if n_points == 1 else 's'} in {model}, which needs at "
-                    f"least {min_points}: one more than its parameters, so that "
+                    f"least {min_points}: one more than {parameters}, so that "
                     "the points check each other."
                 ),
             }

@@ -76,6 +76,30 @@ describe('calibrationStatus', () => {
     )
   })
 
+  it('names the exponent a TOF fit held for its instrument', () => {
+    const fit = (model) =>
+      calibrationStatus({
+        status: 'ok',
+        verified: true,
+        mode: 2,
+        par: [10850.0, -18500.0, 0.50003],
+        quality: {
+          n_points: 5,
+          pre_fit_mz_error_ppm: 82.1,
+          post_fit_mz_error_ppm: 2.3,
+          span: [41.0386, 228.1747],
+          model
+        }
+      }).tooltip
+
+    const plain = 'm/z calibrated: 5 points over m/z 41–228, 82.10 ppm → 2.30 ppm mean |m/z error|'
+    expect(fit({ mode: 2, equation: 'i = p1*m^p3 + p2', fixed_p3: 0.50003 })).toBe(
+      `${plain}, on the instrument's fixed mass curve (p3 = 0.50003)`
+    )
+    // A p3 fitted to the file is no fixed one
+    expect(fit({ mode: 2, equation: 'i = p1*m^p3 + p2' })).toBe(plain)
+  })
+
   it('reads a TOF record from before the span as it always did', () => {
     const status = calibrationStatus({
       status: 'ok',
@@ -307,6 +331,27 @@ describe('calibrationStatus', () => {
         'Its ionization mode has no calibrants of its own. Matches and assignments ' +
         'use it; a fit of the file itself replaces it.'
     )
+  })
+
+  it('names the exponent a transferred calibration holds, when its sources agree on it', () => {
+    const transferred = (before, after) => {
+      const record = transferredFrom({ fixed_p3: after }, [
+        { code: 'extrapolated', message: EXTRAPOLATES, sources: ['sf-b'] }
+      ])
+      record.transfer.sources[0].fixed_p3 = before
+      return calibrationStatus(record).tooltip
+    }
+    const curve = "It is on the instrument's fixed mass curve (p3 = 0.50003)."
+
+    expect(transferred(0.50003, 0.50003)).toContain(`(the nearer 4 min away). ${curve} One of`)
+    // Between two curves, which files fitted before and after a change give
+    for (const [before, after] of [
+      [0.50003, undefined],
+      [undefined, 0.50003],
+      [0.50001, 0.50003]
+    ]) {
+      expect(transferred(before, after)).not.toContain('fixed mass curve')
+    }
   })
 
   it('reads a transfer from sources that cleared the bar as before', () => {

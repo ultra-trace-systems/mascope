@@ -31,7 +31,9 @@ weighing a candidate against the other lines of its ion, and the audit can
 search that way too (``mark_contradicted``), to reproduce a fit of that node.
 Versions 2 and 3 kept mode 2 where it predicted the calibrants better, which
 the node no longer does, and the audit can choose that way too
-(``gain_rule``), to reproduce their fits.
+(``gain_rule``), to reproduce their fits. An instrument's fixed exponent comes
+with the parameters, as the node is given it (``CalibrationFitParams.fixed_p3``):
+the node's own fit holds it, and a fit asked for in one model alone does not.
 
 A TOF fit is absolute (the m/z of a peak is ``tof_to_mass`` of its stored TOF
 index), so any fit can be evaluated on any file's peaks after the fact: an
@@ -75,8 +77,9 @@ from mascope_tools.composition.utils import composition_mass, parse_composition
 
 #: The calibration models an audit can fit: each Tofwerk mode the node fits,
 #: alone, by its number - the calibrants selected under it and fitted in it -
-#: and None for the node's own fit, which selects and fits them under mode 0
-#: and compares mode 2 beside it (``TofCalibrationHandler``).
+#: and None for the node's own fit, which selects and fits them under mode 0,
+#: or with the instrument's exponent held, and compares mode 2 beside it
+#: (``TofCalibrationHandler``).
 MODELS: tuple[int | None, ...] = (*TOF_MODEL_EQUATIONS, None)
 
 #: How much lower mode 2's held-out error had to be than mode 0's, in ppm,

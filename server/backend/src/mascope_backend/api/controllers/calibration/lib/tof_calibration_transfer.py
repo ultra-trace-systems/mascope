@@ -19,8 +19,9 @@ this for multi-scheme instruments, MAS-187 built it):
 - **Its parameters** are the two sources' interpolated in time, or the one
   source's where only one is within the window. A fit of mode 0 is a fit of
   mode 2 with ``p3 = 0.5`` (``i = p1 * m**p3 + p2``), so a mode-0 and a mode-2
-  source are interpolated in mode 2. With no source within the window, the
-  file stays unfitted.
+  source are interpolated in mode 2. So are two fits that held their
+  instrument's fixed exponent, and the file's ``p3`` is then that value
+  exactly. With no source within the window, the file stays unfitted.
 - **The index the parameters count from.** The node fits a file on the TOF
   index of its stored axis, and the converter cut the raw axis's samples below
   ``DEFAULT_NONSENSE_MZ`` off its start. How many it cut depends on the file's
@@ -31,8 +32,9 @@ this for multi-scheme instruments, MAS-187 built it):
 - **The record** says ``status: "transferred"``, verified, and keeps what it
   was made from under ``transfer``: each source's id, its signed time gap in
   seconds, its weight, the issue codes it was stored with (empty for an
-  ``ok`` source) and the m/z span of the calibrant lines it kept, the gap to
-  the nearest source, the window, and the file's own cut. A fit of the file
+  ``ok`` source), the m/z span of the calibrant lines it kept and, where its
+  fit held the instrument's fixed exponent, that exponent, the gap to the
+  nearest source, the window, and the file's own cut. A fit of the file
   itself, once its mode has calibrants, replaces it like any other record; a
   transfer never replaces a fit of the file itself, nor a failed fit's marker.
 - **What an extrapolated source leaves unchecked.** Such a fit is held only
@@ -54,7 +56,10 @@ from sqlalchemy import select
 
 import mascope_file.name as m_name
 import mascope_signal.compute as m_compute
-from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import is_span
+from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
+    is_span,
+    recorded_fixed_p3,
+)
 from mascope_backend.api.models.calibration.config import calibration_config
 from mascope_backend.db import SampleFile, async_session
 from mascope_backend.runtime import runtime
@@ -208,6 +213,9 @@ class Source:
     #: The m/z of the lowest and the highest calibrant line its fit kept, or
     #: None for a record that does not keep them.
     span: tuple[float, float] | None = None
+    #: The exponent its fit held, its instrument's fixed ``p3``; None for a
+    #: fit that held none.
+    fixed_p3: float | None = None
 
     @property
     def extrapolated(self) -> bool:
@@ -228,6 +236,7 @@ def source_from_record(
         par=[float(value) for value in record["par"]],
         issues=tuple(issue_codes(record) or ()),
         span=(float(span[0]), float(span[1])) if is_span(span) else None,
+        fixed_p3=recorded_fixed_p3(record.get("quality")),
     )
 
 
@@ -301,6 +310,10 @@ def transferred_record(
         for at in range(len(raw[0]))
     ]
     par[1] -= offsets[""]
+    held = {source.fixed_p3 for source in sources}
+    if len(held) == 1 and None not in held:
+        # The value itself: its weighted sum can be off in the last place
+        (par[2],) = held
     gaps = [(source.centre - centre).total_seconds() for source in sources]
     record = {
         "mode": mode,
@@ -315,6 +328,11 @@ def transferred_record(
                     "weight": weight,
                     "issues": list(source.issues),
                     "span": list(source.span) if source.span else None,
+                    # Absent for a source that held none, as on every
+                    # record from before an exponent could be fixed
+                    **(
+                        {} if source.fixed_p3 is None else {"fixed_p3": source.fixed_p3}
+                    ),
                 }
                 for source, gap, weight in zip(sources, gaps, weights)
             ],
