@@ -47,6 +47,7 @@ from mascope_backend.api.models.calibration.calibration_pydantic_model import (
 )
 from mascope_backend.db import (
     Dataset,
+    Instrument,
     IonizationMode,
     SampleBatch,
     SampleFile,
@@ -324,6 +325,24 @@ def test_an_outcome_under_the_same_target_settles_a_file(tmp_path):
     # An error is tried again; a file failed under an earlier target is
     # offered to the new one; a rolled back file stays as the operator left it
     assert settled == {"kept", "s", "r"}
+
+
+def test_an_outcome_settles_a_file_only_under_the_exponent_it_was_tried_with(
+    tmp_path,
+):
+    """Setting, changing or clearing the instrument's exponent offers again
+    what the ledger settled. An instrument with none keeps what it settled
+    before an exponent could be fixed: its target has no such key."""
+    fixed = {**TARGET, "fixed_p3": 0.50003}
+    ledger = _ledger(
+        tmp_path,
+        {"event": "kept", "sample_file_id": "root", "mode_id": "m", "target": TARGET},
+        {"event": "kept", "sample_file_id": "fixed", "mode_id": "m", "target": fixed},
+    )
+
+    assert ledger.settled({"m": TARGET}.get) == {"root"}
+    assert ledger.settled({"m": fixed}.get) == {"fixed"}
+    assert ledger.settled({"m": {**fixed, "fixed_p3": 0.50001}}.get) == set()
 
 
 def test_an_apply_no_outcome_followed_is_open(tmp_path):
@@ -718,6 +737,50 @@ def test_a_record_is_on_target_only_fitted_by_this_node_from_the_collection_now(
     record, on
 ):
     assert script.on_target(record, TARGET) is on
+
+
+def _held(fixed_p3=None, **update) -> dict:
+    """An applied record on :data:`TARGET` whose fit held this exponent."""
+    model = {"mode": 0 if fixed_p3 is None else 2, "equation": "..."}
+    if fixed_p3 is not None:
+        model["fixed_p3"] = fixed_p3
+    return {"status": "ok", "quality": {**TARGET, "model": model}, **update}
+
+
+@pytest.mark.parametrize(
+    ("record", "fixed_p3", "on"),
+    [
+        pytest.param(_held(0.50003), 0.50003, True, id="held the value"),
+        pytest.param(_held(), 0.50003, False, id="set since"),
+        pytest.param(_held(0.50001), 0.50003, False, id="changed since"),
+        pytest.param(_held(0.50003), None, False, id="cleared since"),
+        pytest.param(_held(), None, True, id="never set"),
+        pytest.param(
+            {"status": "ok", "quality": TARGET}, None, True, id="names no model"
+        ),
+        pytest.param(
+            {"status": "ok", "quality": TARGET}, 0.50003, False, id="no model, set"
+        ),
+    ],
+)
+def test_a_record_is_on_target_only_on_the_curve_its_instrument_has_now(
+    record, fixed_p3, on
+):
+    """A changed exponent makes the instrument's files due again; an
+    instrument without one has none made due. Told alike from the whole
+    record and from what the selection keeps of it."""
+    target = TARGET if fixed_p3 is None else {**TARGET, "fixed_p3": fixed_p3}
+
+    assert script.on_target(record, target) is on
+    assert script.on_target(script.record_summary(record), target) is on
+
+
+def test_the_ledgers_compact_record_says_which_exponent_was_held():
+    fixed = script._compact({"mode": 2, "par": [1.0, 2.0, 0.50003], **_held(0.50003)})
+    root = script._compact({"mode": 0, "par": [1.0, 2.0], **_held()})
+
+    assert fixed["fixed_p3"] == 0.50003
+    assert "fixed_p3" not in root
 
 
 @pytest.mark.parametrize(
@@ -1936,6 +1999,50 @@ async def test_a_run_without_stop_does_not_warn(tmp_path, monkeypatch):
 
     assert done == [("a", 1)]
     logger.warning.assert_not_called()
+
+
+@pytest.mark.parametrize("action", [script.DRY_RUN, script.RUN])
+@pytest.mark.parametrize("fixed_p3", [0.50003, None])
+@pytest.mark.asyncio
+async def test_a_run_says_which_exponent_its_fits_hold(
+    tmp_path, monkeypatch, action, fixed_p3
+):
+    """Once, before its first file: whether the operator's value is the one
+    the run took, in a dry run already. Nothing on an instrument without."""
+    target = _target()
+    empty = script.ModeTarget(
+        mode=SimpleNamespace(ionization_mode_id="m2", ionization_mode_name="Empty"),
+        params=None,
+        isotopes=None,
+        target=None,
+    )
+    if fixed_p3 is not None:
+        target.target = {**TARGET, "fixed_p3": fixed_p3}
+    logger = MagicMock()
+    monkeypatch.setattr(script, "runtime", SimpleNamespace(logger=logger))
+    with (
+        patch.object(script, "reconcile", AsyncMock(return_value=script.Counter())),
+        patch.object(script, "select_candidates", AsyncMock(return_value=[])),
+        patch.object(
+            script,
+            "_targets",
+            AsyncMock(return_value={"m1": target, "m2": empty, "m3": target}),
+        ),
+        patch.object(script, "settle", AsyncMock(return_value=_CLEAN_SETTLE)),
+        patch.object(script, "fresh_in_progress", AsyncMock(return_value=0)),
+    ):
+        await script.run_runner(_run_config(tmp_path, action=action))
+
+    said = [
+        call.args[0]
+        for call in logger.info.call_args_list
+        if "exponent is" in call.args[0]
+    ]
+    assert said == (
+        []
+        if fixed_p3 is None
+        else ["  The instrument's exponent is fixed: every fit holds p3 = 0.50003."]
+    )
 
 
 @pytest.mark.asyncio
@@ -5956,6 +6063,59 @@ async def test_a_target_records_the_collections_optional_anchors(
     anchors.assert_awaited_once_with(site["coll"])
     # A mode whose collection offers nothing has nothing to fit against
     assert (none.target, none.anchors) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_target_holds_the_exponent_of_the_files_instrument(
+    async_session_factory, filestore
+):
+    """Read from the instrument's row as the run prepares its modes: in the
+    parameters each fit is made with, and in the target a file is due under.
+    Without a value the target is as it was before there could be one."""
+    instrument = Instrument(
+        instrument_id=gen_test_id(),
+        name=f"RecalTof{gen_test_id()[:6]}",
+        instrument_type="tof",
+        tof_fixed_p3=0.50003,
+    )
+    filename = f"{instrument.name}_2026.10.20_12h00m00s_x"
+    path = filestore / instrument.name / "2026.10.20" / filename
+    path.mkdir(parents=True)
+    (path / ".props").write_text(json.dumps({"instrument_type": "tof"}))
+    async with async_session_factory() as session:
+        session.add(instrument)
+        await session.commit()
+    try:
+        async with _waiting(async_session_factory, {}) as site:
+            with (
+                patch.object(
+                    script, "_collection_isotopes", AsyncMock(return_value=object())
+                ),
+                patch.object(script, "calibration_isotopes_sha256", lambda i: "sha"),
+            ):
+                mode_id = site["modes"]["nitrate"]
+                fixed = await script.prepare_target(mode_id, filename)
+                async with async_session_factory() as session:
+                    row = await session.get(Instrument, instrument.instrument_id)
+                    row.tof_fixed_p3 = None
+                    await session.commit()
+                root = await script.prepare_target(mode_id, filename)
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(Instrument).where(
+                    Instrument.instrument_id == instrument.instrument_id
+                )
+            )
+            await session.commit()
+
+    assert fixed.params.fixed_p3 == fixed.target["fixed_p3"] == 0.50003
+    assert root.params.fixed_p3 is None
+    assert root.target == {
+        "collection": {"id": site["coll"], "isotopes_sha256": "sha"},
+        "node_version": TOF_CALIBRATION_NODE_VERSION,
+    }
+    assert fixed.target == {**root.target, "fixed_p3": 0.50003}
 
 
 @pytest.mark.asyncio

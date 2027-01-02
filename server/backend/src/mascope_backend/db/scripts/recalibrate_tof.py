@@ -59,13 +59,16 @@ a refit from the stored peaks followed by an apply, with no re-detection.
 first, whose one acquisition sample to calibrate is in a mode with a
 calibration collection: the files ingest calibrates. A file already on the
 target - its record fitted by this node version from the mode's collection as
-it is now (``quality.node_version``, ``quality.collection``) - is skipped, so a
-run that stopped resumes where it stopped. So is a file the ledger already
-has an outcome for under the same target: kept, failed, not refit-ready or
-rolled back (``TOF_RECAL_RETRY=1`` tries those again). So is a file the live
-ingest is processing, in progress and not stalled, when the run chooses it or
-when its turn comes: the ingest puts it on the target itself. Files of a mode
-without calibrants are the transfer step's.
+it is now (``quality.node_version``, ``quality.collection``), holding the
+exponent the instrument's mass curve is fixed at now, or none where it is
+not (``quality.model.fixed_p3``, ``set_tof_mass_curve``) - is skipped, so a
+run that stopped resumes where it stopped, and setting, changing or clearing
+an instrument's exponent makes its files due again. So is a file the ledger
+already has an outcome for under the same target: kept, failed, not
+refit-ready or rolled back (``TOF_RECAL_RETRY=1`` tries those again). So is a
+file the live ingest is processing, in progress and not stalled, when the run
+chooses it or when its turn comes: the ingest puts it on the target itself.
+Files of a mode without calibrants are the transfer step's.
 
 **The transfer step** (MAS-1007), the second step per instrument the
 re-calibration decision asks for. Once the refit has no file of the selection
@@ -198,6 +201,7 @@ from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     extrapolation_issues,
     fit_quality,
     is_span,
+    recorded_fixed_p3,
 )
 from mascope_backend.api.controllers.calibration.lib.recalibration_done import (
     optional_anchor_ids,
@@ -245,6 +249,7 @@ from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
     SampleFileUpdate,
 )
 from mascope_backend.api.new.instrument_configs.lib import read_instrument_functions
+from mascope_backend.api.new.instruments.mass_curve import instrument_fixed_p3
 from mascope_backend.api.new.ionization.modes.versions import (
     bring_batch_collections_current,
     current_versions,
@@ -795,8 +800,9 @@ class Candidate:
     filename: str
     acquired: datetime
     #: What the selection keeps of the file's record (:func:`record_summary`):
-    #: its ``status``, its ``verified`` and its stamp (``quality.collection``
-    #: and ``quality.node_version``), all that :func:`on_target` and
+    #: its ``status``, its ``verified`` and its stamp (``quality.collection``,
+    #: ``quality.node_version`` and the exponent its fit held, in
+    #: ``quality.model``), all that :func:`on_target` and
     #: :func:`record_status` read; None where it holds no record. Not the
     #: record itself, with its calibrant lines and its quality block: the
     #: file's turn reads that, in a run and a dry run alike, and weighs a fit
@@ -846,6 +852,9 @@ def record_summary(record: dict | None) -> dict | None:
         summary["quality"] = {
             key: quality.get(key) for key in ("collection", "node_version")
         }
+        fixed_p3 = recorded_fixed_p3(quality)
+        if fixed_p3 is not None:
+            summary["quality"]["model"] = {"fixed_p3": fixed_p3}
     return summary
 
 
@@ -985,7 +994,10 @@ class ModeTarget:
     #: none, which leaves the mode's files nothing to fit against.
     isotopes: object
     #: What a record fitted to the target carries: ``collection`` and
-    #: ``node_version``, as ``quality`` holds them.
+    #: ``node_version``, as ``quality`` holds them, and ``fixed_p3`` where the
+    #: instrument's exponent is fixed. Without one the key is absent: the
+    #: ledger tells an outcome's target from today's by equality, and the
+    #: outcomes of an instrument that has none must go on counting.
     target: dict | None
     #: The ids of the collection's optional anchors, sorted, as the target
     #: was prepared: they set the bar a fit is held to, and the collection's
@@ -999,14 +1011,17 @@ async def prepare_target(mode_id: str, filename: str) -> ModeTarget:
     """The mode's collection as a fit would be given it now.
 
     :param filename: One of the mode's files, which tells the instrument type
-        the isotopes are read at.
+        the isotopes are read at, and the instrument whose fixed exponent a
+        fit would hold.
     """
     async with async_session() as session:
         mode = await session.get(IonizationMode, mode_id)
+    fixed_p3 = await instrument_fixed_p3(filename)
     params = CalibrationFitParams(
         calibration_collection_id=mode.calibration_collection_id,
         ionization_mechanism_ids=mode.ionization_mechanism_ids,
         polarity=mode.ionization_mode_polarity,
+        fixed_p3=fixed_p3,
         **calibration_params_factory(filename).model_dump(),
     )
     isotopes = await _collection_isotopes(
@@ -1023,6 +1038,8 @@ async def prepare_target(mode_id: str, filename: str) -> ModeTarget:
             },
             "node_version": TOF_CALIBRATION_NODE_VERSION,
         }
+        if fixed_p3 is not None:
+            target["fixed_p3"] = fixed_p3
     return ModeTarget(
         mode=mode, params=params, isotopes=isotopes, target=target, anchors=anchors
     )
@@ -1030,7 +1047,8 @@ async def prepare_target(mode_id: str, filename: str) -> ModeTarget:
 
 def on_target(record: dict | None, target: dict | None) -> bool:
     """Whether an applied record was fitted by this node from the collection
-    as it is now: re-fitting it would change nothing."""
+    as it is now, holding the exponent its instrument has now, or none:
+    re-fitting it would change nothing."""
     if not target or not isinstance(record, dict):
         return False
     quality = record.get("quality")
@@ -1039,6 +1057,7 @@ def on_target(record: dict | None, target: dict | None) -> bool:
         and isinstance(quality, dict)
         and quality.get("collection") == target["collection"]
         and quality.get("node_version") == target["node_version"]
+        and recorded_fixed_p3(quality) == target.get("fixed_p3")
     )
 
 
@@ -1498,6 +1517,7 @@ def _compact(record: dict | None) -> dict | None:
     if not isinstance(record, dict):
         return None
     quality = record.get("quality") if isinstance(record.get("quality"), dict) else {}
+    fixed_p3 = recorded_fixed_p3(quality)
     return {
         "mode": record.get("mode"),
         "par": record.get("par"),
@@ -1505,6 +1525,7 @@ def _compact(record: dict | None) -> dict | None:
         "verified": record.get("verified"),
         "node_version": quality.get("node_version"),
         "collection": quality.get("collection"),
+        **({} if fixed_p3 is None else {"fixed_p3": fixed_p3}),
         "n_points": quality.get("n_points"),
         "post_fit_mz_error_ppm": quality.get("post_fit_mz_error_ppm"),
         "pre_fit_mz_error_ppm": quality.get("pre_fit_mz_error_ppm"),
@@ -2872,8 +2893,9 @@ class SourceJudge:
     """Which of a file's neighbours may lend it a calibration in the step: a
     source (``tof_calibration_transfer.is_transfer_source``) that is on target
     itself (:func:`on_target`), fitted by this node from its mode's
-    collection as it is now. That is what "a transfer reads the new
-    parameters" asks: a neighbour the run has not refit yet lends nothing.
+    collection, and with its instrument's exponent, as they are now. That is
+    what "a transfer reads the new parameters" asks: a neighbour the run has
+    not refit yet lends nothing.
 
     Each neighbour's record is read at the time it is judged; each mode's
     target is prepared once, on first need, as a neighbour may be of a mode
@@ -3461,6 +3483,13 @@ async def _run_files(config: Config, writable: bool) -> Report:
         )
         + f"; ledger {ledger.path}."
     )
+    held = {
+        target["fixed_p3"]
+        for target in target_of.values()
+        if target is not None and "fixed_p3" in target
+    }
+    for fixed_p3 in held:
+        log(f"  The instrument's exponent is fixed: every fit holds p3 = {fixed_p3}.")
 
     queue: list[tuple[Candidate, ModeTarget]] = []
     transfers: list[Candidate] = []

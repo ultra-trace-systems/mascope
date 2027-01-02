@@ -57,7 +57,13 @@ EXTRAPOLATED_FIT = {
 
 
 def source(
-    sample_file_id, minutes, par=(10850.0, -31300.0), mode=0, issues=(), span=None
+    sample_file_id,
+    minutes,
+    par=(10850.0, -31300.0),
+    mode=0,
+    issues=(),
+    span=None,
+    fixed_p3=None,
 ):
     return transfer.Source(
         sample_file_id=sample_file_id,
@@ -67,6 +73,7 @@ def source(
         par=list(par),
         issues=tuple(issues),
         span=span,
+        fixed_p3=fixed_p3,
     )
 
 
@@ -327,6 +334,60 @@ def test_a_mode_0_and_a_mode_2_source_are_interpolated_in_mode_2():
     )
 
 
+def test_two_sources_on_the_instruments_fixed_curve_lend_it_as_it_is():
+    """The instrument's exponent is what the file is calibrated with, to the
+    last digit: not the weighted sum of its sources', which is off in the last
+    place at these gaps. Each source says what it held."""
+    p3, seconds_before, seconds_after = 0.50002, 803, 1318
+    nearer = seconds_before / (seconds_before + seconds_after)
+    assert (1.0 - nearer) * p3 + nearer * p3 != p3
+    before, after = (
+        source(name, gap / 60, par=(10850.0, -31300.0, p3), mode=2, fixed_p3=p3)
+        for name, gap in (("a", -seconds_before), ("b", seconds_after))
+    )
+
+    record = transfer.transferred_record(
+        T0, before, after, {"": 0, "a": 0, "b": 0}, 1800.0
+    )
+
+    assert record["mode"] == 2
+    assert record["par"][2] == p3
+    np.testing.assert_allclose(record["par"][:2], [10850.0, -31300.0], rtol=1e-12)
+    assert [entry["fixed_p3"] for entry in record["transfer"]["sources"]] == [p3, p3]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "p3"),
+    [
+        pytest.param((2, 0.50003), (0, None), (0.50003 + 0.5) / 2, id="one without"),
+        pytest.param(
+            (2, 0.50003), (2, 0.50001), (0.50003 + 0.50001) / 2, id="two values"
+        ),
+    ],
+)
+def test_sources_on_two_curves_are_interpolated_between_them(before, after, p3):
+    """Between a value set and the instrument's files refitted: the one
+    neighbour is on the new curve, the other not yet."""
+    sources = [
+        source(
+            name,
+            gap,
+            par=(10850.0, -31300.0, *([value] if value else [])),
+            mode=mode,
+            fixed_p3=value,
+        )
+        for name, gap, (mode, value) in (("a", -5, before), ("b", 5, after))
+    ]
+
+    record = transfer.transferred_record(T0, *sources, {"": 0, "a": 0, "b": 0}, 1800.0)
+
+    assert record["mode"] == 2
+    assert record["par"][2] == pytest.approx(p3, rel=1e-12)
+    for entry, (_, value) in zip(record["transfer"]["sources"], (before, after)):
+        assert entry.get("fixed_p3") == value
+        assert ("fixed_p3" in entry) is (value is not None)
+
+
 def test_a_mode_0_source_read_in_mode_2_is_the_same_axis():
     """p3 = 0.5 makes mode 2 mode 0, which is what the promotion rests on."""
     index = np.arange(20000.0, 300000.0, 5000.0)
@@ -494,6 +555,22 @@ def test_a_source_reads_its_issues_and_span_off_its_record():
     assert lent.extrapolated
     clean = transfer.source_from_record("b", "file-b", centre, FIT)
     assert (clean.issues, clean.span, clean.extrapolated) == ((), None, False)
+
+
+def test_a_source_reads_the_exponent_its_fit_held_off_its_record():
+    def lent(**model):
+        record = {
+            **FIT,
+            "mode": 2,
+            "par": [10850.0, -31300.0, 0.50003],
+            "quality": {"n_points": 5, "model": {"mode": 2, **model}},
+        }
+        return transfer.source_from_record("a", "file-a", T0, record).fixed_p3
+
+    assert lent(fixed_p3=0.50003) == 0.50003
+    # A p3 the file's own calibrants gave is no fixed one
+    assert lent() is None
+    assert transfer.source_from_record("a", "file-a", T0, FIT).fixed_p3 is None
 
 
 def test_a_transfer_needs_a_source():
