@@ -840,6 +840,24 @@ score. What a lone peak lacks is carried by the caps instead: *one peak only* an
 isotope line read* (below) hold it at *candidate* unless a second channel or a series
 stands behind it.
 
+**Read the isotope lines as well as the score.** A missing line costs a fixed amount,
+and a line that is there costs more the further it sits from its predicted height. So
+the score can rank a formula with a missing isotope line above one whose line is only
+slightly off. Two formulas with close scores are told apart by their lines, not by the
+score alone.
+
+**On a TOF, a low fit often means that the isotope lines could not confirm the formula,
+not that the formula is wrong.** Many of the lines the score counts as missing could not
+have been seen: they are too faint for the peak list to keep, or they sit beside a taller
+peak. The score does not make that distinction. The run's own line check does: it does
+not ask for a line too faint for the peak list, and it tells a line that cannot be read
+from one that is missing ([*expected isotope absent*](#expected-isotope-absent), below).
+
+Other ways of combining the lines into one score were tested on real formulas and on
+deliberately wrong ones, and none separated the two better overall. The comparison is in
+the developer reference,
+[`fit_score.md`](https://github.com/ultra-trace-systems/mascope/blob/master/libraries/tools/docs/fit_score.md).
+
 **M0, M+1, M+2.** Throughout Mascope, **M0** is the monoisotopic peak — the ion built from
 each element's most abundant isotope — and the offsets count from it, as in an isotope
 table. It is the row that carries a compound's assignment, the peak its isotopologues
@@ -1345,7 +1363,7 @@ What caps a row at candidate:
   or escapes the oxygen lattice, only with its groups taken off. The reason names the
   skeleton. A batch's *Search untargeted* holds such a reading at *candidate* too. A
   formula a reference list names is not asked; one only your target library names is.
-- **expected isotope absent** — the formula's isotope pattern predicts a line the
+- <a id="expected-isotope-absent"></a>**expected isotope absent** — the formula's isotope pattern predicts a line the
   spectrum should show, and no peak is there. Beside it the **Why** box names the
   isotope and its height predicted against the main line's: *[81Br] at 97.3%*. A line is expected where the fit
   score would count it missing (above): where its expected signal-to-noise, the main

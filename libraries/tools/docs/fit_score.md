@@ -371,6 +371,32 @@ genuine low-intensity ions, but a missing $^{81}$Br twin of a bromine ion does. 
 $k_{\text{detect}} = 3$, $\text{miss\_penalty} = 0.3$. A run's fitted curve raises the
 threshold to where that file's lines are actually present (§3.2a).
 
+**An absent line can cost less than one that is there.** The penalty is fixed, while a
+present line's likelihood falls far below it: it passes under $0.3$ once the line is
+about $1.55$ tolerances off ($\sqrt{-2 \ln 0.3}$), mass and intensity taken together. At
+the default 5 % tolerance a clean line 10 % off its share is two tolerances off and reads
+$0.14$. A run that fitted a wider tolerance (§3.2a) charges that line less, and can charge
+it less than an absent one. §3.5 has what this does to a score.
+
+**On a TOF most of the lines charged as absent could not have been seen.** The gate asks
+only for the expected SNR. It does not read what the peak list keeps near the line, nor
+whether a taller peak hides it. The run's own line records do. On the 1,526
+reference-confirmed rows of the bench's three TOF sets, 1,733 isotope lines had no match
+in the 15 ppm window:
+
+| what the run says of the line | lines |
+|---|---|
+| predicted under what the peak list keeps there | 1,473 (85 %) |
+| cannot be read, nearly always beside a taller peak | 173 (10 %) |
+| found, but more than 15 ppm off | 62 (4 %) |
+| absent | 25 (1.4 %) |
+
+So a low fit on a TOF often says that the isotope lines could not confirm the formula,
+not that they speak against it: 924 of those rows (61 %) score under 0.80, and 21 of the
+924 have a line that is truly absent. Dropping the charge is not the fix. It would take
+the decoy rows at 0.80 or above from 2 to 34 % to 53 to 77 %, by decoy arm, since a TOF
+mass match with no isotope line read is weak evidence.
+
 **With the anchor's scan count (§3.2b)** the threshold could follow from it instead
 (`scan_presence.absent_line_detectable`); the score does not do this yet. The anchor's
 per-scan SNR in the $n_0$ scans holding it is $t_0 = s_0 \sqrt{N} / n_0$ (the
@@ -444,6 +470,20 @@ alone. More lines lower the score only when they are absent or off. What the num
 lines says is carried by the engine's caps (a lone peak, a line read), not by this
 score.
 
+Nor does it always rank an absent line last (§3.3). For a C10H16NO7- ion at SNR 1000 and
+the default tolerance, every line in place but the 13C line:
+
+| 13C line | score |
+|---|---|
+| in place | 1.00 |
+| absent | 0.89 |
+| 10 % high | 0.82 |
+| 15 % high | 0.65 |
+
+The absent line costs less than the one 10 % high: its charge is fixed, while the other
+grows with the error. Read the lines themselves before ranking two formulas on a small
+difference in fit.
+
 ## 4. Parameters
 
 | parameter | default | role |
@@ -492,8 +532,17 @@ score.
   weak peaks have ~3× larger errors (0.22 vs 0.07 ppm) and are no longer scored against the
   tight bulk $\sigma$. (It does not lift $\mathrm{Br_3^-}$, whose peaks are high-SNR.)
 - **Geometric-mean harshness (rare):** one badly-fitting high-abundance peak can dominate.
-  On the demo this affects ~1 % of ions; revisit the aggregation (e.g. a soft floor or a
-  robust mean) if it proves material.
+  On the demo this affects ~1 % of ions. The aggregation was revisited (MAS-1888): every
+  committed row of the bench's six sets, 623,426 with their decoy arms, was also scored by
+  the unweighted product of the same likelihoods, and by that product with an absent line
+  charged the chance that it went unseen. The weighted mean separates real rows from decoy
+  rows best on 12 of the 15 set and arm pairs. The products put 15 to 27 % of the
+  reference-confirmed Orbitrap rows and 72 to 97 % of the TOF ones under 0.45. The weighted
+  mean with that softer charge, read on a sample, is no better overall either. So the score
+  was kept (MAS-1956). Not measured: a soft floor or a robust mean, and whether another
+  scorer would have elected a better formula, since this score chose the rows. The tables
+  are in [`assignment_levels.md`](../../../docs/dev/assignment_levels.md), "The fit score
+  three ways".
 - **No-SNR mode is slightly envelope-blinder (§3.3a):** without a base-peak SNR the
   detectability gate falls back to predicted abundance alone, so an absent isotopologue
   predicted between $k_{\text{detect}}/s_0$ and `REL_DETECT_NO_SNR` is excluded rather
