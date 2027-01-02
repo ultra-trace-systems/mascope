@@ -2122,7 +2122,9 @@ lapse, and so do socket sign-in, which refuses the socket, and the socket
 events, which are dropped. Signing sockets out, at a logout or when an account
 is disabled, deleted or has its sessions ended, is tried again: the worker that
 could not reach Redis keeps the sign-out, asks Redis every 10 seconds, and signs
-the sockets out within 10 seconds of it answering. Until then the sockets keep
+the sockets out within 10 seconds of it answering. Taking sockets out of the
+rooms of a workspace or dataset their user has lost access to is kept and tried
+again the same way. Until then the sockets keep
 their rooms; nothing reaches them while Redis is down, but the events that flow
 again in those seconds do. A sign-out that Redis cuts off partway, after a
 socket's session was cleared but before it left its rooms, is finished for that
@@ -2136,10 +2138,12 @@ out of reach at shutdown", and a worker killed outright reports nothing.
 
 What is lost so is caught up on where the account still shows it. Once an hour
 the worker holding each web socket reads the socket's account, and evicts the
-socket if the account is disabled, deleted, held at the password screen or has
-had its sessions ended. It says so in GlitchTip with a warning, "Socket ... held
-rooms its account may no longer read; evicting them at its renewal". That costs
-one account read per open socket per hour. A logout leaves no such mark: its
+socket if the account is disabled, deleted, held at the password screen, or has had its sessions ended. It says so in
+GlitchTip with a warning, "Socket ... held rooms its account may no longer read;
+evicting them at its renewal". That costs one account read per open socket per
+hour. Lost access to one workspace or dataset is not caught up on, as the
+account itself shows nothing: the sockets keep those rooms until they reconnect
+or their token expires. A logout leaves no such mark: its
 token ends only in the browser. So a logout whose sign-out is lost to an outage
 and a worker stop is not caught up on. Its sockets keep their rooms until they
 reconnect or their token expires (`JWT_EXPIRATION_SECONDS`, 7 days by default).

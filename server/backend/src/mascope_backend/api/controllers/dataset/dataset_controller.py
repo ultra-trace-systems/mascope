@@ -23,8 +23,10 @@ from mascope_backend.api.new.instruments.registry import instrument_id_for
 from mascope_backend.api.new.workspaces.exceptions import (
     WorkspaceNotFoundException,
 )
+from mascope_backend.api.new.workspaces.service import workspace_member_ids
 from mascope_backend.db import Dataset, Workspace, async_session
 from mascope_backend.db.id import gen_id
+from mascope_backend.socket.eviction import evict_lost_rooms
 from mascope_backend.socket.records import (
     emit_record_created,
     emit_record_deleted,
@@ -577,6 +579,8 @@ async def move_dataset(
     - Validate the target workspace exists, is non-system and active.
     - Reject a move whose name is already taken in the target workspace.
     - Reassign workspace_id, bump the modified timestamp and commit.
+    - Make the open sockets of the source's members leave the rooms of the
+      dataset, its batches and samples, unless they may read the target too.
     - Broadcast a dataset reload so clients re-fetch their workspace list.
 
     :param dataset_id: The unique identifier of the dataset to move.
@@ -658,6 +662,10 @@ async def move_dataset(
             exclude_dataset_id=dataset_id,
         )
         await session.refresh(dataset)
+        source_member_ids = await workspace_member_ids(session, source_workspace_id)
+
+    # --- A source member outside the target leaves the dataset's rooms ---
+    await evict_lost_rooms(source_member_ids)
 
     # --- Reload so both source and target workspace lists re-fetch updated data ---
     dataset_data = DatasetRead.model_validate(dataset).model_dump()

@@ -26,6 +26,13 @@ Only the sockets subscribe would now refuse are evicted - the same comparison,
 :func:`socket_hold_reason` - so a session the cutoff's tolerance still keeps,
 the one that just changed its own password, carries on.
 
+Access to a single room is checked at subscribe too, and lost while the account
+itself stays as it was: its workspace membership is removed, the workspace is
+deleted, a dataset moves to a workspace it is not a member of, or its global
+role is lowered. :func:`evict_lost_rooms` asks the workspace ACL again about
+each room the account's sockets are in, and takes them out of those it would
+now refuse. The sockets keep their other rooms.
+
 Signing out ends one web session and moves no cutoff, so eviction, which works
 by account and keeps every socket that may still read, cannot reach it.
 :func:`sign_out_session` does it, first for the one socket the logout request
@@ -94,6 +101,7 @@ import asyncio
 import os
 import re
 import time
+from collections.abc import Iterable
 from functools import partial
 from typing import Awaitable, Callable, Optional
 
@@ -284,6 +292,79 @@ def _keep_eviction(user_id: int, left: set[str]) -> None:
     _retry_later(
         key, partial(evict_ended_sessions, user_id, left_before=frozenset(left))
     )
+
+
+async def evict_lost_rooms(user_ids: Iterable[int]) -> int:
+    """
+    Make the sockets of these accounts leave the rooms they may no longer join.
+
+    Called by everything that can take an account's access to a room away
+    while the account itself stays as it was - a workspace member removed or
+    given another role, a workspace deleted, a dataset moved to another
+    workspace, a global role changed - after the change is committed. Every
+    room of every socket is put to the check subscribe makes
+    (``user_can_subscribe_to_room``), so a room the account still reaches
+    another way stays.
+    Never raises: the change it follows already stands. An account whose
+    sockets Redis was out of reach for is tried again once Redis answers (see
+    the module's docstring).
+
+    :param user_ids: The accounts whose access may have changed.
+    :return: How many sockets left a room.
+    """
+    return sum([await _evict_lost_rooms_of(user_id) for user_id in set(user_ids)])
+
+
+async def _evict_lost_rooms_of(user_id: int) -> int:
+    """:func:`evict_lost_rooms` for one account."""
+    # Imported lazily, as in subscribe: the workspace ACL pulls in the auth
+    # stack, which imports socket.auth.
+    from mascope_backend.api.new.workspaces.dependencies import (
+        user_can_subscribe_to_room,
+    )
+
+    worker_pid = os.getpid()
+    # Not the ACL's to grant: what the account's own state says of these two
+    # is evict_ended_sessions' question.
+    exempt = {f"user-{user_id}", SIGNED_IN_ROOM}
+    try:
+        rooms_by_sid = {
+            sid: await room_tracker.socket_rooms(sid) - exempt
+            for sid in await get_user_socket_sids(user_id)
+        }
+        rooms = set().union(*rooms_by_sid.values())
+        if not rooms:
+            return 0
+        user = await _read_account(user_id)
+        lost = {
+            room
+            for room in rooms
+            if user is None or not await user_can_subscribe_to_room(room, user)
+        }
+        evicted = 0
+        for sid, held in rooms_by_sid.items():
+            for room in held & lost:
+                # The socket's record last: an attempt Redis cuts off before
+                # it still finds the room on the retry.
+                await sio.leave_room(sid, room)
+                await room_tracker.leave(user_id, room)
+                await room_tracker.leave_socket(sid, room)
+            evicted += bool(held & lost)
+        if evicted:
+            runtime.logger.info(
+                f"Took {evicted} socket(s) of user {user_id} out of {len(lost)} "
+                f"room(s) it may no longer join [Worker {worker_pid}]"
+            )
+        return evicted
+    except Exception as e:
+        log_socket_failure(
+            f"Failed to take the sockets of user {user_id} out of the rooms it "
+            f"may no longer join [Worker {worker_pid}]",
+            e,
+        )
+        if redis_out_of_reach(e):
+            _retry_later(("rooms", user_id), partial(_evict_lost_rooms_of, user_id))
+        return 0
 
 
 async def _read_account(user_id: int):
