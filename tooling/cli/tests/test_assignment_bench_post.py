@@ -1667,7 +1667,9 @@ def test_the_nightly_baseline_waits_for_its_turn_and_has_a_limit_from_there(
     assert (args.command, args.ref) == ("run", "origin/develop")
     assert args.baseline and args.decoys and args.fresh
     assert not args.no_wait
-    assert args.turn_limit_min
+    # The slowest card with the decoy arms by 2027-01-02 took 322 minutes: a
+    # shorter limit would end a night that only needed its time.
+    assert args.turn_limit_min > 322
 
 
 def test_the_bench_s_units_are_not_a_deployment_s(monkeypatch):
