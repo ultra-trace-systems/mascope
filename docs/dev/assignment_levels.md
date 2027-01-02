@@ -504,10 +504,11 @@ bands.
   once, on Nc's swapped adducts (0.58).
 - **On the TOF sets the alternatives charge lines that are only hidden.** 70
   to 97 % of the confirmed rows have a line the gate called detectable that is
-  not in the gated frame. On a TOF that line is usually beside a taller peak
-  or outside the 15 ppm window (MAS-996's measurement in `line_reading.py`),
-  so the absence is not evidence against the formula. Both alternatives charge
-  it at full weight, and put 72 to 97 % of the confirmed rows under 0.45.
+  not in the gated frame. On a TOF that line is usually predicted under what
+  the peak list keeps, and less often beside a taller peak or outside the
+  15 ppm window (the TOF lines below), so the absence is not evidence against
+  the formula. Both alternatives charge it at full weight, and put 72 to 97 %
+  of the confirmed rows under 0.45.
 - **On the Orbitrap sets an absent line is rare.** 1 to 2 % of the confirmed
   rows have one. There the lines that are present decide: 19 % of Nq's
   confirmed rows, 5 % of Du's and 3 % of Db's have an isotope line with a
@@ -529,11 +530,45 @@ formula's plausibility (`engine.invert_matches_to_peak_assignments`). So the
 three scorers are compared on the shipped score's own picks. Whether another
 scorer would have picked a better formula for a peak was not measured.
 
-Also not measured: a scorer between these, such as the shipped mean with a
-censored absent line, and bands fitted to the alternatives. The choice the readings
-leave is MAS-1956: keep the score and say so on the method page, or change it,
-and to which scorer. A change moves every band the level reads, so it would
-wait for MAS-1634 and MAS-1636.
+Bands fitted to the alternatives were not measured either.
+
+**Two more readings, taken for the decision** (MAS-1956). They come from the
+plan owner's answer, not from `fit_report.py`.
+
+*The scorer between the three*: the shipped weighted mean, with an absent line
+charged `Phi(threshold - expected S/N)` in place of 0.3. It was read on a sample,
+at most 2,500 rows per set and group, so its shipped columns differ a little from
+the tables above. The AUC is of confirmed rows against decoy rows:
+
+| set | arms | AUC shipped | AUC between | confirmed under 0.45, %: shipped | between |
+|---|---|---|---|---|---|
+| Db | +9 ppm / -9 ppm / swapped adducts | 0.75 / 0.79 / 0.70 | 0.75 / 0.78 / 0.71 | 2.3 | 2.6 |
+| Du | +9 ppm / -9 ppm / swapped adducts | 0.86 / 0.86 / 0.90 | 0.86 / 0.85 / 0.90 | 0.7 | 1.0 |
+| Nq | +9 ppm / -9 ppm / swapped adducts | 0.73 / 0.62 / 0.82 | 0.73 / 0.65 / 0.82 | 1.9 | 1.8 |
+| Na | +0.35 Da / swapped adducts | 0.84 / 0.68 | 0.85 / 0.63 | 0.7 | 70.0 |
+| Nc | +0.35 Da / swapped adducts | 0.67 / 0.68 | 0.65 / 0.72 | 3.5 | 59.1 |
+| Nm | +0.35 Da / swapped adducts | 0.57 / 0.52 | 0.49 / 0.63 | 10.6 | 48.1 |
+
+On the Orbitrap sets it is the shipped score within 0.03. On the TOF sets it is
+better on two pairs, worse on two and not told apart on two (bootstrap, 95 %).
+
+*The TOF lines the score charges*: the runs' own line records, on 1,526 confirmed
+rows of Na, Nc and Nm. They have 1,733 isotope lines with no match in the 15 ppm
+window:
+
+| what the run says of the line | lines |
+|---|---|
+| predicted under what the peak list keeps there | 1,473 (85 %) |
+| cannot be read, nearly always beside a taller peak | 173 (10 %) |
+| found, but more than 15 ppm off | 62 (4 %) |
+| absent | 25 (1.4 %) |
+
+The fit does not read these records. 924 of the 1,526 rows (61 %) score under
+0.80, and 21 of those have a line that is truly absent. Without the charge, the
+decoy rows at 0.80 or above would go from 2 to 34 % to 53 to 77 %, by arm.
+
+**The score stays as it is** (decision 47). The method page and `fit_score.md` say
+what it does not do (MAS-1965).
 
 ### The mass scatter against the scoring width, measured
 
@@ -1427,7 +1462,7 @@ review are kept here only so that older text can be followed.
 | | the mass scatter of committed rows against the width they were scored at, measured: MAS-1889, decision MAS-1985 | |
 | | Br-(HF) on a bromide source, and unexplained peaks a water above a committed ion, looked for and not found ("Br-(HF) and hydrates, looked for"): MAS-1896 | |
 | | two batch peaks with one consensus reading counted, then each marked with its principal (`shared_reading`): MAS-1732 | 12.8, item 25 |
-| | the fit score measured three ways on real and decoy rows ("The fit score three ways"): MAS-1888; the choice it leaves, a decision: MAS-1956 | |
+| | the fit score measured three ways on real and decoy rows ("The fit score three ways"): MAS-1888; the score kept, decision 47: MAS-1956; the method page and `fit_score.md` say what it does not do: MAS-1965 | |
 
 Step 10.5 was decision 40 (MAS-1633).
 
@@ -1502,3 +1537,17 @@ The numbering goes on from the quality plan, where 1 to 40 stay.
     "The card's targets". It answers decision 31 for the Orbitrap arms. The
     values are read again on MAS-1634's card, which also gives the TOF arms
     theirs.
+47. **The fit score stays as it is** (taken 2027-01-01 by the plan owner,
+    MAS-1956). The docs say what it does not do (MAS-1965); 45 and 46 are
+    MAS-1634's. The reasons:
+    - It separates real rows from decoy rows best, on 12 of 15 set and arm
+      pairs, and the scorer between the three does not win either ("The fit
+      score three ways").
+    - The reference scores with the same function and the same charge for an
+      absent line, and the level's 0.80 bar is its grade on this score.
+    - The level reads isotope lines by tests of its own (MAS-1634).
+
+    The confirmed rows favour it, since the reference that confirms them uses it;
+    the 12 of 15 does not rest on the reference. It is looked at again if MAS-1949
+    traces wrong winners at level 4 to how it weighs the isotope lines, or if
+    MAS-832 builds a softer charge for an absent line.
