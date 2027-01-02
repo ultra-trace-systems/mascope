@@ -179,7 +179,7 @@ def _redis_get(key: str) -> str | None:
                 # No -p: this runs *inside* the container, where the server
                 # always listens on redis-cli's default 6379. `redis_cfg.port`
                 # is the host-side port of the compose mapping
-                # ("${MASCOPE_REDIS_PORT:-6379}:6379") and only matches by
+                # ("...:${MASCOPE_REDIS_PORT:-6379}:6379") and only matches by
                 # coincidence when the mapping is left at its default.
                 "get",
                 key,

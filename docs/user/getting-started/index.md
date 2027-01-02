@@ -30,6 +30,15 @@ the app starts. When it is up, open **http://localhost:8080** and log in with:
 The first run downloads ~150 MB. Tear it down with
 `docker compose -f docker-compose.demo.yaml down -v`.
 
+The demo answers only on the computer it runs on. To use another port, set
+`MASCOPE_HTTP_PORT` when you start it.
+
+!!! warning "Opening the demo to your network"
+    Setting `MASCOPE_HTTP_BIND=0.0.0.0` lets other computers reach the demo.
+    Its login and secrets are public, so anyone on the network can then sign
+    in and take full control of it, even behind a `ufw` firewall. Do this only
+    on a network you trust, and never with your own data in it.
+
 For what the demo dataset contains (and how it is built and published), see the
 [demo dataset guide](https://github.com/ultra-trace-systems/mascope/blob/master/docs/demo_dataset.md).
 

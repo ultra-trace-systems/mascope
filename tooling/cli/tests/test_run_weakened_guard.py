@@ -22,6 +22,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "tooling" / "monitoring" / "run-weakened-guard.sh"
 HC_URL = "https://heartbeat.invalid/weakened"
+DEMO_COMPOSE = (REPO_ROOT / "docker-compose.demo.yaml").read_text(encoding="utf-8")
 
 pytestmark = [
     pytest.mark.skipif(not SCRIPT.is_file(), reason="run-weakened-guard.sh absent"),
@@ -34,9 +35,9 @@ pytestmark = [
 # docker: every call is appended to STUB_DOCKER with the variables a recreate
 # depends on; `up` fails when STUB_UP_FAIL is set.
 DOCKER_STUB = """#!/usr/bin/env bash
-printf '%s | port=%s weaken=[%s] backend=[%s] version=%s\\n' "$*" \\
-  "$MASCOPE_HTTP_PORT" "$MASCOPE_PENTEST_WEAKEN" "$MASCOPE_PENTEST_WEAKEN_BACKEND" \\
-  "$MASCOPE_VERSION" >> "$STUB_DOCKER"
+printf '%s | bind=%s port=%s weaken=[%s] backend=[%s] version=%s\\n' "$*" \\
+  "$MASCOPE_HTTP_BIND" "$MASCOPE_HTTP_PORT" "$MASCOPE_PENTEST_WEAKEN" \\
+  "$MASCOPE_PENTEST_WEAKEN_BACKEND" "$MASCOPE_VERSION" >> "$STUB_DOCKER"
 case " $* " in *" up "*) [ -z "${STUB_UP_FAIL:-}" ] || exit 1 ;; esac
 exit 0
 """
@@ -65,7 +66,7 @@ GUARD_STUB = """#!/usr/bin/env bash
 {
   echo "args=$*"
   echo "email=[${MASCOPE_PENTEST_EMAIL-unset}] header=[${MASCOPE_PENTEST_HEADER_VALUE-unset}]"
-  echo "port=$MASCOPE_HTTP_PORT weaken=[$MASCOPE_PENTEST_WEAKEN] backend=[$MASCOPE_PENTEST_WEAKEN_BACKEND]"
+  echo "bind=$MASCOPE_HTTP_BIND port=$MASCOPE_HTTP_PORT weaken=[$MASCOPE_PENTEST_WEAKEN] backend=[$MASCOPE_PENTEST_WEAKEN_BACKEND]"
 } > "$STUB_GUARD_ENV"
 echo "${STUB_GUARD_VERDICT:-detected 8  missed 0  unproven 0}"
 exit "${STUB_GUARD_RC:-0}"
@@ -74,7 +75,7 @@ exit "${STUB_GUARD_RC:-0}"
 SLEEP_STUB = "#!/usr/bin/env bash\nexit 0\n"
 
 
-def _run(tmp_path, *, extra_env=None, hold_lock=False):
+def _run(tmp_path, *, extra_env=None, hold_lock=False, demo_compose=DEMO_COMPOSE):
     """Run the guard's job once; return (exit code, summary, pings, docker calls)."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -89,6 +90,8 @@ def _run(tmp_path, *, extra_env=None, hold_lock=False):
     (suite / ".venv" / "bin").mkdir(parents=True)
     (suite / ".venv" / "bin" / "python").write_text(GUARD_STUB)
     (suite / ".venv" / "bin" / "python").chmod(0o755)
+    if demo_compose is not None:
+        (tmp_path / "docker-compose.demo.yaml").write_text(demo_compose)
     records = tmp_path / "records"
     records.mkdir()
     # Staging's credentials and the edge's header, as the shared config file
@@ -153,11 +156,12 @@ def test_a_guard_that_fails_fails_the_run_and_pages(tmp_path, guard_rc):
 
 
 def test_the_stack_is_published_on_loopback_and_taken_down(tmp_path):
-    # A weakening left in cron's environment must not reach the healthy stack.
+    # A weakening or a bind left in cron's environment must not reach the stack.
     _, _, _, calls = _run(
         tmp_path,
         extra_env={
             "WEAKENED_PORT": "18123",
+            "MASCOPE_HTTP_BIND": "0.0.0.0",
             "MASCOPE_PENTEST_WEAKEN": "strip-referrer-policy",
             "MASCOPE_PENTEST_WEAKEN_BACKEND": "raise-upload-cap",
         },
@@ -171,14 +175,14 @@ def test_the_stack_is_published_on_loopback_and_taken_down(tmp_path):
         # environment, so the port and the empty weakenings are exported, not
         # given to one command.
         assert call.endswith(
-            "| port=127.0.0.1:18123 weaken=[] backend=[] version=latest"
+            "| bind=127.0.0.1 port=18123 weaken=[] backend=[] version=latest"
         )
     commands = [call.split(" | ")[0] for call in calls]
     assert commands[0].endswith(" pull -q")
     assert commands[1].endswith(" up -d")
     assert commands[-1].endswith(" down")
     guard = (tmp_path / "guard-env").read_text()
-    assert "port=127.0.0.1:18123 weaken=[] backend=[]" in guard
+    assert "bind=127.0.0.1 port=18123 weaken=[] backend=[]" in guard
     assert "--target http://127.0.0.1:18123" in guard
     assert "--project mascope-weakened" in guard
 
@@ -204,6 +208,25 @@ def test_a_stack_that_does_not_start_is_not_a_pass(tmp_path):
     assert summary.startswith("stack did not start")
     assert pings[-1].startswith(f"{HC_URL}/fail ")
     assert calls[-1].split(" | ")[0].endswith(" down")
+
+
+@pytest.mark.parametrize(
+    "demo_compose",
+    [
+        pytest.param('ports: ["${MASCOPE_HTTP_PORT:-8080}:80"]', id="no bind"),
+        pytest.param(None, id="missing"),
+    ],
+)
+def test_a_compose_file_that_cannot_be_held_to_loopback_is_not_started(
+    tmp_path, demo_compose
+):
+    """An older file ignores the bind: the weakened stack would be on the LAN."""
+    rc, summary, pings, calls = _run(tmp_path, demo_compose=demo_compose)
+    assert rc == 2
+    assert "MASCOPE_HTTP_BIND" in summary
+    assert pings[-1].startswith(f"{HC_URL}/fail guard exit 2 | ")
+    assert not any(" up " in call or " pull " in call for call in calls)
+    assert not (tmp_path / "guard-env").exists()
 
 
 def test_a_guard_that_prints_no_verdict_says_so(tmp_path):

@@ -7,6 +7,10 @@
 #   mascope dev down           # Stop dependencies
 #   mascope dev run            # Start everything (deps + auto migrations + app)
 #   mascope dev logs postgres  # View logs from development containers.
+#
+# Both ports are published on 127.0.0.1 only: Redis has no password, and
+# Docker's published ports bypass ufw. MASCOPE_DB_BIND and MASCOPE_REDIS_BIND
+# set another address.
 
 name: mascope_dev
 
@@ -52,7 +56,7 @@ services:
       POSTGRES_USER: ${MASCOPE_DB_USER:-mascope_user}
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     ports:
-      - "${MASCOPE_DB_PORT:-5432}:5432" # Exposed for DBeaver, psql, etc.
+      - "${MASCOPE_DB_BIND:-127.0.0.1}:${MASCOPE_DB_PORT:-5432}:5432" # Exposed for DBeaver, psql, etc.
     shm_size: ${MASCOPE_DB_SHM_SIZE:-1g}
     restart: unless-stopped
     healthcheck:
@@ -71,7 +75,7 @@ services:
     image: redis:7-alpine
     container_name: ${MASCOPE_REDIS_CONTAINER_NAME:-mascope_dev_redis}
     ports:
-      - "${MASCOPE_REDIS_PORT:-6379}:6379" # Exposed for redis-cli access
+      - "${MASCOPE_REDIS_BIND:-127.0.0.1}:${MASCOPE_REDIS_PORT:-6379}:6379" # Exposed for redis-cli access
     command: redis-server --appendonly yes
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
