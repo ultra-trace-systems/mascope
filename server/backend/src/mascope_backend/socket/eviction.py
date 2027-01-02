@@ -2,9 +2,9 @@
 Holding a live socket to its own room once its session may no longer read.
 
 Subscribe refuses every room but ``user-{id}`` to a socket whose account owes a
-password change, is disabled, or whose web session has been ended (the
-account's session cutoff has moved past the token the socket authenticated
-with). That covers every *new* subscription. A socket that subscribed before
+password change or the enrolment of a second factor, is disabled, or whose web
+session has been ended (the account's session cutoff has moved past the token
+the socket authenticated with). That covers every *new* subscription. A socket that subscribed before
 the account changed keeps its rooms, though, and record-sync events with full
 record data reach it until it disconnects - so whatever changes the account
 also evicts its sockets, here.
@@ -144,7 +144,13 @@ def socket_hold_reason(
     user, issued_at: Optional[int], expires_at: Optional[int]
 ) -> Optional[str]:
     """
-    Why a socket of this account may hear nothing but its own room.
+    Why a web socket of this account may hear nothing but its own room.
+
+    Asked of the default namespace's sockets only, which a browser signs in
+    with its session cookie. So the two gates REST keeps for the interactive
+    session, the password change and the second factor's enrolment, hold here
+    for the same sessions: a service's socket, authenticated by a token in a
+    namespace of its own, is never asked about.
 
     :param user: The account the socket is signed in as, or ``None`` when the
         account no longer exists.
@@ -156,6 +162,7 @@ def socket_hold_reason(
     """
     # Imported lazily: the auth package imports socket.auth, which imports the
     # socket storage this module sits beside.
+    from mascope_backend.api.new.auth.mfa.policy import enrollment_required
     from mascope_backend.api.new.auth.sessions import session_revoked
 
     if user is None:
@@ -166,6 +173,10 @@ def socket_hold_reason(
         return "has had its session ended"
     if expires_at is not None and expires_at <= time.time():
         return "has had its session expire"
+    if enrollment_required(
+        user.role_id, user.mfa_enabled, account_type=user.account_type
+    ):
+        return "owes a second-factor enrolment"
     return None
 
 
@@ -176,9 +187,12 @@ async def evict_ended_sessions(
     Make every socket of an account that may no longer read leave its rooms.
 
     Called by everything that moves the account's session cutoff or holds it at
-    the password screen - the forced-password-change sweep (the owner's route
-    and the maintenance script), a password change, an account disable,
+    the password or the enrolment screen - the forced-password-change sweep
+    (the owner's route and the maintenance script), a password change, an
+    account disable, a role change, a second-factor reset,
     sign-out-everywhere, an account deletion - after the change is committed.
+    Called too when an enrolment lands, to let the held sockets back into the
+    signed-in room.
     An account the database no longer has may read nothing, so every one of
     its sockets is evicted.
     Never raises: the change it follows already stands. When Redis is out of
@@ -632,8 +646,8 @@ async def evict_held_socket(sid: str, session: dict) -> bool:
     by another worker that runs on. This reads the account and evicts as
     :func:`evict_ended_sessions` does when :func:`socket_hold_reason` says the
     socket may no longer read and it still holds a room but its own. So a
-    disabled, deleted or revoked account, or one held at the password screen,
-    loses its rooms within the hour whatever was lost on the way, at one
+    disabled, deleted or revoked account, or one held at the password or the
+    enrolment screen, loses its rooms within the hour whatever was lost on the way, at one
     account read per socket per hour.
 
     A logout moves nothing on the account, so a sign-out lost so is not

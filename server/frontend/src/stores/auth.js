@@ -294,6 +294,9 @@ export const useAuth = defineStore('app.auth', () => {
       // either a plain sign-in, or a gated user completing their password change.
       if (sessionId(newUser) && !sessionId(oldUser)) {
         handlers.value.forEach(({ callback }) => callback())
+        // A tab held mid-session had its socket taken out of its rooms, and
+        // the app asks for a room only where the focus changes.
+        if (oldId === newId) api.socket.resubscribe()
       }
 
       // Socket subscriptions to user room - if user ID changed. Keyed on the

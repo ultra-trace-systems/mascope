@@ -1,10 +1,11 @@
 """
-Integration tests: a live socket leaves the rooms its user loses access to.
+Integration tests: a live socket leaves the rooms its user loses access to, and
+is held to its own room while its account owes a second-factor enrolment.
 
 Subscribe asks the workspace ACL before it lets a socket into a room. These
 tests subscribe a socket through the real handler and the real ACL, then take
-the access away through the API, emit a record event to the room as the app
-does, and look at what the socket received.
+the access away through the API (or arm the enrolment policy), emit a record
+event to the room as the app does, and look at what the socket received.
 
 The Socket.IO server is a stand-in that keeps each socket's rooms and delivers
 an emit to the sockets in the room, as the Redis manager does across workers.
@@ -13,6 +14,7 @@ Redis is this package's in-memory stub.
 
 import asyncio
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -20,10 +22,15 @@ from unittest.mock import AsyncMock, patch
 import jwt
 import pytest
 import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import delete, update
 
 from mascope_backend.api.new.auth.config import auth_settings
+from mascope_backend.api.new.auth.mfa import policy
+from mascope_backend.api.new.auth.mfa import service as mfa_service
+from mascope_backend.api.new.users.mfa.service import reset_user_mfa
+from mascope_backend.app.fast import fast
 from mascope_backend.db import (
     Dataset,
     SampleBatch,
@@ -33,17 +40,22 @@ from mascope_backend.db import (
 )
 from mascope_backend.db.id import gen_id
 from mascope_backend.socket import eviction
+from mascope_backend.socket.auth.service import authenticate_socket_connection
 from mascope_backend.socket.events.handlers.default.connection import connect
 from mascope_backend.socket.events.handlers.default.subscription import subscribe
 from mascope_backend.socket.eviction import (
+    evict_ended_sessions,
+    evict_held_socket,
     evict_lost_rooms,
     stop_sign_out_retries,
 )
 from mascope_backend.socket.records.service import (
+    emit_record_reload,
     emit_record_updated,
 )
 from mascope_backend.socket.signed_in import SIGNED_IN_ROOM
 from mascope_backend.socket.storage import (
+    get_session_user,
     room_tracker,
     stop_session_renewal,
     stop_worker_heartbeat,
@@ -232,6 +244,16 @@ def _token(user: User) -> str:
         auth_settings.JWT_SECRET_KEY,
         algorithm=auth_settings.JWT_ALGORITHM,
     )
+
+
+@asynccontextmanager
+async def _client(user: User):
+    async with AsyncClient(
+        transport=ASGITransport(app=fast),
+        base_url="http://test",
+        cookies={auth_settings.COOKIE_NAME: _token(user)},
+    ) as client:
+        yield client
 
 
 async def _open_socket(sio, sid: str, user: User, *rooms: str) -> None:
@@ -423,3 +445,109 @@ async def test_a_check_redis_cut_off_is_made_again(
     own_room = f"user-{world.leaver.id}"
     assert sio.held["sid-a"] == {own_room, SIGNED_IN_ROOM}
     assert await room_tracker.socket_rooms("sid-a") == {own_room, SIGNED_IN_ROOM}
+
+
+# --- The account owes a second-factor enrolment ---
+
+
+@pytest.fixture
+def editors_owe_a_factor(monkeypatch, roles):
+    monkeypatch.setattr(policy, "REQUIRED_LEVEL", roles["editor"].role_id)
+
+
+@pytest.mark.asyncio
+async def test_a_web_socket_owing_an_enrolment_is_held_to_its_own_room(
+    world, sio, editors_owe_a_factor
+):
+    cookie = f"{auth_settings.COOKIE_NAME}={_token(world.leaver)}"
+    assert await connect("sid-a", {"HTTP_COOKIE": cookie})
+    await subscribe("sid-a", world.batch)
+    await subscribe("sid-a", f"user-{world.leaver.id}")
+
+    assert sio.held["sid-a"] == {f"user-{world.leaver.id}"}
+
+
+@pytest.mark.asyncio
+async def test_a_role_below_the_policy_is_not_held(world, sio, monkeypatch, roles):
+    monkeypatch.setattr(policy, "REQUIRED_LEVEL", roles["admin"].role_id)
+    await _open_socket(sio, "sid-a", world.leaver, world.batch)
+
+
+@pytest.mark.asyncio
+async def test_an_enrolled_account_is_not_held(
+    world, sio, editors_owe_a_factor, async_session_factory
+):
+    await _update_user(async_session_factory, world.leaver, mfa_enabled=True)
+    await _open_socket(sio, "sid-a", world.leaver, world.batch)
+
+
+@pytest.mark.asyncio
+async def test_a_token_authenticated_socket_is_not_held(
+    world, sio, editors_owe_a_factor
+):
+    """An agent's socket has no screen to enrol on, as over REST."""
+    with patch(
+        "mascope_backend.socket.auth.service.validate_service_access_token",
+        AsyncMock(return_value=world.leaver),
+    ):
+        await authenticate_socket_connection(
+            "agent", "token", "editor", service_name="tof-agent"
+        )
+    await sio.enter_room("agent", "agent-room", namespace="/tof-agent")
+    await evict_ended_sessions(world.leaver.id)
+
+    session = await get_session_user("agent", namespace="/tof-agent")
+    assert session["user_id"] == world.leaver.id
+    assert sio.held["agent"] == {"agent-room"}
+
+
+@pytest.mark.asyncio
+async def test_the_renewal_evicts_a_socket_that_came_to_owe_an_enrolment(
+    world, sio, monkeypatch, roles
+):
+    """A factor cleared on the host tells no worker; the hourly check finds it."""
+    await _open_socket(sio, "sid-a", world.leaver, world.batch)
+    monkeypatch.setattr(policy, "REQUIRED_LEVEL", roles["editor"].role_id)
+
+    assert await evict_held_socket("sid-a", await get_session_user("sid-a"))
+    assert await _hears(sio, world.batch) == set()
+
+
+@pytest.mark.asyncio
+async def test_a_factor_reset_evicts_and_tells_the_tab(
+    world, sio, editors_owe_a_factor, async_session_factory
+):
+    await _update_user(async_session_factory, world.leaver, mfa_enabled=True)
+    await _open_socket(sio, "sid-a", world.leaver, world.batch)
+
+    await reset_user_mfa(world.leaver.id)
+
+    own_room = f"user-{world.leaver.id}"
+    assert sio.held["sid-a"] == {own_room}
+    assert ("sid-a", "user_me_updated", own_room) in sio.received
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_enrolment_lets_the_socket_back_in(
+    world, sio, editors_owe_a_factor, async_session_factory, monkeypatch
+):
+    async def confirm(user, code):
+        await _update_user(async_session_factory, user, mfa_enabled=True)
+        return ["a-recovery-code"]
+
+    monkeypatch.setattr(mfa_service, "confirm_enrollment", confirm)
+    cookie = f"{auth_settings.COOKIE_NAME}={_token(world.leaver)}"
+    assert await connect("sid-a", {"HTTP_COOKIE": cookie})
+    assert sio.held.get("sid-a", set()) == set()
+
+    async with _client(world.leaver) as client:
+        resp = await client.post(
+            "/api/auth/mfa/enroll/confirm", json={"code": "123456"}
+        )
+    assert resp.status_code == 200, resp.text
+
+    sio.received.clear()
+    await emit_record_reload(record_type="workspace")
+    assert ("sid-a", "workspace_reload", SIGNED_IN_ROOM) in sio.received
+    await subscribe("sid-a", world.batch)
+    assert await _hears(sio, world.batch) == {"sid-a"}
