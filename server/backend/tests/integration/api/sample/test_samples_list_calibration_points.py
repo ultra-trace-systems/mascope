@@ -277,11 +277,11 @@ async def test_listing_leaves_the_stored_record_as_it_was(
 
 _ORBI_UNITS = {
     "spectrum": "counts",
-    "spectrum_sum": "counts·s",
+    "spectrum_sum": None,
     "height": "counts",
     "area": "counts·m/z",
     "intensity": "counts",
-    "intensity_sum": "counts·s",
+    "intensity_sum": None,
 }
 _TOF_UNITS = {
     "spectrum": "ions/s",

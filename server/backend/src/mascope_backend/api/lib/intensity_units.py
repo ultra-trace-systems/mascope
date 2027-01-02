@@ -22,11 +22,14 @@ the peak fit produce, never rescaled:
   number Mascope calls the peak's intensity"), so it takes that unit.
 * **The charts' Sum mode** multiplies an averaged value by the sample's length
   in seconds (``ChartSampleSpectrum`` and the batch charts), so its unit is the
-  averaged value's times s, written out: counts·s and ions on a spectrum,
-  counts·s and ions·ns on an intensity.
+  averaged value's times s, written out: on a TOF, ions on a spectrum and
+  ions·ns on an intensity. An Orbitrap has **none**: its values are counts, not
+  rates, so their product with a time means nothing, and the charts offer the
+  mode only where its unit is served.
 
 An instrument type the table does not know (None for a sample whose class was
-never recorded) has no unit: the helper answers None rather than guessing.
+never recorded) has no unit, nor has a quantity the instrument does not have:
+the helper answers None rather than guessing.
 """
 
 from enum import StrEnum
@@ -54,12 +57,10 @@ class Quantity(StrEnum):
 
 _ORBITRAP = {
     Quantity.SPECTRUM: "counts",
-    Quantity.SPECTRUM_SUM: "counts·s",
     Quantity.HEIGHT: "counts",
     Quantity.AREA: "counts·m/z",
 }
 _ORBITRAP[Quantity.INTENSITY] = _ORBITRAP[Quantity.HEIGHT]
-_ORBITRAP[Quantity.INTENSITY_SUM] = _ORBITRAP[Quantity.SPECTRUM_SUM]
 
 _TOF = {
     Quantity.SPECTRUM: "ions/s",
@@ -79,7 +80,8 @@ def intensity_unit(instrument_type: str | None, quantity: Quantity) -> str | Non
     :param instrument_type: ``"orbi"`` or ``"tof"``, as ``sample_file`` records
         it and ``mascope_file.name.get_instrument_type`` returns it
     :param quantity: What the value is a reading of
-    :return: The unit, or None for an instrument type with no known unit
+    :return: The unit, or None for an instrument type with no known unit, and for
+        a Sum quantity on an Orbitrap
     """
     return UNITS.get(instrument_type or "", {}).get(Quantity(quantity))
 
@@ -91,8 +93,8 @@ def intensity_units(instrument_type: str | None) -> dict[str, str | None]:
 
     :param instrument_type: ``"orbi"`` or ``"tof"``, or None
     :return: ``{"spectrum": ..., "spectrum_sum": ..., "height": ..., "area":
-        ..., "intensity": ..., "intensity_sum": ...}``, each None for an
-        instrument type with no known unit
+        ..., "intensity": ..., "intensity_sum": ...}``, each None where
+        :func:`intensity_unit` has none
     """
     return {
         quantity.value: intensity_unit(instrument_type, quantity)

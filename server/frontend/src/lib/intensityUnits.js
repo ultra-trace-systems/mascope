@@ -7,7 +7,9 @@
  * The quantities: `spectrum` (a point of the averaged spectrum), `spectrum_sum`
  * (that point in a chart's Sum mode), `height`, `area`, `intensity` (what the
  * matching and assignment results sum: a height on an Orbitrap, an area on a
- * TOF) and `intensity_sum` (that intensity in a chart's Sum mode).
+ * TOF) and `intensity_sum` (that intensity in a chart's Sum mode). The two sums
+ * are served only where the Sum mode means something, on a TOF: a chart offers
+ * the mode where they are (`charts/sumMode.js`).
  */
 
 /**

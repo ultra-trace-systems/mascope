@@ -410,8 +410,8 @@ describe('ChartMatchSpectra unit', () => {
   })
 
   it("names the sample's sum unit for the sum", async () => {
-    sampleUnits = { spectrum_sum: 'counts·s' }
-    expect(await title('sum')).toBe('Signal intensity [counts·s]')
+    sampleUnits = { spectrum_sum: 'ions' }
+    expect(await title('sum')).toBe('Signal intensity [ions]')
   })
 
   it('names no unit where none is served', async () => {

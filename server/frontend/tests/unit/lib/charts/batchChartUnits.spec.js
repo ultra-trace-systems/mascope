@@ -5,11 +5,12 @@ import { nextTick } from 'vue'
 // The batch charts label their intensities with the units the backend serves on
 // each sample row (`intensity_units`): each point's hover its own sample's, and
 // the axis the unit every sample shares, or none for a batch of Orbitrap and TOF
-// samples. The Sum mode reads the sample's `intensity_sum`.
+// samples. The Sum mode reads the sample's `intensity_sum`, which an Orbitrap is
+// served none of: the charts offer the mode only where every sample has one.
 
 const ORBI = {
   intensity: 'counts',
-  intensity_sum: 'counts·s'
+  intensity_sum: null
 }
 const TOF = {
   intensity: 'ions/s·ns',
@@ -46,7 +47,7 @@ vi.mock('@/stores', async () => {
 vi.mock('@/lib/toolbars', () => ({
   ToolbarIntensityScale: {
     name: 'ToolbarIntensityScale',
-    props: ['modelValue'],
+    props: ['modelValue', 'sumOffered'],
     emits: ['update:modelValue'],
     template: '<span />'
   },
@@ -114,6 +115,7 @@ async function toSum(wrapper) {
   await nextTick()
 }
 
+const toolbar = (wrapper) => wrapper.findComponent({ name: 'ToolbarIntensityScale' })
 const plot = (wrapper) => wrapper.findComponent(BaseChartPlotly)
 
 describe.each([
@@ -172,5 +174,29 @@ describe.each([
         .props('data')[0]
         .customdata.map(([, unit]) => unit)
     ).toEqual(['', ''])
+  })
+
+  it.each([
+    ['a TOF batch', [TOF, TOF], true],
+    ['an Orbitrap batch', [ORBI, ORBI], false],
+    ['a batch of both', [ORBI, TOF], false],
+    ['a TOF batch with a sample of no known unit', [TOF, undefined], false]
+  ])('offers Sum by the samples drawn: %s', (_, units, offered) => {
+    app.data.sample.list = units.map((unit, i) => sample(i, unit))
+
+    expect(toolbar(mountChart(component)).props('sumOffered')).toBe(offered)
+  })
+
+  it('goes back to the average when a sample that has no Sum joins', async () => {
+    app.data.sample.list = [sample(1, TOF, 10), sample(2, TOF, 20)]
+    const wrapper = mountChart(component)
+    await toSum(wrapper)
+    expect(plot(wrapper).props('data')[0].y).toEqual([10, 40])
+
+    app.data.sample.list = [sample(1, TOF, 10), sample(2, ORBI, 20)]
+    await nextTick()
+
+    expect(toolbar(wrapper).props('modelValue').mode).toBe('average')
+    expect(plot(wrapper).props('data')[0].y).toEqual([1, 2])
   })
 })
