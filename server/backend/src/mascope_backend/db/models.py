@@ -1899,6 +1899,7 @@ class TargetCompoundInTargetCollection(Base):
         String(16),
         ForeignKey("target_collection.target_collection_id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     # An anchor a file need not hold: a compound of a calibration collection
     # that a site's background carries on some instruments and not on others
@@ -1989,6 +1990,7 @@ class TargetIon(Base):
     target_compound_id: Mapped[str] = mapped_column(
         String(16),
         ForeignKey("target_compound.target_compound_id", ondelete="CASCADE"),
+        index=True,
     )
     ionization_mechanism_id: Mapped[str] = mapped_column(
         String(16),
