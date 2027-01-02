@@ -17,6 +17,7 @@ All docker interaction goes through the small ``_run`` helper so tests can
 stub it the same way ``test_prod_compose`` stubs ``lib.run``.
 """
 
+import json
 import re
 import subprocess
 from dataclasses import dataclass
@@ -197,6 +198,83 @@ def _image_changed(image: str, container: str) -> bool:
     if running is None or target is None:
         return True
     return running != target
+
+
+@dataclass
+class RefusedImage:
+    """A pulled image that is not the one its release's manifest names."""
+
+    image: str
+    expected: Optional[str]  # None: the manifest names no digest for it
+    pulled: list[str]  # empty: docker reports no digest for it
+    running: bool  # its container already runs it
+
+    def __str__(self) -> str:
+        pulled = " / ".join(self.pulled) or "an image without a registry digest"
+        expected = self.expected or "no digest for it"
+        return (
+            f"{self.image} is {pulled}, but the release manifest names {expected}"
+            f"{' (its container already runs it)' if self.running else ''}"
+        )
+
+
+def _image_digests(image: str) -> list[str]:
+    """
+    The registry digests of a local ``NAME:TAG`` image under its own name.
+
+    Docker records the digest a tag resolved to when it pulls it. There can be
+    more than one: the same image, pushed twice, can get a second digest.
+    """
+    result = _run(
+        ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", image]
+    )
+    if result.returncode != 0:
+        return []
+    name = image.rpartition(":")[0]
+    references = [r.partition("@") for r in json.loads(result.stdout) or []]
+    return [digest for repository, _, digest in references if repository == name]
+
+
+def refused_images(
+    images: dict[str, str], digests: dict[str, str]
+) -> list[RefusedImage]:
+    """
+    The pulled ``images`` whose digest is not the one the manifest names.
+
+    An image the manifest gives no digest, or docker reports none for, is
+    refused too: neither shows that it is the release's.
+
+    :param images: The container each ``NAME:TAG`` image is started in.
+    :param digests: The manifest's ``images``: the digest of each image name.
+    """
+    refused = []
+    for image, container in images.items():
+        expected = digests.get(image.rpartition(":")[0])
+        pulled = _image_digests(image)
+        if expected not in pulled:
+            running = not _image_changed(image, container)
+            refused.append(RefusedImage(image, expected, pulled, running))
+    return refused
+
+
+def withdraw_image(image: str, container: str) -> bool:
+    """
+    Take the local tag off a refused image. Returns True on success.
+
+    A pull moves the tag at once, and the next `prod up` (every boot runs one)
+    starts whatever the tag names. So the tag goes back to the image
+    ``container`` runs when that was started from the same tag, and is removed
+    otherwise. No container is touched.
+    """
+    result = _run(
+        ["docker", "inspect", "--format", "{{.Image}} {{.Config.Image}}", container]
+    )
+    image_id, _, started_from = result.stdout.strip().partition(" ")
+    if result.returncode == 0 and started_from == image:
+        command = ["docker", "tag", image_id, image]
+    else:
+        command = ["docker", "image", "rm", image]
+    return _run(command).returncode == 0
 
 
 def classify(image_changed: bool, migration_pending: bool) -> str:

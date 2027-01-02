@@ -537,6 +537,43 @@ disk: see [Troubleshooting](#troubleshooting). On a checkout whose compose file
 is from before the frontend had a healthcheck, the command warns that it does
 not wait for the frontend, and you check the site yourself.
 
+#### An image that is not the release's
+
+A release tag such as `v1.18.3` can be moved to another image after the release
+was built. A release's manifest can therefore name the digest of each image it
+pushed. When it does, every update to that release, by hand or by the timer,
+compares the images it pulled with those digests before it recreates any
+container. An image with another digest stops the update:
+
+```text
+Fast update to v1.18.3 refused: ghcr.io/ultra-trace-systems/mascope/backend:v1.18.3
+is sha256:4c1f..., but the release manifest names sha256:9a07.... No container was
+recreated. The release's tag may have been moved: find out why before installing
+it (docs/maintaining.md, 'An image that is not the release's'). --auto holds v1.18.3 until 'mascope prod update --confirm'.
+```
+
+- The stack keeps running what it ran. The command exits 1 (`--auto` exits 2),
+  and `.runtime/update/status.log` keeps the message.
+- The release is held as after any failed update, so the timer does not install
+  it, and `mascope prod doctor` shows it as failed. `--confirm` only has it
+  checked again: an image that still does not match is refused again.
+- The refused image loses its local tag. When the stack already ran that
+  release, the tag goes back to the image that runs, so a reboot starts that
+  one.
+- **If you checked the release's tag out first, check the previous release out
+  again** and reinstall its CLI. `mascope prod up` and a reboot start the
+  release the checkout names, and they do not compare digests.
+
+Then find out what moved the tag: compare the release on GitHub with the image
+in the registry, and install a later release or the same one once its tag is
+right. *(its container already runs it)* in the message means that image is
+already in use on this server, so treat the server accordingly.
+
+Nothing is compared for `latest`, or for a release whose manifest names no
+digests. If the manifest cannot be fetched or read, the update warns that the
+images are not checked and goes on. `mascope prod update --check --manifest
+<file>` makes the same comparison, and exits 2 on a mismatch.
+
 #### Running a release candidate
 
 A **pre-release** (`vX.Y.Z-rc.N`, also `-beta.N` / `-alpha.N`) deploys exactly
@@ -625,6 +662,10 @@ Each run:
   once you fixed the cause in place, with no redeploy, `--confirm`
   acknowledges that: the next run finds the stack up to date and only clears
   the record. After a rollback, a `--confirm` retries the release instead.
+- **An image is not the release's** (its digest is not the one the release's
+  manifest names) -> refused before any container is recreated, whatever the
+  hour, and held like a failed apply. See [An image that is not the
+  release's](#an-image-that-is-not-the-releases).
 - **A secret file is missing** (see the next paragraph) -> not applied, and
   nothing is touched: the stack keeps running the release it ran. The run
   exits 2 and its status names each missing file. It is not held: the next

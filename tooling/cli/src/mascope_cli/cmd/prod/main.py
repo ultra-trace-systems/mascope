@@ -1203,6 +1203,17 @@ def manifest(
             help="Write the manifest JSON to this file instead of stdout.",
         ),
     ] = None,
+    image: Annotated[
+        Optional[list[str]],
+        typer.Option(
+            "--image",
+            metavar="NAME@sha256:HEX",
+            help="A pushed release image and its digest, as docker reports it in "
+            "RepoDigests. Give it once per image, the backend and the frontend "
+            "both; an update then refuses an image with another digest. Without "
+            "it the manifest names no digests and nothing is checked.",
+        ),
+    ] = None,
 ) -> None:
     """
     Generate the release manifest for this checkout.
@@ -1211,14 +1222,17 @@ def manifest(
     stack can classify a pending update (`mascope prod update --check
     --manifest ...`) without inspecting the release image, and the CLI version
     cut with the release, which a wheel install needs to deploy it (none when
-    the checkout's CLI names another release). Intended to run at
-    release build time; the produced JSON is published alongside the release
-    images (e.g. as a GitHub Release asset).
+    the checkout's CLI names another release). With --image it also records the
+    digest of each pushed image, which an update checks what it pulled against.
+    Intended to run at release build time, after the images are pushed; the
+    produced JSON is published alongside the release images (e.g. as a GitHub
+    Release asset).
 
     \b
     Examples:
         mascope prod manifest
         mascope prod manifest --version v1.3.0 --output mascope-manifest.json
+        mascope prod manifest --image <backend>@sha256:... --image <frontend>@sha256:...
     """
     app_version = version or _deploy_version()
     # The Alembic head is read from the checkout being released - the same
@@ -1226,7 +1240,18 @@ def manifest(
     # release build and on a deployed server these coincide; from a worktree
     # they do not, and MASCOPE_PATH would stamp the wrong revision.
     try:
-        data = release_manifest.build_manifest(app_version, backend_path())
+        images = release_manifest.parse_image_digests(image or [])
+        # An update refuses an image the map leaves out, so half a map would
+        # stop every one of them.
+        missing = [n for n in (_BACKEND_IMAGE, _FRONTEND_IMAGE) if n not in images]
+        if images and missing:
+            raise release_manifest.ManifestError(
+                f"No digest given for {' and '.join(missing)} - give --image for "
+                "every image the stack runs, or for none."
+            )
+        data = release_manifest.build_manifest(
+            app_version, backend_path(), images=images
+        )
     except release_manifest.ManifestError as e:
         runtime.logger.error(str(e))
         raise typer.Exit(1)
@@ -1265,6 +1290,84 @@ def _report_plan(plan: preflight.UpdatePlan) -> None:
         )
 
 
+def _release_images(target: str) -> dict[str, str]:
+    """The container each of ``target``'s images is started in, by image."""
+    backend_cfg = runtime.full_config.backend
+    frontend_cfg = runtime.full_config.frontend
+    return {
+        f"{_BACKEND_IMAGE}:{target}": backend_cfg.get_backend_container_name(
+            mode=_MODE
+        ),
+        f"{_FRONTEND_IMAGE}:{target}": frontend_cfg.get_frontend_container_name(
+            mode=_MODE
+        ),
+    }
+
+
+def _applied_revision() -> Optional[str]:
+    """The Alembic revision the live database is at, or None if unreadable."""
+    db_cfg = runtime.full_config.backend.database
+    return preflight.db_current_revision(
+        db_cfg.get_postgres_container_name(mode=_MODE),
+        db_cfg.user,
+        db_cfg.get_postgres_database_name(env_name=runtime.env.name),
+    )
+
+
+def _fetch_manifest(
+    repo: str, target: str, mascope_path: str
+) -> tuple[Optional[dict], Optional[str]]:
+    """
+    Download and load the manifest of release ``target``.
+
+    :return: The manifest, or None when the release has none or it cannot be
+        read; and, in that last case only, why, also logged as a warning.
+    """
+    try:
+        path = auto_update.download_manifest(
+            repo, target, auto_update.update_dir(mascope_path) / "manifests"
+        )
+        return (release_manifest.load_manifest(path) if path else None), None
+    except (auto_update.ManifestUnavailable, OSError) as e:
+        unread = f"could not be fetched ({e})"
+    except release_manifest.ManifestError as e:
+        unread = f"is invalid ({e})"
+    runtime.logger.warning(
+        f"The release manifest of {target} {unread}; its images are not checked "
+        "against the digests it may name."
+    )
+    return None, unread
+
+
+def _refuse_pulled_images(target: str, manifest: Optional[dict]) -> Optional[str]:
+    """
+    Hold the images just pulled for ``target`` against its release manifest.
+
+    A tag can be moved after the release built its images; the digest in the
+    manifest cannot follow it. The tag of a refused image is taken off it, so
+    that a later `prod up` does not start what the update refused.
+
+    :param manifest: The release's manifest. Without one, or when it names no
+        digests, nothing is checked.
+    :return: What does not match, or None when nothing is refused.
+    """
+    digests = (manifest or {}).get("images")
+    if not digests:
+        return None
+    images = _release_images(target)
+    refused = preflight.refused_images(images, digests)
+    if not refused:
+        runtime.logger.info(f"The images of {target} match its release manifest.")
+        return None
+    for found in refused:
+        if not preflight.withdraw_image(found.image, images[found.image]):
+            runtime.logger.warning(
+                f"Could not take the tag {found.image} off the refused image: "
+                "'mascope prod up' would start it."
+            )
+    return "; ".join(str(found) for found in refused)
+
+
 def _preflight(
     target: str, *, pull: bool, as_json: bool, manifest: Optional[Path] = None
 ) -> None:
@@ -1287,6 +1390,7 @@ def _preflight(
         raise typer.Exit(preflight.ERROR_EXIT_CODE)
 
     target_head: Optional[str] = None
+    data: Optional[dict] = None
     if manifest is not None:
         try:
             data = release_manifest.load_manifest(manifest)
@@ -1317,6 +1421,12 @@ def _preflight(
         runtime.logger.error(str(e))
         raise typer.Exit(preflight.ERROR_EXIT_CODE)
 
+    # Only what was just pulled: --no-pull may find an image built here.
+    mismatch = _refuse_pulled_images(target, data) if pull else None
+    if mismatch is not None:
+        runtime.logger.error(f"An update to {target} would be refused: {mismatch}.")
+        raise typer.Exit(preflight.ERROR_EXIT_CODE)
+
     if as_json:
         typer.echo(json.dumps(plan.to_dict()))
     else:
@@ -1331,6 +1441,7 @@ def _apply_update(
     kind: str,
     alembic_head: str,
     install_cli: Optional[str] = None,
+    manifest: Optional[dict] = None,
 ) -> None:
     """
     Apply an update to ``target`` and verify health.
@@ -1348,6 +1459,8 @@ def _apply_update(
     :param install_cli: On a wheel install, the CLI version cut with
         ``target`` when it is not this CLI's release: the update is due, but
         only that CLI can apply it, so the run hands over to it instead.
+    :param manifest: The release's manifest, whose digests the pulled images
+        have to match.
     """
     if install_cli is not None:
         _hand_over_to_cli(target, install_cli, mascope_path, kind=kind)
@@ -1359,6 +1472,17 @@ def _apply_update(
     runtime.logger.info(f"Applying {kind} update to '{target}'")
     # A failed pull leaves the stack as it was: nothing to hold.
     _run_compose(["pull"])
+    # Again, after the preflight's check: this pull is the one that is started.
+    mismatch = _refuse_pulled_images(target, manifest)
+    if mismatch is not None:
+        _refuse_update(
+            target,
+            mascope_path,
+            mismatch,
+            kind=kind,
+            alembic_head=alembic_head,
+            exit_code=auto_update.AUTO_ERROR,
+        )
     try:
         _run_compose(["up", "--detach"])
     except SecretsMissing as refused:
@@ -1435,6 +1559,59 @@ def _hand_over_to_cli(
     raise typer.Exit(auto_update.AUTO_INSTALL_CLI)
 
 
+def _record_failure(
+    target: str, mascope_path: str, *, kind: str, alembic_head: str
+) -> None:
+    """Record a failed update, or warn that `--auto` will not hold it."""
+    try:
+        auto_update.record_failure(mascope_path, target, alembic_head, kind)
+    except OSError as e:
+        runtime.logger.warning(
+            f"Could not record the failed update in the updater's state ({e}); "
+            f"the next window may apply {target} again - snooze it with "
+            "'mascope prod update --snooze <days>'."
+        )
+
+
+def _refuse_update(
+    target: str,
+    mascope_path: str,
+    mismatch: str,
+    *,
+    kind: str,
+    alembic_head: str,
+    exit_code: int,
+) -> NoReturn:
+    """
+    Stop an update whose images are not the ones its release built.
+
+    Nothing was started, so the stack runs on as it was. Recorded as a failed
+    update is, so that `--auto` holds the release - unless the record is of a
+    newer release, which a refused step back to an older one must not replace.
+
+    :param mismatch: What `_refuse_pulled_images` found.
+    """
+    pending = auto_update.load_pending(mascope_path)
+    newer = (
+        pending is not None
+        and is_release_tag(pending.version)
+        and release_sort_key(pending.version) > release_sort_key(target)
+    )
+    held = ""
+    if not newer:
+        _record_failure(target, mascope_path, kind=kind, alembic_head=alembic_head)
+        held = f" --auto holds {target} until 'mascope prod update --confirm'."
+    message = (
+        f"{kind.capitalize()} update to {target} refused: {mismatch}. No "
+        "container was recreated. The release's tag may have been moved: find "
+        "out why before installing it (docs/maintaining.md, 'An image that is "
+        f"not the release's').{held}"
+    )
+    runtime.logger.error(message)
+    auto_update.record_status(mascope_path, message)
+    raise typer.Exit(exit_code)
+
+
 def _fail_apply(
     target: str,
     mascope_path: str,
@@ -1454,14 +1631,7 @@ def _fail_apply(
     """
     # Recorded before anything else: without it the next window applies the
     # same release again and undoes the operator's rollback.
-    try:
-        auto_update.record_failure(mascope_path, target, alembic_head, kind)
-    except OSError as e:
-        runtime.logger.warning(
-            f"Could not record the failed update in the updater's state ({e}); "
-            f"the next window may apply {target} again - snooze it with "
-            "'mascope prod update --snooze <days>'."
-        )
+    _record_failure(target, mascope_path, kind=kind, alembic_head=alembic_head)
     culprit = f" ({unhealthy})" if unhealthy else ""
     message = (
         f"{kind.capitalize()} update to {target} applied but the stack did not "
@@ -1648,25 +1818,9 @@ def _auto(*, pull: bool) -> None:
         raise typer.Exit(auto_update.AUTO_OK)
 
     # Prefer the release manifest's Alembic head; fall back to image inspection.
-    target_head: Optional[str] = None
-    target_cli: Optional[str] = None
-    manifest_unread: Optional[str] = None
-    try:
-        manifest_path = auto_update.download_manifest(
-            repo, target, auto_update.update_dir(mascope_path) / "manifests"
-        )
-    except auto_update.ManifestUnavailable as e:
-        manifest_path = None
-        manifest_unread = f"could not be fetched ({e})"
-    if manifest_path is not None:
-        try:
-            data = release_manifest.load_manifest(manifest_path)
-        except release_manifest.ManifestError as e:
-            runtime.logger.warning(f"Ignoring invalid release manifest: {e}")
-            manifest_unread = f"is invalid ({e})"
-        else:
-            target_head = data["alembic_head"]
-            target_cli = data.get("cli_version")
+    manifest, manifest_unread = _fetch_manifest(repo, target, mascope_path)
+    target_head = manifest["alembic_head"] if manifest else None
+    target_cli = manifest.get("cli_version") if manifest else None
 
     # A wheel install deploys only its CLI's release, so a newer one is
     # applied by the CLI cut with it: the run classifies and holds as usual,
@@ -1720,6 +1874,32 @@ def _auto(*, pull: bool) -> None:
         runtime.logger.error(str(e))
         raise typer.Exit(auto_update.AUTO_ERROR)
 
+    # Checked here as well as where the update is applied: the pull above moved
+    # the local tags, which a `prod up` before the window would start, and a
+    # wheel install hands over to the release's CLI before it applies anything.
+    mismatch = _refuse_pulled_images(target, manifest) if pull else None
+    if mismatch is not None:
+        kind = "migration" if plan.classification == "migration-update" else "fast"
+        _hold_if_failed(
+            auto_update.load_pending(mascope_path),
+            target,
+            mascope_path,
+            snoozed_code=(
+                auto_update.AUTO_MIGRATION_PENDING
+                if kind == "migration"
+                else auto_update.AUTO_OK
+            ),
+            running=plan.classification == "up-to-date",
+        )
+        _refuse_update(
+            target,
+            mascope_path,
+            mismatch,
+            kind=kind,
+            alembic_head=plan.target_revision,
+            exit_code=auto_update.AUTO_ERROR,
+        )
+
     if plan.classification == "up-to-date":
         # A failed apply leaves the stack on the target's images, so the next
         # run sees it up to date. Keep the hold: cleared here, the release
@@ -1772,6 +1952,7 @@ def _auto(*, pull: bool) -> None:
                 kind="migration",
                 alembic_head=plan.target_revision,
                 install_cli=install_cli,
+                manifest=manifest,
             )
 
         message = (
@@ -1803,6 +1984,7 @@ def _auto(*, pull: bool) -> None:
         kind="fast",
         alembic_head=plan.target_revision,
         install_cli=install_cli,
+        manifest=manifest,
     )
 
 
@@ -1888,7 +2070,9 @@ def update(
     (`docker compose pull` followed by `up --detach`), waits for the backend
     and the frontend to report healthy, then deletes the superseded images and
     shows container status. When either does not come up, it exits 1 and keeps
-    the images. Database migrations run automatically on startup — the db_init
+    the images. When the release's manifest names the digests of its images
+    and a pulled one has another, it exits 1 before any container is
+    recreated. Database migrations run automatically on startup — the db_init
     service takes a pre-migration dump into the backups directory first.
     Containers whose image did not change are left running, and a failed
     pull aborts before the running stack is touched. A checkout refuses a
@@ -1946,7 +2130,22 @@ def update(
     check_data_dirs(_MODE)
     _abort_if_low_disk(auto=False)
     runtime.logger.info(f"Updating the production stack to '{target}'")
+    release = None
+    if is_release_tag(target):  # `latest` and a pinned build have no manifest
+        repo = os.environ.get("MASCOPE_UPDATE_REPO", _DEFAULT_UPDATE_REPO)
+        release, _ = _fetch_manifest(repo, target, os.environ["MASCOPE_PATH"])
     _run_compose(["pull"])
+    mismatch = _refuse_pulled_images(target, release)
+    if mismatch is not None:
+        head = release["alembic_head"]
+        _refuse_update(
+            target,
+            os.environ["MASCOPE_PATH"],
+            mismatch,
+            kind="fast" if _applied_revision() == head else "migration",
+            alembic_head=head,
+            exit_code=1,
+        )
     _run_compose(["up", "--detach"])
     _, unhealthy = _wait_for_stack()
     if unhealthy is not None:
