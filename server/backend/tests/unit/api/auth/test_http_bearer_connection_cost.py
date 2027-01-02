@@ -63,6 +63,9 @@ class _Endpoint:
 class _Request:
     """The parts of a Request that get_enabled_backends reads."""
 
+    app = None
+    method = "POST"
+
     def __init__(self, token=TOKEN, service=SERVICE):
         self.headers = {"authorization": f"Bearer {token}", "x-service-name": service}
         self.cookies = {}
@@ -494,6 +497,10 @@ class TestCacheDoesNotOutliveTokenFreshness:
         self, monkeypatch
     ):
         from mascope_backend.api.new.auth.config import auth_settings
+        from mascope_backend.api.new.auth.devices.routes import (
+            renew_device_token_route,
+        )
+        from mascope_backend.app.fast import fast
 
         lifetime = auth_settings.access_token.DEVICE_TOKEN_LIFETIME_SECONDS
         created = datetime.now(timezone.utc) - timedelta(seconds=lifetime - 5)
@@ -508,6 +515,10 @@ class TestCacheDoesNotOutliveTokenFreshness:
         monkeypatch.setattr(token_util, "get_token_auth_context", _AgeingLookup())
         monkeypatch.setattr(auth_backend, "touch_device_last_seen", _record([]))
         request = _Request(service="file-agent")
+        # A route on the agent's own list (SERVICE_ROUTES), of the real app:
+        # its token is accepted on no other.
+        request.app = fast
+        request.scope["endpoint"] = renew_device_token_route
 
         # Fresh: accepted, and now cached.
         await auth_backend.get_enabled_backends(request)

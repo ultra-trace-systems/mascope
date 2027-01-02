@@ -93,6 +93,9 @@ server as it starts, and offers to pair again when the credential is no
 longer accepted. It makes the same offer if a credential is refused while it
 is running.
 
+The token can upload raw files and follow what became of them, and nothing
+else: it cannot open, change or delete samples, batches or datasets.
+
 **Pair an agent** is for the agents on instrument PCs. An AI agent working
 with your data through the SDK does not pair: it uses a personal **AI Agent**
 token, generated in the same settings tab as a notebook's

@@ -25,6 +25,11 @@ side effects; the destructive ones are marked. Every other route is in
 ``NARROWED`` pins the routes whose token access is narrowed to some services
 (``api_route(token_access=("file-converter",))``), and to which.
 
+``SERVICE_ROUTES`` (``api/new/auth/access_token/service_routes.py``) bounds a
+service from the other side: its tokens reach the listed routes and no other.
+The table is read here: every entry must be a route of the app that takes that
+service's token, and ``AGENT_REACHES`` pins what the File Agent's opens.
+
 The writes among them, every POST, PUT, PATCH and DELETE, are also declared in
 ``security/pentest/token_writes.json``, which the pen-test suite's TOKEN-01
 compares with what a deployment publishes. The two lists are kept equal here,
@@ -40,8 +45,14 @@ import json
 from itertools import combinations
 from pathlib import Path
 
+import pytest
 from fastapi.routing import APIRoute, iter_route_contexts
 
+from mascope_backend.api.new.auth.access_token.service_routes import (
+    SERVICE_ROUTES,
+    service_may_call,
+)
+from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.app.fast import fast
 
 
@@ -288,6 +299,22 @@ NARROWED = {
     ),
 }
 
+#: Every route the File Agent's token opens, under either of its two service
+#: names. The token sits in a settings file on an instrument PC: a route added
+#: here is one that whoever reads that file can call.
+AGENT_REACHES = {
+    ("POST", "/api/auth/devices/token"),
+    ("GET", "/api/version"),
+    ("GET", "/api/sample/files"),
+    ("POST", "/api/sample/files/upload"),
+    ("OPTIONS", "/api/sample/files/upload/tus/"),
+    ("POST", "/api/sample/files/upload/tus"),
+    ("POST", "/api/sample/files/upload/tus/"),
+    ("HEAD", "/api/sample/files/upload/tus/{uuid}"),
+    ("PATCH", "/api/sample/files/upload/tus/{uuid}"),
+    ("DELETE", "/api/sample/files/upload/tus/{uuid}"),
+}
+
 
 def _token_routes() -> set[tuple[str, str]]:
     """(method, path) of every API route whose endpoint is ``token_access``."""
@@ -352,6 +379,49 @@ def test_only_the_known_routes_are_narrowed_and_to_their_services():
     # A route widened back to every service, narrowed to another one, or
     # narrowed without a word here fails, as a route gaining the flag does.
     assert _narrowed_routes() == NARROWED
+
+
+def test_the_service_lists_are_of_services_a_token_is_minted_for():
+    # A misspelt name would bound no token at all.
+    assert SERVICE_ROUTES.keys() <= set(auth_settings.access_token.ALLOWED_SERVICES)
+
+
+@pytest.mark.parametrize("service", sorted(SERVICE_ROUTES))
+def test_a_listed_route_exists_and_takes_the_services_token(service):
+    narrowed = _narrowed_routes()
+    dead = sorted(
+        route
+        for route in SERVICE_ROUTES[service]
+        if route not in _token_routes()
+        or service not in narrowed.get(route, frozenset({service}))
+    )
+
+    assert not dead, (
+        f"SERVICE_ROUTES lists routes for {service} that the app does not have "
+        f"or that refuse its token: {dead}"
+    )
+
+
+def _reached_by(service: str) -> set[tuple[str, str]]:
+    """(method, path) of every token route the service's list lets it call."""
+    return {
+        (method, context.path_format)
+        for context in iter_route_contexts(fast.routes)
+        if isinstance(context.route, APIRoute)
+        and getattr(context.endpoint, "token_access", False)
+        for method in context.methods or ()
+        if service_may_call(service, fast, method, context.endpoint)
+    }
+
+
+@pytest.mark.parametrize("service", ["file-agent", "instrument-agent"])
+def test_the_file_agents_token_reaches_the_upload_and_nothing_else(service):
+    assert _reached_by(service) == AGENT_REACHES
+
+
+@pytest.mark.parametrize("service", ["mascope_sdk", "ai-agent", "file-converter"])
+def test_a_service_without_a_list_reaches_every_token_route(service):
+    assert _reached_by(service) == _token_routes()
 
 
 def test_the_pentest_suite_declares_every_token_write():

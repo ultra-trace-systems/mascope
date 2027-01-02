@@ -1,13 +1,13 @@
 # Access control by construction
 
-- **Status:** design
+- **Status:** building
 - **As of:** 2027-01-01
 - **Tracked in:** [Access control by construction](https://linear.app/ultra-trace/project/access-control-by-construction-aa49a9d8a998)
   (Linear, P-MAS-29, filed 2027-01-01: the steps are MAS-1826, MAS-1845, MAS-1827, MAS-1829 and
   MAS-1830, with MAS-555 for the socket half; the three decisions are MAS-1814 to MAS-1816)
 - **What:** How a missing access check becomes a failing test instead of a review finding: one registry from id kind to check, a test that walks every route against it, checks that travel with the id's type, and tokens narrowed per service.
 
-Status: **design, nothing built** (2027-01-01). Code anchors were read on `develop` at
+Status: **building** (2027-01-02): step 4 is built, the others are not. Code anchors were read on `develop` at
 `faf1fba94`. This note is about the shape of the access checks, not about any one route. Single
 findings are fixed one at a time in the Linear project *Release 2.0 and the security campaign*
 and are not described here.
@@ -80,9 +80,10 @@ In order. Each step is a Linear issue with its own brief.
    others follow as their own issues.
 3. **A rule moved from call sites into the file library's helper** (MAS-1827). Its brief is in
    the issue; this note gains the detail when the step has shipped.
-4. **A route allowlist per token service** (MAS-1829, after the decision MAS-1816). One table
-   from service name to the routes its tokens may call, read by
-   `test_token_access_coverage.py`. A device token then reaches the upload routes and nothing
+4. **A route allowlist per token service** (MAS-1829, after the decision MAS-1816). Built: one
+   table from service name to the routes its tokens may call, `SERVICE_ROUTES` in
+   `api/new/auth/access_token/service_routes.py`, read by the auth selector and by
+   `test_token_access_coverage.py`. A File Agent's token reaches the upload routes and nothing
    else. A read-only scope for personal and AI tokens is the other half of that decision.
 5. **One bearer-token decision for REST and sockets** (MAS-555, GitHub #1846). Already filed in
    the security campaign; listed here because it is the same consolidation. MAS-308 removes the
