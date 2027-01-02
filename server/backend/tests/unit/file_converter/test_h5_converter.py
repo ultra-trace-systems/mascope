@@ -1,9 +1,9 @@
 """``H5Converter``: an ``.h5`` file goes to the processor for what wrote it.
 
 TofDaq and IoniTOF both write ``.h5``, so the file's content decides. A file
-IoniTOF wrote goes to ``IoniconProcessor``; every other goes to
-``H5Processor``, a file TofDaq wrote on a PTR instrument and one that cannot be
-read included.
+IoniTOF wrote goes to ``IoniconProcessor``, one TofDaq wrote on Ionicon's PTR
+instrument to ``TofDaqPtrProcessor``, and every other to ``H5Processor``, one
+that cannot be read included.
 """
 
 import subprocess
@@ -20,9 +20,10 @@ from tofdaq_acquisition import write_tofdaq_file
 
 import mascope_file.io as m_io
 import mascope_file.name as m_name
-from mascope_backend.file_converter.h5_converter import H5Converter, holds_ionitof
+from mascope_backend.file_converter.h5_converter import H5Converter, processor_for
 from mascope_backend.file_converter.peak_guard import PeakDetectionGuard
-from mascope_ionicon.ionitof import is_ptr
+from mascope_ionicon.processor import IoniconProcessor
+from mascope_tofwerk.processor import H5Processor
 
 
 ionitof = ionicon_test_support()
@@ -71,7 +72,7 @@ def made(monkeypatch):
         socket_client=None, file_queue=Queue(), shutdown_event=Event()
     )
     converter.handed = []
-    for processor in (converter.tofdaq, converter.ionitof):
+    for processor in converter.processors.values():
 
         def convert(path, name=type(processor).__name__):
             converter.handed.append((name, path))
@@ -92,16 +93,17 @@ def test_an_ionitof_file_goes_to_ionicons_processor(tmp_path, made, layout):
     assert made.handed == [("IoniconProcessor", path)]
 
 
-@pytest.mark.parametrize("ptr", [False, True])
-def test_a_tofdaq_file_goes_to_tofdaqs_processor(tmp_path, made, ptr):
-    """One acquired on a PTR instrument as well: its spectra are TofDaq's."""
+@pytest.mark.parametrize(
+    "ptr, processor", [(False, "H5Processor"), (True, "TofDaqPtrProcessor")]
+)
+def test_a_tofdaq_file_goes_to_the_processor_of_its_maker(
+    tmp_path, made, ptr, processor
+):
     path = _tofdaq(tmp_path / "tof.h5", ptr=ptr)
-    with h5py.File(path, "r") as h5_file:
-        assert is_ptr(h5_file) is ptr
 
     made.convert(path)
 
-    assert made.handed == [("H5Processor", path)]
+    assert made.handed == [(processor, path)]
 
 
 def _not_hdf5(path):
@@ -149,7 +151,7 @@ def test_a_file_another_process_is_writing_is_told_all_the_same(tmp_path):
         with pytest.raises(OSError):
             h5py.File(path, "r").close()
 
-        assert holds_ionitof(str(path))
+        assert processor_for(str(path)) is IoniconProcessor
 
 
 # ---- The file in hand -------------------------------------------------------
@@ -170,10 +172,10 @@ def test_a_file_the_thread_died_of_is_handed_back(tmp_path, made, monkeypatch):
     path = _tofdaq(tmp_path / "tof.h5")
 
     def die(file_path):
-        made.tofdaq.file_to_process = file_path
+        made.processors[H5Processor].file_to_process = file_path
         raise _ThreadKilled
 
-    monkeypatch.setattr(made.tofdaq, "convert", die)
+    monkeypatch.setattr(made.processors[H5Processor], "convert", die)
     with pytest.raises(_ThreadKilled):
         made.convert(path)
 
@@ -202,10 +204,10 @@ def test_a_thread_that_dies_after_the_file_hands_nothing_back(
     path = _tofdaq(tmp_path / "tof.h5")
 
     def die(_path):
-        made.tofdaq.file_to_process = None
+        made.processors[H5Processor].file_to_process = None
         raise _ThreadKilled
 
-    monkeypatch.setattr(made.tofdaq, "convert", die)
+    monkeypatch.setattr(made.processors[H5Processor], "convert", die)
     with pytest.raises(_ThreadKilled):
         made.convert(path)
 
@@ -227,15 +229,15 @@ def test_a_worker_with_nothing_to_convert_ends_at_the_stop():
     assert not converter.is_alive()
 
 
-def test_both_processors_work_with_what_the_worker_was_given():
-    """The stop ends a wait inside either, and the guard keeps either from
+def test_every_processor_works_with_what_the_worker_was_given():
+    """The stop ends a wait inside any, and the guard keeps each from
     detecting a file's peaks while a request detects them."""
     client, queue, stop, guard = object(), Queue(), Event(), PeakDetectionGuard()
 
     converter = H5Converter(client, queue, stop, guard)
 
     assert (converter.file_queue, converter.shutdown_event) == (queue, stop)
-    for processor in (converter.tofdaq, converter.ionitof):
+    for processor in converter.processors.values():
         assert processor.socket_client is client
         assert processor.file_queue is queue
         assert processor.shutdown_event is stop
@@ -254,7 +256,8 @@ def streams(tmp_path) -> Path:
 
 def test_one_worker_converts_the_files_of_both(streams, server):
     """Through the thread's own loop and one queue. The PTR file TofDaq wrote
-    converts as any TofDaq file: it has TofDaq's format and its peaks."""
+    converts as any TofDaq file, with TofDaq's format and its peaks, and is
+    Ionicon's all the same: in its props and in what the server is sent."""
     ptr = _tofdaq(streams / "PtrTof_2026.01.01-12h00m00s_tofdaq.h5", ptr=True)
     # No background, so it is stored as a blank, which is quick
     ionicon = ionitof.write_ionitof_file(
@@ -296,6 +299,12 @@ def test_one_worker_converts_the_files_of_both(streams, server):
         "ionicon_h5",
     ]
     assert m_name.get_sample_file_type(names[0]) == "tof_h5"
+    assert [m_io.read_props(name)["vendor"] for name in names] == [
+        "IONICON Analytik",
+        "IONICON Analytik",
+    ]
+    sent = [body for route, body in server.records if route == "sample/files"]
+    assert [body["vendor"] for body in sent] == ["IONICON Analytik"] * 2
     found = m_io.load_peak_data(names[0])
     for mz in MASSES:
         assert np.abs(found.mz.values / mz - 1).min() < 2e-5
@@ -367,19 +376,19 @@ def test_a_failure_of_another_kind_keeps_its_own_words(tmp_path, server):
     assert "lacks" not in told["error"]
 
 
-def test_a_ptr_file_tofdaq_wrote_has_any_tofdaq_files_props(tmp_path):
-    """The PTR groups change nothing of what is read."""
+def test_a_ptr_file_tofdaq_wrote_differs_in_its_vendor_alone(tmp_path):
+    """The PTR groups change nothing else of what is read."""
     converter = H5Converter(
         socket_client=None, file_queue=Queue(), shutdown_event=Event()
     )
     props = []
     for folder, ptr in (("plain", False), ("ptr", True)):
         (tmp_path / folder).mkdir()
-        converter.tofdaq._per_file_cache = {}
-        converter.tofdaq.file_to_process = _tofdaq(
-            tmp_path / folder / "Tof_ambient.h5", ptr=ptr
-        )
-        props.append(converter.tofdaq._get_sample_file_props())
+        path = _tofdaq(tmp_path / folder / "Tof_ambient.h5", ptr=ptr)
+        processor = converter.processors[processor_for(path)]
+        processor.file_to_process = path
+        props.append(processor._get_sample_file_props())
 
-    assert props[0] == props[1]
+    assert (props[0].vendor, props[1].vendor) == ("TOFWERK", "IONICON Analytik")
+    assert props[0].model_copy(update={"vendor": props[1].vendor}) == props[1]
     assert props[1].polarity == "+"

@@ -1,4 +1,4 @@
-"""Converting the ``.h5`` files of IoniTOF."""
+"""Converting the ``.h5`` files of Ionicon's PTR instruments."""
 
 import logging
 from datetime import UTC, timedelta
@@ -10,18 +10,22 @@ from mascope_backend.file_converter.errors import (
     EMPTY_ACQUISITION_MESSAGE,
     EmptyAcquisitionError,
 )
-from mascope_file.name import IONICON_H5
+from mascope_file.name import IONICON, IONICON_H5
 from mascope_ionicon.ionitof import (
     Acquisition,
     get_polarity_options,
     read_acquisition,
 )
 from mascope_ionicon.metadata import get_acquisition_params
-from mascope_tofwerk.processor import TofProcessor
+from mascope_tofwerk.processor import H5Processor, TofProcessor
 from mascope_tofwerk.tofwerk import NoScansRecordedError
 
 
 _log = logging.getLogger(__name__)
+
+#: The longest model name the registration of a file takes
+#: (``SampleFileCreate.instrument_model``).
+MAX_MODEL_LENGTH = 128
 
 
 class IoniconProcessor(TofProcessor):
@@ -87,6 +91,39 @@ class IoniconProcessor(TofProcessor):
         :rtype: dict
         """
         return self._read_once()[1]
+
+    @property
+    def vendor(self) -> str:
+        """The instrument's maker: only Ionicon's are run by IoniTOF
+
+        :return: Vendor
+        :rtype: str
+        """
+        return IONICON
+
+    @property
+    def instrument_model(self) -> str | None:
+        """The instrument model, where the file's ``InstSubType`` names one.
+
+        No file with the attribute has been seen, so what it holds is not
+        certain. A text without a letter, one that only repeats the
+        ``InstrumentType``, and one that cannot be registered as a model are
+        not taken for one.
+
+        :return: The model, or None when the file names none
+        :rtype: str | None
+        """
+        instrument = self.acquisition_params.get("instrument", {})
+        model = instrument.get("subtype")
+        if (
+            model is None
+            or model == instrument["type"]
+            or len(model) > MAX_MODEL_LENGTH
+            or not model.isprintable()
+            or not any(character.isalpha() for character in model)
+        ):
+            return None
+        return model
 
     def _read_recorded_scan_times(self) -> np.ndarray:
         """The time of each recorded cycle [s] from the first one's."""
@@ -199,3 +236,21 @@ class IoniconProcessor(TofProcessor):
         :rtype: str
         """
         return self._resolve_utc_offset()[1]
+
+
+class TofDaqPtrProcessor(H5Processor):
+    """Read and process the h5 files TofDaq wrote on Ionicon's PTR instruments.
+
+    Such a file is TofDaq's in its spectra, times, calibration and polarity,
+    and is read and stored as one. Ionicon's trace groups beside them tell it
+    (:func:`mascope_ionicon.ionitof.is_ptr`).
+    """
+
+    @property
+    def vendor(self) -> str:
+        """The instrument's maker: Ionicon, whichever software ran it
+
+        :return: Vendor
+        :rtype: str
+        """
+        return IONICON

@@ -22,7 +22,7 @@ from mascope_backend.file_converter.errors import (
     UNUSABLE_SCAN_TIMES_MESSAGE,
     EmptyAcquisitionError,
 )
-from mascope_file.name import TOFWERK_H5, timestamp_from_filename
+from mascope_file.name import TOFWERK, TOFWERK_H5, timestamp_from_filename
 from mascope_signal.noise import max_peak_snr
 from mascope_tofwerk.tofwerk import (
     NoScansRecordedError,
@@ -369,6 +369,18 @@ class H5Processor(TofProcessor):
         :rtype: str
         """
         return TOFWERK_H5
+
+    @property
+    def vendor(self) -> str:
+        """The instrument's maker: TOFWERK, whose software TofDaq is
+
+        A file TofDaq wrote on another maker's instrument has a processor of
+        its own (``mascope_ionicon.processor.TofDaqPtrProcessor``).
+
+        :return: Vendor
+        :rtype: str
+        """
+        return TOFWERK
 
     @property
     def acquisition_params(self) -> dict:

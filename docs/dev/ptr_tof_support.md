@@ -219,11 +219,11 @@ What it means for the two checks and the converter:
   ptairData files have `AddTraces/PTR-Instrument`. File B has no `PTR-Reaction`, and the
   primary-ion tables change name between layouts, so neither can be the test. Root attributes
   cannot either, since a file can lose them.
-* **The converter has no third case.** These files go to `H5Processor`, which reads their
-  spectra, times, calibration and polarity as they are, and converts them as any TofDaq file
-  (MAS-1603). Only the vendor (MAS-1604) and the PTR metadata (MAS-1963) differ. A file without
-  its attributes is refused, as a TOFWERK file without them is, with a message that names each
-  one that is missing.
+* **The converter reads them as TofDaq files.** `TofDaqPtrProcessor`, a subclass of `H5Processor`,
+  reads their spectra, times, calibration and polarity as they are, and converts them as any TofDaq
+  file (MAS-1603). Only the vendor (MAS-1604) and the PTR metadata (MAS-1963) differ. A file
+  without its attributes is refused, as a TOFWERK file without them is, with a message that names
+  each one that is missing.
 
 ptairMS also shows two things of IoniTOF's acquisition layout that file A does not. It handles
 an empty `CALdata/Spectrum` by solving `(a, b)` from the first two points of `CALdata/Mapping`
@@ -346,9 +346,10 @@ memory. A five-cycle copy of file B compresses to about 530 kB
   (`server/backend/src/mascope_backend/file_converter/service.py`) watches `*.h5` for
   `H5Converter` (`h5_converter.py` beside it) and `*.raw` for `RawProcessor`. `H5Converter` looks
   into each file and converts it with `IoniconProcessor`
-  (`libraries/ionicon/src/mascope_ionicon/processor.py`) when `is_ionitof` says so, else with
-  `H5Processor` (`libraries/tofwerk/src/mascope_tofwerk/processor.py`). What the two share is in
-  `TofProcessor`, beside the second (MAS-1603).
+  (`libraries/ionicon/src/mascope_ionicon/processor.py`) when `is_ionitof` says so, with
+  `TofDaqPtrProcessor` beside it when only `is_ptr` does (MAS-1604), else with
+  `H5Processor` (`libraries/tofwerk/src/mascope_tofwerk/processor.py`). What they share is in
+  `TofProcessor`, beside the last (MAS-1603).
 * **The class is a two-valued string.** `instrument_type` is `tof` or `orbi`, from
   `INSTRUMENT_TYPE_BY_EXTENSION` (`libraries/file/src/mascope_file/name.py`), and code branches
   on it in about 60 places:
@@ -376,9 +377,12 @@ memory. A five-cycle copy of file B compresses to about 530 kB
 * **TOF units.** The TOFWERK reader returns ions per second per time bin.
   `SampleFileProps.sample_interval` is in nanoseconds, and a TOF peak's area is the sum of its
   bins times `sample_interval` (`mascope_signal.fitting.calculate_peak_area`).
-* **The vendor comes from the class:** `VENDOR_BY_TYPE` in
-  `server/backend/src/mascope_backend/api/new/instruments/registry.py` would record an Ionicon
-  instrument as TOFWERK.
+* **The vendor is a prop each processor sets** (MAS-1604), and `record_instrument_seen` in
+  `server/backend/src/mascope_backend/api/new/instruments/registry.py` writes it to the
+  instrument's row, which keeps the first one it is given. It used to follow from the class, so
+  an instrument of Ionicon's whose TofDaq files were registered then stays TOFWERK's.
+* **The model is `InstSubType`** where an IoniTOF file has it and it names one (MAS-1604). Files
+  A and B have none, so what it holds is to be checked on untouched files (MAS-1618).
 * **No PTR concepts.** There is no H3O+ mode or reagent profile; the hydronium cluster series
   is listed only as air cations in `libraries/tools/src/mascope_tools/composition/reagents.py`.
   Nothing reads drift-tube conditions, transmission or primary-ion normalisation, and TOF
@@ -543,14 +547,13 @@ Out of scope here, possible follow-ups:
   third-party tool. MAS-1618 checks the reader on untouched files from MAS-1596; a layout it
   does not know is one more accessor (MAS-1599).
 * **PTR files written through TofDaq exist.** All thirteen files of the public ptairData package
-  have TofDaq's spectra and Ionicon's PTR groups (section 2.6, MAS-1894). The TOFWERK reader
-  reads one that has kept its attributes, and `H5Processor` converts it. It records it as
-  TOFWERK's and leaves its PTR metadata in the file: `is_ptr` (MAS-1599) tells such a file for
-  MAS-1604, which sets the vendor, and MAS-1963, which reads the metadata. Two things are not
-  known. No untouched file has been seen, so the reading of real spectra in ions
-  is unchecked. And the file that kept its settings has TofDaq recalibrating every 60 writes,
-  which none of these short files reaches: a longer one may carry an axis that moves within the
-  file (section 2.7), which `H5Processor` does not follow.
+  have TofDaq's spectra and Ionicon's PTR groups (section 2.6, MAS-1894). The TOFWERK reader reads
+  one that has kept its attributes, and `TofDaqPtrProcessor` converts it. It records it as
+  Ionicon's (MAS-1604) and leaves its PTR metadata in the file, for MAS-1963. Two things are not
+  known. No untouched file has been seen, so the reading of real spectra in ions is unchecked. And
+  the file that kept its settings has TofDaq recalibrating every 60 writes, which none of these
+  short files reaches: a longer one may carry an axis that moves within the file (section 2.7),
+  which the processor does not follow.
 * **Counts per cycle or per second.** Section 2.4 takes the intensities as counts per cycle, and
   the reader divides them by the cycle length. Files A and B have 1 s cycles, where the two are
   the same number, so neither shows it, and what file B's `CPS` attribute (1) means is not known.

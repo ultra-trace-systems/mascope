@@ -59,7 +59,11 @@ async def _row(async_session_factory, name: str) -> Instrument:
 async def test_a_registered_file_fills_the_row(async_session_factory, name):
     async with async_session_factory() as session:
         instrument_id = await record_instrument_seen(
-            session, name, instrument_type="orbi", model="Orbitrap Exploris 120"
+            session,
+            name,
+            instrument_type="orbi",
+            vendor="Thermo Fisher Scientific",
+            model="Orbitrap Exploris 120",
         )
         await session.commit()
 
@@ -79,14 +83,18 @@ async def test_a_later_file_keeps_the_id_and_what_it_does_not_report(
     """A file converted before the model was read cannot erase it."""
     async with async_session_factory() as session:
         first = await record_instrument_seen(
-            session, name, instrument_type="orbi", model="Q Exactive"
+            session,
+            name,
+            instrument_type="orbi",
+            vendor="Thermo Fisher Scientific",
+            model="Q Exactive",
         )
         await session.commit()
     seen_first = (await _row(async_session_factory, name)).last_seen_utc
 
     async with async_session_factory() as session:
         again = await record_instrument_seen(
-            session, name, instrument_type="tof", model=None
+            session, name, instrument_type="tof", vendor="TOFWERK", model=None
         )
         await session.commit()
 
@@ -94,8 +102,8 @@ async def test_a_later_file_keeps_the_id_and_what_it_does_not_report(
     assert again == first
     assert row.model == "Q Exactive"
     assert row.cv_term == "MS:1001911"
-    # The class is the instrument's: a second file does not overwrite it,
-    # nor the vendor that follows from it.
+    # The class and the vendor are the instrument's: a second file does not
+    # overwrite them.
     assert row.instrument_type == "orbi"
     assert row.vendor == "Thermo Fisher Scientific"
     assert row.last_seen_utc > seen_first
@@ -177,7 +185,9 @@ async def test_a_mention_touches_nothing_on_a_row_that_exists(
     async_session_factory, name
 ):
     async with async_session_factory() as session:
-        seen = await record_instrument_seen(session, name, instrument_type="tof")
+        seen = await record_instrument_seen(
+            session, name, instrument_type="tof", vendor="TOFWERK"
+        )
         await session.commit()
     before = await _row(async_session_factory, name)
 
@@ -199,36 +209,119 @@ async def test_no_name_is_no_instrument(async_session_factory, blank):
         assert await record_instrument_seen(session, blank) is None
 
 
-@pytest.mark.asyncio
-async def test_registering_a_file_links_it_and_records_the_model(
-    async_session_factory, name, monkeypatch
-):
-    """The converter's registration is what fills the row on ingest."""
+@pytest.fixture
+def register(name, monkeypatch):
+    """Registers a file of the instrument, as the converter does."""
     monkeypatch.setattr(sample_files_controller, "emit_record_created", AsyncMock())
     monkeypatch.setattr(
         sample_files_controller, "create_acquisition_datasets", AsyncMock()
     )
-    created = await sample_files_controller.create_sample_file(
-        SampleFileCreate(
-            filename=f"{name}_2026.10.27-12h00m00s_registry",
-            instrument=name,
-            instrument_type="orbi",
-            instrument_model="Orbitrap Exploris 240",
-            datetime=datetime(2026, 10, 27, 12, 0),
-            datetime_utc=datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc),
-            length=60.0,
-            range=[40.0, 500.0],
-            polarity="+",
-        ),
-        BackgroundTasks(),
+
+    async def post(**fields) -> dict:
+        return await sample_files_controller.create_sample_file(
+            SampleFileCreate(
+                filename=f"{name}_2026.10.27-12h00m00s_registry",
+                instrument=name,
+                datetime=datetime(2026, 10, 27, 12, 0),
+                datetime_utc=datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc),
+                length=60.0,
+                range=[40.0, 500.0],
+                polarity="+",
+                **fields,
+            ),
+            BackgroundTasks(),
+        )
+
+    return post
+
+
+@pytest.mark.asyncio
+async def test_registering_a_file_links_it_and_records_the_model(
+    async_session_factory, name, register
+):
+    """The converter's registration is what fills the row on ingest."""
+    created = await register(
+        instrument_type="orbi",
+        vendor="Thermo Fisher Scientific",
+        instrument_model="Orbitrap Exploris 240",
     )
 
     row = await _row(async_session_factory, name)
     assert created["data"]["instrument_id"] == row.instrument_id
+    assert row.vendor == "Thermo Fisher Scientific"
     assert row.model == "Orbitrap Exploris 240"
     assert row.cv_term == "MS:1003094"
     assert row.instrument_type == "orbi"
-    assert "instrument_model" not in created["data"]
+    assert not {"vendor", "instrument_model"} & set(created["data"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "term"), [("PTR-TOF 8000", "MS:1003550"), ("model Y", None), (None, None)]
+)
+async def test_a_first_ionicon_file_makes_an_ionicon_instrument(
+    async_session_factory, name, register, model, term
+):
+    await register(
+        instrument_type="tof", vendor="IONICON Analytik", instrument_model=model
+    )
+
+    row = await _row(async_session_factory, name)
+    assert row.instrument_type == "tof"
+    assert row.vendor == "IONICON Analytik"
+    assert (row.model, row.cv_term) == (model, term)
+
+
+@pytest.mark.asyncio
+async def test_a_first_file_fills_the_row_a_mention_made(
+    async_session_factory, name, register
+):
+    """On ingest the row is there before the file: the converter posts the
+    instrument function first, and that makes it."""
+    async with async_session_factory() as session:
+        mentioned = await instrument_id_for(session, name)
+        await session.commit()
+
+    await register(
+        instrument_type="tof",
+        vendor="IONICON Analytik",
+        instrument_model="PTR-TOF 8000",
+    )
+
+    row = await _row(async_session_factory, name)
+    assert row.instrument_id == mentioned
+    assert row.instrument_type == "tof"
+    assert row.vendor == "IONICON Analytik"
+    assert (row.model, row.cv_term) == ("PTR-TOF 8000", "MS:1003550")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("instrument_type", "props", "vendor"),
+    [
+        ("tof", {"vendor": "IONICON Analytik"}, "IONICON Analytik"),
+        ("tof", {"source_format": "ionicon_h5"}, "IONICON Analytik"),
+        ("tof", {}, "TOFWERK"),
+        ("tof", None, "TOFWERK"),
+        ("orbi", None, "Thermo Fisher Scientific"),
+    ],
+)
+async def test_a_registration_without_a_vendor_takes_it_from_the_props(
+    async_session_factory, name, register, monkeypatch, instrument_type, props, vendor
+):
+    """A converter that predates the field sends none."""
+
+    def read_props(filename):
+        assert filename.startswith(f"{name}_")
+        if props is None:
+            raise FileNotFoundError(filename)
+        return props
+
+    monkeypatch.setattr(sample_files_controller, "read_props", read_props)
+
+    await register(instrument_type=instrument_type)
+
+    assert (await _row(async_session_factory, name)).vendor == vendor
 
 
 @pytest.mark.asyncio

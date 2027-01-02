@@ -9,8 +9,8 @@ Two ways in, by what the writer knows:
 
 - :func:`record_instrument_seen` when a file of the instrument is registered.
   The file is the evidence: it fills what the reader reported (the class, the
-  model, and the model's PSI-MS term from ``mascope_backend.vocabulary``) and
-  moves ``last_seen_utc``.
+  vendor, the model, and the model's PSI-MS term from
+  ``mascope_backend.vocabulary``) and moves ``last_seen_utc``.
 - :func:`instrument_id_for` everywhere else - a dataset, a mode's scope, a
   paired device, a notification, a method binding, an instrument function.
   Those name an instrument without being evidence of it, so they only make
@@ -29,11 +29,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mascope_backend import vocabulary
 from mascope_backend.db import Instrument
 from mascope_backend.db.id import gen_id
+from mascope_file.name import (
+    THERMO_RAW,
+    TOFWERK_H5,
+    VENDOR_BY_SOURCE_FORMAT,
+)
 
 
-#: The maker of the data system each reader reads, by instrument class: a
-#: ``.raw`` file is Thermo's format and a ``.h5`` TofDaq file TOFWERK's.
-VENDOR_BY_TYPE = {"orbi": "Thermo Fisher Scientific", "tof": "TOFWERK"}
+#: The source format of a file whose props record none, by instrument class:
+#: only Thermo's and TofDaq's files were converted before it was recorded.
+_UNRECORDED_FORMAT = {"orbi": THERMO_RAW, "tof": TOFWERK_H5}
 
 
 def _named(name: str | None) -> bool:
@@ -59,6 +64,27 @@ def model_in_props(props: dict | None) -> str | None:
     if isinstance(model, str) and model.strip():
         return model.strip()
     return None
+
+
+def vendor_in_props(props: dict | None, instrument_type: str | None) -> str | None:
+    """The maker of the instrument a file was measured on, by the file's props.
+
+    :param props: The sample file's ``.props``, None when there are none.
+    :param instrument_type: The file's class, which says what format a file
+        whose props record none has.
+    :return: ``vendor``, else the one ``source_format`` implies; None for a
+        file of an unknown class whose props name neither.
+    :rtype: str | None
+    """
+    if not isinstance(props, dict):
+        props = {}
+    vendor = props.get("vendor")
+    if isinstance(vendor, str) and vendor.strip():
+        return vendor.strip()
+    source_format = props.get("source_format") or _UNRECORDED_FORMAT.get(
+        instrument_type or ""
+    )
+    return VENDOR_BY_SOURCE_FORMAT.get(source_format)
 
 
 async def instrument_id_for(session: AsyncSession, name: str | None) -> str | None:
@@ -95,17 +121,18 @@ async def record_instrument_seen(
     name: str | None,
     *,
     instrument_type: str | None = None,
+    vendor: str | None = None,
     model: str | None = None,
 ) -> str | None:
     """Make or touch the row of the instrument a registered file names.
 
-    What the row does not know yet the file fills: the class, and the vendor
-    that follows from it. A model the file reports replaces the one the row
+    What the row does not know yet the file fills: the class and the vendor.
+    A model the file reports replaces the one the row
     holds, and a file that reports none leaves it, so a file converted before
     the model was read cannot erase it. ``cv_term`` follows the model it
     stands beside: the accession ``vocabulary.instrument_model_term`` gives
-    it, NULL for a model the vocabulary has no term for (a family name, a
-    TOF), never a nearby one. The row holds the accession alone; its name
+    it, NULL for a model the vocabulary has no term for (a family name, most
+    TOFs), never a nearby one. The row holds the accession alone; its name
     and every other term stay in the vocabulary. ``last_seen_utc`` moves to
     now.
 
@@ -113,6 +140,8 @@ async def record_instrument_seen(
         transaction and locked until it ends, which on registration is short.
     :param name: The instrument's name, as the file's name spells it.
     :param instrument_type: The class the reader read the file as.
+    :param vendor: The instrument's maker by the file's content, None for
+        none.
     :param model: The model the reader reported, None for none.
     :return: The row's id, or None for no name.
     """
@@ -125,7 +154,7 @@ async def record_instrument_seen(
         instrument_id=gen_id(16),
         name=name,
         instrument_type=instrument_type,
-        vendor=VENDOR_BY_TYPE.get(instrument_type or ""),
+        vendor=vendor or None,
         model=model,
         cv_term=term.accession if term else None,
         created_utc=now,
