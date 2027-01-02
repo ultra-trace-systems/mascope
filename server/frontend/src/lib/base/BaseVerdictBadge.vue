@@ -192,7 +192,7 @@ const tooltip = computed(() => {
   cursor: default;
 }
 /* Borrowed from the batch level: the batch's mark at the icon's upper right,
-   at 9 px, the one difference from a verdict the row owns. */
+   at the small size, the one difference from a verdict the row owns. */
 .verdict-icon.inherited,
 .verdict-face.inherited {
   position: relative;
@@ -204,13 +204,13 @@ const tooltip = computed(() => {
 }
 .batch-mark {
   position: absolute;
-  top: -4px;
-  right: -6px;
-  font-size: 9px;
+  top: -6px;
+  right: -8px;
+  font-size: var(--text-sm);
   line-height: 1;
 }
 .verdict-face.inherited {
-  margin-right: 4px;
+  margin-right: 6px;
 }
 .verdict-icon.confirmed {
   color: var(--state-success);

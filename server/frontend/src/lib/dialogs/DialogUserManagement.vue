@@ -292,7 +292,7 @@ watch(visible, (open) => {
               class="col"
               style="gap: 0; width: min-content; align-items: flex-start"
             >
-              <span style="text-align: left; font-size: smaller; opacity: 0.7"
+              <span style="text-align: left; font-size: var(--text-sm); opacity: 0.7"
                 >Temporary password:</span
               >
               <BaseCopyableField :field="password" @copy="reset" />
@@ -312,9 +312,11 @@ watch(visible, (open) => {
                 :style="{ opacity: data.mfa_enabled ? 1 : 0.35 }"
                 v-tooltip.bottom="twoFactorDisplay(data).tooltip"
               />
-              <span v-if="twoFactorDisplay(data).label" style="font-size: smaller; opacity: 0.7">{{
-                twoFactorDisplay(data).label
-              }}</span>
+              <span
+                v-if="twoFactorDisplay(data).label"
+                style="font-size: var(--text-sm); opacity: 0.7"
+                >{{ twoFactorDisplay(data).label }}</span
+              >
               <!-- Hidden rather than disabled when there is nothing to clear,
                    on the caller's own row (clearing your own factor would be a
                    bypass, not a recovery), and on rows the caller's role cannot
@@ -449,7 +451,7 @@ watch(visible, (open) => {
            a toast: it has to stay on screen long enough to be copied. -->
       <template v-if="createdPassword">
         <div class="col" style="gap: 0.25rem; align-items: flex-start; margin-top: 2rem">
-          <span style="font-size: smaller; opacity: 0.7">Temporary password:</span>
+          <span style="font-size: var(--text-sm); opacity: 0.7">Temporary password:</span>
           <BaseCopyableField :field="createdPassword" @copy="reset" />
           <span class="temporary-password-note">
             Share it with the new user - it is shown only once, and they must set their own password
@@ -506,7 +508,7 @@ watch(visible, (open) => {
   max-width: 220px;
   white-space: normal;
   text-align: left;
-  font-size: smaller;
+  font-size: var(--text-sm);
   opacity: 0.6;
   margin-top: 0.35rem;
 }

@@ -134,11 +134,11 @@ const hint = computed(() => {
   gap: 0.3rem;
 }
 .claim-label {
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
   opacity: 0.8;
 }
 .claim-means {
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   opacity: 0.7;
 }
 .claim-option {
@@ -149,11 +149,11 @@ const hint = computed(() => {
 }
 .claim-level {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   opacity: 0.7;
 }
 .claim-hint {
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   opacity: 0.7;
 }
 </style>

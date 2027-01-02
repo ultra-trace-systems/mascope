@@ -97,7 +97,7 @@ const warning = computed(() => continuityWarning(props.row))
 .warning,
 .note {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
 }
 .note {
   opacity: 0.75;
@@ -109,7 +109,7 @@ const warning = computed(() => continuityWarning(props.row))
 }
 .pairs {
   border-collapse: collapse;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 .pairs th {
   text-align: left;
@@ -128,7 +128,7 @@ const warning = computed(() => continuityWarning(props.row))
   opacity: 0.75;
 }
 .co-variation {
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
 }
 .grade-cell.red,
 .grade.red {

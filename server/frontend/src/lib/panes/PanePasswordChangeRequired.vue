@@ -189,7 +189,7 @@ const submit = async () => {
 
 .token-note {
   margin-top: 1.5rem;
-  font-size: 0.8em;
+  font-size: var(--text-sm);
   opacity: 0.6;
   text-align: center;
 }

@@ -78,7 +78,7 @@ const readingText = (reading) => markOf(reading.id).tooltip(reading.record)
 }
 .text {
   padding-top: 0.15rem;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   line-height: 1.35;
   white-space: pre-line;
 }

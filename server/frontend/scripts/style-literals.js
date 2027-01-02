@@ -5,7 +5,8 @@
 // token as their files are touched (docs/dev/frontend_design_system.md,
 // sections 1 and 4), and tests/unit/style-literals.spec.js holds every file's
 // count to its entry in tests/unit/style-literals.baseline.json, so the counts
-// can only fall.
+// can only fall. A font-size literal under the scale's 11px floor fails that
+// spec whatever its file's count (`belowFloor`).
 //
 //   node scripts/style-literals.js           print the totals
 //   node scripts/style-literals.js --write   rewrite the baseline from the count
@@ -109,6 +110,48 @@ export function isFontSizeLiteral(value) {
   const v = value.replace(/!important\s*$/i, '').trim()
   if (!v) return false
   return !v.includes('var(') && !KEYWORDS.has(v.toLowerCase())
+}
+
+/** The base every rem is of (`html` in src/style.css), and the smallest text. */
+export const BASE_PX = 13
+export const FLOOR_PX = 11
+
+// A length's pixels per unit, and the keywords' sizes. What is relative to the
+// parent (`em`, `%`, `smaller`) is read on the base, the size it has where
+// nothing around it is smaller.
+const UNIT_PX = { px: 1, pt: 4 / 3, rem: BASE_PX, em: BASE_PX, '%': BASE_PX / 100 }
+const KEYWORD_PX = { 'xx-small': 9, 'x-small': 10, smaller: BASE_PX / 1.2 }
+
+/**
+ * The size in pixels of a font-size literal, or null for what this does not
+ * read: a token, a keyword above the floor, an expression.
+ */
+export function fontSizePx(value) {
+  const v = value
+    .replace(/!important\s*$/i, '')
+    .trim()
+    .toLowerCase()
+  if (Object.hasOwn(KEYWORD_PX, v)) return KEYWORD_PX[v]
+  const length = v.match(/^(\d+\.?\d*|\.\d+)(px|pt|rem|em|%)$/)
+  return length ? Number(length[1]) * UNIT_PX[length[2]] : null
+}
+
+/** The font-size literals of one file's text that are under the floor. */
+export function belowFloor(source, { isVue = false } = {}) {
+  return declarations(cssText(source, isVue))
+    .filter(({ property, value }) => property === 'font-size' && fontSizePx(value) !== null)
+    .filter(({ value }) => fontSizePx(value) < FLOOR_PX)
+    .map(({ value }) => value)
+}
+
+/** Every font-size literal under the floor below `dir`, as { path, value }. */
+export function treeBelowFloor(dir = SRC) {
+  return styleSources(dir).flatMap((path) =>
+    belowFloor(readFileSync(path, 'utf8'), { isVue: path.endsWith('.vue') }).map((value) => ({
+      path: relative(dir, path).split(sep).join('/'),
+      value
+    }))
+  )
 }
 
 /** True for a spacing value that holds a px, rem or em length. */

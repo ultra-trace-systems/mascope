@@ -1368,7 +1368,7 @@ watch(
                         opacity: 0.5;
                         font-style: italic;
                         max-width: 250px;
-                        font-size: smaller;
+                        font-size: var(--text-sm);
                         text-align: right;
                       `"
                     >
@@ -1823,7 +1823,7 @@ watch(
                       opacity: 0.5,
                       fontStyle: 'italic',
                       maxWidth: '250px',
-                      fontSize: 'smaller',
+                      fontSize: 'var(--text-sm)',
                       textAlign: 'right'
                     }"
                   >
@@ -1853,7 +1853,7 @@ watch(
                       opacity: 0.5,
                       fontStyle: 'italic',
                       maxWidth: '250px',
-                      fontSize: 'smaller',
+                      fontSize: 'var(--text-sm)',
                       textAlign: 'right'
                     }"
                   >
@@ -1973,13 +1973,13 @@ watch(
 .anchors-arrived {
   margin: 0.25rem 0 0;
   max-width: 500px;
-  font-size: smaller;
+  font-size: var(--text-sm);
 }
 /* The one line under the changes heading that says what the mark does. */
 .optional-anchor-hint {
   margin: -0.5rem 0 0.5rem;
   max-width: 500px;
-  font-size: smaller;
+  font-size: var(--text-sm);
   opacity: 0.7;
 }
 

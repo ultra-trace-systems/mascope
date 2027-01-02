@@ -106,20 +106,20 @@ const listingColumn = useLedgerListing()
   max-width: 6rem;
 }
 .listing-source {
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
   opacity: 0.6;
 }
 /* Which candidate the name is: the target's declaration, in the voice of the
    inspector's key. */
 .listing-label {
-  font-size: 0.7rem;
+  font-size: var(--text-sm);
   opacity: 0.6;
 }
 .listing-tag {
   padding: 0 0.3rem;
   border: 1px solid var(--p-content-border-color, #e3e6ec);
   border-radius: 0.25rem;
-  font-size: 0.7rem;
+  font-size: var(--text-sm);
   opacity: 0.8;
 }
 </style>

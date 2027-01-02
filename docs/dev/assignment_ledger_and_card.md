@@ -180,19 +180,19 @@ list read. The content is a component of its own, for the batch row's card to re
   the brightest sample's intensity. A sort the user picked is remembered per scope, as
   `ledgerSort.js` does now.
 - Narrow columns drop cells in order, by container query on the ledger's own width,
-  the least needed first: the Level column (1060 px or less), then Samples (960 px),
-  then Across the batch (880 px), then Intensity's bar (680 px). The m/z, the compound,
+  the least needed first: the Level column (1080 px or less), then Samples (980 px),
+  then Across the batch (900 px), then Intensity's bar (710 px). The m/z, the compound,
   the ion, the number, the tier and the level stay in every width.
 - Two cells narrow rather than drop (the plan owner, 2026-11-27, MAS-1310):
-  - at 720 px, after Across the batch, a tier chip shows its dot alone. The word leaves
+  - at 770 px, after Across the batch, a tier chip shows its dot alone. The word leaves
     sight only: it stays the chip's accessible name, and the chip's hover names the tier
     first. The Tier column's 7 rem minimum width goes with it. A role chip has no dot
     and keeps its word; the cap mark, the hand and isotopologue marks and the level's
     chips stay;
-  - at 720 px too, the Tier header's *provisional* mark shows an asterisk in place of
+  - at 770 px too, the Tier header's *provisional* mark shows an asterisk in place of
     its word (the plan owner, 2026-11-28), the word kept as its accessible name and the
     hover explaining it, so the header holds the column no wider than its cells;
-  - at 680 px, with the bar, the Intensity column's 7 rem minimum width goes, and its
+  - at 710 px, with the bar, the Intensity column's 7 rem minimum width goes, and its
     header shows *Int.*, the full label kept as its accessible name and its hover, so
     the column is as narrow as its number. Measured on the demo: the minimum width held
     the sample scope's column, the header *Max intensity* the batch scope's, and once
@@ -201,31 +201,35 @@ list read. The content is a component of its own, for the batch row's card to re
   an inline style cannot be lowered by a container query.
 - The row fits its pane, its actions in full, in a window of 1280 px and up at the usual
   split (the plan owner, 2027-01-01, MAS-1791). The widths above are measured for it on
-  the demo's two batches, the actions column holding two buttons. At 1280 px the ledger
+  the demo's two batches, the actions column holding two buttons, and were measured again
+  with no text under 11 px (MAS-2020). At 1280 px the ledger
   was 483 px wide (468 in the ledger-first main area), and with every cell above gone the row still took 631, so more gives
   way without a cell dropping:
-  - from 880 px the copy button beside a formula, hidden until the formula is hovered,
+  - from 900 px the copy button beside a formula, hidden until the formula is hovered,
     holds no width of its own (34 px a row);
-  - from 630 px the **Ion** cell's text is cut with an ellipsis, its full ion on hover,
-    down to the column's own 5 rem minimum width. The `×N` pill beside it stays whole;
-  - from 550 px the cells' side padding narrows to `--space-tight`, the formula is set at
-    `--text-sm` and cut past about 13 characters, and a list's name is cut at 8 rem, each whole on hover.
+  - from 670 px the **Ion** cell's text is cut with an ellipsis, its full ion on hover,
+    down to the column's 5 rem minimum width. The `×N` pill beside it stays whole;
+  - from 600 px the cells' side padding narrows to `--space-tight`, the m/z and the
+    formula are set at `--text-sm`, the formula is cut past about 12 characters and a
+    list's name at 8 rem, each whole on hover. The m/z, Ion, verdict and actions columns
+    give up their minimum widths.
     With listed names written in full the name has those 8 rem to itself: its list is
     left to the hover.
 - Under a lens (3.5) the ledger's first column is the lens's **Channel** or **Step**,
-  and every step above comes 96 px sooner, in the same order: the Level column at
-  1156 px, Samples at 1056, Across the batch at 976, the tier's word at 816, the bar at
-  776 (MAS-1498). 96 px is the channel lens's column measured on the demo with its labels
-  alone (91 px; a series lens's Step column took 65). The lens column comes before
-  any of them: from 1156 px the note under a label that differs from its group shows
-  only *differs*, its hover giving the rest, and at 776 px the label itself is cut
+  and every step above comes 104 px sooner, in the same order: the Level column at
+  1184 px, Samples at 1084, Across the batch at 1004, the tier's word at 874, the bar at
+  814 (MAS-1498). 104 px is the channel lens's column measured on the demo with its labels
+  alone; a series lens's Step column takes less. The lens column comes before
+  any of them: from 1184 px the note under a label that differs from its group shows
+  only *differs*, its hover giving the rest, and at 814 px the label itself is cut
   with an ellipsis, its full text on hover, and the column's 5 rem minimum width goes.
   `.ledger` carries `under-lens` while a lens is open, so these rules stay in
   `narrow.css`; without a lens the widths are the ones above.
 - Under a lens the ion's cut, decided first for it (the plan owner, 2026-12-04, MAS-1537),
-  comes at 726 px and the last step at 646. A recorded limit: in a 1280 px window a channel
-  lens still takes 30 to 42 px more than its pane; from 1440 px it fits. Hiding the row
-  actions, or cutting the ion further, was set aside.
+  comes at 774 px and the last step at 704. With it a channel lens fits the
+  497 px the ledger has in a 1280 px window (MAS-2020). A ledger dragged narrower still
+  scrolls sideways: at 468 px a channel lens takes about 20 px more. Hiding the row
+  actions was set aside.
 - The level leaves with the tier, never first. It is what a reader may state of a row,
   and the tier alone is not a result (the plan owner, 2026-11-24). So where the Level
   column drops, its chips show compact beside the tier chip in the Tier cell, the
@@ -769,7 +773,7 @@ reading's id, glyph, tone rule, label and tooltip. One component,
 - The level keeps its three tokens.
 - A verdict shows nothing until someone judges. A batch-level verdict reaching a sample
   is the same icon with a small batch mark at its upper right (the `#` the breadcrumb uses
-  for a batch, at 9 px). It is never dashed.
+  for a batch, at 11 px). It is never dashed.
 
 **Single meanings, enforced:**
 

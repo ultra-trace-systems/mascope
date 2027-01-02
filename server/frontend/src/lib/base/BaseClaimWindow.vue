@@ -79,7 +79,7 @@ watch(value, (next) => (model.value = next), { immediate: true })
   gap: 0.3rem;
 }
 .claim-label {
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
   opacity: 0.8;
 }
 .claim-end {
@@ -90,7 +90,7 @@ watch(value, (next) => (model.value = next), { immediate: true })
   font-size: 0.85rem;
 }
 .claim-hint {
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   opacity: 0.7;
 }
 </style>

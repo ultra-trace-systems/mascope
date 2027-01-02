@@ -380,12 +380,12 @@ async function retract() {
   font-family: var(--font-mono);
 }
 .detail {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.75;
 }
 .scope {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
   opacity: 0.8;
 }
 .current {
@@ -403,11 +403,11 @@ async function retract() {
   border-radius: 4px;
 }
 .stale-text {
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
   color: var(--state-warning);
 }
 .hint {
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
   opacity: 0.8;
 }
 .hint.changed {
@@ -418,7 +418,7 @@ async function retract() {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  font-size: 0.78rem;
+  font-size: var(--text-sm);
   opacity: 0.7;
 }
 /* Held at the top of the form when it is too tall for the window and its

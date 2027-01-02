@@ -299,13 +299,13 @@ const {
 .anchor-verdict-face {
   position: relative;
   display: inline-flex;
-  margin-right: 4px;
+  margin-right: 6px;
 }
 .anchor-verdict-face .batch-mark {
   position: absolute;
-  top: -4px;
-  right: -6px;
-  font-size: 9px;
+  top: -6px;
+  right: -8px;
+  font-size: var(--card-text-sm);
   line-height: 1;
 }
 /* Confirm, Reject and Unsure share equal width: equal prominence, since a

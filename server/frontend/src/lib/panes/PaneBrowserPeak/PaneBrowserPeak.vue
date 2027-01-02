@@ -311,7 +311,7 @@ onBeforeUnmount(() => {
 
 .formula {
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -319,7 +319,7 @@ onBeforeUnmount(() => {
 
 .source-icon {
   opacity: 0.5;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 
 .empty {
@@ -329,7 +329,7 @@ onBeforeUnmount(() => {
 .tier-summary {
   display: inline-flex;
   gap: 0.25rem;
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
 }
 
 .tier-stat {

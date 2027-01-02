@@ -1911,7 +1911,7 @@ watch(
 }
 .ion {
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
 }
 /* The xN pill: how many channels of the batch read the neutral. */
 .channel-pill {
@@ -1924,7 +1924,7 @@ watch(
   background: transparent;
   color: var(--p-text-muted-color);
   font: inherit;
-  font-size: 0.68rem;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   cursor: pointer;
@@ -1961,7 +1961,7 @@ watch(
   border-radius: 4px;
   background: none;
   font: inherit;
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   color: var(--p-text-muted-color);
   cursor: pointer;

@@ -1821,13 +1821,13 @@ const HEADERS = {
 .line-tag {
   margin-left: 0.35rem;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   color: var(--p-text-muted-color);
   white-space: nowrap;
 }
 .mech {
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   opacity: 0.85;
   white-space: nowrap;
 }
@@ -1843,7 +1843,7 @@ const HEADERS = {
   background: transparent;
   color: var(--p-text-muted-color);
   font: inherit;
-  font-size: 0.68rem;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }

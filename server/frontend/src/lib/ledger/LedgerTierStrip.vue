@@ -211,7 +211,7 @@ const barLabel = computed(() =>
 }
 :slotted(.tier-stat),
 .tier-stat {
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
   padding: 0.15rem 0.5rem;
   border-radius: 100px;
   border: 1px solid var(--p-content-border-color, #e3e6ec);
@@ -260,7 +260,7 @@ const barLabel = computed(() =>
   color: var(--role-reagent);
 }
 .engine-view-label {
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
   font-style: italic;
   opacity: 0.7;
 }

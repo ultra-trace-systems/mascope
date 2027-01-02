@@ -250,10 +250,10 @@ const autoTooltip = computed(() => {
   white-space: nowrap;
 }
 
-/* The cap's mark, in the chip's own colour, a step smaller than its word. */
+/* The cap's mark, in the chip's own colour, at its word's size. */
 .cap-mark {
   margin-left: 0.15rem;
-  font-size: 10px;
+  font-size: var(--text-sm);
 }
 
 /* An engine's own tier, beside this server's: the chip's colour on its

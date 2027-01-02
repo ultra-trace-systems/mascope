@@ -55,7 +55,7 @@ function pick(option, clearable) {
   gap: 0.35rem;
 }
 .menu-label {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   opacity: 0.75;
 }
 .menu-chips {
@@ -64,7 +64,7 @@ function pick(option, clearable) {
   gap: 0.3rem;
 }
 .menu-chip {
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
   padding: 0.15rem 0.5rem;
   border-radius: 100px;
   border: 1px solid var(--p-content-border-color, #e3e6ec);

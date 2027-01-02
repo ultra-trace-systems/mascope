@@ -127,18 +127,18 @@ const autoTooltip = computed(() =>
   font-weight: 600;
   line-height: 1.4;
 }
-/* From the batch: its mark at the chip's upper right, at 9 px, as an inherited
-   verdict wears it (BaseVerdictBadge); the one difference from a level the
-   sample's own run or verdict states. */
+/* From the batch: its mark at the chip's upper right, at the small size, as an
+   inherited verdict wears it (BaseVerdictBadge); the one difference from a
+   level the sample's own run or verdict states. */
 .level-tag.from-batch {
   position: relative;
-  margin-right: 5px;
+  margin-right: 7px;
 }
 .batch-mark {
   position: absolute;
-  top: -4px;
-  right: -6px;
-  font-size: 9px;
+  top: -6px;
+  right: -8px;
+  font-size: var(--text-sm);
   line-height: 1;
 }
 /* An engine's own level, beside the members': the border and the word, with

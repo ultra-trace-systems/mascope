@@ -324,6 +324,6 @@ p {
   max-height: 70vh;
   overflow: auto;
   white-space: pre-wrap;
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 </style>

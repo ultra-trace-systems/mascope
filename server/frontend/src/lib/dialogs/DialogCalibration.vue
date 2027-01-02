@@ -686,7 +686,7 @@ const formatter = new Intl.NumberFormat('en-US', {
 }
 
 .settings-toggle .pi {
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
 }
 
 .settings-summary {

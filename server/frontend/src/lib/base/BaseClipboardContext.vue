@@ -122,7 +122,7 @@ setTimeout(
 
 :deep(.p-message) {
   position: absolute;
-  font-size: smaller;
+  font-size: var(--text-sm);
   margin: auto;
   opacity: 0.8;
   width: 300px;

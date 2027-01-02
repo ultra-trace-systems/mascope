@@ -342,12 +342,12 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(head.find('.provisional').attributes('data-collapsible')).toBe('true')
   })
 
-  // At 680 px and below the Intensity header shows its short label, the full
+  // At 710 px and below the Intensity header shows its short label, the full
   // one kept for its name and its hover; above, the full label alone.
   it.each([
     [300, 'Int.'],
-    [680, 'Int.'],
-    [681, 'Intensity'],
+    [710, 'Int.'],
+    [711, 'Intensity'],
     [1200, 'Intensity']
   ])('at %i px heads the Intensity column %j', (width, seen) => {
     const wrapper = mountLedger(scope, { props: { intensityLabel: 'Intensity' } })
@@ -378,7 +378,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(head.find('[data-tooltip]').attributes('data-tooltip')).toBe(tip)
   })
 
-  // At 720 px and below the tier chip shows its dot alone: its word goes from
+  // At 770 px and below the tier chip shows its dot alone: its word goes from
   // sight but stays on the page, the chip's accessible name. Its cap mark
   // stays, and a role chip, which has no dot, keeps its word.
   describe('the tier chip at a width', () => {
@@ -401,7 +401,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
       })
     const within = (wrapper, selector) => cell(wrapper, 'tierRank', 'a').find(selector)
 
-    it.each([300, 560, 600, 720])('at %i px shows the dot alone, the word kept', (width) => {
+    it.each([300, 560, 600, 770])('at %i px shows the dot alone, the word kept', (width) => {
       const wrapper = mountChips()
       const word = within(wrapper, '.tier .tier-word')
       expect(word.text()).toBe('assigned')
@@ -415,7 +415,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
       expect(seenAt(role.element, width)).toBe(true)
     })
 
-    it.each([721, 900, 1200])('at %i px shows the word', (width) => {
+    it.each([771, 900, 1200])('at %i px shows the word', (width) => {
       const word = within(mountChips(), '.tier .tier-word')
       expect(seenAt(word.element, width)).toBe(true)
     })
@@ -455,8 +455,8 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     it.each([
       [600, ['tier']],
       [800, ['tier']],
-      [1060, ['tier']],
-      [1061, ['level']],
+      [1080, ['tier']],
+      [1081, ['level']],
       [1200, ['level']]
     ])('at %i px shows the level in %j', (width, places) => {
       const wrapper = mountLevels()
@@ -484,8 +484,8 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     // 2026-11-30): after the level wherever the level shows.
     it.each([
       [600, 'tier'],
-      [1060, 'tier'],
-      [1061, 'level'],
+      [1080, 'tier'],
+      [1081, 'level'],
       [1200, 'level']
     ])("at %i px shows the row's mark once, last, in the %s cell", (width, place) => {
       const wrapper = mountLevels({ engineReadings: true })
@@ -1138,7 +1138,7 @@ describe('AssignmentLedger, groups', () => {
   // and no narrow rule styles it. The text is cut at the step's width and
   // below, which comes sooner under a lens.
   describe('the Ion cell at a width', () => {
-    const ionStep = (lens) => (lens ? 726 : 630)
+    const ionStep = (lens) => (lens ? 774 : 670)
     const opened = vi.fn()
     const mountIon = (lens) =>
       mountLedger('sample', {
@@ -1224,10 +1224,10 @@ describe('AssignmentLedger, groups', () => {
   // Under a lens the Level column drops 96 px sooner, and the level moves to
   // the Tier cell with it, so the level stays in view and shows once.
   it.each([
-    [LENS, 1156, ['tier']],
-    [LENS, 1157, ['level']],
-    [null, 1060, ['tier']],
-    [null, 1061, ['level']]
+    [LENS, 1184, ['tier']],
+    [LENS, 1185, ['level']],
+    [null, 1080, ['tier']],
+    [null, 1081, ['level']]
   ])('under the lens %j at %i px shows the level in %j', (lens, width, places) => {
     const levelled = [{ id: 'a', ...row('batch', { formula: 'C2H6', intensity: 500 }) }]
     const wrapper = mountLedger('batch', {

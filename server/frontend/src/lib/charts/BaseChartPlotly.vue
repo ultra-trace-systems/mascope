@@ -480,6 +480,13 @@ watch(
   color: var(--p-panel-color) !important;
 }
 
+/* On a log axis Plotly draws the ticks between two decades at three quarters of
+   the axis's size, under the type scale's 11px floor, and has no option for it.
+   Its two sizes here: of Plotly's own 12px, and of a figure's 11px. */
+:deep(:is(.xtick, .ytick) > text:is([style*='size: 9px'], [style*='size: 8.25px'])) {
+  font-size: var(--text-sm) !important;
+}
+
 :deep(.bg) {
   fill: var(--chart-plot-ground) !important;
   opacity: 0.3;

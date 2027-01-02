@@ -22,6 +22,17 @@ export default definePreset(Aura, {
       )
     ])
   ),
+  // Aura sets these four under the type scale's 11px floor
+  // (frontend_design_system.md, section 1), so they take its small size.
+  components: {
+    badge: {
+      root: { fontSize: 'var(--text-sm)' },
+      sm: { fontSize: 'var(--text-sm)' }
+    },
+    floatlabel: { root: { active: { fontSize: 'var(--text-sm)' } } },
+    iftalabel: { root: { fontSize: 'var(--text-sm)' } },
+    progressbar: { label: { fontSize: 'var(--text-sm)' } }
+  },
   semantic: {
     primary: semantic('safetyorange'),
     colorScheme: {

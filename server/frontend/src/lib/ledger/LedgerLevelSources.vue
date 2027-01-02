@@ -290,7 +290,7 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
   gap: 0.45rem;
   width: 30rem;
   max-width: 90vw;
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
 }
 .heading {
   display: flex;
@@ -333,7 +333,7 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
 }
 .members th {
   font-weight: 600;
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
 }
 .split tr.shown {
   background: var(--p-content-hover-background);
@@ -346,7 +346,7 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
   text-align: right;
 }
 .mark {
-  font-size: 0.72rem;
+  font-size: var(--text-sm);
   color: var(--p-text-muted-color);
 }
 .actions {
