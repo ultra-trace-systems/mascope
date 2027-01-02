@@ -15,6 +15,7 @@ import time
 from queue import Empty, Queue
 from threading import Event, Lock
 
+import mascope_sdk
 from mascope_file_agent._threads import Task, interrupts
 from mascope_file_agent.state import UploadRecord
 from mascope_sdk import api_post_file_tus
@@ -87,8 +88,10 @@ def _is_outage(error: Exception) -> bool:
     """Whether an upload failed because the server cannot be reached just now.
 
     A connection that cannot be made or that dropped, a request that timed
-    out, and a status from :data:`OUTAGE_STATUSES`. Such a failure says
-    nothing about the file, so it is waited out however long it lasts.
+    out, a status from :data:`OUTAGE_STATUSES`, and a CA bundle that is not
+    there to verify the server against, as when it is on a network share
+    that dropped. Such a failure says nothing about the file, so it is
+    waited out however long it lasts.
 
     :param error: What the upload raised.
     :type error: Exception
@@ -98,7 +101,13 @@ def _is_outage(error: Exception) -> bool:
     if isinstance(error, MascopeConnectionError):
         # MascopeTimeoutError included, which is one of these.
         return True
-    return isinstance(error, MascopeAPIError) and error.status_code in OUTAGE_STATUSES
+    if isinstance(error, MascopeAPIError):
+        return error.status_code in OUTAGE_STATUSES
+    # requests raises a plain OSError for a bundle that is gone, which the SDK
+    # lets through. Told by the path in it from a sample file that cannot be
+    # read, which is an OSError too and is the file's own trouble.
+    bundle = mascope_sdk.VERIFY_TLS
+    return isinstance(bundle, str) and bundle in str(error)
 
 
 def _outage_delay(failures: int) -> float:

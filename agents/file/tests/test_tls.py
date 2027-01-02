@@ -6,6 +6,7 @@ throwaway certificates in ``tests/tls``.
 
 import http.server
 import os
+import shutil
 import ssl
 import threading
 import tomllib
@@ -482,6 +483,19 @@ def test_turning_verification_off_in_the_setup_keeps_the_bundle(setup):
     assert done.verified == [False, False]
 
 
+def test_turning_verification_off_drops_a_bundle_the_agent_would_refuse(
+    setup, unusable, capsys
+):
+    """Kept, it would stop the agent at its first start after the setup."""
+    done = setup(["n"], ca_bundle=unusable)
+
+    assert done.settings["ca_bundle"] == ""
+    AgentSettings.from_mapping(done.settings).validate()
+    printed = capsys.readouterr().out
+    assert unusable in printed
+    assert "'ca_bundle' is removed from the configuration" in printed
+
+
 # --- against a server ---
 
 
@@ -491,7 +505,8 @@ def https_server(monkeypatch):
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def _answer(self):
-            body = Server.BODIES["auth/devices/token"]
+            path = self.path.split("/api/")[1].split("?")[0]
+            body = Server.BODIES.get(path, b"{}")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -563,6 +578,15 @@ def test_only_the_ca_that_signed_the_server_s_certificate_is_trusted(trusts):
     assert trusts(ca_bundle=OTHER_CA, verify_tls=False)
 
 
+def test_the_setup_checks_the_connection_against_the_bundle(https_server):
+    assert wizard.verify_connection(https_server, "tok", verify=CA) == (True, "")
+
+    for other in (OTHER_CA, True):
+        ok, message = wizard.verify_connection(https_server, "tok", verify=other)
+        assert not ok
+        assert "CERTIFICATE_VERIFY_FAILED" in message
+
+
 def test_the_environment_s_bundle_does_not_replace_the_configured_one(
     monkeypatch, trusts
 ):
@@ -573,6 +597,109 @@ def test_the_environment_s_bundle_does_not_replace_the_configured_one(
 
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", OTHER_CA)
     assert trusts(ca_bundle=CA)
+
+
+# --- a bundle that goes missing while the agent runs ---
+
+
+@pytest.fixture
+def bundle(tmp_path):
+    """A bundle that can be taken away, as when the share it is on drops."""
+    path = tmp_path / "share" / "ca.pem"
+    path.parent.mkdir()
+    shutil.copy(CA, path)
+    return path
+
+
+@pytest.fixture
+def without_bundle(https_server, make_settings, bundle):
+    """An agent that started with its bundle, which has gone since."""
+    settings = make_settings(host=https_server, ca_bundle=str(bundle))
+    identity(ca_bundle=settings.ca_bundle)
+    agent = Agent(settings, logger=Logger())
+    bundle.unlink()
+    return agent
+
+
+def test_an_upload_waits_for_a_bundle_that_is_gone(
+    monkeypatch, tmp_path, bundle, without_bundle
+):
+    """As for a server out of reach: the file is not at fault."""
+    uploader = without_bundle.uploader
+    sample = tmp_path / "x.raw"
+    sample.write_bytes(b"data")
+    waits = []
+
+    def wait(filepath, delay, outage):
+        waits.append(outage)
+        return len(waits) == 12  # as when the agent is stopped
+
+    monkeypatch.setattr(uploader, "_wait_to_retry", wait)
+
+    uploader.process_file_upload(str(sample), max_retries=10)
+
+    assert waits == [True] * 12
+    assert not (tmp_path / "failed_uploads").exists()
+    waiting = without_bundle.logger.warnings()[0]
+    assert waiting.startswith("x.raw: the server cannot be reached")
+    assert str(bundle) in waiting
+
+
+@pytest.mark.parametrize("ca_bundle", ["", CA])
+def test_a_sample_file_that_cannot_be_read_is_not_waited_for(
+    monkeypatch, tmp_path, make_settings, ca_bundle
+):
+    """An OSError too, and the file's own trouble."""
+    identity(ca_bundle=ca_bundle)
+    uploader = Agent(make_settings(ca_bundle=ca_bundle), logger=Logger()).uploader
+    sample = tmp_path / "x.raw"
+    sample.write_bytes(b"data")
+    waits = []
+
+    def upload(filepath):
+        raise PermissionError(13, "Permission denied", filepath)
+
+    def wait(filepath, delay, outage):
+        waits.append(outage)
+        return len(waits) == 5  # an outage would have no end
+
+    monkeypatch.setattr(uploader, "upload_sample_file", upload)
+    monkeypatch.setattr(uploader, "_wait_to_retry", wait)
+
+    uploader.process_file_upload(str(sample), max_retries=3)
+
+    assert waits == [False, False]
+
+
+def test_the_agent_s_own_requests_go_unanswered_without_the_bundle(
+    without_bundle, bundle
+):
+    agent, follower = without_bundle, without_bundle.status_follower
+    follower.follow("x.raw")
+
+    assert agent.server.ask() is None
+    assert follower._ask(follower._followed["x.raw"]) == (False, None)
+    outcome, message = wizard.check_credential(agent.url, "tok", verify=str(bundle))
+    assert outcome not in (wizard.CREDENTIAL_OK, wizard.CREDENTIAL_REJECTED)
+    assert str(bundle) in message
+    assert wizard.start_pairing(agent.url, verify=str(bundle)) is None
+
+
+def test_a_pairing_outlasts_a_bundle_that_is_gone_for_a_while(
+    monkeypatch, without_bundle, bundle
+):
+    """The code is still good, and may have been approved meanwhile."""
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        if len(slept) == 3:
+            shutil.copy(CA, bundle)
+
+    monkeypatch.setattr(wizard.time, "sleep", sleep)
+
+    assert wizard._await_approval(without_bundle.url, str(bundle), "d", 1) == "paired"
+    assert len(slept) == 3
 
 
 def test_the_test_certificates_last_until_the_date_named_here():

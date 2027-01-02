@@ -94,12 +94,13 @@ USER_CONFIG_HEADER = """\
 #                  set false only for a self-signed or plain-HTTP dev server:
 #                  the agent then sends its credential and its files to
 #                  whoever answers at the server's address
-#   ca_bundle    - full path of a PEM file with the certificate of the
-#                  authority (CA) that signed the server's certificate, when
-#                  that is your organisation's own. Only the authorities in
-#                  the file are then trusted. Leave empty for a server with a
-#                  publicly trusted certificate. The agent does not read the
-#                  Windows certificate store
+#   ca_bundle    - full path of a PEM file with your organisation's root CA
+#                  certificate, when the server's certificate comes from its
+#                  own certificate authority (CA). The file of an issuing CA
+#                  alone does not work. Only the authorities in the file are
+#                  then trusted. Leave empty for a server with a publicly
+#                  trusted certificate. The agent does not read the Windows
+#                  certificate store
 #   timezone     - IANA timezone of this machine, e.g. "Europe/Helsinki",
 #                  reported with each upload so acquisition times are stored
 #                  in UTC correctly. Leave empty to detect it automatically;

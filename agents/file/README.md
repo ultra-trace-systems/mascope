@@ -60,8 +60,8 @@ agent.stop(timeout=30)
   new machine under Paired machines, and the old one stays there until
   someone revokes it. A Mascope server older than the `instrument-agent`
   name refuses to pair under it, and setup prints the server's reason.
-- `ca_bundle` is the full path of a PEM file of CA certificates, for a server
-  whose certificate comes from an organisation's own CA. Given, it is all the
+- `ca_bundle` is the full path of a PEM file of root CA certificates, for a
+  server whose certificate comes from an organisation's own CA. Given, it is all the
   process trusts: neither the public authorities nor `REQUESTS_CA_BUNDLE`
   count. Leave it out and nothing changes for a program that passes
   `verify_tls` alone. `Agent(settings)` raises `ConfigError` when the file in

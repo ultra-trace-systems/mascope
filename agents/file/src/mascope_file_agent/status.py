@@ -300,7 +300,7 @@ class StatusFollower:
                 verify=self._verify,
                 timeout=REQUEST_TIMEOUT,
             )
-        except requests.exceptions.RequestException as e:
+        except OSError as e:  # a requests error, or a CA bundle that is gone
             self._logger.debug(f"Could not ask about {followed.name}: {e}")
             return False, None
         if resp.status_code != 200:

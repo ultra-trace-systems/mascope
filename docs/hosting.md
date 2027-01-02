@@ -147,8 +147,12 @@ and the checkout.
      then issue a certificate for the server's hostname. Installing the CA
      reaches the browsers on a machine but not the File Agent, which does not
      read the Windows certificate store. On each instrument PC, also save the
-     CA's certificate as a PEM file and name that file in the agent's setup
+     root CA's certificate as a PEM file and name that file in the agent's setup
      (`ca_bundle` in [its configuration](user/instruments/index.md#changing-the-configuration)).
+     Where an issuing (intermediate) CA signs the server's certificate, the
+     file still has to hold the root: with the issuing CA alone, verification
+     fails. The issuing CA's certificate belongs on the server, after the
+     server's own in the certificate file.
      Leave `verify_tls` on. An agent older than the `ca_bundle` setting, or
      one inside an instrument control program that does not offer it, needs
      the environment variable `REQUESTS_CA_BUNDLE` set to the file's path
@@ -337,7 +341,7 @@ item has bitten some isolated Linux box:
 | Concern | Do this |
 |---|---|
 | Time | Point the host's time sync (`systemd-timesyncd` on Ubuntu) at the customer's NTP server, or at the instrument PC, whose Windows Time service can be configured to serve NTP. A minute of skew locks every two-factor user out: TOTP verifies with a 30 s step and one step of tolerance either way, and token expiry is time-based too. |
-| TLS | Use the internal-CA option above, and name the CA's file in `ca_bundle` on each instrument PC: the File Agent does not read the Windows certificate store. The self-signed option is for a test server only, because its agents need `verify_tls = false`. The DNS-01 option needs egress at every renewal and is out. |
+| TLS | Use the internal-CA option above, and name the root CA's file in `ca_bundle` on each instrument PC: the File Agent does not read the Windows certificate store. The self-signed option is for a test server only, because its agents need `verify_tls = false`. The DNS-01 option needs egress at every renewal and is out. |
 | OS patching | Unattended upgrades cannot run. Either apply security updates by hand when someone is on the host (the fleet's `reboot.yml` verifies the stack after a reboot), or agree that the customer's own patching regime covers the host. Write down which, per site. |
 | Backups | Keep [`backup-cron.sh`](maintaining.md#backups)'s local layer; point restic at a local path or a customer NAS over SFTP instead of an internet target. If off-site copies are required, a machine that is online - the instrument PC, say - can push the local restic repository out. |
 | Monitoring | Leave `HEALTHCHECK_URL` and `MASCOPE_SENTRY_DSN` unset, so nothing fails nightly for want of a route; error events would be dropped anyway, as the SDK keeps no on-disk queue. `mascope prod doctor` on the host is the status report. |
