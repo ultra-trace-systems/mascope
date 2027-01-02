@@ -22,10 +22,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from mascope_backend.file_converter import base_processor, service
+from mascope_backend.file_converter.h5_converter import H5Converter
 from mascope_backend.file_converter.peak_recompute_worker import PeakRecomputeWorker
 from mascope_runtime.logging import SENTRY_FINGERPRINT
 from mascope_thermo.processor import RawProcessor
-from mascope_tofwerk.processor import H5Processor
 
 
 MAX_RESTARTS = service._Supervised.MAX_RESTARTS
@@ -605,7 +605,7 @@ def test_every_supervised_worker_implements_the_handover():
     a no-op, dropping in-flight work without a word, and no other test would
     notice because the rest of the suite drives the slot with stand-ins.
     """
-    for worker_type in (RawProcessor, H5Processor, PeakRecomputeWorker):
+    for worker_type in (RawProcessor, H5Converter, PeakRecomputeWorker):
         handover = getattr(worker_type, "requeue_inflight", None)
         assert callable(handover), (
             f"{worker_type.__name__} no longer implements requeue_inflight, so the "
@@ -654,12 +654,13 @@ def test_the_service_wires_the_watchers_as_unrestartable(tmp_path):
         patch.object(service, "install_stop_signal", lambda: None),
         patch.object(service, "SOCKET_CLIENT", MagicMock()),
         patch.object(service, "wait_for_backend", lambda: True),
-        patch.object(service, "FSWatcher", MagicMock()),
-        patch.object(service, "H5Processor", MagicMock()),
+        patch.object(service, "FSWatcher", MagicMock()) as watcher,
+        patch.object(service, "H5Converter", MagicMock()) as h5_converter,
         patch.object(service, "RawProcessor", MagicMock()),
         patch.object(service, "PeakRecomputeWorker", MagicMock()),
     ):
         service.run()
+        client, guard = service.SOCKET_CLIENT, service.PEAK_GUARD
 
     watchers = [(n, r) for n, r in created if n.startswith("FSWatcher")]
     workers = [(n, r) for n, r in created if not n.startswith("FSWatcher")]
@@ -669,3 +670,21 @@ def test_the_service_wires_the_watchers_as_unrestartable(tmp_path):
     # Everything else is still replaced in place.
     assert workers
     assert all(restartable is True for _, restartable in workers), workers
+
+    # One .h5 worker per h5_threads, whatever wrote the files, on the queue the
+    # .h5 watcher fills.
+    (h5_queue,) = (
+        call.kwargs["file_queue"]
+        for call in watcher.call_args_list
+        if call.kwargs["pattern"] == "*.h5"
+    )
+    assert [name for name, _ in workers if "H5" in name] == [
+        "H5Converter #0",
+        "H5Converter #1",
+    ]
+    assert h5_converter.call_count == 2
+    for call in h5_converter.call_args_list:
+        assert call.kwargs["file_queue"] is h5_queue
+        assert call.kwargs["socket_client"] is client
+        assert call.kwargs["shutdown_event"] is shutdown
+        assert call.kwargs["peak_guard"] is guard
