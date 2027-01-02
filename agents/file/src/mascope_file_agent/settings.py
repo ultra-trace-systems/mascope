@@ -19,6 +19,8 @@ from mascope_file_agent.config import (
     is_valid_instrument,
     load_user_config,
     merge_settings,
+    request_verify,
+    validate_ca_bundle,
     validate_catch_up,
     write_user_config,
 )
@@ -50,6 +52,10 @@ class AgentSettings:
     recursive: bool = DEFAULT_SETTINGS["recursive"]
     #: Whether the server's TLS certificate is verified.
     verify_tls: bool = DEFAULT_SETTINGS["verify_tls"]
+    #: Full path of a PEM file of CA certificates, which are then the only
+    #: ones the server's certificate is verified against; empty for the public
+    #: authorities.
+    ca_bundle: str = DEFAULT_SETTINGS["ca_bundle"]
     #: IANA timezone of this machine; empty to detect it.
     timezone: str = DEFAULT_SETTINGS["timezone"]
     #: Text added in front of each file name on upload.
@@ -89,10 +95,17 @@ class AgentSettings:
         :type config_path: str
         :return: The settings
         :rtype: AgentSettings
-        :raises ConfigError: If the file is not valid TOML
+        :raises ConfigError: If the file is not valid TOML, or ``ca_bundle`` in
+            it is not a string
         :raises OSError: If the file cannot be read
         """
         return cls.from_mapping(load_user_config(config_path))
+
+    @property
+    def request_verify(self) -> bool | str:
+        """What ``verify_tls`` and ``ca_bundle`` come to, as ``requests`` takes
+        it for ``verify``: the bundle's path, True, or False."""
+        return request_verify(self.verify_tls, self.ca_bundle)
 
     def service_name(self, unpaired: str = SERVICE_NAME) -> str:
         """The service name to give ``identity()`` for this machine.
@@ -119,12 +132,14 @@ class AgentSettings:
         """Refuse settings an agent cannot run on.
 
         :raises ConfigError: When the instrument name is missing or not valid,
-            the watched folder does not exist, or a catch-up bound is not a
-            number of zero or more
+            the watched folder does not exist, a CA bundle is set that
+            cannot be used, or a catch-up bound is not a number of zero or
+            more
         """
         validate_instrument(self.instrument)
         if not os.path.isdir(self.source):
             raise ConfigError(f"The watched folder does not exist: {self.source}")
+        validate_ca_bundle(self.ca_bundle)
         validate_catch_up(asdict(self))
 
     @staticmethod

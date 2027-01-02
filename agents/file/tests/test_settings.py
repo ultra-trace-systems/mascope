@@ -117,10 +117,15 @@ def test_dev_mode_checks_the_instrument_once_the_runtime_exists(monkeypatch):
         "_validate_instrument",
         lambda runtime: calls.append("validate_instrument"),
     )
+    monkeypatch.setattr(
+        main,
+        "_validate_ca_bundle",
+        lambda runtime: calls.append("validate_ca_bundle"),
+    )
 
     main.initialize()
 
-    assert calls == ["runtime", "validate_instrument"]
+    assert calls == ["runtime", "validate_instrument", "validate_ca_bundle"]
 
 
 def test_settings_are_read_from_a_config_toml(tmp_path):

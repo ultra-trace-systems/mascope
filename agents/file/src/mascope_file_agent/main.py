@@ -99,6 +99,18 @@ def _validate_instrument(runtime) -> None:
     validate_instrument(getattr(runtime.config, "instrument", ""))
 
 
+def _validate_ca_bundle(runtime) -> None:
+    """Refuse to start on a CA bundle the server cannot be verified against.
+
+    Never answered with the public authorities or with no verification: both
+    would trust something other than what the operator named.
+
+    :param runtime: The loaded runtime
+    :raises ConfigError: When a bundle is set and cannot be used
+    """
+    agent_config.validate_ca_bundle(getattr(runtime.config, "ca_bundle", ""))
+
+
 def initialize() -> tuple:
     """Initialize the application and runtime depending on dev/prod mode
 
@@ -138,6 +150,7 @@ def initialize() -> tuple:
     # the console - a headless prod install has no console to read.
     try:
         _validate_instrument(runtime)
+        _validate_ca_bundle(runtime)
     except ConfigError as e:
         runtime.logger.error(f"Configuration error: {e}")
         raise
@@ -236,9 +249,14 @@ def run() -> None:
     runtime.logger.info(f"Mascope File Agent {__version__}")
 
     agent = build_agent(runtime, config_path, user_settings)
-    # Again, now that the configuration says whether to verify the server's
-    # TLS certificate.
-    identity(SERVICE_NAME, __version__, verify_tls=agent.settings.verify_tls)
+    # Again, now that the configuration says how to verify the server's TLS
+    # certificate.
+    identity(
+        SERVICE_NAME,
+        __version__,
+        verify_tls=agent.settings.verify_tls,
+        ca_bundle=agent.settings.ca_bundle,
+    )
     try:
         agent.run_until_complete()
     except OSError as e:

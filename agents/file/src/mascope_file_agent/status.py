@@ -92,7 +92,8 @@ class StatusFollower:
     :param url: The server's base URL.
     :param access_token: Returns the live access token; renewal rotates it.
     :param logger: Where the lines go.
-    :param verify: Whether to verify the server's TLS certificate.
+    :param verify: Whether to verify the server's TLS certificate, or the path
+        of the CA bundle to verify it against.
     :param clock: Monotonic seconds, replaceable in tests.
     :param server: Asked what the server can do; None for one of the
         follower's own.
@@ -103,7 +104,7 @@ class StatusFollower:
         url: str,
         access_token: Callable[[], str | None],
         logger,
-        verify: bool = True,
+        verify: bool | str = True,
         clock: Callable[[], float] = time.monotonic,
         server: ServerCapabilities | None = None,
     ):

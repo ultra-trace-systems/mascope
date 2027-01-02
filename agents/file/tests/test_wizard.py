@@ -3,8 +3,8 @@
 Hermetic: prompts and HTTP calls are monkeypatched.
 
 The wizard asks its questions in this order: server address, TLS
-verification, watched folder, subfolders, file pattern, instrument name,
-then pairing. A prefix question follows the instrument name only when the
+verification, CA certificate file (only when verification is on), watched
+folder, subfolders, file pattern, instrument name, then pairing. A prefix question follows the instrument name only when the
 watched folder's files do not already start with a name the server reads.
 """
 
@@ -114,6 +114,7 @@ def test_run_setup_wizard_happy_path(monkeypatch, tmp_path, capsys):
         [
             "https://mascope.example.com/",  # server address (normalized)
             "",  # verify TLS: accept default (yes)
+            "",  # CA certificate file: none
             str(source),  # watched folder
             "",  # subfolders: accept default (no)
             "",  # mask: accept default
@@ -145,7 +146,9 @@ def test_setup_records_the_service_the_machine_was_paired_as(monkeypatch, tmp_pa
     identity("instrument-agent")
     source = tmp_path / "watched"
     source.mkdir()
-    answers = iter(["mascope.example.com", "", str(source), "", "", "Orbi-Lab2", ""])
+    answers = iter(
+        ["mascope.example.com", "", "", str(source), "", "", "Orbi-Lab2", ""]
+    )
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
     monkeypatch.setattr(wizard, "run_pairing", _pairing_stub())
     _connection_ok(monkeypatch)
@@ -163,6 +166,7 @@ def test_run_setup_wizard_enables_subfolder_watching(monkeypatch, tmp_path):
         [
             "mascope.example.com",  # server address
             "",  # verify TLS: default (yes)
+            "",  # CA certificate file: none
             str(source),  # watched folder
             "y",  # subfolders: yes
             "",  # mask default
@@ -211,6 +215,7 @@ def test_run_setup_wizard_re_pairs_on_bad_token(monkeypatch, tmp_path):
         [
             "mascope.example.com",  # server address
             "",  # verify TLS default (yes)
+            "",  # CA certificate file: none
             str(source),  # watched folder
             "",  # subfolders default (no)
             "",  # mask default
@@ -245,6 +250,7 @@ def test_run_setup_wizard_pairing_retry_then_give_up(monkeypatch, tmp_path):
         [
             "mascope.example.com",  # server address
             "",  # verify TLS default (yes)
+            "",  # CA certificate file: none
             str(source),  # watched folder
             "",  # subfolders default (no)
             "",  # mask default
@@ -267,6 +273,7 @@ def test_run_setup_wizard_creates_missing_source(monkeypatch, tmp_path):
         [
             "mascope.example.com",
             "",  # verify TLS default (yes)
+            "",  # CA certificate file: none
             str(source),  # does not exist yet
             "y",  # create it
             "",  # subfolders default (no)
@@ -297,7 +304,9 @@ def _run_with(
     """
     source = tmp_path / "watched"
     source.mkdir(exist_ok=True)
-    sequence = iter(["mascope.example.com", "", str(source), recursive, "", *answers])
+    sequence = iter(
+        ["mascope.example.com", "", "", str(source), recursive, "", *answers]
+    )
     monkeypatch.setattr("builtins.input", lambda prompt: next(sequence))
     monkeypatch.setattr(wizard, "run_pairing", _pairing_stub(captured=captured))
     _connection_ok(monkeypatch)
@@ -564,7 +573,7 @@ def test_no_prefix_is_offered_when_the_server_files_by_report(
     # Against an older server this folder gets the prefix offer; this server
     # files under the reported name, so the file names can stay as the
     # acquisition software wrote them and no question is asked.
-    sequence = iter(["mascope.example.com", "", str(source), "", "", "Orbi-Lab2"])
+    sequence = iter(["mascope.example.com", "", "", str(source), "", "", "Orbi-Lab2"])
     monkeypatch.setattr("builtins.input", lambda prompt: next(sequence))
     _server_files_by_report(monkeypatch)
     _connection_ok(monkeypatch)
@@ -583,7 +592,9 @@ def test_a_prefix_is_offered_for_removal_by_a_server_that_files_by_report(
     # setup offers to drop it, and the default answer takes it away.
     source = tmp_path / "watched"
     source.mkdir()
-    sequence = iter(["mascope.example.com", "", str(source), "", "", "Orbi-Lab2", ""])
+    sequence = iter(
+        ["mascope.example.com", "", "", str(source), "", "", "Orbi-Lab2", ""]
+    )
     monkeypatch.setattr("builtins.input", lambda prompt: next(sequence))
     _server_files_by_report(monkeypatch)
     _connection_ok(monkeypatch)
@@ -601,7 +612,7 @@ def test_a_prefix_left_from_an_earlier_instrument_is_caught(monkeypatch, tmp_pat
     # as Orbi-B_Orbi-A_... . Setup is the only place that can catch it.
     source = tmp_path / "watched"
     source.mkdir()
-    sequence = iter(["mascope.example.com", "", str(source), "", "", "Orbi-B", ""])
+    sequence = iter(["mascope.example.com", "", "", str(source), "", "", "Orbi-B", ""])
     monkeypatch.setattr("builtins.input", lambda prompt: next(sequence))
     _server_files_by_report(monkeypatch)
     _connection_ok(monkeypatch)
@@ -621,7 +632,9 @@ def test_a_prefix_can_be_kept_against_a_server_that_files_by_report(
     # are keeps them.
     source = tmp_path / "watched"
     source.mkdir()
-    sequence = iter(["mascope.example.com", "", str(source), "", "", "Orbi-Lab2", "n"])
+    sequence = iter(
+        ["mascope.example.com", "", "", str(source), "", "", "Orbi-Lab2", "n"]
+    )
     monkeypatch.setattr("builtins.input", lambda prompt: next(sequence))
     _server_files_by_report(monkeypatch)
     _connection_ok(monkeypatch)
@@ -863,6 +876,7 @@ def test_cancelling_pairing_keeps_the_answers_given_before_it(monkeypatch, tmp_p
         [
             "mascope.example.com",
             "",  # verify TLS default
+            "",  # CA certificate file: none
             str(source),
             "y",  # subfolders
             "*.h5",  # mask

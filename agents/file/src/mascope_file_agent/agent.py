@@ -6,7 +6,12 @@ embeds the agent builds for itself::
     from mascope_file_agent import Agent, AgentSettings, identity
 
     settings = AgentSettings.from_file(config_path)
-    identity("file-agent", version="1.2.3", verify_tls=settings.verify_tls)
+    identity(
+        "file-agent",
+        version="1.2.3",
+        verify_tls=settings.verify_tls,
+        ca_bundle=settings.ca_bundle,
+    )
     agent = Agent(settings, persist_token=settings.token_writer(config_path))
     agent.start()
     ...
@@ -47,14 +52,15 @@ def identity(
     service_name: str = SERVICE_NAME,
     version: str | None = None,
     verify_tls: bool = True,
+    ca_bundle: str | None = None,
 ) -> None:
     """Say who this process is on every request it makes to the server.
 
     The SDK the agent talks through keeps one identity for the whole process:
     the service name a device token is scoped to, the version shown for the
-    paired machine, and whether the server's TLS certificate is verified. A
+    paired machine, and how the server's TLS certificate is verified. A
     process that runs an agent sets it once, before pairing and before the
-    agent starts; nothing sets it on import. Every call sets all three: one
+    agent starts; nothing sets it on import. Every call sets all of it: one
     that leaves an argument out sets its default.
 
     :param service_name: The service the machine is paired as: ``file-agent``,
@@ -64,12 +70,23 @@ def identity(
     :type version: str | None
     :param verify_tls: Whether uploads verify the server's TLS certificate
     :type verify_tls: bool
+    :param ca_bundle: Full path of a PEM file of CA certificates to verify it
+        against, and nothing else; None or empty for the public authorities.
+        Not used when ``verify_tls`` is False
+    :type ca_bundle: str | None
     """
     mascope_sdk.SERVICE_NAME = service_name
     # Sent as a header on every request, so the server can show which release each
     # paired machine runs; a server that does not know the header ignores it.
     mascope_sdk.AGENT_VERSION = __version__ if version is None else version
-    mascope_sdk.VERIFY_TLS = verify_tls
+    mascope_sdk.VERIFY_TLS = agent_config.request_verify(verify_tls, ca_bundle)
+
+
+def _describe_verify(verify: bool | str) -> str:
+    """A ``verify`` value as the settings that make it, for the log."""
+    if isinstance(verify, str):
+        return f"verify_tls=true with ca_bundle={verify}"
+    return f"verify_tls={str(verify).lower()} with no ca_bundle"
 
 
 def resolve_timezone(configured: str | None) -> str | None:
@@ -179,7 +196,8 @@ class Agent:
         folder while it was stopped (:mod:`mascope_file_agent.catch_up`).
         None to keep no record and upload only the files it sees arrive.
     :raises ConfigError: When the settings name no server, no valid
-        instrument, or a watched folder that does not exist.
+        instrument, a watched folder that does not exist, or a CA bundle that
+        cannot be used.
     """
 
     def __init__(
@@ -211,7 +229,7 @@ class Agent:
             self.url,
             settings.access_token,
             self.logger,
-            verify_tls=settings.verify_tls,
+            verify_tls=settings.request_verify,
             instrument=self.instrument,
             persist=persist_token,
             repair=repair,
@@ -221,7 +239,7 @@ class Agent:
             self.url,
             self.credentials.current_access_token,
             self.logger,
-            verify=settings.verify_tls,
+            verify=settings.request_verify,
         )
         #: What the agent uploaded and what it still has to upload.
         self.record = UploadRecord(
@@ -231,7 +249,7 @@ class Agent:
             self.url,
             self.credentials.current_access_token,
             self.logger,
-            verify=settings.verify_tls,
+            verify=settings.request_verify,
             server=self.server,
         )
         self.uploader = FileUploader(
@@ -412,12 +430,25 @@ class Agent:
                     "to run again."
                 )
             self._started = True
-        if mascope_sdk.VERIFY_TLS != self.settings.verify_tls:
+        if mascope_sdk.VERIFY_TLS != self.settings.request_verify:
             self.logger.warning(
-                "The agent's 'verify_tls' setting is "
-                f"{str(self.settings.verify_tls).lower()}, but the process was "
-                f"told verify_tls={str(mascope_sdk.VERIFY_TLS).lower()} in "
-                "identity(); uploads follow identity()."
+                "The agent's settings come to "
+                f"{_describe_verify(self.settings.request_verify)}, but the "
+                f"process was told {_describe_verify(mascope_sdk.VERIFY_TLS)} "
+                "in identity(); uploads follow identity()."
+            )
+        if not self.settings.verify_tls:
+            # One line whether or not a bundle is set: what the operator has to
+            # know is the same, and the bundle is why they may think otherwise.
+            unused = (
+                f", so 'ca_bundle' ({self.settings.ca_bundle}) is not used"
+                if self.settings.ca_bundle
+                else ""
+            )
+            self.logger.warning(
+                "The server's TLS certificate is not checked: 'verify_tls' is "
+                f"false{unused}. The agent's credential and its files go to "
+                "whoever answers at the server's address."
             )
 
         configured_tz = (self.settings.timezone or "").strip()

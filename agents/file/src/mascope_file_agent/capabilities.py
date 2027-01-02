@@ -37,7 +37,8 @@ class ServerCapabilities:
     :param url: The server's base URL.
     :param access_token: Returns the live access token; renewal rotates it.
     :param logger: Where the lines go.
-    :param verify: Whether to verify the server's TLS certificate.
+    :param verify: Whether to verify the server's TLS certificate, or the path
+        of the CA bundle to verify it against.
     :param clock: Monotonic seconds, replaceable in tests.
     """
 
@@ -46,7 +47,7 @@ class ServerCapabilities:
         url: str,
         access_token: Callable[[], str | None],
         logger,
-        verify: bool = True,
+        verify: bool | str = True,
         clock: Callable[[], float] = time.monotonic,
     ):
         self._url = url

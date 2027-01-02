@@ -12,6 +12,7 @@ instead of requiring a config reset.
 import contextlib
 import os
 import re
+import ssl
 import tempfile
 import time
 import tomllib
@@ -46,6 +47,10 @@ DEFAULT_SETTINGS = {
     # deployment turns it off. Kept as a real boolean so False survives the
     # merge (an empty string would fall back to the default).
     "verify_tls": True,
+    # Full path of a PEM file of CA certificates. Set, the server's
+    # certificate is verified against that file and nothing else. Empty means
+    # the public authorities of the certifi bundle that requests ships.
+    "ca_bundle": "",
     # IANA timezone of this instrument PC, sent with each upload so the
     # converter can resolve the acquisition time to UTC. Empty means
     # auto-detect from the operating system.
@@ -86,7 +91,15 @@ USER_CONFIG_HEADER = """\
 #   recursive    - true to also watch subfolders of source (the agent's own
 #                  failed_uploads folder is always excluded)
 #   verify_tls   - true to verify the server's TLS certificate (the default);
-#                  set false only for a self-signed or plain-HTTP dev server
+#                  set false only for a self-signed or plain-HTTP dev server:
+#                  the agent then sends its credential and its files to
+#                  whoever answers at the server's address
+#   ca_bundle    - full path of a PEM file with the certificate of the
+#                  authority (CA) that signed the server's certificate, when
+#                  that is your organisation's own. Only the authorities in
+#                  the file are then trusted. Leave empty for a server with a
+#                  publicly trusted certificate. The agent does not read the
+#                  Windows certificate store
 #   timezone     - IANA timezone of this machine, e.g. "Europe/Helsinki",
 #                  reported with each upload so acquisition times are stored
 #                  in UTC correctly. Leave empty to detect it automatically;
@@ -229,6 +242,65 @@ def validate_catch_up(settings: dict) -> None:
         )
 
 
+def validate_ca_bundle(ca_bundle: str) -> None:
+    """Refuse a CA bundle the server's certificate cannot be verified against.
+
+    Loaded here as every request will load it, so that a bundle that is
+    missing or damaged stops the agent where someone is looking, rather than
+    failing each upload.
+
+    :param ca_bundle: The ``ca_bundle`` setting; empty when none is set
+    :type ca_bundle: str
+    :raises ConfigError: When a bundle is set and is not a file, cannot be
+        read, or holds no PEM certificate; the message names the path
+    """
+    if not isinstance(ca_bundle, str):
+        raise ConfigError(
+            f"'ca_bundle' must be the path of a PEM file, in quotes: {ca_bundle!r}"
+        )
+    if not ca_bundle:
+        return
+    if not os.path.isfile(ca_bundle):
+        raise ConfigError(
+            f"The CA bundle does not exist, or is not a file: {ca_bundle}\n"
+            "Set 'ca_bundle' to the full path of a PEM file of CA certificates."
+        )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    try:
+        context.load_verify_locations(cafile=ca_bundle)
+        # A file of revocation lists alone loads without an error.
+        holds_certificate = context.cert_store_stats()["x509"] > 0
+    except ssl.SSLError:  # an OSError too, so ahead of it
+        holds_certificate = False
+    except OSError as e:
+        raise ConfigError(
+            f"The CA bundle could not be read: {ca_bundle}\nDetails: {e}"
+        ) from e
+    if not holds_certificate:
+        raise ConfigError(
+            f"The CA bundle holds no certificate in PEM form: {ca_bundle}\n"
+            "A PEM file is text with a line 'BEGIN CERTIFICATE'. When exporting "
+            "a certificate from Windows, choose 'Base-64 encoded X.509 (.CER)'."
+        )
+
+
+def request_verify(verify_tls: bool, ca_bundle: str | None) -> bool | str:
+    """What ``requests`` takes as ``verify`` for the two TLS settings.
+
+    A path makes the file the whole trust: ``requests`` then reads neither the
+    ``certifi`` bundle nor ``REQUESTS_CA_BUNDLE``. Verification that is off
+    stays off, whatever bundle is set.
+
+    :param verify_tls: The ``verify_tls`` setting
+    :type verify_tls: bool
+    :param ca_bundle: The ``ca_bundle`` setting; empty or None when none is set
+    :type ca_bundle: str | None
+    :return: The bundle's path, or ``verify_tls`` as it is
+    :rtype: bool | str
+    """
+    return ca_bundle if verify_tls and ca_bundle else verify_tls
+
+
 def missing_settings(settings: dict) -> list[str]:
     """List the required settings that are absent or empty.
 
@@ -247,7 +319,8 @@ def load_user_config(config_path: str) -> dict:
     :type config_path: str
     :return: Complete settings dict
     :rtype: dict
-    :raises ConfigError: If the file is not valid TOML
+    :raises ConfigError: If the file is not valid TOML, or ``ca_bundle`` in it
+        is not a string
     """
     try:
         with open(config_path, "rb") as file:
@@ -259,7 +332,15 @@ def load_user_config(config_path: str) -> dict:
             "Fix the file, or delete it and restart the agent to run "
             "the guided setup again."
         ) from e
-    return merge_settings(raw.get("file-agent", {}))
+    settings = merge_settings(raw.get("file-agent", {}))
+    # Here and not with the check of the file it names: both files written
+    # from these settings, and the guided setup, take it for a string.
+    if not isinstance(settings["ca_bundle"], str):
+        raise ConfigError(
+            "'ca_bundle' must be the path of a PEM file, in quotes: "
+            f"{settings['ca_bundle']!r}\nUpdate it in {config_path}."
+        )
+    return settings
 
 
 def load_legacy_config(env_path: str) -> dict | None:
@@ -314,7 +395,13 @@ def write_user_config(config_path: str, settings: dict) -> None:
         f"verify_tls = {'true' if settings.get('verify_tls', True) else 'false'}",
         f"timeout = {settings['timeout']}",
     ]
-    for key in ("instrument", "timezone", "filename_prefix", "filename_suffix"):
+    for key in (
+        "ca_bundle",
+        "instrument",
+        "timezone",
+        "filename_prefix",
+        "filename_suffix",
+    ):
         if settings.get(key):
             lines.append(f"{key} = {toml_str(settings[key])}")
         else:
@@ -405,7 +492,13 @@ def write_runtime_config(env_path: str, settings: dict, mascope_path: str) -> No
     # config.toml, so anything the user can set has to be carried across here
     # too - a key written to config.toml but missing from this list is silently
     # inert.
-    for key in ("instrument", "timezone", "filename_prefix", "filename_suffix"):
+    for key in (
+        "ca_bundle",
+        "instrument",
+        "timezone",
+        "filename_prefix",
+        "filename_suffix",
+    ):
         if settings.get(key):
             lines.append(f"{key} = {toml_str(settings[key])}")
     for key in ("catch_up_days", "catch_up_files"):
