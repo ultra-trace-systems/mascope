@@ -15,6 +15,7 @@ Fixtures used:
 import base64
 import inspect
 from datetime import datetime, timezone
+from random import randrange
 from unittest.mock import AsyncMock
 
 import pytest
@@ -272,7 +273,9 @@ async def test_a_role_lost_while_sending_is_refused_at_completion(
 async def test_a_name_that_places_no_instrument_is_refused_at_creation(
     editor_client, spool
 ):
-    resp = await _create(editor_client, f"ambient{gen_id(6)}_1.raw")
+    # Digits, not letters: "ambient" ends in a t, so a random "of" after it says
+    # "tof", and the server takes a name that says its own class.
+    resp = await _create(editor_client, f"ambient{randrange(10**6):06d}_1.raw")
     assert resp.status_code == 400, resp.text
     assert "Cannot tell what instrument" in resp.json()["error"]
     assert list(spool.iterdir()) == []
