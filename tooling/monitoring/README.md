@@ -653,7 +653,9 @@ downloaded demo bundle. Its containers use the demo's fixed names
    `/opt/pentest-runner/docker-compose.demo.yaml` (`WEAKENED_DEMO_COMPOSE`).
    Set `MASCOPE_VERSION` in `config.env` to that tag; the default is
    `latest`. The weakenings edit the nginx config the image ships, so the
-   images and the suite copy must come from one release.
+   images and the suite copy must come from one release. The compose file
+   must have `MASCOPE_HTTP_BIND`, which keeps the stack on loopback; the
+   runner exits `2` without starting anything when it does not.
 3. Optionally give it a heartbeat of its own, `WEAKENED_HC_URL`. It never
    falls back to `HC_URL`, whose weekly check its pings would keep green.
 4. Cron it clear of the assessment, for example:

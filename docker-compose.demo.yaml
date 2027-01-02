@@ -14,6 +14,11 @@
 #
 # Tear down with `docker compose -f docker-compose.demo.yaml down -v`.
 #
+# The web port is published on 127.0.0.1 only. MASCOPE_HTTP_PORT moves the port.
+# MASCOPE_HTTP_BIND=0.0.0.0 opens it to the network, and Docker's published
+# ports bypass ufw: anyone who reaches it can sign in with the login above, or
+# forge an owner session from the secrets below (docs/hosting.md).
+#
 # The secrets here are FIXED, THROWAWAY, and for this localhost demo only. For a
 # real deployment use docker-compose.yaml instead (see docs/hosting.md).
 
@@ -157,7 +162,7 @@ services:
       MASCOPE_TIMEZONE: ${MASCOPE_TIMEZONE:-Etc/UTC}
     tty: true
     ports:
-      - "${MASCOPE_HTTP_PORT:-8080}:80"
+      - "${MASCOPE_HTTP_BIND:-127.0.0.1}:${MASCOPE_HTTP_PORT:-8080}:80"
 
 volumes:
   demo_redis:

@@ -20,6 +20,20 @@ run; it comes up preloaded with the demo dataset. See
 `http://localhost:8080`; loopback is a browser secure context, so everything
 (including clipboard) works over plain HTTP.
 
+The demo's port is published on `127.0.0.1`, so no other machine reaches it.
+`MASCOPE_HTTP_PORT` moves the port, and `MASCOPE_HTTP_BIND` sets the address it
+listens on:
+
+```sh
+MASCOPE_HTTP_BIND=0.0.0.0 docker compose -f docker-compose.demo.yaml up   # every interface
+```
+
+Know what that exposes before you set it. The demo's login is published, and so
+are the secrets its sessions are signed with, so anyone who reaches the port can
+sign in or make themselves its owner. A port Docker publishes also bypasses
+`ufw`. Use it only on a network you trust, and use the production setup below
+for anything with your own data.
+
 ### Production (shared / LAN, over HTTPS)
 
 For a deployment reached over the network by multiple users, serve over

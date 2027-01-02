@@ -74,9 +74,11 @@ ping_hc "/start"
 
 # The guard recreates the frontend and the backend with these too, so they are
 # exported rather than given to the first command alone: a recreate without the
-# port would publish it on the demo's default, on every interface. Loopback
-# only, because the stack is weakened on purpose and its login is published.
-export MASCOPE_HTTP_PORT="127.0.0.1:${WEAKENED_PORT}"
+# port would publish it on the demo's default. Loopback only, because the stack
+# is weakened on purpose and its login is published: said here rather than left
+# to the compose file's default, which the environment could override.
+export MASCOPE_HTTP_BIND="127.0.0.1"
+export MASCOPE_HTTP_PORT="${WEAKENED_PORT}"
 export MASCOPE_PENTEST_WEAKEN=""
 export MASCOPE_PENTEST_WEAKEN_BACKEND=""
 export MASCOPE_VERSION="${MASCOPE_VERSION:-latest}"
@@ -103,6 +105,11 @@ finish() {  # $1 = exit code, $2 = summary
     find "$RECORDS" -maxdepth 1 -name '*-weakened.*' -mtime +400 -delete 2>/dev/null
     exit "$1"
 }
+
+# A demo compose file from before MASCOPE_HTTP_BIND ignores it and would publish
+# the weakened stack on every interface.
+grep -qF '${MASCOPE_HTTP_BIND' "$WEAKENED_DEMO_COMPOSE" 2>> "$log" \
+    || finish 2 "demo compose file missing or without MASCOPE_HTTP_BIND: sync it with this runner"
 
 {
     "${compose[@]}" pull -q && "${compose[@]}" up -d

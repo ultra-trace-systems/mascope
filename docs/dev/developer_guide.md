@@ -419,8 +419,13 @@ The development environment runs application services locally (via `uv` and `vit
 dedicated `mascope_dev` Docker Compose stack defined in `docker-compose.dev.yaml`. The stack
 provides two infrastructure containers:
 
-- **`mascope_dev_postgres`** — PostgreSQL server (port `5432` exposed for DBeaver/psql)
-- **`mascope_dev_redis`** — Redis server (port `6379` exposed for redis-cli)
+- **`mascope_dev_postgres`** — PostgreSQL server (port `5432` on `127.0.0.1`, for DBeaver/psql)
+- **`mascope_dev_redis`** — Redis server (port `6379` on `127.0.0.1`, for redis-cli)
+
+Both ports answer only on the machine itself. To reach one from another machine, set
+`MASCOPE_DB_BIND` or `MASCOPE_REDIS_BIND` to an address (`0.0.0.0` for every interface) when
+you run `mascope dev up` or `mascope dev run`. That exposes the dev database, or a Redis with
+no password, to the network, and a port Docker publishes bypasses `ufw`.
 
 The infrastructure stack can be managed independently:
 
