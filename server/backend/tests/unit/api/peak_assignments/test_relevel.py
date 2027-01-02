@@ -198,10 +198,8 @@ def test_a_rule_changed_re_levels_stored_rows_without_a_new_run(monkeypatch):
     }
     assert not is_stale(config)
     # 2c's rule changed to read two structures as one, under a new version.
-    bumped = level_rules.RULES_VERSION + 1
     monkeypatch.setattr(level_rules, "SINGLE_STRUCTURE", 2)
-    for module in (level_rules, identification_level, relevel):
-        monkeypatch.setattr(module, "RULES_VERSION", bumped)
+    bumped = bump(monkeypatch)
     assert is_stale(config)
     summary = relevel_rows(rows, config, NOTATIONS)
     assert rows[0]["level"] == scale.LEVEL_2C
@@ -238,6 +236,60 @@ def test_a_level_of_the_old_scale_is_kept_apart_and_never_relabelled():
     relevel_rows([one], CONFIG, NOTATIONS)
     assert one["provenance"][BEFORE] == old
     assert one["level"] == scale.LEVEL_4A
+
+
+def line_of(owner, row_id="r1-13c") -> dict:
+    """An isotope line's row as the run stored it under its owner."""
+    return {
+        **row(row_id, peak_facts={}),
+        "role": "iso_child",
+        "owner_peak_assignment_id": owner["peak_assignment_id"],
+    }
+
+
+def bump(monkeypatch) -> int:
+    """The rules under a new version, as a release that changes one has them."""
+    bumped = level_rules.RULES_VERSION + 1
+    for module in (level_rules, identification_level, relevel):
+        monkeypatch.setattr(module, "RULES_VERSION", bumped)
+    return bumped
+
+
+def test_an_isotope_lines_row_keeps_no_earlier_level_of_this_scale(monkeypatch):
+    # The line shows its owner's level under the version that stated it, and
+    # one no row owns is this build's own statement: neither reads as a level
+    # of the older scale once a rule changes.
+    owner = stored()
+    line, orphan = line_of(owner), line_of({"peak_assignment_id": "gone"}, "r2-13c")
+    rows = [owner, line, orphan]
+    relevel_rows(rows, CONFIG, NOTATIONS)
+    version = level_rules.RULES_VERSION
+    assert [r["level"] for r in rows] == [scale.LEVEL_4A, scale.LEVEL_4A, None]
+    assert [r["provenance"][IDENTIFICATION_LEVEL]["rules_version"] for r in rows] == [
+        version
+    ] * 3
+    bumped = bump(monkeypatch)
+    relevel_rows(rows, CONFIG, NOTATIONS)
+    assert [r["provenance"][IDENTIFICATION_LEVEL]["rules_version"] for r in rows] == [
+        bumped
+    ] * 3
+    assert not any(BEFORE in r["provenance"] for r in rows)
+
+
+def test_an_isotope_lines_level_of_the_old_scale_outlives_a_second_re_level(
+    monkeypatch,
+):
+    old = {"level": "4b", "evidence": "the split is open", "lift": "settle it"}
+    owner = stored(level="4b")
+    line = line_of(owner)
+    owner["provenance"][IDENTIFICATION_LEVEL] = old
+    line["provenance"][IDENTIFICATION_LEVEL] = {**old, "inherited_from": "r1"}
+    relevel_rows([owner, line], CONFIG, NOTATIONS)
+    bump(monkeypatch)
+    relevel_rows([owner, line], CONFIG, NOTATIONS)
+    assert owner["provenance"][BEFORE] == old
+    assert line["provenance"][BEFORE] == {**old, "inherited_from": "r1"}
+    assert line["level"] == scale.LEVEL_4A
 
 
 def test_a_run_from_before_the_facts_is_marked_for_a_rerun():

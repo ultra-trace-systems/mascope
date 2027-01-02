@@ -326,6 +326,7 @@ def test_an_isotopologue_shows_its_owners_level():
     record = child["provenance"][IDENTIFICATION_LEVEL]
     assert child[LEVEL_COLUMN] == owner[LEVEL_COLUMN] == scale.LEVEL_4B
     assert record["inherited_from"] == "r1"
+    assert record["rules_version"] == LEVEL_RULES_VERSION
 
 
 def test_an_isotopologue_with_no_monoisotopic_row_states_no_level():

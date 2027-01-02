@@ -176,16 +176,21 @@ def inherited_level(owner_level: Optional[dict], owner_id: str) -> dict:
             "claim": scale.CLAIM_TENTATIVE,
             "evidence": f"no level: {ORPHAN_LINE}",
             "lift": "assign the sample again",
+            "rules_version": RULES_VERSION,
             "inherited_from": owner_id or None,
         }
     # Copied, not stated: the owner's record was stated already, by the
-    # engine or on an older scale, and an isotopologue only shows it.
+    # engine or on an older scale, and an isotopologue only shows it. The
+    # rules' version goes with it. A record of the older scale has none, and a
+    # re-level keeps the record that lacks it apart (``relevel.BEFORE``).
     claim = owner_level.get("claim")
+    version = owner_level.get("rules_version")
     return {
         "level": owner_level.get("level"),
         **({"claim": claim} if claim else {}),
         "evidence": owner_level.get("evidence"),
         "lift": owner_level.get("lift"),
+        **({"rules_version": version} if version is not None else {}),
         "inherited_from": owner_id,
     }
 
