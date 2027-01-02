@@ -8,6 +8,8 @@ them "recalibrate" (``calibrated_batch_ids``), as the ionization mode edit does
 when a mode is pointed at another collection. A collection that only matches
 keeps "rematch", and so does a batch that has the calibration collection
 attached but holds no file of the mode. A batch re-calibration clears the flag.
+A new formula for a compound of the collection, and the compound's deletion,
+flag the same batches the same way.
 
 The sample list says, per sample, whether its TOF fit was made on the
 collection version its mode offers a fit now
@@ -17,7 +19,7 @@ collection.
 
 import copy
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 import pytest_asyncio
@@ -35,6 +37,9 @@ from mascope_backend.api.controllers.calibration.lib.collection_version import (
 )
 from mascope_backend.api.controllers.target.collections import (
     target_collections_controller,
+)
+from mascope_backend.api.controllers.target.compounds import (
+    target_compounds_controller,
 )
 from mascope_backend.api.models.calibration.calibration_pydantic_model import (
     CalibrationFitParams,
@@ -275,6 +280,49 @@ async def _another_compound(async_session_factory, mechanism_id=None, mz=96.9601
     return compound_id
 
 
+async def _next_version(async_session_factory, ids):
+    """Supersede the mode of ``ids`` by a version on the same collection."""
+    async with async_session_factory() as session:
+        earlier = await session.get(IonizationMode, ids["mode"])
+        earlier.is_active = False
+        await session.flush()
+        session.add(
+            IonizationMode(
+                ionization_mode_id=gen_id(16),
+                ionization_mode_name=earlier.ionization_mode_name,
+                ionization_mode_polarity="-",
+                ionization_mechanism_ids=[ids["mechanism"]],
+                calibration_collection_id=ids["collection"],
+                version=2,
+                supersedes_id=ids["mode"],
+            )
+        )
+        await session.commit()
+
+
+async def _targets(async_session_factory):
+    """A collection no mode calibrates on, with one compound."""
+    async with async_session_factory() as session:
+        targets = gen_id(16)
+        session.add(
+            TargetCollection(
+                target_collection_id=targets,
+                target_collection_name=f"Targets {targets}",
+                target_collection_type="TARGETS",
+                workspace_id=None,
+            )
+        )
+        await session.flush()
+        compound = await _compound(session)
+        session.add(
+            TargetCompoundInTargetCollection(
+                target_compound_id=compound, target_collection_id=targets
+            )
+        )
+        await session.commit()
+    return targets, compound
+
+
 async def _status(async_session_factory, batch_id):
     async with async_session_factory() as session:
         return (await session.get(SampleBatch, batch_id)).status
@@ -340,24 +388,7 @@ async def test_a_matching_only_collection_edit_flags_rematch(
 ):
     """No mode calibrates on it: its batches go to rematch, as before."""
     ids = await _setup(async_session_factory)
-    async with async_session_factory() as session:
-        targets = gen_id(16)
-        session.add(
-            TargetCollection(
-                target_collection_id=targets,
-                target_collection_name=f"Targets {targets}",
-                target_collection_type="TARGETS",
-                workspace_id=None,
-            )
-        )
-        await session.flush()
-        compound = await _compound(session)
-        session.add(
-            TargetCompoundInTargetCollection(
-                target_compound_id=compound, target_collection_id=targets
-            )
-        )
-        await session.commit()
+    targets, compound = await _targets(async_session_factory)
     batch_id, _ = await _batch(async_session_factory, ctx, ids["mode"], attach=targets)
     added = await _another_compound(async_session_factory)
 
@@ -373,23 +404,7 @@ async def test_a_sample_under_an_earlier_version_is_flagged_too(
     """A sample left on an earlier version moves onto the current one when
     re-calibrated, so its batch owes the recalibration as well."""
     ids = await _setup(async_session_factory)
-    current = gen_id(16)
-    async with async_session_factory() as session:
-        earlier = await session.get(IonizationMode, ids["mode"])
-        earlier.is_active = False
-        await session.flush()
-        session.add(
-            IonizationMode(
-                ionization_mode_id=current,
-                ionization_mode_name=earlier.ionization_mode_name,
-                ionization_mode_polarity="-",
-                ionization_mechanism_ids=[ids["mechanism"]],
-                calibration_collection_id=ids["collection"],
-                version=2,
-                supersedes_id=ids["mode"],
-            )
-        )
-        await session.commit()
+    await _next_version(async_session_factory, ids)
     batch_id, _ = await _batch(async_session_factory, ctx, ids["mode"])
 
     await _edit_compounds(owner_client, ids["collection"], [])
@@ -486,6 +501,168 @@ async def test_a_batch_recalibration_clears_the_flag(
 
     assert calibrate.await_args.kwargs["sample_item_ids"] == [item_id]
     assert await _status(async_session_factory, batch_id) == "rematch"
+
+
+# ============= A compound's own edits =============
+
+
+async def _reformulate(client, *compound_ids):
+    """Give each compound another formula, in one request."""
+    response = await client.patch(
+        "/api/target/compounds",
+        json=[
+            {
+                "target_compound_id": compound_id,
+                "target_compound_name": f"Calibrant {compound_id}",
+                "target_compound_formula": "HNO2",
+            }
+            for compound_id in compound_ids
+        ],
+    )
+    assert response.status_code == 200, response.text
+    updated = response.json()["result"]["updated_compounds_results"]
+    assert updated == len(compound_ids), response.text
+
+
+async def _delete_compound(client, compound_id):
+    response = await client.delete(f"/api/target/compounds/{compound_id}")
+    assert response.status_code == 200, response.text
+
+
+_compound_edits = pytest.mark.parametrize(
+    "edit", [_reformulate, _delete_compound], ids=["formula", "delete"]
+)
+
+
+@pytest.mark.asyncio
+@_compound_edits
+async def test_a_calibrant_edit_flags_recalibrate(
+    owner_client, async_session_factory, ctx, monkeypatch, edit
+):
+    """The mode's batches go to recalibrate, attached to the collection or not;
+    one the collection is attached to with no file of the mode to rematch.
+    Each batch is flagged once."""
+    ids = await _setup(async_session_factory)
+    other = await _setup(async_session_factory)
+    attached, _ = await _batch(
+        async_session_factory, ctx, ids["mode"], attach=ids["collection"]
+    )
+    unattached, _ = await _batch(async_session_factory, ctx, ids["mode"])
+    elsewhere, _ = await _batch(
+        async_session_factory, ctx, other["mode"], attach=ids["collection"]
+    )
+    flag = AsyncMock(wraps=target_compounds_controller.update_sample_batch_status)
+    monkeypatch.setattr(target_compounds_controller, "update_sample_batch_status", flag)
+
+    await edit(owner_client, ids["compound"])
+
+    assert await _status(async_session_factory, attached) == "recalibrate"
+    assert await _status(async_session_factory, unattached) == "recalibrate"
+    assert await _status(async_session_factory, elsewhere) == "rematch"
+    assert flag.await_args_list == [
+        call(
+            sorted([attached, unattached]), "recalibrate", independent_transaction=True
+        ),
+        call([elsewhere], "rematch", independent_transaction=True, never_lower=True),
+    ]
+
+
+@pytest.mark.asyncio
+@_compound_edits
+async def test_a_calibrant_edit_counts_every_collection_holding_it(
+    owner_client, async_session_factory, ctx, edit
+):
+    """A compound two modes calibrate on, each through its own collection."""
+    ids = await _setup(async_session_factory)
+    other = await _setup(async_session_factory)
+    async with async_session_factory() as session:
+        session.add(
+            TargetCompoundInTargetCollection(
+                target_compound_id=ids["compound"],
+                target_collection_id=other["collection"],
+            )
+        )
+        await session.commit()
+    first, _ = await _batch(async_session_factory, ctx, ids["mode"])
+    second, _ = await _batch(async_session_factory, ctx, other["mode"])
+
+    await edit(owner_client, ids["compound"])
+
+    assert await _status(async_session_factory, first) == "recalibrate"
+    assert await _status(async_session_factory, second) == "recalibrate"
+
+
+@pytest.mark.asyncio
+async def test_new_formulas_in_one_request_flag_each_calibrants_batches(
+    owner_client, async_session_factory, ctx
+):
+    """Two calibrants of two collections, changed together."""
+    ids = await _setup(async_session_factory)
+    other = await _setup(async_session_factory)
+    first, _ = await _batch(async_session_factory, ctx, ids["mode"])
+    second, _ = await _batch(async_session_factory, ctx, other["mode"])
+
+    await _reformulate(owner_client, ids["compound"], other["compound"])
+
+    assert await _status(async_session_factory, first) == "recalibrate"
+    assert await _status(async_session_factory, second) == "recalibrate"
+
+
+@pytest.mark.asyncio
+@_compound_edits
+async def test_a_calibrant_edit_counts_a_sample_under_an_earlier_version(
+    owner_client, async_session_factory, ctx, edit
+):
+    """As for a collection edit: it moves onto the current version when
+    re-calibrated."""
+    ids = await _setup(async_session_factory)
+    await _next_version(async_session_factory, ids)
+    batch_id, _ = await _batch(async_session_factory, ctx, ids["mode"])
+
+    await edit(owner_client, ids["compound"])
+
+    assert await _status(async_session_factory, batch_id) == "recalibrate"
+
+
+@pytest.mark.asyncio
+@_compound_edits
+async def test_an_edit_of_a_compound_no_mode_calibrates_on_flags_rematch(
+    owner_client, async_session_factory, ctx, edit
+):
+    """Its batches go to rematch, though their files' mode calibrates on
+    another collection."""
+    ids = await _setup(async_session_factory)
+    targets, compound = await _targets(async_session_factory)
+    batch_id, _ = await _batch(async_session_factory, ctx, ids["mode"], attach=targets)
+
+    await edit(owner_client, compound)
+
+    assert await _status(async_session_factory, batch_id) == "rematch"
+
+
+@pytest.mark.asyncio
+async def test_a_rename_of_a_calibrant_flags_nothing(
+    owner_client, async_session_factory, ctx
+):
+    """An edit that leaves the formula alone changes no fit and no match."""
+    ids = await _setup(async_session_factory)
+    batch_id, _ = await _batch(
+        async_session_factory, ctx, ids["mode"], attach=ids["collection"]
+    )
+
+    response = await owner_client.patch(
+        "/api/target/compounds",
+        json=[
+            {
+                "target_compound_id": ids["compound"],
+                "target_compound_name": f"Renamed {ids['compound']}",
+                "target_compound_formula": "HNO3",
+            }
+        ],
+    )
+
+    assert response.status_code == 200, response.text
+    assert await _status(async_session_factory, batch_id) == "ready"
 
 
 # ============= The list's stale mark =============

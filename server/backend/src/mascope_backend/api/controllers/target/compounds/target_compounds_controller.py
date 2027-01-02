@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Iterable
 from typing import Optional
 
 from fastapi import HTTPException
@@ -7,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from mascope_backend.api.controllers.sample.batches.status.service import (
     update_sample_batch_status,
+)
+from mascope_backend.api.controllers.target.collections.lib.util import (
+    calibrated_batch_ids,
 )
 from mascope_backend.api.controllers.target.compounds.target_compound_identity import (
     check_inchi_formula,
@@ -526,6 +530,39 @@ def _unused_identity(
     )
 
 
+async def _flag_compound_batches(
+    target_collection_ids: Iterable[str], sample_batch_ids: Iterable[str]
+) -> None:
+    """Flag the batches a compound's new formula, or its deletion, leaves stale.
+
+    A collection some mode calibrates on is an input of that mode's fits, so
+    the batches of its files need the m/z re-fit, attached to the collection
+    or not: "recalibrate", as an edit of the collection's compounds sets. The
+    other batches matched against the compound's collections lost its match
+    rows and get "rematch".
+
+    :param target_collection_ids: The collections that hold the compound.
+    :param sample_batch_ids: The batches those collections are attached to.
+    """
+    recalibrate_ids: set[str] = set()
+    for target_collection_id in target_collection_ids:
+        recalibrate_ids |= await calibrated_batch_ids(target_collection_id)
+    if recalibrate_ids:
+        await update_sample_batch_status(
+            sorted(recalibrate_ids),
+            "recalibrate",
+            independent_transaction=True,
+        )
+    rematch_ids = set(sample_batch_ids) - recalibrate_ids
+    if rematch_ids:
+        await update_sample_batch_status(
+            sorted(rematch_ids),
+            "rematch",
+            independent_transaction=True,
+            never_lower=True,
+        )
+
+
 @api_controller()
 async def update_target_compound(
     target_compounds: list[TargetCompoundUpdate],
@@ -546,6 +583,8 @@ async def update_target_compound(
       the new compound has only the structure identity the update gives
     - For other changes: update fields directly
     - Track affected target collections
+    - For formula changes: flag the batches calibrated on a collection of the
+      compound for recalibration, the others using one for rematch
     - Emit reload events to update UI
 
     :param target_compounds: List of target compound updates to process
@@ -558,7 +597,8 @@ async def update_target_compound(
     existing_target_compounds = []
     updated_target_compounds = []
     affected_target_collection_ids = set()
-    rematch_batch_ids = set()
+    reformulated_collection_ids = set()
+    reformulated_batch_ids = set()
     message_log = {}
     async with async_session() as session:
         for i, target_compound in enumerate(target_compounds):
@@ -739,8 +779,10 @@ async def update_target_compound(
                 updated_target_compounds.append(new_compound)
                 # The delete+recreate cascade removed every match row derived
                 # from the old compound; flag the batches so a refresh
-                # recomputes the new formula's ions.
-                rematch_batch_ids.update(compound_batch_ids)
+                # recomputes the new formula's ions, and those calibrated on
+                # the compound so their files are fitted on the new formula.
+                reformulated_collection_ids.update(target_collections_ids)
+                reformulated_batch_ids.update(compound_batch_ids)
 
             else:
                 # If compound formula has not changed, just update the fields
@@ -755,15 +797,12 @@ async def update_target_compound(
 
         await session.commit()
 
-        # Formula changes wiped match data via cascade; mark the affected
-        # batches pending rematch so the loss is visible and recomputable.
-        if rematch_batch_ids:
-            await update_sample_batch_status(
-                list(rematch_batch_ids),
-                "rematch",
-                independent_transaction=True,
-                never_lower=True,
-            )
+        # Formula changes wiped match data via cascade and changed what the
+        # modes calibrating on the compound fit; flag the affected batches so
+        # both are visible and recomputable.
+        await _flag_compound_batches(
+            reformulated_collection_ids, reformulated_batch_ids
+        )
 
         # -- Emit reload events ---
         reload_events = []
@@ -813,8 +852,9 @@ async def delete_target_compound(
     - Fetch the target compound to verify existence
     - Find all target collections containing this compound
     - Delete the compound (cascade removes associations and match rows)
-    - Flag batches using those collections for rematch (standalone deletes only;
-      nested callers set the flag themselves)
+    - Flag the batches calibrated on those collections for recalibration, and
+      the others using them for rematch (standalone deletes only; nested
+      callers set the flag themselves)
     - Emit reload events to affected collections
 
     :param target_compound_id: ID of the target compound to delete
@@ -864,16 +904,13 @@ async def delete_target_compound(
         if independent_transaction:
             await session.commit()
 
-            # The cascade wiped the compound's match rows in every batch using it;
-            # flag those batches pending rematch. Nested callers (e.g. formula
-            # updates, collection deletion) set the flag themselves.
-            if affected_batch_ids:
-                await update_sample_batch_status(
-                    affected_batch_ids,
-                    "rematch",
-                    independent_transaction=True,
-                    never_lower=True,
-                )
+            # The cascade wiped the compound's match rows in every batch using
+            # it, and took a calibrant from the modes calibrating on it; flag
+            # those batches. Nested callers (e.g. formula updates) set the
+            # flag themselves.
+            await _flag_compound_batches(
+                affected_target_collection_ids, affected_batch_ids
+            )
 
             # Emit reload events
             reload_events = []
