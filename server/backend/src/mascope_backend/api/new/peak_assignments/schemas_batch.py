@@ -47,8 +47,14 @@ class BatchPeakCandidateReading(BaseModel):
     ion_formula: str | None = None
     ionization_mechanism_id: str | None = None
     fit_score: float | None = None
-    #: `fit x plausibility`, the currency the tier is banded on.
+    #: `fit x plausibility`, the currency the tier is banded on, at the
+    #: plausibility the member's run weighed.
     evidence: float | None = None
+    #: True where the member's run graded in its chemistry context's windows
+    #: and stored no reading of this formula: it is graded again in them, and
+    #: whether one of the run's reference lists named the compound, which
+    #: would have spared it the windows, is not known here.
+    listed_unknown: bool = False
     tier: AssignmentTier | None = None
 
 

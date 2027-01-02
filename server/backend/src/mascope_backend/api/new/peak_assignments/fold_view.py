@@ -43,6 +43,7 @@ engine judged (:func:`member_engine_tier`, :func:`member_engine_level`).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -462,7 +463,11 @@ class VerificationTarget:
     peak_assignment_run_id: Optional[str] = None
 
 
-def verification_target(member: Any, anchor: Any) -> VerificationTarget:
+def verification_target(
+    member: Any,
+    anchor: Any,
+    evidence: Callable[[float | None, str | None], float | None] = evidence_for,
+) -> VerificationTarget:
     """The verification snapshot of a derived row.
 
     The evidence is derived here rather than left unset: it is the score the
@@ -473,6 +478,8 @@ def verification_target(member: Any, anchor: Any) -> VerificationTarget:
 
     :param member: The sample's ``BatchPeakOccurrence``.
     :param anchor: The ``BatchPeak`` the member sits in.
+    :param evidence: ``fit x plausibility``; the verdict's caller passes the
+        member's run's reading (``model_readers.RecordedGrading.evidence``).
     """
     identity = resolve_candidate(anchor.candidates, member.candidate)
     formula = identity.get("formula")
@@ -484,7 +491,7 @@ def verification_target(member: Any, anchor: Any) -> VerificationTarget:
         fit_score=member.fit_score,
         provenance={
             "p_correct": member.p_correct,
-            "evidence": evidence_for(member.fit_score, formula),
+            "evidence": evidence(member.fit_score, formula),
         },
     )
 

@@ -270,6 +270,38 @@ factor helps or double-counts (§7). Everything remains deterministic, fail-open
 and inspectable per the layer rules in
 [assignment_confidence.md](assignment_confidence.md) §3.
 
+**A reader outside the run grades as the run did** (MAS-1313). The windows are
+a factor of `formula_plausibility` only inside a run's block
+(`formula_shape.graded_in`, entered by `ResolvedProfile.graded()`). A reader
+that scores a formula at request time - the inspector's alternatives
+(`alternatives_scoring.score_row_alternatives`), a derived row's evidence
+(`derived_evidence`), a batch member's current reading beside a pin's
+measurement (`batch_curation`), a derived row's verdict snapshot (`fold_view`)
+- enters the block the run recorded instead: `model_readers.recorded_grading`
+rebuilds it from the run's `resolved_profile` snapshot through
+`ResolvedProfile.graded_as`, the function the run's own `graded()` goes
+through, so the two cannot grade one formula two ways. A batch member is read
+in the run it was folded from (`model_readers.row_grading`), each member in its
+own. A run grades in its windows from the formula-shape table on, whose
+version its tiering record names; a run without it, an import and a path with
+no run record no grading and read on the universal bands. The neutrals a row
+records as a reference list's (its own and its alternatives'
+`reference_identities`) are spared, as the run spared them.
+
+Where the run stored the plausibility it weighed for the formula asked about,
+the reader takes that number rather than grading again (decision MAS-1792): a
+formula-only shortlist entry stores one, and so does a row's provenance, both
+computed in the run's block with the run's spared set, which the record does
+not hold. `model_readers.stored_readings` collects them off one row, leaving
+out what a person wrote (a `manual` provenance block or source, a displaced
+hand edit in the shortlist). A formula with no stored reading - a batch member
+a batch stage re-pointed to another formula than its run row's, say - is graded
+again in the recorded block, and the response sets `listed_unknown`: whether a
+list the run read named the neutral, which the windows would have spared, is
+not known to the reader. A run from before the table is graded again, on the
+universal bands, as it stored them. Recording the run's spared set, which would
+make every reading exact, was not taken for now.
+
 ### 4.3 The reagent-ion pre-pass (activating `role='reagent'`)
 
 Port peaky's `build_library(reagent)` (pure) into

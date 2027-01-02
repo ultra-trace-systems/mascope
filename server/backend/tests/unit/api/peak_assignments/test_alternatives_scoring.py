@@ -16,6 +16,7 @@ itself), but the selection, the M0-only pairing rule, the evidence ranking and
 the blocked reasons are the production ones.
 """
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -32,10 +33,15 @@ from mascope_backend.api.new.peak_assignments.alternatives_scoring import (
     unscorable_alternatives,
 )
 from mascope_backend.api.new.peak_assignments.config import (
+    IN_APP_ENGINE,
     MAX_UNTARGETED_PEAKS_CEILING,
     PeakAssignmentConfig,
 )
 from mascope_backend.api.new.peak_assignments.engine import MEASURED_SHORTLIST
+from mascope_backend.api.new.peak_assignments.profiles import (
+    ResolvedProfile,
+    resolve_profile,
+)
 from mascope_backend.api.new.peak_assignments.rival_set import (
     RIVAL_SET,
     RivalFrames,
@@ -48,6 +54,7 @@ from mascope_backend.api.new.peak_assignments.schemas import (
     AlternativeScoresResponse,
 )
 from mascope_tools.composition.arbitration import arbitrate_candidates
+from mascope_tools.composition.heuristic_filter import formula_plausibility
 
 
 _MOD = "mascope_backend.api.new.peak_assignments.alternatives_scoring"
@@ -88,7 +95,7 @@ def _scored_row(ion_id, mz, peak_id, mz_error=0.5, abundance_error=0.02):
     }
 
 
-def _assignment(alternatives, winner):
+def _assignment(alternatives, winner, provenance=None, source="untargeted"):
     return SimpleNamespace(
         peak_assignment_id="pa-1",
         peak_assignment_run_id="run-1",
@@ -96,6 +103,8 @@ def _assignment(alternatives, winner):
         sample_peak_id=PEAK_ID,
         assigned_formula=winner,
         alternatives=alternatives,
+        provenance=provenance,
+        source=source,
     )
 
 
@@ -127,6 +136,8 @@ async def _run(
     run=None,
     opened=(),
     recorded_model=None,
+    provenance=None,
+    source="untargeted",
 ):
     """Call the controller with every heavy edge faked.
 
@@ -142,7 +153,9 @@ async def _run(
     with (
         patch(
             f"{_MOD}.async_session",
-            return_value=_session_returning(_assignment(alternatives, winner), run),
+            return_value=_session_returning(
+                _assignment(alternatives, winner, provenance, source), run
+            ),
         ),
         patch(
             f"{_MOD}.fetch_sample",
@@ -1006,3 +1019,280 @@ class TestTheOption:
         )
 
         assert config.stage_b_confidence_peaks == MAX_UNTARGETED_PEAKS_CEILING
+
+
+# -- Graded as the row's run graded (MAS-1313).
+
+
+def _graded_config(context="ambient-air", *, table=1):
+    """A run's stored config under ``context``: its resolved profile, and the
+    formula-shape table's version its tiering record names where ``table``."""
+    resolved = resolve_profile(
+        PeakAssignmentConfig(context=context),
+        ["[M+NO3]-", "[M-H]-"],
+        instrument_type="tof",
+        polarity="-",
+    )
+    tiering = {} if table is None else {"formula_shape_version": table}
+    return {
+        "resolved_profile": json.loads(json.dumps(resolved.snapshot())),
+        "tiering": tiering,
+    }
+
+
+#: Out of ambient air's DBE/C window; in it, its plausibility is 0.42.
+OUT_OF_WINDOW = "C10H4O2"
+IN_WINDOW = "C5H10O2"
+
+
+def _placed(*formulas_and_fits):
+    """What the faked seeded chain placed: each formula's [M+H]+ ion on the
+    row's peak at its fit."""
+    return dict(
+        ion_by_seed={(f, "im-h"): f"ion-{f}" for f, _ in formulas_and_fits},
+        fit_by_ion={f"ion-{f}": fit for f, fit in formulas_and_fits},
+        scored_rows=[
+            _scored_row(f"ion-{f}", 200.0 + i, PEAK_ID)
+            for i, (f, _) in enumerate(formulas_and_fits)
+        ],
+    )
+
+
+def _by_evidence(data):
+    return [
+        entry["assigned_formula"]
+        for entry in sorted(data, key=lambda entry: -entry["evidence"])
+    ]
+
+
+class TestGradedAsItsRun:
+    """The inspector grades a formula in the context the row's run graded it in."""
+
+    @pytest.mark.asyncio
+    async def test_an_ambient_air_rows_alternative_reads_the_runs_plausibility(self):
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config())
+
+        result, _ = await _run(
+            [{"assigned_formula": OUT_OF_WINDOW}],
+            mechanisms=(PROTON,),
+            run=run,
+            **_placed((OUT_OF_WINDOW, 0.8)),
+        )
+
+        [entry] = result["data"]
+        assert entry["plausibility"] == pytest.approx(0.4244)
+        assert entry["evidence"] == pytest.approx(round(0.8 * 0.42439, 4), abs=1e-4)
+        # No reading stored on the entry: graded again, and the response says
+        # a list's name for the compound is not known here.
+        assert entry["listed_unknown"] is True
+        # What the route answers carries it.
+        [served] = AlternativeScoresResponse.model_validate(result).data
+        assert served.listed_unknown is True
+
+    @pytest.mark.parametrize(
+        "run",
+        [
+            SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config("none")),
+            # Before the formula-shape table the run graded in no window.
+            SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config(table=None)),
+            # An import's config is its client's: it records no context this
+            # server graded in.
+            SimpleNamespace(engine="peaky", config=_graded_config()),
+            None,
+        ],
+        ids=["context none", "before the table", "imported run", "no run"],
+    )
+    @pytest.mark.asyncio
+    async def test_a_row_whose_run_graded_in_no_window_reads_the_universal_bands(
+        self, run
+    ):
+        result, _ = await _run(
+            [{"assigned_formula": OUT_OF_WINDOW}],
+            mechanisms=(PROTON,),
+            run=run,
+            **_placed((OUT_OF_WINDOW, 0.8)),
+        )
+
+        [entry] = result["data"]
+        assert entry["plausibility"] == 1.0
+        assert entry["evidence"] == pytest.approx(0.8)
+        assert entry["listed_unknown"] is False
+
+    @pytest.mark.asyncio
+    async def test_an_entry_past_the_cap_reads_the_runs_plausibility_too(self):
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config())
+        alternatives = [
+            {"assigned_formula": f"C{n}H{2 * n}O2"}
+            for n in range(1, MAX_SCORED_FORMULAS + 1)
+        ] + [{"assigned_formula": OUT_OF_WINDOW}]
+
+        result, _ = await _run(alternatives, mechanisms=(PROTON,), run=run)
+
+        assert result["data"][-1]["assigned_formula"] == OUT_OF_WINDOW
+        assert result["data"][-1]["plausibility"] == pytest.approx(0.4244)
+        assert result["data"][-1]["listed_unknown"] is True
+
+    @pytest.mark.parametrize(
+        "marked",
+        [
+            # A contender a list named, beside the finder's copy of it.
+            dict(
+                alternatives=[
+                    {
+                        "assigned_formula": OUT_OF_WINDOW,
+                        "ionization_mechanism_id": "im-h",
+                        "reference_identities": [{"name": "a listed compound"}],
+                    },
+                    {"assigned_formula": OUT_OF_WINDOW},
+                ]
+            ),
+            # The row's own formula a list named, spelled otherwise.
+            dict(
+                alternatives=[{"assigned_formula": OUT_OF_WINDOW}],
+                winner="O2C10H4",
+                provenance={"reference_identities": [{"name": "a listed compound"}]},
+            ),
+        ],
+        ids=["a listed contender", "a listed winner"],
+    )
+    @pytest.mark.asyncio
+    async def test_a_neutral_the_row_records_as_listed_is_spared(self, marked):
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config())
+
+        result, _ = await _run(
+            mechanisms=(PROTON,),
+            run=run,
+            **_placed((OUT_OF_WINDOW, 0.8)),
+            **marked,
+        )
+
+        [entry] = result["data"]
+        assert entry["plausibility"] == 1.0
+        assert entry["listed_unknown"] is False
+
+    @pytest.mark.asyncio
+    async def test_the_reading_the_run_stored_on_the_entry_is_read(self):
+        # The run stored the plausibility it weighed, with its spared set,
+        # which the record does not hold: 1.0 here, as for a listed neutral.
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config())
+
+        result, _ = await _run(
+            [{"assigned_formula": OUT_OF_WINDOW, "plausibility": 1.0}],
+            mechanisms=(PROTON,),
+            run=run,
+            **_placed((OUT_OF_WINDOW, 0.8)),
+        )
+
+        [entry] = result["data"]
+        assert entry["plausibility"] == 1.0
+        assert entry["evidence"] == pytest.approx(0.8)
+        assert entry["listed_unknown"] is False
+
+    @pytest.mark.asyncio
+    async def test_an_entry_past_the_cap_reads_its_stored_reading_too(self):
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config())
+        alternatives = [
+            {"assigned_formula": f"C{n}H{2 * n}O2"}
+            for n in range(1, MAX_SCORED_FORMULAS + 1)
+        ] + [{"assigned_formula": OUT_OF_WINDOW, "plausibility": 0.9}]
+
+        result, _ = await _run(alternatives, mechanisms=(PROTON,), run=run)
+
+        assert result["data"][-1]["plausibility"] == 0.9
+        assert result["data"][-1]["listed_unknown"] is False
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            # A hand edit's own reading, written on the universal bands.
+            dict(winner=OUT_OF_WINDOW, provenance={"plausibility": 1.0, "manual": {}}),
+            dict(
+                winner=OUT_OF_WINDOW, provenance={"plausibility": 1.0}, source="manual"
+            ),
+            # A displaced hand edit carried in the shortlist.
+            dict(
+                alternatives=[
+                    {
+                        "assigned_formula": OUT_OF_WINDOW,
+                        "ionization_mechanism_id": "im-h",
+                        "plausibility": 1.0,
+                        "source": "manual",
+                    },
+                    {"assigned_formula": OUT_OF_WINDOW},
+                ]
+            ),
+        ],
+        ids=["manual block", "manual source", "displaced hand edit"],
+    )
+    @pytest.mark.asyncio
+    async def test_a_reading_a_person_wrote_is_graded_again(self, row):
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config())
+        row.setdefault("alternatives", [{"assigned_formula": OUT_OF_WINDOW}])
+
+        result, _ = await _run(
+            mechanisms=(PROTON,), run=run, **_placed((OUT_OF_WINDOW, 0.8)), **row
+        )
+
+        [entry] = result["data"]
+        assert entry["plausibility"] == pytest.approx(0.4244)
+        assert entry["listed_unknown"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_reading_stored_before_the_table_is_graded_again(self):
+        run = SimpleNamespace(engine=IN_APP_ENGINE, config=_graded_config(table=None))
+
+        result, _ = await _run(
+            [{"assigned_formula": OUT_OF_WINDOW, "plausibility": 0.3}],
+            mechanisms=(PROTON,),
+            run=run,
+            **_placed((OUT_OF_WINDOW, 0.8)),
+        )
+
+        [entry] = result["data"]
+        assert entry["plausibility"] == 1.0
+        assert entry["listed_unknown"] is False
+
+    @pytest.mark.asyncio
+    async def test_the_inspector_ranks_a_shortlist_as_the_run_measured_it(self):
+        # The run measures a winner's shortlist inside its block
+        # (`seed_shortlists`, `measure_rival_sets`); the inspector, reading
+        # the same formulas at the same fits, ranks them in that order.
+        config = _graded_config()
+        shortlist = [
+            {"assigned_formula": OUT_OF_WINDOW},
+            {"assigned_formula": IN_WINDOW},
+        ]
+        placed = _placed((OUT_OF_WINDOW, 0.8), (IN_WINDOW, 0.6))
+        row = _winner(PEAK_ID, 10.0, shortlist, formula="C7H14O2")
+        with ResolvedProfile.graded_as(config["resolved_profile"]):
+            await _measure([row], mechanisms=(PROTON,), **placed)
+        in_the_run = [r["formula"] for r in row["provenance"][RIVAL_SET]["rivals"]]
+
+        graded, _ = await _run(
+            shortlist,
+            mechanisms=(PROTON,),
+            run=SimpleNamespace(engine=IN_APP_ENGINE, config=config),
+            **placed,
+        )
+        universal, _ = await _run(shortlist, mechanisms=(PROTON,), **placed)
+
+        # The shortlist as the run stores it, each entry's plausibility read
+        # in its block (`untargeted_rows`).
+        with ResolvedProfile.graded_as(config["resolved_profile"]):
+            stored = [
+                {**entry, "plausibility": round(formula_plausibility(f), 4)}
+                for entry in shortlist
+                for f in [entry["assigned_formula"]]
+            ]
+        as_stored, _ = await _run(
+            stored,
+            mechanisms=(PROTON,),
+            run=SimpleNamespace(engine=IN_APP_ENGINE, config=config),
+            **placed,
+        )
+
+        assert in_the_run == [IN_WINDOW, OUT_OF_WINDOW]
+        assert _by_evidence(graded["data"]) == in_the_run
+        assert _by_evidence(as_stored["data"]) == in_the_run
+        # Outside the run's context the fit alone would order them.
+        assert _by_evidence(universal["data"]) == [OUT_OF_WINDOW, IN_WINDOW]

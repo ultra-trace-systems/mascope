@@ -411,8 +411,15 @@ class AlternativeScoreRecord(BaseModel):
     #: filtered, since the index is only meaningful against the stored order.
     alternative_index: int
     assigned_formula: str
-    #: Seven Golden Rules plausibility, a pure function of the formula.
+    #: Seven Golden Rules plausibility as the row's run weighed it: the number
+    #: the run stored on the entry, else graded in the run's chemistry context.
     plausibility: float | None = None
+    #: True where the row's run graded in its chemistry context's windows and
+    #: its record holds no reading of this formula and names it as no
+    #: reference list's: `plausibility` is graded again in the windows, and
+    #: whether one of the run's lists named the compound, which would have
+    #: spared it the windows, is not known here.
+    listed_unknown: bool = False
     #: How many of the sample's adducts were tried, and how many placed the
     #: formula on this peak. `adducts_matched` is absent when none did.
     adducts_tried: int
@@ -485,7 +492,15 @@ class DerivedEvidenceRecord(BaseModel):
     #: is reported beside it.
     fit_score: float | None = None
     measured_fit_score: float | None = None
+    #: As the member's run weighed it: the number the run stored for the
+    #: formula, else graded in the run's chemistry context.
     plausibility: float | None = None
+    #: True where the member's run graded in its chemistry context's windows and
+    #: its record holds no reading of this formula and names it as no
+    #: reference list's: `plausibility` is graded again in the windows, and
+    #: whether one of the run's lists named the compound, which would have
+    #: spared it the windows, is not known here.
+    listed_unknown: bool = False
     #: The stored fit times the plausibility, the currency the tier is banded on.
     evidence: float | None = None
     #: The family's main peak's own errors, read off the isotopologue that
