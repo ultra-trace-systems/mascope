@@ -706,17 +706,17 @@ def recorded(formula, mechanism, reagent, context, *, listed=(), **changes):
 
 
 @pytest.mark.parametrize(
-    "formula, listed",
+    "formula, source, listed",
     [
-        # HO2, which a bromide source's list names, and which the target
-        # library alone names (no curated formula of the run's).
-        ("HO2", ("HO2",)),
-        ("HO2", ()),
-        # A peroxy radical the formula search chose.
-        ("C10H17O5", ()),
+        # HO2, which a bromide source's list names.
+        ("HO2", "database", ("HO2",)),
+        # A peroxy radical the target library names, and one it names that the
+        # search found, through a channel the library does not read it through.
+        ("C10H17O5", "database", ("C10H17O5",)),
+        ("C10H17O5", "untargeted", ("C10H17O5",)),
     ],
 )
-def test_a_radicals_row_reads_4c_and_5a_under_the_bar(formula, listed):
+def test_a_named_radicals_row_reads_4c_and_5a_under_the_bar(formula, source, listed):
     named = {"reference_identities": LISTED} if formula == "HO2" else {}
 
     def read(evidence: float) -> dict:
@@ -727,6 +727,7 @@ def test_a_radicals_row_reads_4c_and_5a_under_the_bar(formula, listed):
             "ambient-air",
             listed=listed,
             evidence=evidence,
+            source=source,
             **named,
         )
         fact = one["provenance"]["peak_facts"]["competitors"]
@@ -741,6 +742,29 @@ def test_a_radicals_row_reads_4c_and_5a_under_the_bar(formula, listed):
     weak = read(0.65)
     assert weak["level"] == scale.LEVEL_5A
     assert weak["ceilings"] == ["low_confidence"]
+
+
+@pytest.mark.parametrize(
+    "source, level, ceilings",
+    [
+        # Decision MAS-1987: 5a at most, however high its evidence.
+        ("untargeted", scale.LEVEL_5A, ["searched_radical"]),
+        # A person named it: a row no stage made, its ion at best.
+        ("manual", scale.LEVEL_4C, None),
+    ],
+)
+def test_a_radical_no_list_names_reads_5a_from_the_search(source, level, ceilings):
+    one, space = recorded(
+        "C10H17O5",
+        "im-br",
+        profiles.BR,
+        "ambient-air",
+        listed=("HO2",),
+        evidence=0.97,
+        source=source,
+    )
+    record = level_of(one, profile="BR", space=space)
+    assert (record["level"], record.get("ceilings")) == (level, ceilings)
 
 
 def test_a_radical_no_list_names_is_still_asked_the_other_rules():

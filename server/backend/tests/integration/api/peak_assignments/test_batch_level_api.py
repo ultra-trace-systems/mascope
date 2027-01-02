@@ -226,7 +226,7 @@ async def test_each_batch_peak_is_levelled_as_one_pooled_pair(
         "line": None,
     }
     bromide = _level(anchors["p"])
-    assert bromide["rules_version"] >= 10
+    assert bromide["rules_version"] >= 11
     assert bromide["scale"].startswith("peaky ")
     assert (bromide["formula"], bromide["ion_formula"]) == ("C2H4O2", "C2H4BrO2-")
     assert bromide["batch_peak_run_id"] == "run-level"
@@ -346,6 +346,58 @@ async def test_the_pass_judges_each_split_in_its_modes_level_space(
     assert (bromide["level"], bromide["claim"]) == ("4c", "ion")
     assert bromide["split"]["how"].startswith("2 decompositions: C2H4O2 ")
     assert "C2H5BrO2" in bromide["split"]["how"]
+
+
+@pytest.mark.parametrize(
+    "source, listed, level, ceilings",
+    [
+        ("untargeted", [], "5a", ["searched_radical"]),
+        # Named by a person, by a list its sample matched, and by one that
+        # names it through another channel.
+        ("manual", [], "4c", None),
+        ("database", [], "4c", None),
+        ("untargeted", ["C2H5O2"], "4c", None),
+    ],
+)
+async def test_the_pass_reads_what_made_a_radicals_rows(
+    async_session_factory, checks_batch, source, listed, level, ceilings
+):
+    # The bromide cluster read as the ethyl peroxy radical's (MAS-1987).
+    radical = {"formula": "C2H5O2", "ion": "C2H5BrO2-"}
+    batch_id = checks_batch["batch_id"]
+    anchor = (await _anchors(async_session_factory, batch_id))["p"]
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.peak_assignment_id == checks_batch["run_rows"]["p"])
+            .values(
+                assigned_formula=radical["formula"],
+                ion_formula=radical["ion"],
+                source=source,
+            )
+        )
+        await session.execute(
+            update(BatchPeak)
+            .where(BatchPeak.batch_peak_id == anchor.batch_peak_id)
+            .values(
+                consensus_formula=radical["formula"],
+                consensus_ion_formula=radical["ion"],
+            )
+        )
+        await session.commit()
+    await _evidence(async_session_factory, checks_batch)
+    await _windows(async_session_factory, batch_id)
+
+    await read_batch_levels(
+        batch_id,
+        batch_peak_run_id="run-level",
+        instrument=ORBITRAP,
+        level_spaces=[{**BROMIDE_SPACE, "curated_formulas": listed}],
+    )
+
+    record = _level((await _anchors(async_session_factory, batch_id))["p"])
+    assert record["formula"] == radical["formula"]
+    assert (record["level"], record.get("ceilings")) == (level, ceilings)
 
 
 async def test_a_batch_veto_rejects_the_pooled_pair_until_it_lifts(

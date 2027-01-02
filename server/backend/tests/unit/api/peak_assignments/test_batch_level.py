@@ -11,6 +11,7 @@ point, and lays the urea cluster-partner rule over the converged levels.
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -400,13 +401,25 @@ def test_a_batch_neutral_outside_its_windows_leaves_its_split_open():
     assert "outside the context's H/C, DBE/C" in result.ion_only_why
 
 
-@pytest.mark.parametrize("evidence, read", [(0.97, "4c"), (0.65, "5a")])
-@pytest.mark.parametrize("formula, named", [("HO2", True), ("C10H17O5", False)])
-def test_a_radical_batch_peak_reads_4c_and_5a_under_the_bar(
-    formula, named, evidence, read
+@pytest.mark.parametrize(
+    "formula, listed, searched, evidence, ceilings",
+    [
+        ("HO2", ["HO2"], False, 0.97, ()),
+        ("HO2", ["HO2"], False, 0.65, ("low_confidence",)),
+        # One the formula search chose in every sample: 5a at most (MAS-1987),
+        # unless a list of a sample's names it, or one sample's row is no
+        # search's.
+        ("C10H17O5", [], True, 0.97, ("searched_radical",)),
+        ("C10H17O5", [], True, 0.65, ("low_confidence", "searched_radical")),
+        ("C10H17O5", ["C10H17O5"], True, 0.97, ()),
+        ("C10H17O5", [], None, 0.97, ()),
+    ],
+)
+def test_a_radical_batch_peak_reads_4c_and_5a_under_a_ceiling(
+    formula, listed, searched, evidence, ceilings
 ):
-    # A listed radical's bromide cluster and one the formula search chose: the
-    # pass's own competitors and its split over the batch's grid.
+    # A radical's bromide cluster: the pass's own competitors and its split
+    # over the batch's grid.
     bromide = profiles.BR
     air = profiles.get_chemistry_context("ambient-air")
     resolved = SimpleNamespace(
@@ -428,7 +441,11 @@ def test_a_radical_batch_peak_reads_4c_and_5a_under_the_bar(
     window = {"mu_ppm": 0.0, "sigma_ppm": 0.3}
     by_id = {"m-br": "[M+Br]-"}
     sample = level_competitors.record_level_space(
-        [one], notation_by_id=by_id, resolved=resolved, window=window
+        [one],
+        notation_by_id=by_id,
+        resolved=resolved,
+        window=window,
+        listed_formulas=listed,
     )
     record_splits([one], notation_by_id=by_id, resolved=resolved)
     space = level_competitors.batch_level_space({"s-0": sample, "s-1": sample})
@@ -450,8 +467,11 @@ def test_a_radical_batch_peak_reads_4c_and_5a_under_the_bar(
         ion_formula=ion,
         split=one["provenance"]["peak_facts"]["split"],
         evidence=evidence,
-        named=named,
+        named=formula == "HO2",
+        searched=searched is not False,
     )
+    if searched is None:
+        held[0] = replace(held[0], searched=False)
     rec = fact_records([peak], {"bp-1": held})["bp-1"]
     ctx = batch_context(
         {"class": "orbitrap", "assessed": True},
@@ -460,11 +480,10 @@ def test_a_radical_batch_peak_reads_4c_and_5a_under_the_bar(
         [{**space, "ionization_mode_id": "mode-neg"}],
     )
     result = level(peak, rec, ctx, held)
-    assert result.level == read
-    if read == scale.LEVEL_4C:
+    assert result.level == (scale.LEVEL_5A if ceilings else scale.LEVEL_4C)
+    assert result.ceilings == ceilings
+    if not ceilings:
         assert "committed neutral not plausible (odd_electron)" in result.ion_only_why
-    else:
-        assert result.ceilings == ("low_confidence",)
 
 
 NITRATE = {"formula": "C10H17NO7", "ion": "C10H17N2O10-"}

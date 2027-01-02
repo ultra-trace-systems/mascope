@@ -677,6 +677,11 @@ LINES = {
         "5a: the committed reading's own mass lies outside its calibrated "
         "window on the TOF axis: not established (5a ceiling); ion: C6H9O4-"
     ),
+    "radical": (
+        "5a: a radical only the formula search names, in an ion with an odd "
+        "electron: not established (5a ceiling; a reference list or the target "
+        "library naming the formula lifts it), not refuted; ion: C6H9O4-"
+    ),
     "not_enumerated": (
         "5a: competitors not enumerated: no run of the sample measured this "
         "row's peak against its calibrated window"

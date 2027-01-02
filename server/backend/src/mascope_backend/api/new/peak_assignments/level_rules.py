@@ -30,8 +30,10 @@ batch peak's reading pooled over its members (every minimum 3).
 5. ``5a``: a competitor ion left in the calibrated window after the isotope
    tests and the series exclusion (§5); or a 5a ceiling over whatever the
    facts give below it: every sample's evidence under 0.80 (lowconf, MAS-1710
-   2A, MAS-1937), unconfirmed fluorine or an incomplete CF2 ladder, and on a
-   TOF a reading off its window or silicon off its chain (§4, §1.3).
+   2A, MAS-1937), unconfirmed fluorine or an incomplete CF2 ladder, on a TOF
+   a reading off its window or silicon off its chain (§4, §1.3), and a
+   radical only the formula search names, in an ion with an odd electron
+   (MAS-1987).
 6. ``4c``: an ion-only channel, an acid cluster or a record-made row; or the
    split left open (§6, §8).
 7. ``2c``: a 4a whose neutral formula permits one structure (§7.2).
@@ -73,6 +75,7 @@ from typing import Any, Optional
 from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_tools.composition import decompositions, formula_shape
 from mascope_tools.composition.decompositions import VALENCE_TESTS, same_channel
+from mascope_tools.composition.electrons import has_odd_electron
 from mascope_tools.composition.heuristic_filter import (
     formula_plausibility,
     oxygen_free_cluster,
@@ -91,11 +94,13 @@ from mascope_tools.composition.utils import parse_composition
 #: 10 (MAS-1937): the lowconf bar (``fluorine_facts.LOWCONF_EVIDENCE``) at
 #: peaky's Low/Good boundary, 0.80, where 9 read Mascope's candidate band; and
 #: the split asked in the level's space, where 9 asked it in the search grid.
+#: 11 (MAS-1987): a radical only the formula search names, in an ion with an odd
+#: electron, held at 5a, where 10 read it 4c at most.
 #: Up to 8 the level was Mascope's own derivation (rivals on the measured
 #: shortlist, the split from the cross-channel pass), on letters that are not
 #: the same letters for the same evidence: such a level is re-derived from its
 #: run's facts, or the run is marked for a re-run, never relabelled.
-RULES_VERSION = 10
+RULES_VERSION = 11
 
 #: The mass gate's z past which a reading is an off-calibration residual fit,
 #: a 5b setter (MAS-1710).
@@ -271,6 +276,8 @@ class PairFacts:
     :ivar refuted_ladder: What refutes its CF2 ladder, or empty.
     :ivar exempt: Whether a list names the formula (``formula_shape.exempt``
         spares a named formula the shape setters).
+    :ivar searched: Whether the formula search alone names the neutral: no
+        list the run read, its target library among them, and no person.
     :ivar nox_skeleton: Whether the run reads organonitrate skeletons, which
         the shape signatures read too (``profiles.nox_skeleton_applies``).
     :ivar lowconf: Whether every file's evidence is under 0.80
@@ -328,6 +335,7 @@ class PairFacts:
     mass_z: Optional[float] = None
     refuted_ladder: str = ""
     exempt: bool = False
+    searched: bool = False
     nox_skeleton: bool = False
     lowconf: bool = False
     fluorine_unconfirmed: bool = False
@@ -624,7 +632,9 @@ def _rejections(facts: PairFacts) -> tuple[list[str], list[str], list[str]]:
 
 def _ceilings(facts: PairFacts) -> list[str]:
     """The 5a ceilings in force (§4, §1.3), in the order their texts are
-    given."""
+    given: peaky's, then the radical's. A radical read through a channel that
+    brings an odd electron, ``[M+Br2]-``, makes an ion a molecule makes as well,
+    which its 4c claims and this ceiling leaves."""
     found = []
     if facts.fluorine_unconfirmed or facts.f_ladder_lift:
         found.append(scale.CEILING_FLUORINE)
@@ -634,6 +644,12 @@ def _ceilings(facts: PairFacts) -> list[str]:
         found.append(scale.CEILING_SILICON)
     if facts.lowconf:
         found.append(scale.CEILING_LOWCONF)
+    if (
+        facts.searched
+        and has_odd_electron(facts.neutral)
+        and has_odd_electron(facts.ion)
+    ):
+        found.append(scale.CEILING_RADICAL)
     return found
 
 

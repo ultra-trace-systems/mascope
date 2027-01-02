@@ -968,6 +968,7 @@ LEVEL_HOLDS = (
     "lowconf",
     "fluorine",
     "tof_ceiling",
+    "radical",
     "not_enumerated",
     "veto",
     "chemistry_rule",
@@ -985,6 +986,7 @@ LEVEL_HOLD_WORDS = {
     "lowconf": "the lowconf ceiling (5a)",
     "fluorine": "the fluorine ceiling (5a)",
     "tof_ceiling": "a TOF ceiling (5a)",
+    "radical": "the ceiling on a radical only the search names (5a)",
     "not_enumerated": "competitors no run enumerated (5a)",
     "veto": "a veto of the batch (5b)",
     "chemistry_rule": "a rule of implausible chemistry (5b)",
@@ -1018,6 +1020,7 @@ LEVEL_LINE_HEADS = (
     ("5a: the fluorine count", "fluorine"),
     ("5a: the committed reading's own mass", "tof_ceiling"),
     ("5a: the silicon count", "tof_ceiling"),
+    ("5a: a radical only the formula search names", "radical"),
 )
 
 
