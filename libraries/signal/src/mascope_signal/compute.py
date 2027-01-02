@@ -5,6 +5,7 @@ import os
 import threading
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from types import ModuleType
 from typing import Iterable, Literal
 
 import dask.array as da
@@ -15,6 +16,7 @@ import zarr
 
 import mascope_file.io as m_io
 import mascope_file.name as m_name
+import mascope_ionicon.ionitof as m_ionitof
 import mascope_signal.mz_factor as m_factor
 import mascope_signal.stitch as m_stitch
 import mascope_thermo.streams as m_streams
@@ -527,6 +529,22 @@ def peak_store_composite(
     }
 
 
+def _h5_reader(sample_type: str) -> ModuleType:
+    """The reader of a ``.h5`` sample type's data file.
+
+    TOFWERK's (``mascope_tofwerk.tofwerk``) for a TofDaq file and Ionicon's
+    (``mascope_ionicon.ionitof``) for an IoniTOF one. Their functions share
+    their names, arguments, return shapes and unit, so what is done with a
+    TOF's data is the same for both.
+
+    :param sample_type: ``"tof_h5"`` or ``"ionicon_h5"``
+    :type sample_type: str
+    :return: The reader's module
+    :rtype: ModuleType
+    """
+    return m_ionitof if sample_type == "ionicon_h5" else m_tofwerk
+
+
 def get_scan_timestamps(
     base_filename: str,
     t_min: float | None = None,
@@ -570,11 +588,13 @@ def get_scan_timestamps(
                 scan_type=scan_type,
                 stream=stream,
             )
-        case "tof_h5":
+        case "tof_h5" | "ionicon_h5":
             datafile_path = os.path.join(
                 m_name.parse_path_from_item_filename(base_filename), "data.h5"
             )
-            return m_tofwerk.get_scan_timestamps(datafile_path, t_min, t_max)
+            return _h5_reader(sample_type).get_scan_timestamps(
+                datafile_path, t_min, t_max
+            )
         case "tof_zarr" | "orbi_zarr":
             signal_path = m_name.filename_to_zarr_path(base_filename, "signal")
 
@@ -719,9 +739,9 @@ def get_sum_signal(
                 polarity=polarity,
                 stream=stream,
             )
-        case "tof_h5":
+        case "tof_h5" | "ionicon_h5":
             datafile_path = os.path.join(sample_path, "data.h5")
-            sum_signal, _ = m_tofwerk.compute_sum_signal(
+            sum_signal, _ = _h5_reader(sample_type).compute_sum_signal(
                 datafile_path,
                 t_min=t_min,
                 t_max=t_max,
@@ -789,7 +809,7 @@ def get_sum_signal(
             # place as well: on the calibrated axis already, full or filtered,
             # so the factor must not go on a second time.
             pass
-        case "tof_h5" | "tof_zarr" if not is_full_sum_signal:
+        case "tof_h5" | "ionicon_h5" | "tof_zarr" if not is_full_sum_signal:
             # A filtered signal takes its axis from the full one, which carries
             # the calibration.
             calibration = m_io.read_props(base_filename)["mz_calibration"]
@@ -1295,6 +1315,9 @@ def load_signal(
 
     Supports m/z and time slicing.
 
+    An Ionicon file's signal is lazy: its spectra are read from ``data.h5``
+    when the signal is computed, so the file has to be there until then.
+
     :param base_filename: Sample file filename
     :type base_filename: str
     :param t_min: Min time value [s], defaults to None
@@ -1346,9 +1369,9 @@ def load_signal(
                     factor = m_factor.stream_factor(calibration, stream)
                     signal = signal.assign_coords(mz=signal.mz.values * factor)
                 return signal
-            case "tof_h5":
+            case "tof_h5" | "ionicon_h5":
                 datafile_path = os.path.join(sample_path, "data.h5")
-                signal = m_tofwerk.get_signal(datafile_path, t_min, t_max)
+                signal = _h5_reader(sample_type).get_signal(datafile_path, t_min, t_max)
 
                 # Handle m/z axis calibration, sum_signal m/z values are calibrated
                 sum_signal_mz = get_sum_signal(base_filename).mz.values
@@ -1458,9 +1481,9 @@ def get_tic_per_scan(
                 scan_type=scan_type,
                 stream=stream,
             )
-        case "tof_h5":
+        case "tof_h5" | "ionicon_h5":
             datafile_path = m_name.filename_to_datafile_path(base_filename)
-            tic_time, tic_per_scan = m_tofwerk.get_tic_per_scan(
+            tic_time, tic_per_scan = _h5_reader(sample_type).get_tic_per_scan(
                 datafile_path, timestamps
             )
         case "tof_zarr" | "orbi_zarr":
@@ -3231,12 +3254,12 @@ async def get_peak_timeseries(
             )
             # Calibrate m/z coordinate
             return peak_timeseries.assign_coords(mz=peak_timeseries.mz.values * factor)
-        case "tof_h5":
+        case "tof_h5" | "ionicon_h5":
             # Get calibrated m/z values
             sum_signal_mz = get_sum_signal(base_filename).mz.values
             datafile_path = m_name.filename_to_datafile_path(base_filename)
             return await asyncio.to_thread(
-                m_tofwerk.get_peak_timeseries,
+                _h5_reader(sample_type).get_peak_timeseries,
                 datafile_path,
                 mzs,
                 sum_signal_mz,
@@ -3269,9 +3292,9 @@ def get_polarity_options(base_filename: str) -> str | None:
         case "orbi_raw":
             datafile_path = os.path.join(datafile_path, "data.raw")
             return m_thermo.get_polarity_options(datafile_path)
-        case "tof_h5":
+        case "tof_h5" | "ionicon_h5":
             datafile_path = os.path.join(datafile_path, "data.h5")
-            return m_tofwerk.get_polarity_options(datafile_path)
+            return _h5_reader(sample_type).get_polarity_options(datafile_path)
         case "tof_zarr" | "orbi_zarr":
             polarity = base_filename.split("_")[-1]
             if polarity in ["+", "-"]:
@@ -3308,7 +3331,7 @@ def get_metadata(
         case "orbi_raw":
             datafile_path = m_name.filename_to_datafile_path(base_filename)
             return m_thermo.RawFileMetadataLegacy(datafile_path)
-        case "tof_h5":
+        case "tof_h5" | "ionicon_h5":
             raise NotImplementedError(
                 "Metadata retrieval for h5 files is not implemented"
             )
@@ -3387,6 +3410,10 @@ class TofH5Computer:
     pass
 
 
+class IoniconH5Computer:
+    pass
+
+
 class TofZarrComputer:
     pass
 
@@ -3402,6 +3429,8 @@ def compute_factory(base_filename: str):
             return OrbiRawComputer()
         case "tof_h5":
             return TofH5Computer()
+        case "ionicon_h5":
+            return IoniconH5Computer()
         case "tof_zarr":
             return TofZarrComputer()
         case "orbi_zarr":

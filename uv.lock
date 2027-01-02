@@ -1939,6 +1939,7 @@ source = { editable = "libraries/signal" }
 dependencies = [
     { name = "dask" },
     { name = "lmfit" },
+    { name = "mascope-ionicon" },
     { name = "mascope-runtime" },
     { name = "mascope-thermo" },
     { name = "mascope-tofwerk" },
@@ -1954,6 +1955,7 @@ dependencies = [
 requires-dist = [
     { name = "dask" },
     { name = "lmfit", specifier = "~=1.3" },
+    { name = "mascope-ionicon", editable = "libraries/ionicon" },
     { name = "mascope-runtime", editable = "libraries/runtime" },
     { name = "mascope-thermo", editable = "libraries/thermo" },
     { name = "mascope-tofwerk", editable = "libraries/tofwerk" },

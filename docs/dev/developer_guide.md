@@ -2920,6 +2920,7 @@ flowchart LR
     ionicon --> tofwerk
     signal --> file
     signal --> tofwerk
+    signal --> ionicon
     signal --> thermo
 
     %% runtime
