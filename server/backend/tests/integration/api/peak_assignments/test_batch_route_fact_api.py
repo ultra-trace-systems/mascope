@@ -14,6 +14,7 @@ replaces the records. The rule's arithmetic is the library's
 (``test_route_fact.py``). See ``route_facts.py``.
 """
 
+import json
 import math
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -21,6 +22,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import pytest_asyncio
+from pass_runs import step_outcome  # the tests root, on sys.path
 from sqlalchemy import select
 
 from mascope_backend.api.new.peak_assignments import batch_coherence
@@ -34,9 +36,11 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
 )
+from mascope_backend.api.new.peak_assignments.batch_runs import ACTION_CO_VARIATION
 from mascope_backend.api.new.peak_assignments.fold_view import fold_run_id
 from mascope_backend.db import (
     BatchPeak,
+    BatchPeakRun,
     IonizationMechanism,
     PeakAssignment,
     PeakAssignmentRun,
@@ -45,6 +49,7 @@ from mascope_backend.db import (
     SampleItem,
 )
 from mascope_backend.db.id import gen_id
+from mascope_tools.composition.route_fact import NEIGHBOUR_DELTAS
 
 
 pytestmark = pytest.mark.asyncio
@@ -289,7 +294,7 @@ async def test_the_route_fact_is_recorded_and_moves_nothing(
     assert part["profiles"] == ["NO3"] and part["instrument_type"] == "tof"
     (bar,) = part["bars"]
     assert bar["bar"] is not None and bar["base"] == BASE
-    assert len(bar["neutrals"]) == len(CHO) + len(FILLER)
+    assert bar["n_neutrals"] == len(CHO) + len(FILLER)
     assert route_summary["rows_with_fact"] == 2 * len(CHO)
 
     # Nothing moved, and the co-variation record is the reading's own.
@@ -297,6 +302,36 @@ async def test_the_route_fact_is_recorded_and_moves_nothing(
         assert anchor.consensus_tier == before[peak_id].consensus_tier
         assert anchor.consensus_formula == before[peak_id].consensus_formula
     assert (anchors[f"{CHO[1]}{BASE}"].provenance or {}).get(CO_VARIATION_KEY)
+
+
+async def test_the_stored_summary_keeps_the_counts_and_no_list(
+    editor_client,
+    async_session_factory,
+    route_batch,
+    monkeypatch,
+    only_its_own_stage,
+):
+    monkeypatch.setenv("MASCOPE_PEAK_ASSIGNMENT", "1")
+    batch_id = route_batch["batch_id"]
+    accepted = await editor_client.post(
+        f"/api/batch-peaks/batch/{batch_id}/read-co-variation"
+    )
+    assert accepted.status_code == 202, accepted.text
+    async with async_session_factory() as session:
+        runs = (
+            await session.execute(
+                select(BatchPeakRun).where(BatchPeakRun.sample_batch_id == batch_id)
+            )
+        ).scalars()
+        [run] = [run for run in runs if run.action == ACTION_CO_VARIATION]
+    data = step_outcome(run, "co_variation")["data"]
+    # The counts the app's stage line reads.
+    assert data["co_varying"] + data["not_co_varying"] > 0
+    (bar,) = data["route_fact"]["partitions"][0]["bars"]
+    assert bar["n_neutrals"] == len(CHO) + len(FILLER)
+    assert set(bar["n_decoys"]) == set(NEIGHBOUR_DELTAS)
+    assert all(isinstance(n, int) for n in bar["n_decoys"].values())
+    assert not any(formula in json.dumps(data["route_fact"]) for formula in CHO)
 
 
 async def test_a_new_read_replaces_the_records(async_session_factory, route_batch):
