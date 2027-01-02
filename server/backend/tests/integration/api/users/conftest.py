@@ -28,8 +28,8 @@ from mascope_backend.socket.storage import redis_storage_client
 
 class InMemoryRedis:
     """
-    The handful of Redis commands the rate limiter and the socket session
-    store use, over plain dicts.
+    The handful of Redis commands the rate limiter, the step-up check and the
+    socket session store use, over plain dicts.
 
     Nothing expires: every test gets a fresh instance, and the window semantics
     under test are the counting and the clears, not the TTL. The socket session
@@ -43,6 +43,7 @@ class InMemoryRedis:
     def __init__(self):
         self.values: dict[str, int | str] = {}
         self.sets: dict[str, set[str]] = {}
+        self.hashes: dict[str, dict[str, str]] = {}
         self.out_of_reach = False
 
     def __getattribute__(self, name: str):
@@ -80,6 +81,7 @@ class InMemoryRedis:
         for key in keys:
             self.values.pop(key, None)
             self.sets.pop(key, None)
+            self.hashes.pop(key, None)
         return len(keys)
 
     async def get(self, key: str):
@@ -91,6 +93,13 @@ class InMemoryRedis:
     async def setex(self, key: str, seconds: int, value: str) -> bool:
         self.values[key] = value
         return True
+
+    async def hset(self, key: str, field: str, value: str) -> int:
+        self.hashes.setdefault(key, {})[field] = value
+        return 1
+
+    async def hget(self, key: str, field: str) -> str | None:
+        return self.hashes.get(key, {}).get(field)
 
     async def sadd(self, key: str, *members: str) -> int:
         before = len(self.sets.setdefault(key, set()))

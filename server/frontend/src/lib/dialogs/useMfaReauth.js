@@ -5,7 +5,7 @@ import { needsMfaReauth } from '@/api/utils'
 /**
  * The step-up-and-retry protocol shared by every control that can be refused
  * with `mfa_reauth_required` - regenerating an access token, approving an agent
- * pairing, resetting another account's second factor. Owns the pending action
+ * pairing, creating or changing another account. Owns the pending action
  * and the prompt's visibility, so each caller supplies only the action and how
  * to report a failure of the replay.
  *

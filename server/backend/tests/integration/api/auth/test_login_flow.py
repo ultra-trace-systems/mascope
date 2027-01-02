@@ -26,6 +26,8 @@ from sqlalchemy import delete, select
 from mascope_backend.api.new.auth.access_token import service as token_service
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.auth.mfa import crypto, service
+from mascope_backend.api.new.auth.mfa.exceptions import MFA_REAUTH_REQUIRED_CODE
+from mascope_backend.api.new.auth.strategies import get_jwt_strategy
 from mascope_backend.app.fast import fast
 from mascope_backend.db import AccessToken, User, UserRecoveryCode, hash_access_token
 from mascope_backend.socket.storage import redis_storage_client
@@ -216,14 +218,14 @@ class _Clock:
 class _InMemoryRedis:
     """The Redis commands this flow uses, over a plain dict.
 
-    The stub from ``integration/api/users/conftest.py``, plus ``set`` and
-    ``exists`` for the pending token's burn key. Nothing expires: each test
+    The stub from ``integration/api/users/conftest.py``, plus the
+    commands of the pending token's burn key and of the step-up markers. Nothing expires: each test
     gets a fresh instance, and what is under test is the counting and the burn,
     not the TTLs.
     """
 
     def __init__(self):
-        self.values: dict[str, str | int] = {}
+        self.values: dict[str, str | int | dict[str, str]] = {}
 
     async def incr(self, key: str) -> int:
         self.values[key] = int(self.values.get(key, 0)) + 1
@@ -245,6 +247,13 @@ class _InMemoryRedis:
 
     async def exists(self, key: str) -> int:
         return 1 if key in self.values else 0
+
+    async def hset(self, key: str, field: str, value: str) -> int:
+        self.values.setdefault(key, {})[field] = value
+        return 1
+
+    async def hget(self, key: str, field: str) -> str | None:
+        return self.values.get(key, {}).get(field)
 
     async def delete(self, *keys: str) -> int:
         for key in keys:
@@ -490,3 +499,93 @@ async def test_wrong_codes_burn_the_pending_token(
     )
     assert correct.status_code == 401, correct.text
     assert SESSION_COOKIE not in _set_cookies(correct)
+
+
+# --- Which session a presented code counts for -----------------------------
+#
+# Each of the three places that accept a code opens the step-up window, and each
+# must open it for one session: the one it mints or serves. The token route is
+# what a session without a window is refused on.
+
+
+async def _mint_token(session: str):
+    """Ask for an API access token in one web session."""
+    async with _client(**{SESSION_COOKIE: session}) as client:
+        return await client.post(
+            "/api/auth/access_token/regenerate", json={"service_name": "mascope_sdk"}
+        )
+
+
+async def _another_session(user: User) -> str:
+    """A session of the account that no code was entered in."""
+    return await get_jwt_strategy().write_token(user)
+
+
+def _assert_asked_for_a_code(resp):
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == MFA_REAUTH_REQUIRED_CODE
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_code_counts_for_the_session_it_opened(
+    enrolled_user, totp_clock
+):
+    other = await _another_session(enrolled_user.user)
+    pending_token = await _pending_token(enrolled_user.user.email)
+    totp_clock.step += 1
+    resp = await _verify(pending_token, _code_at(enrolled_user.secret, totp_clock.step))
+    signed_in = _set_cookies(resp)[SESSION_COOKIE].value
+
+    _assert_asked_for_a_code(await _mint_token(other))
+    minted = await _mint_token(signed_in)
+    assert minted.status_code == 200, minted.text
+
+
+@pytest.mark.asyncio
+async def test_a_code_entered_in_a_session_counts_for_that_one(
+    enrolled_user, totp_clock
+):
+    session = await _another_session(enrolled_user.user)
+    other = await _another_session(enrolled_user.user)
+    _assert_asked_for_a_code(await _mint_token(session))
+
+    totp_clock.step += 1
+    async with _client(**{SESSION_COOKIE: session}) as client:
+        resp = await client.post(
+            "/api/auth/mfa/reauth",
+            json={"code": _code_at(enrolled_user.secret, totp_clock.step)},
+        )
+    assert resp.status_code == 200, resp.text
+
+    _assert_asked_for_a_code(await _mint_token(other))
+    minted = await _mint_token(session)
+    assert minted.status_code == 200, minted.text
+
+
+@pytest.mark.asyncio
+async def test_the_code_that_ends_the_setup_counts_for_that_session(
+    mfa_login_user, mfa_encryption_key, totp_clock, stub_redis, async_session_factory
+):
+    session = await _another_session(mfa_login_user)
+    other = await _another_session(mfa_login_user)
+    async with _client(**{SESSION_COOKIE: session}) as client:
+        enrolment = await client.post("/api/auth/mfa/enroll")
+        assert enrolment.status_code == 200, enrolment.text
+        secret = enrolment.json()["data"]["secret"]
+        confirmed = await client.post(
+            "/api/auth/mfa/enroll/confirm",
+            json={"code": _code_at(secret, totp_clock.step)},
+        )
+    assert confirmed.status_code == 200, confirmed.text
+
+    _assert_asked_for_a_code(await _mint_token(other))
+    minted = await _mint_token(session)
+    assert minted.status_code == 200, minted.text
+
+    async with async_session_factory() as db:
+        await db.execute(
+            delete(UserRecoveryCode).where(
+                UserRecoveryCode.user_id == mfa_login_user.id
+            )
+        )
+        await db.commit()

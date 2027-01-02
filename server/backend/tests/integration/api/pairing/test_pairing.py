@@ -8,6 +8,7 @@ pending/approved/expired) are what matter here, not Redis itself.
 """
 
 import json
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -466,14 +467,18 @@ async def test_read_needs_the_editor_role(fake_redis, public_client, guest_clien
 
 
 class _ReauthMarkers:
-    """The step-up check's store: ``exists`` on the marker key. The session's own
-    check asks the same store, and no session was signed out."""
+    """The step-up check's store: ``hget`` on the marker key. The session's own
+    check asks the same store with ``exists``, and no session was signed out."""
 
     def __init__(self):
         self.present = False
 
     async def exists(self, key):
-        return 1 if self.present and key.startswith("mascope:mfa:reauth:") else 0
+        return 0
+
+    async def hget(self, key, field):
+        marked = self.present and key.startswith("mascope:mfa:reauth-sessions:")
+        return str(time.time() + 60) if marked else None
 
 
 @pytest_asyncio.fixture

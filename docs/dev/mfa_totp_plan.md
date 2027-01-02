@@ -182,6 +182,17 @@ sign-in or an enrollment opens the window too, so the ordinary path - sign in,
 then mint a token - asks for one code, not two. Accounts with no factor pass
 straight through, or these routes would break every deployment not using MFA.
 
+The marker belongs to **one session**, not to the account: it is keyed on the
+user and the session id claim (`jti`; user and `iat` for a session older than
+that claim). Sign-in marks the session it mints, re-authentication and
+enrollment the session they serve. Turning the factor off, or an administrative
+reset, drops the markers of all the account's sessions.
+
+A route asks by binding a `*_user_stepped_up` dependency
+(`api/new/auth/dependencies.py`) in place of the plain role one. Which routes do
+is pinned as an exact set in `tests/unit/api/routes/test_step_up_coverage.py`,
+where a new user-management route has to be named as asking or as not asking.
+
 The check fails **closed** when Redis is unreachable, unlike the rate limiters,
 which fail open. Those blunt abuse and are safe to skip; this one decides
 whether to hand out a year-long credential, and answering "allow" when the
@@ -195,7 +206,16 @@ record cannot be read would turn an outage into the bypass it exists to close.
 - **Device pairing** (`POST /api/auth/pairing/approve`). Audited: `start` and
   `poll` are unauthenticated by design and mint nothing; `approve` is the step a
   person performs from a session, and it creates the same year-long token. Same
-  requirement.
+  requirement, and for reading a pending pairing (`GET
+  /api/auth/pairing/{user_code}`) too.
+- **User management** (`/api/users/owner/...` and `/api/users/admin/...`):
+  register, `PATCH /{user_id}` (role, password, email), `reset-password` and
+  `mfa/reset`. Each creates or changes a credential of another account, which
+  outlasts the session that asked.
+- **What ends access - deliberately NOT gated**: deleting a user, deleting
+  access tokens, sign-out-everywhere and requiring a password change. The check
+  fails closed, and these are the actions an owner needs when something is
+  wrong.
 - **Password change - deliberately NOT gated.** The first draft of this plan
   called for it. On inspection `PATCH /api/users/me/creds` already verifies the
   current password, which a session thief does not have, so a code adds nothing

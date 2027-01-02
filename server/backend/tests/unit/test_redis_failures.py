@@ -391,13 +391,15 @@ async def _attempt():
 
 
 async def _mark_verified():
-    await reauth.mark_recently_verified(1)
+    await reauth.mark_recently_verified(1, "session")
 
 
 async def _step_up():
     # Fails closed: the action is refused.
     with pytest.raises(MfaReauthRequiredException):
-        await reauth.require_recent_mfa(SimpleNamespace(id=1, mfa_enabled=True))
+        await reauth.require_recent_mfa(
+            SimpleNamespace(id=1, mfa_enabled=True), "session"
+        )
 
 
 async def _clear_verified():

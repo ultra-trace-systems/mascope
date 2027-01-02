@@ -50,7 +50,7 @@ const submit = async () => {
 <template>
   <Dialog v-model:visible="visible" modal header="Confirm it's you" :style="{ width: '26rem' }">
     <p>
-      This action creates a long-lived access credential, so it needs a current code from your
+      This action gives or changes access to Mascope, so it needs a current code from your
       authenticator app.
     </p>
     <Message v-if="error" severity="error" style="margin-top: 1rem">{{ error }}</Message>

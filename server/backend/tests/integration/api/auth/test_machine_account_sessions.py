@@ -71,7 +71,7 @@ class _InMemoryRedis:
     """
 
     def __init__(self):
-        self.values: dict[str, str | int] = {}
+        self.values: dict[str, str | int | dict[str, str]] = {}
 
     async def incr(self, key: str) -> int:
         self.values[key] = int(self.values.get(key, 0)) + 1
@@ -93,6 +93,13 @@ class _InMemoryRedis:
 
     async def exists(self, key: str) -> int:
         return 1 if key in self.values else 0
+
+    async def hset(self, key: str, field: str, value: str) -> int:
+        self.values.setdefault(key, {})[field] = value
+        return 1
+
+    async def hget(self, key: str, field: str) -> str | None:
+        return self.values.get(key, {}).get(field)
 
     async def delete(self, *keys: str) -> int:
         for key in keys:
