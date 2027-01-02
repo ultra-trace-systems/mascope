@@ -3910,7 +3910,8 @@ levelled again from its rows' stored facts, one run per transaction; no
 sample is assigned again. The log ends with how many runs it read, how many
 it marked for a re-run, and how many rows moved from each level to each. A
 second run finds nothing to do. `RELEVEL_LIMIT=<n>` re-levels the first n
-runs only.
+runs only. The server can stay in use meanwhile: an edit of a peak waits until
+its run is levelled, a few seconds on a large one.
 
 Nothing is relabelled. The release that brought peaky's rules (engine 0.6.0)
 changed what the letters mean, so a run levelled before it keeps its old

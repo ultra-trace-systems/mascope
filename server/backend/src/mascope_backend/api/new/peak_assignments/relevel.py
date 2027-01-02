@@ -216,18 +216,15 @@ async def relevel_run(
     if run is None:
         raise LookupError(f"No run {run_id}")
     notation_by_id = notation_by_id or await notations(session)
-    stored = (
-        (
-            await session.execute(
-                select(PeakAssignment).where(
-                    PeakAssignment.peak_assignment_run_id == run_id,
-                    PeakAssignment.assigned_formula.is_not(None),
-                )
-            )
-        )
-        .scalars()
-        .all()
+    committed = select(PeakAssignment).where(
+        PeakAssignment.peak_assignment_run_id == run_id,
+        PeakAssignment.assigned_formula.is_not(None),
     )
+    if not dry_run:
+        # A person's edit and a batch's stages write these rows too: locked, so
+        # the provenance written back holds what they wrote before.
+        committed = committed.with_for_update()
+    stored = (await session.execute(committed)).scalars().all()
     rows = [
         {key: _copied(getattr(assignment, key)) for key in _ROW_COLUMNS}
         for assignment in stored
