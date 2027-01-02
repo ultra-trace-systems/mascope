@@ -473,9 +473,10 @@ box in the caller's own session, one run at a time. In order:
 It exits 0 when the card passes its gate with no sample left out, 1 when
 the gate fails or something was left out or a decoy run failed or stalled, and 2 when
 no card was written: refused by the scrub, nothing could be read, or a step
-could not go on. A run that was stopped exits 128 and the signal: 143 for
-SIGTERM, 129 for SIGHUP, which is also what a run whose starter went away
-exits, 130 for Ctrl-C.
+could not go on. An error the bench does not expect exits 2 as well, and
+prints its traceback. A run that was stopped exits 128 and the signal, also
+when its cleanup fails: 143 for SIGTERM, 129 for SIGHUP, which is also what a
+run whose starter went away exits, 130 for Ctrl-C.
 
 **The gate against develop.** A card diffed against a card of develop
 (`--baseline`, `--post`) is judged against it too: its gate line splits the
@@ -1006,8 +1007,9 @@ card is made by develop's own comparison tool, made every night, and holds
 the decoy arms a PR card may diff against. With the arms it takes two to
 five hours, by how busy the box is. A whole card becomes the rolling baseline.
 A card that failed its gate still exits 1, which the unit counts as
-success; a run that made no card fails the unit. The install steps are in
-`docs/dev/assignment_bench.md`, "Operations".
+success. A night that made no card fails the unit, also when what failed is
+the fetch, the checkout or the `uv sync` before the run. The install steps are
+in `docs/dev/assignment_bench.md`, "Operations".
 
 It waits behind the runs queued before it, however long they take, so after
 a busy night its turn can come in the afternoon. It then reads develop's head

@@ -959,8 +959,38 @@ def test_the_command_line_survives_a_console_that_closed(tmp_path, monkeypatch):
     assert bench.main(["--home", str(tmp_path / "home"), "run", "topic"]) == 0
 
 
-def test_an_error_on_the_way_out_of_a_stop_exits_as_the_stop(
+def test_an_error_nobody_expected_exits_2_with_its_traceback(
     tmp_path, monkeypatch, capsys
+):
+    """Python exits 1 on one, the code of a card that failed its gate: a night
+    whose ``uv sync`` failed read as one that had made its card."""
+
+    class Runner:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self, ref, **kwargs):
+            subprocess.run(["false"], check=True)
+
+    monkeypatch.setattr(brun, "BenchRun", Runner)
+    argv = ["run", "topic", "--fresh"]
+    assert bench.main(["--home", str(tmp_path / "home"), *argv]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Traceback (most recent call last):")
+    assert 'subprocess.run(["false"], check=True)' in err  # where it happened
+    assert "CalledProcessError: Command '['false']' returned" in err
+
+
+@pytest.mark.parametrize(
+    "error, said",
+    [
+        (bench.BenchError("the restore failed"), "bench: the restore failed"),
+        (OSError("the disk is full"), "OSError: the disk is full"),
+    ],
+    ids=["known", "unexpected"],
+)
+def test_an_error_on_the_way_out_of_a_stop_exits_as_the_stop(
+    tmp_path, monkeypatch, capsys, error, said
 ):
     class Runner:
         def __init__(self, **kwargs):
@@ -973,11 +1003,11 @@ def test_an_error_on_the_way_out_of_a_stop_exits_as_the_stop(
             with stopping.STOPPER.shield():
                 os.kill(os.getpid(), signal.SIGTERM)
                 time.sleep(0.05)
-                raise bench.BenchError("the restore failed")
+                raise error
 
     monkeypatch.setattr(brun, "BenchRun", Runner)
     assert bench.main(["--home", str(tmp_path / "home"), "run", "topic"]) == 143
-    assert "bench: the restore failed" in capsys.readouterr().err
+    assert said in capsys.readouterr().err
 
 
 def test_a_stop_after_the_card_posts_no_failure_over_it(rig, stopper):

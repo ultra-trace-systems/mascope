@@ -70,6 +70,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Protocol
@@ -2965,12 +2966,15 @@ def _main(args) -> int:
         bench_run.RunError,
         bench_post.PostError,
     ) as error:
-        if STOPPER.stopping is not None:
-            # An error on the way out of a stop: the stop is what ended it.
-            print(f"bench: {error}", file=sys.stderr)
-            return STOPPER.stopping.exit_code
         print(f"bench: {error}", file=sys.stderr)
-        return 2
+    except Exception:
+        # One nobody expected: the traceback says where. Python would exit 1
+        # on it, which says that a card was made.
+        traceback.print_exc()
+    if STOPPER.stopping is not None:
+        # An error on the way out of a stop: the stop is what ended it.
+        return STOPPER.stopping.exit_code
+    return 2
 
 
 if __name__ == "__main__":
