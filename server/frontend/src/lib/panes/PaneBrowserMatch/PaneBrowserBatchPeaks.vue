@@ -1077,7 +1077,7 @@ const targetsChip = computed(() => ({
   active: targetsOn.value
 }))
 
-// The ledger's count, in its header line: species, not anchors, so it matches
+// The ledger's count, in the bar above it: species, not anchors, so it matches
 // the tier strip and the rows at top level. The shell's breadcrumb names the
 // batch.
 const count = computed(() => {
@@ -1279,12 +1279,10 @@ watch(
     @row-contextmenu="rowMenu?.open($event)"
     scope="batch"
     label="Batch peaks"
-    icon="pi ph ph-atom"
     :count="ledger.list.length ? count : ''"
     :countTooltip="countTooltip"
-    :panelPt="
-      app.ui.help.right(
-        `
+    :help="{
+      message: `
         <h1>Batch Peak Ledger</h1>
         <p>
         Each row is a batch peak: one species followed across the batch's
@@ -1298,9 +1296,8 @@ watch(
         the bar above, runs the batch's assignment. <b>This sample</b>, above,
         switches to the focused sample's own assignment ledger.
         </p>`,
-        { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
-      )
-    "
+      doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks')
+    }"
     :pending="ledgerSpinning"
     :error="ledger.error"
     errorFallback="Could not load the batch peaks."

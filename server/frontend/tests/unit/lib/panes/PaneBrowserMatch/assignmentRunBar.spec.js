@@ -176,6 +176,14 @@ describe('AssignmentRunBar run provenance', () => {
     expect(closed).toContain('completed')
   })
 
+  // A narrow bar cuts the label, so the hover has it whole.
+  it('names the selected run on hover', async () => {
+    runList = [IMPORTED, IN_APP]
+    const wrapper = await mountBar()
+    const name = runSelect(wrapper).find('.select-value .run-name')
+    expect(name.attributes('data-tooltip')).toBe('#2 · completed')
+  })
+
   it('carries each run its own provenance in the list', async () => {
     runList = [IMPORTED, IN_APP]
     const wrapper = await mountBar()

@@ -159,9 +159,7 @@ const barLabel = computed(() =>
 .tier-strip {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  padding: 0 0.4rem;
-  flex: 0 0 auto;
+  gap: var(--space-1);
 }
 .tier-chips {
   display: flex;

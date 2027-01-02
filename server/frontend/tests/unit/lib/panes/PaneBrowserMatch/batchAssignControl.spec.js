@@ -1393,6 +1393,20 @@ describe('BatchAssignControl menu entries that need data', () => {
   })
 })
 
+describe('BatchAssignControl status on hover', () => {
+  // The bar cuts the status in a narrow column, to its mark alone at last.
+  it('says the whole status, and its second line where it has one', async () => {
+    await mountControl(FIXTURES.current)
+    const hover = () => wrapper.find('[data-testid="assign-status"]').attributes('data-tooltip')
+    expect(hover()).toBe('Assigned today 14:02 · up to date\n24 samples')
+    wrapper.unmount()
+
+    await mountControl(FIXTURES.none)
+    expect(detail().exists()).toBe(false)
+    expect(hover()).toBe(line())
+  })
+})
+
 describe('BatchAssignControl Details', () => {
   const toggle = () => wrapper.find('[data-testid="assign-details-toggle"]')
 

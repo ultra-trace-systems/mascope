@@ -5448,18 +5448,26 @@ describe('PaneBrowserAssignment rows and their actions', () => {
   })
 })
 
-// The way back to the batch's Batch peaks ledger, in the header line, through
-// the real store (stores/batchLedgerReturn.js has the history's own spec).
+// Through the real store (stores/batchLedgerReturn.js has the history's own spec).
 // The way back to the batch's ledger is the scope switch's Whole batch, over
-// the ledger (PaneBrowserMatch.vue, MAS-713), so the sample's own header line
+// the ledger (PaneBrowserMatch.vue, MAS-713), so the sample's own ledger
 // carries no second one.
 describe('PaneBrowserAssignment and the way back to the batch', () => {
+  it('gives the ledger its help card', async () => {
+    const cards = []
+    const help = { mounted: (el, { value }) => cards.push([el, value]) }
+    const wrapper = await mountPane({ directives: { tooltip: {}, help } })
+    const [, card] = cards.find(([el]) => el.classList.contains('ledger-pane'))
+    expect(card.message).toContain('<h1>Assignments</h1>')
+    expect(card.doc).toBe(helpStub.docUrl('how-it-works/peak-assignment/'))
+    wrapper.unmount()
+  })
+
   it('draws no back control of its own, the batch having batch peaks or not', async () => {
     for (const list of [[], [{ batch_peak_id: 'bp-1' }]]) {
       batchPeakList = list
       const wrapper = await mountPane()
       expect(wrapper.find('[data-testid="back-to-batch-peaks"]').exists()).toBe(false)
-      expect(wrapper.find('.header-end').exists()).toBe(false)
       wrapper.unmount()
     }
   })

@@ -11,8 +11,8 @@ import {
 /**
  * One ledger in two scopes (docs/dev/assignment_ledger_and_card.md, section
  * 3.1): the batch's Batch peaks ledger and a sample's Assignments ledger are
- * the same component, with the same header line, the same columns in sentence
- * case and multi-select tier chips.
+ * the same component, with the same count in the bar above, the same columns in
+ * sentence case and multi-select tier chips.
  *
  * It needs the assignment views switched on and a sample with a completed
  * assignment run, whose batch therefore holds batch peaks. Once for the file,
@@ -155,9 +155,9 @@ async function openLedger(page, target, { sample = false } = {}) {
 }
 
 /**
- * The ledger's column headers, as the table shows them. The header line's
- * count can show while the rows still load, the table not yet drawn, so wait
- * for it first.
+ * The ledger's column headers, as the table shows them. The count in the bar
+ * above can show while the rows still load, the table not yet drawn, so wait
+ * for the table first.
  */
 async function headers(page) {
   const cells = page.locator('.ledger .p-datatable thead th')
@@ -171,7 +171,7 @@ test.describe('the assignment ledger', () => {
   test('opens the batch ledger and a sample ledger, one ledger in both scopes', async ({
     page
   }) => {
-    // The batch scope: its count in the header line, its columns, its chips.
+    // The batch scope: its count in the bar above, its columns, its chips.
     await openLedger(page, target)
     const count = page.getByTestId('ledger-count')
     await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
@@ -196,7 +196,7 @@ test.describe('the assignment ledger', () => {
     await expect(chip('assigned')).toHaveAttribute('aria-pressed', 'true')
     await expect(chip('candidate')).toHaveAttribute('aria-pressed', 'true')
 
-    // The sample scope: the same header line and columns, and its own.
+    // The sample scope: the same count and columns, and its own.
     await openLedger(page, target, { sample: true })
     await expect(count).toHaveText(/^[\d,]+ peaks?$/, { timeout: 30_000 })
     const sampleHeaders = await headers(page)
@@ -241,6 +241,81 @@ test.describe('the assignment ledger', () => {
     await openLedger(page, target, { sample: true })
     await add.waitFor({ state: 'attached', timeout: 30_000 })
     await expect.poll(overflow, { message: "the sample's, at 1600 px" }).toBe(0)
+  })
+
+  // What stands over the rows (MAS-2017): the bar with the scope switch is one
+  // row at the default column widths, and the filter bar two at most, so the
+  // rows start high on a small screen. Nothing of the bar runs past its edge.
+  test('keeps the rows over the table few on a small screen, in both scopes', async ({ page }) => {
+    // Two ledgers to load, each measured at three sizes.
+    test.setTimeout(90_000)
+    const readings = () =>
+      page.evaluate(() => {
+        const box = (selector) => document.querySelector(selector).getBoundingClientRect()
+        const column = box('.browser-switch')
+        const last = (selector) =>
+          Math.max(
+            ...[...document.querySelectorAll(selector)].map(
+              (el) => el.getBoundingClientRect().right
+            )
+          )
+        return {
+          bar: box('.switch-bar').height,
+          filters: box('.filter-bar').height,
+          above: box('.ledger tbody tr .mz-link').top - column.top,
+          past: last('.switch-bar button') - column.right,
+          // How far the scope's action reaches over the count, on its row.
+          over: Math.max(
+            ...[...document.querySelectorAll('.run-select, .assign-status, .assign-details-toggle')]
+              .map((el) => el.getBoundingClientRect())
+              .filter((control) => control.top < box('.count-host').bottom)
+              .map((control) => box('.count-host').right - control.left),
+            0
+          ),
+          // The fields are drawn as fields whatever else is on the page: their
+          // border once came with a panel the ledger no longer has.
+          borders: ['.ledger-search input', '.ledger tbody .p-checkbox-box'].map(
+            (selector) => getComputedStyle(document.querySelector(selector)).borderTopWidth
+          )
+        }
+      })
+    for (const sample of [false, true]) {
+      await openLedger(page, target, { sample })
+      await page.getByTestId('ledger-mz').first().waitFor({ timeout: 30_000 })
+      for (const [width, height] of [
+        [1280, 720],
+        [1440, 900],
+        [1920, 1080]
+      ]) {
+        await page.setViewportSize({ width, height })
+        const where = `${sample ? 'This sample' : 'Whole batch'} at ${width} px`
+        // One row of 30 px controls and its padding; a second adds 30 more.
+        await expect.poll(async () => (await readings()).bar, { message: where }).toBeLessThan(45)
+        const { filters, above, past, borders } = await readings()
+        expect(borders, where).toEqual(['1px', '1px'])
+        // A row each for the search and the chips; a third adds 20 or more.
+        expect(filters, where).toBeLessThan(75)
+        expect(above, where).toBeLessThan(150)
+        expect(past, where).toBeLessThanOrEqual(0)
+      }
+      // Dragged narrower than it starts, the bar wraps before its controls run
+      // past the column's edge or over the count.
+      for (const width of [480, 440, 400, 360]) {
+        await page.locator('.browser-switch').evaluate((column, width) => {
+          column.style.width = `${width}px`
+        }, width)
+        const where = `${sample ? 'This sample' : 'Whole batch'} in a ${width} px column`
+        await expect
+          .poll(
+            async () => {
+              const { past, over } = await readings()
+              return Math.max(past, over)
+            },
+            { message: where }
+          )
+          .toBeLessThanOrEqual(0)
+      }
+    }
   })
 
   // The columns and rows (docs/dev/assignment_ledger_and_card.md, sections 3.2
