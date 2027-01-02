@@ -13,21 +13,17 @@ large enough for the largest record there can be.
 """
 
 import math
-from unittest.mock import MagicMock
 
-from mascope_backend.app import uvicorn as launcher
+import pytest
+
 from mascope_sdk import acquisition
 
 
-def test_the_server_is_started_with_room_for_a_whole_record(monkeypatch):
-    started = MagicMock()
-    monkeypatch.setattr(launcher.uvicorn, "run", started)
-    monkeypatch.setattr(launcher, "init_main_process", MagicMock())
-    monkeypatch.setattr(launcher.asyncio, "run", lambda coroutine: None)
-
-    launcher.run()
+@pytest.mark.parametrize("workers", [1, 4])
+def test_the_server_is_started_with_room_for_a_whole_record(started_with, workers):
+    config = started_with(workers)
 
     # A record of the size limit, base64 in Upload-Metadata, beside the
     # upload's other metadata and the rest of a request's headers.
     record = math.ceil(acquisition.MAX_BYTES / 3) * 4
-    assert started.call_args.kwargs["h11_max_incomplete_event_size"] >= record + 8192
+    assert config.h11_max_incomplete_event_size >= record + 8192
