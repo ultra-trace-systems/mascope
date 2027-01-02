@@ -1631,7 +1631,7 @@ def test_the_nightly_baseline_runs_develop_s_head_from_develop_s_tool():
     assert "uv sync --frozen --all-groups" in run
     assert "tooling/assignment_bench/bench.py run origin/develop --baseline" in run
     # A failed gate still made the baseline; only a run that wrote no card fails.
-    assert "SuccessExitStatus=1" in service
+    assert "SuccessExitStatus=1" in service.splitlines()
     timer = _unit("bench-baseline.timer")
     assert "OnCalendar=" in timer and "Persistent=true" in timer
     assert "WantedBy=timers.target" in timer
@@ -1651,6 +1651,66 @@ def test_the_nightly_baseline_s_command_is_one_bash_can_read(tmp_path):
     script = _nightly_script()
     assert "$BENCH_CHECKOUT" in script and "$$" not in script
     subprocess.run(["bash", "-n", "-c", script], check=True)
+
+
+#: A stand-in for git and uv: it notes the command's first two words, and exits
+#: ``$CODE`` if they are ``$AT``.
+TOOL = """#!/bin/sh
+did="$(basename "$0") $1"
+echo "$did" >> "$RAN"
+if [ "$did" = "$AT" ]; then exit "$CODE"; fi
+"""
+
+
+def _night(tmp_path, at="", code=0, checkout="."):
+    """Run the unit's shell line with stand-ins for git and uv.
+
+    The login shell has a ``.bash_logout`` that fails, as Ubuntu's does where
+    there is no terminal: bash runs it on ``exit``.
+
+    :param checkout: ``BENCH_CHECKOUT``, or None to leave it unset.
+    :return: The line's exit code, and the commands it ran.
+    """
+    tools, ran = tmp_path / "tools", tmp_path / "ran"
+    tools.mkdir()
+    for name in ("git", "uv"):
+        (tools / name).write_text(TOOL)
+        (tools / name).chmod(0o755)
+    (tmp_path / ".profile").write_text(f'PATH="{tools}:$PATH"\n')
+    (tmp_path / ".bash_logout").write_text("false\n")
+    ran.touch()
+    env = {"HOME": tmp_path, "PATH": os.environ["PATH"], "RAN": ran}
+    env |= {"AT": at, "CODE": str(code)}
+    if checkout is not None:
+        env["BENCH_CHECKOUT"] = checkout
+    done = subprocess.run(
+        ["/bin/bash", "-lc", _nightly_script()],
+        cwd=tmp_path,
+        env=env,
+        stdin=subprocess.DEVNULL,
+    )
+    return done.returncode, ran.read_text().splitlines()
+
+
+@pytest.mark.parametrize("step", ["git fetch", "git checkout", "uv sync"])
+def test_a_night_that_fails_before_its_run_is_not_taken_for_a_card(tmp_path, step):
+    code, ran = _night(tmp_path, at=step, code=1)
+    assert ran[-1] == step  # and nothing after it
+    assert code == 2
+
+
+@pytest.mark.parametrize("checkout", ["gone", None])
+def test_a_night_with_no_checkout_is_not_taken_for_a_card(tmp_path, checkout):
+    code, ran = _night(tmp_path, checkout=checkout)
+    assert ran == []
+    assert code not in (0, 1)
+
+
+@pytest.mark.parametrize("code", [0, 1, 2, 143])
+def test_a_night_ends_as_its_run_does(tmp_path, code):
+    ended, ran = _night(tmp_path, at="uv run", code=code)
+    assert ran == ["git fetch", "git checkout", "uv sync", "uv run"]
+    assert ended == code
 
 
 def test_the_nightly_baseline_waits_for_its_turn_and_has_a_limit_from_there(

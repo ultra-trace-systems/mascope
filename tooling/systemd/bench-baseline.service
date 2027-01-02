@@ -14,7 +14,11 @@ Type=oneshot
 EnvironmentFile=%h/.config/mascope/bench-baseline.env
 # A login shell, for the PATH uv and docker are on. The bench's lock holds
 # this run behind another bench command, and the next one behind it.
-ExecStart=/bin/bash -lc 'set -eu; cd "$$BENCH_CHECKOUT"; git fetch -q origin develop; git checkout -q --force --detach origin/develop; uv sync --frozen --all-groups -q; exec uv run --no-sync python tooling/assignment_bench/bench.py run origin/develop --baseline --decoys --fresh --turn-limit-min 660'
+# A step that fails before the bench starts exits 2: uv exits 1 on some errors,
+# which would count as a card (below). No `set -e` here: on `exit` a login
+# shell runs ~/.bash_logout, and where that fails, as Ubuntu's does without a
+# terminal, `set -e` turns the 2 into a 1.
+ExecStart=/bin/bash -lc 'set -u; cd "$$BENCH_CHECKOUT" && git fetch -q origin develop && git checkout -q --force --detach origin/develop && uv sync --frozen --all-groups -q || exit 2; exec uv run --no-sync python tooling/assignment_bench/bench.py run origin/develop --baseline --decoys --fresh --turn-limit-min 660'
 # Exit 1 is a card that failed its gate or left samples out: a card was made,
 # and it became the baseline if it read everything. Exit 2 made no card.
 SuccessExitStatus=1
