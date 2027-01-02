@@ -54,6 +54,12 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
 )
 from mascope_backend.api.new.peak_assignments.row_sources import named_by_a_list
 from mascope_backend.api.new.peak_assignments.row_terms import LEVEL_SPACE_KEY
+from mascope_tools.composition.amine_gate import (
+    AMINE_R_MIN,
+    AMINE_R_REJECT,
+    CLASS_WEAK,
+    WEAK_TRACKED_MAX_C,
+)
 from mascope_tools.composition.decompositions import (
     TEST_ELEMENT_SPACE,
     TEST_OXYGEN_CAP,
@@ -498,7 +504,7 @@ def amine_calls(
             continue
         y = str(entry["formula"])
         admissible = entry.get("admissible") if "admissible" in entry else None
-        weak = entry.get("class") == "weak"
+        weak = entry.get("class") == CLASS_WEAK
         amine = entry.get("amine") or {}
         if entry.get("si"):
             calls.append(
@@ -517,7 +523,15 @@ def amine_calls(
             (tracking or {}).get(y) if tracking is not None else None,
         )
         if verdict == "keep":
-            calls.append(AmineCall(y, True, False, how, admissible, tracks=True))
+            # A source-made amide of so small, or so oxygen-poor, a Y follows
+            # the parent too: the reading stays, and its trace is no tag.
+            doubted = weak and (
+                (entry.get("carbon") or 0) <= WEAK_TRACKED_MAX_C
+                or not entry.get("oxygen")
+            )
+            if doubted:
+                how += f", as the amine {amine.get('formula')} [M+H]+ would too"
+            calls.append(AmineCall(y, True, False, how, admissible, tracks=not doubted))
             continue
         if amine.get("possible") is False:
             calls.append(
@@ -544,18 +558,17 @@ def amine_calls(
     return tuple(calls)
 
 
-#: The gate's thresholds (peaky's ``AMINE_R_MIN``, ``AMINE_R_REJECT``,
-#: ``AMINE_MIN_OVERLAP``): r against a shaped parent over two-hour bins.
-AMINE_R_MIN = 0.6
-AMINE_R_REJECT = 0.2
-AMINE_MIN_BINS = 12
-
-
 def _amine_verdict(
     y: str, entry: dict, committed: frozenset[tuple[str, str]], tracking: Optional[dict]
 ) -> tuple[str, str]:
     """The gate's verdict on Y and what it says: on a batch from Y's
-    tracking record, alone by Y's presence under a uronium parent."""
+    tracking record, alone by Y's presence under a uronium parent.
+
+    The record's best r is over every parent both traces share enough bins
+    with, a steady one's too: a high r keeps the reading whatever the
+    parent's shape, and a middling one leaves it in doubt. A low r refutes it
+    only where one of those parents is shaped. Two steady traces correlate at
+    noise level, so beside steady parents alone Y's presence decides."""
     present = any(
         (y, parent) in committed
         or any((y, alias) in committed for alias in _spellings(parent))
@@ -566,41 +579,26 @@ def _amine_verdict(
             "presence-keep" if present else "presence-reread",
             "no time series: nothing can be confirmed",
         )
-    best = _best_parent(tracking)
-    if best is None:
-        return (
-            ("presence-cap", "parent flat, adduct unconfirmable")
-            if present
-            else ("presence-reread", "parent channels absent")
-        )
-    r, bins = best
-    if r >= AMINE_R_MIN:
-        return (
-            "keep",
-            f"tracks its own [M+H]+/urea parent, r {r:.2f} over {bins} 2-h bins",
-        )
-    if r <= AMINE_R_REJECT:
-        return "reject", f"independent time trace, r {r:.2f}"
-    return "ambiguous", f"only weak tracking, r {r:.2f}"
+    best = tracking.get("best") or {}
+    r = _number(best.get("r"))
+    if r is not None:
+        if r >= AMINE_R_MIN:
+            return (
+                "keep",
+                f"tracks its own [M+H]+/urea parent, r {r:.2f} over "
+                f"{best.get('bins')} 2-h bins",
+            )
+        if r > AMINE_R_REJECT:
+            return "ambiguous", f"only weak tracking, r {r:.2f}"
+        if any(parent.get("shaped") for parent in tracking.get("parents") or []):
+            return "reject", f"independent time trace, r {r:.2f}"
+    if present:
+        return "presence-cap", "parent flat, adduct unconfirmable"
+    return "presence-reread", "parent channels absent"
 
 
 def _spellings(parent: str) -> tuple[str, ...]:
     return ("[M+(CH4N2O)H]+",) if parent == "[M+CH4N2O+H]+" else ()
-
-
-def _best_parent(tracking: dict) -> Optional[tuple[float, int]]:
-    """Y's best r against a shaped parent over enough bins, from its
-    tracking record (``amine_facts``); None where none is testable."""
-    best = None
-    for parent in tracking.get("parents") or tracking.get("tracking") or []:
-        if not isinstance(parent, dict) or not parent.get("shaped"):
-            continue
-        r, bins = _number(parent.get("r")), int(parent.get("bins") or 0)
-        if r is None or bins < AMINE_MIN_BINS:
-            continue
-        if best is None or r > best[0]:
-            best = (r, bins)
-    return best
 
 
 def universe_of(record: Optional[dict]) -> Optional[Universe]:

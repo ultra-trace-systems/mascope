@@ -47,7 +47,7 @@ from mascope_backend.api.new.peak_assignments.level_inputs import (
     sample_pair,
 )
 from mascope_backend.api.new.peak_assignments.split_facts import record_splits
-from mascope_tools.composition import profiles
+from mascope_tools.composition import amine_gate, profiles
 from mascope_tools.composition.level_space import _ion_of, counts_of
 from mascope_tools.composition.utils import parse_ionization
 
@@ -1136,16 +1136,6 @@ def test_an_impossible_amine_keeps_the_nh4_reading_pinned():
     assert call.kept and call.pins
 
 
-def test_on_a_batch_tracking_keeps_the_reading_as_a_tag():
-    tracking = {
-        "C6H10O3": {
-            "parents": [{"mechanism": "[M+H]+", "r": 0.8, "bins": 14, "shaped": True}]
-        }
-    }
-    [call] = amine_calls(AMINE, frozenset(), tracking=tracking)
-    assert call.kept and call.tracks and not call.pins
-
-
 def test_a_uronium_amine_reading_with_an_admissible_nh4_reading_reads_4c():
     split = {
         "ion": "C6H14NO3+",
@@ -1186,6 +1176,98 @@ def test_a_uronium_amine_reading_with_an_admissible_nh4_reading_reads_4c():
     record = one["provenance"][IDENTIFICATION_LEVEL]
     assert record["level"] == scale.LEVEL_4C
     assert "contested" in record["ion_only_why"]
+
+
+# --- the amine gate on a batch: Y's NH4 trace against its parents' -------------------
+
+# Heights over fourteen two-hour bins: a parent too steady to be shaped, a shaped
+# one, an ion that follows neither (r 0.07 and -0.07), and one that follows both a
+# little (r 0.36 and 0.35).
+STEADY = (10, 11, 9, 12, 10, 8, 11, 9, 10, 12, 9, 11, 8, 10)
+SHAPED = (3, 5, 2, 8, 4, 9, 6, 7, 3, 5, 8, 2, 6, 4)
+APART = (6, 3, 4, 5, 3, 4, 7, 6, 7, 5, 8, 8, 5, 6)
+LOOSELY = (6, 5, 3, 7, 3, 8, 6, 5, 4, 8, 5, 7, 4, 6)
+
+# One O on eight C: no default keeps such a Y, so its trace alone does.
+WEAK = {"class": "weak", "carbon": 8, "oxygen": 1}
+
+
+def batch_call(nh4, *, h=None, urea=None, present=False, **y):
+    """The gate's call on Y from the record a batch peak keeps of its traces:
+    Y's own, its protonated ion's (``h``) and its urea cluster's."""
+
+    def binned(values):
+        return None if values is None else dict(enumerate(values))
+
+    record = copy.deepcopy(AMINE)
+    record["readings"][0].update(y)
+    tracked = amine_gate.tracking(
+        binned(nh4),
+        {amine_gate.PROTONATED: binned(h), amine_gate.UREA_CLUSTER: binned(urea)},
+    )
+    committed = frozenset({("C6H10O3", "[M+H]+")} if present else ())
+    [call] = amine_calls(record, committed, tracking={"C6H10O3": tracked})
+    return call
+
+
+@pytest.mark.parametrize(
+    "traces",
+    [
+        {"nh4": SHAPED, "h": SHAPED},
+        {"nh4": STEADY, "h": STEADY},
+        {"nh4": STEADY, "h": STEADY, "urea": SHAPED},
+        {"nh4": SHAPED, "h": STEADY, "urea": SHAPED},
+    ],
+)
+def test_on_a_batch_tracking_either_parent_keeps_the_reading_as_a_tag(traces):
+    # A steady parent's too: a high r is no noise, whatever the parent's shape.
+    call = batch_call(**traces, **WEAK)
+    assert call.kept and call.tracks and not call.pins
+    assert "tracks its own [M+H]+/urea parent, r 1.00 over 14 2-h bins" in call.how
+
+
+@pytest.mark.parametrize("parents", [{"h": SHAPED}, {"h": STEADY, "urea": SHAPED}])
+def test_on_a_batch_a_trace_apart_from_a_shaped_parent_refutes_the_reading(parents):
+    # Also where the steady parent's r is the higher of the two.
+    weak = batch_call(APART, **parents, **WEAK)
+    assert not weak.kept and "independent time trace" in weak.how
+    multifunctional = batch_call(APART, **parents)
+    assert multifunctional.kept and not multifunctional.tracks
+    assert "by default (independent time trace" in multifunctional.how
+
+
+@pytest.mark.parametrize("parents", [{"h": SHAPED}, {"h": STEADY}])
+def test_on_a_batch_a_trace_that_half_follows_its_parent_settles_nothing(parents):
+    # No row commits Y under a parent, but the parent's ion is there: the
+    # multifunctional default stands.
+    call = batch_call(LOOSELY, **parents)
+    assert call.kept and not call.tracks and "only weak tracking" in call.how
+    assert not batch_call(LOOSELY, **parents, **WEAK).kept
+
+
+def test_on_a_batch_a_trace_apart_from_steady_parents_leaves_it_to_presence():
+    # Two steady traces correlate at noise level, so a low r refutes nothing.
+    there = batch_call(APART, h=STEADY, present=True)
+    assert there.kept and "parent flat, adduct unconfirmable" in there.how
+    gone = batch_call(APART, h=STEADY)
+    assert not gone.kept and gone.how == "parent channels absent"
+
+
+@pytest.mark.parametrize(
+    ("y", "tells"),
+    [
+        ({"class": "weak", "carbon": 7, "oxygen": 1}, True),
+        ({"class": "weak", "carbon": 6, "oxygen": 1}, False),
+        ({"class": "weak", "carbon": 12, "oxygen": 0}, False),
+        ({"class": "multifunctional", "carbon": 6, "oxygen": 2}, True),
+    ],
+)
+def test_on_a_batch_a_small_or_oxygen_free_ys_trace_is_no_tag(y, tells):
+    # The amine made of it in the source would follow the parent too.
+    call = batch_call(SHAPED, h=SHAPED, **y)
+    assert call.kept and not call.pins
+    assert call.tracks is tells
+    assert ("as the amine C6H13NO3 [M+H]+ would too" in call.how) is not tells
 
 
 @pytest.mark.parametrize(
