@@ -86,6 +86,24 @@ describe('misc helpers', () => {
     vi.useRealTimers()
   })
 
+  it('debounce drops a waiting call when cancelled, and takes the next', () => {
+    vi.useFakeTimers()
+    const callback = vi.fn()
+    const debounced = debounce(callback, 200, { maxWait: 500 })
+
+    debounced('first')
+    debounced.cancel()
+    vi.advanceTimersByTime(600)
+    expect(callback).not.toHaveBeenCalled()
+
+    // A new run: its ceiling is not counted from the cancelled one.
+    debounced('second')
+    expect(callback).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(200)
+    expect(callback).toHaveBeenCalledExactlyOnceWith('second')
+    vi.useRealTimers()
+  })
+
   // Every call restarts the wait, so a caller that never goes quiet for that
   // long holds the callback off indefinitely - the Raw files list reloading
   // on socket events is one, and several instruments ingesting at once keep

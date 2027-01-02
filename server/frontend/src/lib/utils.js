@@ -103,12 +103,13 @@ export const messageSeverity = (status) => ({ warning: 'warn' })[status] ?? stat
  * @param {number} timeout Quiet period before the call, in ms.
  * @param {{maxWait?: number}} [options] `maxWait`: the longest a run of calls
  *   may hold the callback off, in ms.
- * @returns {Function} The debounced function.
+ * @returns {Function & {cancel: () => void}} The debounced function. Its
+ *   `cancel` drops a call still waiting, if there is one.
  */
 export function debounce(callback, timeout = 500, { maxWait } = {}) {
   let timeoutId = null
   let runStarted = null
-  return (...args) => {
+  const debounced = (...args) => {
     const now = Date.now()
     runStarted ??= now
     if (maxWait !== undefined && now - runStarted >= maxWait) {
@@ -125,6 +126,12 @@ export function debounce(callback, timeout = 500, { maxWait } = {}) {
       callback(...args)
     }, timeout)
   }
+  debounced.cancel = () => {
+    clearTimeout(timeoutId)
+    timeoutId = null
+    runStarted = null
+  }
+  return debounced
 }
 
 /**
