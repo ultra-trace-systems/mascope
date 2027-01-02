@@ -375,7 +375,36 @@ their campaign provenance):
 | `NO3_15N` | − | `[M+^NO3]-`, `[M-H]-`; `[M+CO3]-` and `[M+HCOO]-` secondary | as NO3 | `^N` purity 0.98 as data |
 | `IODIDE` | − | `[M+I]-`, `[M-H]-`, `[M+I2]-`, `[M-H+I2]-`; `[M+HCOO]-` secondary | `C0-40 H0-80 N0-3 O0-20 S0-2` (`Cl0-1` until MAS-1280) | I deliberately off the neutral grid, and Cl since MAS-1280 |
 | `EASYIC_POS` / `EASYIC_NEG` | ± | `[M]+.` with `[M-H]+` and `[M+H]+` secondary; `[M]-.` with `[M-H]-` secondary | `C0-40 H0-80 N0-5 O0-15 S0-2` (negative O0-20) | the charge-transfer (EASY-IC) source, recognised by electron transfer on an Orbitrap; ambient context; the fluoranthene beam as its reagent ladder (assignment plan step 3.1) |
+| `PTR_H3O` | + | `[M+H]+`; `[M+H-H2O]+` and `[M+H+H2O]+` secondary, each held to a partner, though the shipped mode declares them | `C0-30 H0-60 N0-3 O0-8 S0-2` (below) | hydronium in a drift tube (MAS-1607), recognised by the three mechanisms together, or by the spectrum on a TOF; ambient context; the hydronium ladder as its reagent, a monoterpene's C6H9+ as its one fragment |
 | `ESI_POS` / `ESI_NEG` | ± | the generic panels (Phase 0 item 6 of the retired `ionization_method_config.md`; shipped as seeded system modes in `ionization_catalogue.py`) | wide default | no reagent grammar; gives non-CIMS users seeded modes |
+
+**Why `PTR_H3O` searches that grid** (MAS-1607). A grid wider than the source can
+make only adds wrong formulas, so each bound is the largest a PTR work reports,
+with room over it:
+
+- **C0-30.** Hydrocarbons to C20, the diterpenes, over a forest [1]. Smoke's
+  identified ions end at C15 [2].
+- **H0-60.** Twice the carbon's bound, what an alkene or a saturated ketone holds
+  at C30. It cuts only saturated molecules of thirty carbons, heavier than
+  anything reported.
+- **O0-8.** Organic nitrates of monoterpenes with up to eight oxygens, and other
+  oxidation products with up to seven [1]. Smoke ends at O4 [2].
+- **N0-3.** One nitrogen in nearly everything reported [1, 2]. Three covers the
+  nitroaromatics: trinitrotoluene is detected by PTR-MS [5].
+- **S0-2.** Methanethiol, the thiophenes and dimethyl disulfide in smoke [2].
+  Dimethyl trisulfide, also seen there, is left to a list: a third sulfur costs
+  the whole mass range for one compound. The ambient context allows one sulfur.
+- **No silicon.** The siloxanes are read from their list, as on every profile.
+
+The field's two reviews are [3] and [4]. Only their abstracts were read for this,
+so no bound rests on them. The bounds are not tuned on a PTR file: that is
+MAS-1614's.
+
+1. Li, H. et al. (2020). Atmos. Chem. Phys. 20, 1941-1959. https://doi.org/10.5194/acp-20-1941-2020
+2. Koss, A. R. et al. (2018). Atmos. Chem. Phys. 18, 3299-3319. https://doi.org/10.5194/acp-18-3299-2018
+3. de Gouw, J., Warneke, C. (2007). Mass Spectrom. Rev. 26, 223-257. https://doi.org/10.1002/mas.20119
+4. Yuan, B. et al. (2017). Chem. Rev. 117, 13187-13229. https://doi.org/10.1021/acs.chemrev.7b00325
+5. Sulzer, P. et al. (2012). Anal. Chem. 84, 4161-4166. https://doi.org/10.1021/ac3004456
 
 Context presets: the nine peaky contexts with their windows/caps/families
 verbatim as v1 data (ambient-air, chamber, indoor-air, object-headspace,

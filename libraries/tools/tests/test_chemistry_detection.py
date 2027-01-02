@@ -186,7 +186,7 @@ class TestTheFingerprint:
         on_orbi = {p.name for p in candidate_profiles("+", "orbi")}
         on_tof = {p.name for p in candidate_profiles("+", "tof")}
         assert on_orbi == {"UR", "EASYIC_POS"}
-        assert on_tof == {"UR"}
+        assert on_tof == {"UR", "PTR_H3O"}
         assert "EASYIC_NEG" not in {p.name for p in candidate_profiles("-", "tof")}
 
     def test_the_labelled_nitrates_partner_is_read_off_the_reagents(self):
@@ -233,7 +233,7 @@ class TestACall:
         version's default rules are pinned here, so a threshold or a window
         moved without a new version fails."""
         assert (DETECTOR_VERSION, DetectionRules().to_json()) == (
-            4,
+            5,
             {
                 "min_peaks": 30,
                 "min_score": 0.2,

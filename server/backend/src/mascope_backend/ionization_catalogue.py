@@ -26,7 +26,10 @@ caprolactam behind the urea series (``reagents.BACKGROUND_ANCHOR_LISTS``),
 read off their reference lists, and a file is fitted on the ones it holds.
 The third, a fit on the sample's own assignments (self-consistency), stays
 out. Where the first two fall short is known already. Protonation, deprotonation and the two ammonium chemistries have no
-reagent in the library and ship without collections. A charge-transfer mode's
+reagent in the library and ship without collections. Proton transfer (PTR)
+ships its diagnostics alone: its hydronium and hydrates all lie under m/z 74,
+too low to fit a TOF on, and no calibrant set of it is authored
+(:data:`WITHOUT_CALIBRANTS`). A charge-transfer mode's
 reagent is an Orbitrap's EASY-IC beam, whose one ion cannot fit a TOF axis,
 which needs three points. The reagents with a cluster series give a TOF those
 three and no more, all at the low end of the range: one bad match fails the
@@ -157,6 +160,13 @@ SYSTEM_MODES: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
         ("[M+H]+",),
     ),
     (
+        "ptr-h3o",
+        "sysPtrH3O",
+        "PTR (H3O+), positive",
+        "+",
+        ("[M+H]+", "[M+H-H2O]+", "[M+H+H2O]+"),
+    ),
+    (
         "ambient-positive",
         "sysAmbientPos",
         "Charge transfer (EASY-IC), positive",
@@ -164,6 +174,11 @@ SYSTEM_MODES: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
         ("[M]+.",),
     ),
 )
+
+#: The chemistries whose reagent ions make a diagnostic collection and no
+#: calibrant one: a calibrant collection is what a file is calibrated on, so one
+#: that cannot fit an axis is worse than none.
+WITHOUT_CALIBRANTS: frozenset[str] = frozenset({"ptr-h3o"})
 
 #: The names earlier releases seeded a chemistry's mode under, by its key. The
 #: name is the chemistry's, which a deployment cannot change, so a current
@@ -600,7 +615,8 @@ def collection_digest(
 @lru_cache(maxsize=1)
 def seeded_collections() -> tuple[SeededCollection, ...]:
     """The calibrant and diagnostic collection of every seeded chemistry that
-    has a reagent of its own, read off the reagent-ion library.
+    has a reagent of its own, read off the reagent-ion library; the diagnostic
+    one alone for a chemistry :data:`WITHOUT_CALIBRANTS` names.
 
     The calibrants are the reagent's own cluster series: the bare reagent ion
     and its clusters with itself (``[Br]-``, ``[Br2]-``, ``[Br3]-``;
@@ -612,7 +628,8 @@ def seeded_collections() -> tuple[SeededCollection, ...]:
     from its low end. The diagnostics are every line of the reagent: the
     series, its hydrates, its oxides and what else the source makes of it
     alone. The air's ions are in neither, being the discharge's rather than
-    the reagent's.
+    the reagent's, nor is an isotopic form the library lists beside its ion
+    (hydronium's 18O one), which is a line of that ion's own compound.
 
     Behind the series, a profile with a background tier
     (``reagents.BACKGROUND_ANCHOR_LISTS``, uronium's) carries the compounds of
@@ -630,8 +647,8 @@ def seeded_collections() -> tuple[SeededCollection, ...]:
     and that one ion cannot fit a TOF axis, so a TOF file under a
     charge-transfer mode is not calibrated, as it was not before.
 
-    :return: Two collections per seeded chemistry with a reagent, calibrants
-        first, in the order of :data:`SYSTEM_MODES`.
+    :return: The collections of each seeded chemistry with a reagent,
+        calibrants first, in the order of :data:`SYSTEM_MODES`.
     :rtype: tuple[SeededCollection, ...]
     :raises ValueError: An ion of a library cannot be written through its
         mode's mechanisms (pinned against by the catalogue's tests).
@@ -650,7 +667,7 @@ def seeded_collections() -> tuple[SeededCollection, ...]:
         lines = [
             ion
             for ion in reagent_library(profile.name)
-            if ion.family in REAGENT_LINE_FAMILIES
+            if ion.family in REAGENT_LINE_FAMILIES and "[" not in ion.formula
         ]
         if not lines:
             continue
@@ -688,6 +705,8 @@ def seeded_collections() -> tuple[SeededCollection, ...]:
                 reagent_compounds(lines),
             ),
         ):
+            if collection_type == "CALIBRANTS" and system_key in WITHOUT_CALIBRANTS:
+                continue
             seeded.append(
                 SeededCollection(
                     collection_id=f"{mode_id}{suffix}",

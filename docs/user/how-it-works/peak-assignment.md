@@ -152,6 +152,7 @@ search different grids.
 | Nitrate CIMS | negative | `[M+NO3]-` | Ambient air |
 | 15N-nitrate CIMS | negative | `[M+^NO3]-` | Ambient air |
 | Iodide CIMS | negative | `[M+I]-` | Ambient air |
+| Proton transfer (PTR, H3O+) | positive | `[M+H]+`, `[M+H-H2O]+` and `[M+H+H2O]+` together | Ambient air |
 | Charge transfer (EASY-IC), positive | positive | electron transfer, `[M]+.`, and no reagent, on an Orbitrap | Ambient air |
 | Charge transfer (EASY-IC), negative | negative | electron transfer, `[M]-.`, and no reagent, on an Orbitrap | Ambient air |
 | Positive ESI / APCI | positive | no diagnostic mechanism | none |
@@ -230,7 +231,8 @@ deployment holds its ionization mechanism, since an assignment names the mechani
 read through. So Mascope ships every mechanism its chemistry needs, and a server creates
 the ones it lacks when it starts: those the ionization modes Mascope ships declare (the
 nitrate, 15N-nitrate, bromide, iodide, urea, ammonium and 15N-ammonium reagents,
-protonation, deprotonation, and electron transfer in either polarity), and every
+protonation, alone and with a water lost or gained, deprotonation, and electron transfer
+in either polarity), and every
 secondary channel a profile can open (hydride abstraction, methyl loss, proton transfer,
 deprotonation, carbonate, formate, the dibromide and diiodide clusters, ammonium, sodium
 and potassium). A fresh server searches under the same chemistry as any other from its
@@ -645,6 +647,32 @@ hand, its lines are unassigned with it, as an analyte's isotopologues are when t
 compound is replaced. A run made before Mascope linked the lines to their ion lists them
 as rows of their own and writes the ion without its charge; running the assignment again
 links them.
+
+### Proton transfer (PTR)
+
+A PTR instrument ionizes with hydronium, H3O+, in a drift tube. A molecule that holds a
+proton better than water does takes it and is seen as `[M+H]+` [de Gouw & Warneke
+2007][gou07], [Yuan et al. 2017][yua17]. Mascope ships the mode as *PTR (H3O+), positive*,
+for any vendor's instrument. A mode of your own is read as this profile when it declares
+the three mechanisms in the table above, and no ammonium, sodium or potassium adduct.
+
+- **The ions it sets aside.** H3O+ at m/z 19.018 and its 18O form at 21.022, which is
+  often what a file holds, since H3O+ itself is too bright to record [Taipale et al.
+  2008][tai08]; the hydrates at m/z 37.028, 55.039 and 73.050; and the air's O2+ and NO+
+  [Yuan et al. 2016][yua16].
+- **The formulas it searches.** C0-30 H0-60 N0-3 O0-8 S0-2. PTR instruments report
+  hydrocarbons to C20 and organic nitrates with up to eight oxygens over a forest [Li et
+  al. 2020][li20], and compounds to C15 in smoke [Koss et al. 2018][kos18].
+- **A water lost or gained.** Some molecules lose a water as they take the proton, and
+  some carry one away [Link et al. 2025][lin25]. Either is read only where the sample also
+  shows the molecule as `[M+H]+`. An alcohol that loses its water whole, as 1-butanol
+  nearly does, therefore reads as the alkene, C4H8.
+- **Two molecules one water apart.** Peaks at m/z 59.049 and 77.060 are acetone and its
+  water cluster, or propanediol and what it leaves on losing water. Mass cannot tell which.
+  Both rows name a protonated molecule, stay at *candidate*, and name the other reading.
+- **A monoterpene's fragment.** C6H9+ at m/z 81.070 is claimed as the fragment of a
+  monoterpene the sample shows at m/z 137.132 [Kari et al. 2018][kar18]. C7H9+ and C6H7+
+  are left to toluene and benzene, which have no other peak to be seen on.
 
 ## The fit score — a pure measurement
 
@@ -5062,6 +5090,34 @@ engine found, and leave the rest of the table alone.
   Lindinger, W. *Proton transfer reaction mass spectrometry: on-line trace gas analysis at
   the ppb level.* Int. J. Mass Spectrom. Ion Processes 1995, 149-150:609–619.
   [link](https://doi.org/10.1016/0168-1176(95)04294-U)
+- <a id="gou07"></a>de Gouw, J.; Warneke, C. *Measurements of volatile organic compounds
+  in the earth's atmosphere using proton-transfer-reaction mass spectrometry.* Mass
+  Spectrom. Rev. 2007, 26(2):223–257. [link](https://doi.org/10.1002/mas.20119)
+- <a id="tai08"></a>Taipale, R.; Ruuskanen, T. M.; Rinne, J.; Kajos, M. K.; Hakola, H.;
+  Pohja, T.; Kulmala, M. *Technical Note: Quantitative long-term measurements of VOC
+  concentrations by PTR-MS - measurement, calibration, and volume mixing ratio calculation
+  methods.* Atmos. Chem. Phys. 2008, 8:6681–6698.
+  [link](https://doi.org/10.5194/acp-8-6681-2008)
+- <a id="yua16"></a>Yuan, B.; Koss, A.; Warneke, C.; Gilman, J. B.; Lerner, B. M.; Stark,
+  H.; de Gouw, J. A. *A high-resolution time-of-flight chemical ionization mass
+  spectrometer utilizing hydronium ions (H3O+ ToF-CIMS) for measurements of volatile
+  organic compounds in the atmosphere.* Atmos. Meas. Tech. 2016, 9:2735–2752.
+  [link](https://doi.org/10.5194/amt-9-2735-2016)
+- <a id="yua17"></a>Yuan, B.; Koss, A. R.; Warneke, C.; Coggon, M.; Sekimoto, K.; de Gouw,
+  J. A. *Proton-transfer-reaction mass spectrometry: applications in atmospheric
+  sciences.* Chem. Rev. 2017, 117(21):13187–13229.
+  [link](https://doi.org/10.1021/acs.chemrev.7b00325)
+- <a id="kos18"></a>Koss, A. R. et al. *Non-methane organic gas emissions from biomass
+  burning: identification, quantification, and emission factors from PTR-ToF during the
+  FIREX 2016 laboratory experiment.* Atmos. Chem. Phys. 2018, 18:3299–3319.
+  [link](https://doi.org/10.5194/acp-18-3299-2018)
+- <a id="li20"></a>Li, H. et al. *Terpenes and their oxidation products in the French
+  Landes forest: insights from Vocus PTR-TOF measurements.* Atmos. Chem. Phys. 2020,
+  20:1941–1959. [link](https://doi.org/10.5194/acp-20-1941-2020)
+- <a id="lin25"></a>Link, M. F. et al. *Product ion distributions using H3O+
+  proton-transfer-reaction time-of-flight mass spectrometry (PTR-ToF-MS): mechanisms,
+  transmission effects, and instrument-to-instrument variability.* Atmos. Meas. Tech.
+  2025, 18:1013–1038. [link](https://doi.org/10.5194/amt-18-1013-2025)
 - <a id="pfe20"></a>Pfeifer, J.; Simon, M.; Heinritzi, M.; Piel, F.; Weitz, L.; Wang, D.;
   Granzin, M.; Müller, T.; Bräkling, S.; Kirkby, J.; Curtius, J.; Kurtén, A. *Measurement
   of ammonia, amines and iodine compounds using protonated water cluster chemical
@@ -5253,6 +5309,13 @@ engine found, and leave the rest of the table alone.
 [good50]: #good50
 [jef46]: #jef46
 [han95]: #han95
+[gou07]: #gou07
+[tai08]: #tai08
+[yua16]: #yua16
+[yua17]: #yua17
+[kos18]: #kos18
+[li20]: #li20
+[lin25]: #lin25
 [pfe20]: #pfe20
 [ska04]: #ska04
 [ska07]: #ska07

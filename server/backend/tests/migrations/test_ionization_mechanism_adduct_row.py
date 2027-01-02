@@ -52,10 +52,10 @@ _ROWS = [
     ("mech-legacy", "+K+", "+"),
     ("mech-ethyl", "[M-C2H5]+", "+"),
     ("mech-terms", "[M+C3H6O+H]+", "+"),
-    # Only the standard notation says these.
+    # Only the standard notation says these, and the neutral loss of the
+    # shipped ``[M+H-H2O]+``.
     ("mech-dimer", "[2M+H]+", "+"),
     ("mech-doubly", "[M+2H]2+", "+"),
-    ("mech-loss", "[M+H-H2O]+", "+"),
 ]
 
 _LABEL = ("mech-label", "+H+ (a free-text label)", "+")

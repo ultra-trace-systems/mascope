@@ -24,7 +24,10 @@ from mascope_tools.composition.mechanism_notation import (
     legacy_notation,
     parse_mechanism,
 )
-from mascope_tools.composition.profiles import REAGENT_PROFILES
+from mascope_tools.composition.profiles import (
+    REAGENT_PROFILES,
+    detect_reagent_profile,
+)
 from mascope_tools.composition.reagents import SECONDARY_CHANNELS
 from mascope_tools.composition.utils import parse_formula_tokens
 
@@ -51,7 +54,12 @@ FIXED_IDS = {
     "[M+I2]-": "sysAddI2Neg",
     "[M+Na]+": "sysAddNaPos",
     "[M+K]+": "sysAddKPos",
+    "[M+H-H2O]+": "sysAddHLsH2OPos",
+    "[M+H+H2O]+": "sysAddHH2OPos",
 }
+
+#: Those of them the legacy notation cannot say: it writes no neutral loss.
+WITHOUT_A_LEGACY_SPELLING = {"[M+H-H2O]+"}
 
 
 #: What each shipped mode declares. Written out, so that a change to a
@@ -70,6 +78,7 @@ DECLARED = {
     "ammonium": ("[M+NH4]+", "[M+H]+"),
     "ammonium-15n": ("[M+^NH4]+", "[M+H]+"),
     "protonation": ("[M+H]+",),
+    "ptr-h3o": ("[M+H]+", "[M+H-H2O]+", "[M+H+H2O]+"),
     "ambient-positive": ("[M]+.",),
 }
 
@@ -78,6 +87,20 @@ def test_what_each_shipped_mode_declares():
     """The reagent's own adduct first: a seeded collection writes each of its
     ions through the first mechanism that makes it."""
     assert {key: mechanisms for key, *_, mechanisms in SYSTEM_MODES} == DECLARED
+
+
+@pytest.mark.parametrize("instrument_type", ["tof", "orbi"])
+def test_the_ptr_modes_mechanisms_are_the_ptr_profiles_alone(instrument_type):
+    """The mode is read as its profile by its mechanisms, and no other shipped
+    mode is: protonation alone stays the electrospray preset."""
+    named = {
+        key
+        for key, _, _, polarity, mechanisms in SYSTEM_MODES
+        if detect_reagent_profile(mechanisms, polarity, instrument_type).name
+        == "PTR_H3O"
+    }
+
+    assert named == {"ptr-h3o"}
 
 
 def test_a_definition_declared_before_is_an_earlier_one_of_its_chemistry():
@@ -270,10 +293,12 @@ def test_the_fixed_ids(notation, mechanism_id):
 
 @pytest.mark.parametrize("notation", sorted(FIXED_IDS))
 def test_a_row_in_either_spelling_under_its_polarity_is_shipped(notation):
+    """A mechanism with a neutral loss has the one spelling."""
     polarity = notation.rstrip(".")[-1]
 
     assert is_shipped_mechanism(notation, polarity)
-    assert is_shipped_mechanism(legacy_notation(notation), polarity)
+    if notation not in WITHOUT_A_LEGACY_SPELLING:
+        assert is_shipped_mechanism(legacy_notation(notation), polarity)
 
 
 @pytest.mark.parametrize(
@@ -304,9 +329,9 @@ def test_a_removing_mechanism_s_id_names_its_loss_too(notation, fixed_id):
     assert _fixed_mechanism_id(parse_mechanism(notation)) == fixed_id
 
 
-#: Mechanisms of the shapes no shipped mode or channel holds yet, and the ids
-#: the first one shipped would be seeded under: each apart from the simple
-#: mechanism it extends, and from every id :data:`FIXED_IDS` pins.
+#: Mechanisms of the shapes the shipped modes and channels hold few of, and the
+#: ids each is, or would be, seeded under: apart from the simple mechanism it
+#: extends, and from every other id :data:`FIXED_IDS` pins.
 SHAPED_IDS = {
     "[2M+H]+": "sys2MAddHPos",
     "[3M+H]+": "sys3MAddHPos",

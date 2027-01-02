@@ -95,6 +95,30 @@ def composition_mass(composition: Composition) -> float:
     return total
 
 
+def formula_mass(formula: str) -> float:
+    """Monoisotopic mass of a formula, an isotope it names kept as that isotope.
+
+    :func:`parse_composition` reads a bracket isotope as its element, so the
+    composition of ``H3[18O]`` is hydronium's. Read flat, token by token, it
+    keeps the isotope's own mass. A caret isotope survives either way.
+
+    Examples
+    --------
+    >>> round(formula_mass("H3[18O]") - formula_mass("H3O"), 5)
+    2.00425
+
+    :param formula: The formula, without parentheses where it names a bracket
+        isotope.
+    :return: Its mass in Da.
+    """
+    if "[" not in formula:
+        return composition_mass(parse_composition(formula))
+    return sum(
+        calculate_mass(formula=to_pyteomics(symbol)) * count
+        for symbol, count in parse_formula_tokens(formula).items()
+    )
+
+
 @lru_cache(maxsize=512)
 def ionization_composition(formula: str) -> dict[str, int]:
     """The adduct's element counts, parsed once per mechanism.

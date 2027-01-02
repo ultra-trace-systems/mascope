@@ -169,7 +169,10 @@ REAGENT_MOLECULES: dict[str, dict[str, dict[str, int]]] = {
 #: through it. Iodide's ``[M-H+I2]-`` is left out: it adds and removes a proton,
 #: which Mascope's notation refuses, so nothing can read it. A profile peaky
 #: has no counterpart of (the electrospray ones, the negative charge-transfer
-#: source) gives its ``detection`` (:func:`profile_channels`).
+#: source) gives its ``detection`` (:func:`profile_channels`), but the PTR one,
+#: whose fingerprint holds its two secondary channels: every ion but a
+#: hydrocarbon's splits through them, so they join the grid only where the run
+#: committed a reading through one.
 PROFILE_CHANNELS: dict[str, tuple[str, ...]] = {
     "NO3": ("[M+NO3]-", "[M-H]-"),
     "NO3_15N": ("[M+^NO3]-", "[M-H]-"),
@@ -177,6 +180,7 @@ PROFILE_CHANNELS: dict[str, tuple[str, ...]] = {
     "IODIDE": ("[M+I]-", "[M-H]-", "[M+I2]-"),
     "UR": ("[M+H]+", "[M+CH4N2O+H]+"),
     "EASYIC_POS": ("[M]+.", "[M-H]+", "[M-CH3]+", "[M+H]+"),
+    "PTR_H3O": ("[M+H]+",),
 }
 
 
