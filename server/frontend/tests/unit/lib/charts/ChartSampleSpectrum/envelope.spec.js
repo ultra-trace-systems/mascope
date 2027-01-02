@@ -22,7 +22,12 @@ vi.mock('@/api', () => ({ api: { http: { get: (...args) => get(...args) } } }))
 const app = vi.hoisted(() => ({ current: null }))
 vi.mock('@/stores', () => ({ useApp: () => app.current }))
 vi.mock('@/lib/panes', () => ({ usePreview: () => ({ peak: null }) }))
-vi.mock('@/lib/features', () => ({ peakAssignmentEnabled: true }))
+const features = vi.hoisted(() => ({ enabled: true }))
+vi.mock('@/lib/features', () => ({
+  get peakAssignmentEnabled() {
+    return features.enabled
+  }
+}))
 
 const spectrum = {
   mz: [100, 101, 102],
@@ -100,6 +105,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
   vi.resetModules()
+  features.enabled = true
   details = new Map()
   run = { peak_assignment_run_id: 'r-1' }
   evidence = new Map()
@@ -334,5 +340,69 @@ describe("the spectrum's colours", () => {
 
     expect(colourOf('Reagent / artifact').line.color).toBe(ink.light.tiers.reagent)
     expect(colourOf('Unassigned').line.color).toBe(ink.light.tiers.unassigned)
+  })
+})
+
+// What the chart's Pattern view spans: the lines of the inspector's isotope
+// list, found, not found or not asked for.
+describe('the span of the predicted pattern', () => {
+  const named = (row) => ({ ...row, assigned_formula: 'C6H5Br' })
+  const record = (predicted_envelope) => ({ provenance: { predicted_envelope } })
+  const line = (predicted_mz, predicted_share, state) => ({ predicted_mz, predicted_share, state })
+
+  it("runs over the family's peaks, whichever of them is focused", async () => {
+    await open([named(m0), named(m1)], [], named(m1))
+    expect(chart.pattern).toEqual({ low: 100.001, high: 101.004 })
+  })
+
+  it("takes in a line of the M0's record not found, with an isotope focused", async () => {
+    details.set('a-0', record({ lines: [line(101.998, 0.97, 'absent')] }))
+    await open([named(m0), named(m1)], [], named(m1))
+    expect(chart.pattern).toEqual({ low: 100.001, high: 101.998 })
+  })
+
+  it('takes in the lines not tested and the listed ones not asked for', async () => {
+    details.set(
+      'a-0',
+      record({
+        lines: [line(99.0, 0.2, 'untestable')],
+        not_asked: [line(103.001, 0.002), line(104.002, 0.0002)]
+      })
+    )
+    await open([named(m0)])
+    expect(chart.pattern).toEqual({ low: 99.0, high: 103.001 })
+  })
+
+  it('runs over a reagent ion, which has an ion formula alone', async () => {
+    await open([
+      { ...m0, ion_formula: 'Br3-' },
+      { ...m1, ion_formula: 'Br3-' }
+    ])
+    expect(chart.pattern).toEqual({ low: 100.001, high: 101.004 })
+  })
+
+  it('leaves out a family row that has no m/z', async () => {
+    await open([named(m0), { ...named(m1), sample_peak_mz: null }])
+    expect(chart.pattern).toEqual({ low: 100.001, high: 100.001 })
+  })
+
+  it('is null with peak assignment off', async () => {
+    features.enabled = false
+    await open([named(m0), named(m1)])
+    expect(chart.pattern).toBeNull()
+  })
+
+  it('is null on a row with no formula', async () => {
+    await open([m0])
+    expect(chart.pattern).toBeNull()
+  })
+
+  it('is null on a peak with no row, and with no peak focused', async () => {
+    await open([named(m0)])
+    expect(chart.pattern).not.toBeNull()
+    app.current.data.peak.focused = { peak_id: 99, mz: 400, height: 1 }
+    expect(chart.pattern).toBeNull()
+    app.current.data.peak.focused = null
+    expect(chart.pattern).toBeNull()
   })
 })

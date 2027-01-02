@@ -2114,8 +2114,12 @@ flowchart LR
     - On top, the inspector card. On **This sample** it is the focused peak's card
       (*The peak inspector*, below). On **Whole batch** it is the card of the batch peak
       whose m/z you clicked (*A batch peak's card*, below), closed with its **×**.
-    - In the middle, the focused sample's spectrum, zoomed to the focused peak and its
-      isotope envelope. While no sample is focused, as when a batch opens, it says how
+    - In the middle, the focused sample's spectrum, zoomed to the focused peak, with
+      the isotopes predicted for its formula drawn over it. The switch on the chart
+      chooses how much you see: **Peak** is the focused peak alone, and **Pattern** is
+      every isotope the card lists, scaled to the tallest line in view. Your browser
+      remembers the choice. A peak with no formula has no pattern, so **Pattern** is off
+      there. While no sample is focused, as when a batch opens, it says how
       to bring one in: a sample picked in the strip, or a point of the batch chart.
     - At the bottom, the focused peak's time series over the acquisition: one line per
       isotopologue, with their **Sum**. On **This sample**, **Curate** in the ledger or
@@ -2562,8 +2566,9 @@ flowchart TD
       plot gives each isotope's m/z, m/z error and predicted share ([the fit
       score](#the-fit-score-a-pure-measurement)). Click an isotope, or reach it with Tab and
       press Enter, to focus its peak. An isotope not found or not tested has no peak:
-      clicking it moves the spectrum to its predicted m/z and draws a stick where it was
-      expected, and the focused peak stays as it was. Click it again to take the stick away.
+      clicking it draws a stick in the spectrum where it was expected, and the focused peak
+      stays as it was. On **Peak** the spectrum moves to its predicted m/z; on **Pattern** it
+      is already in view. Click it again to take the stick away.
       An isotope not found or not tested whose peak a person assigned is listed once, as
       that peak, marked *[81Br] assigned by hand; the run found none* (or *the run could
       not test it*), and has no hollow stick: its measured one stands there. Its hover says

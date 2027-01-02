@@ -1,5 +1,7 @@
 <script setup>
-import { ref, reactive, computed, toRaw, watch, watchEffect } from 'vue'
+import { ref, reactive, computed, toRaw, useId, watch, watchEffect } from 'vue'
+
+import SelectButton from 'primevue/selectbutton'
 
 import { useApp } from '@/stores'
 import { usePreview } from '@/lib/panes'
@@ -7,6 +9,7 @@ import { ToolbarIntensityScale } from '@/lib/toolbars'
 import { sampleInstrumentType } from '@/lib/utils'
 import { axisTitle, sampleUnit } from '@/lib/intensityUnits'
 import { peakAssignmentEnabled } from '@/lib/features'
+import { VIEW_PATTERN, VIEW_PEAK } from '@/stores/ui/spectrumView'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { chartInk } from '../colors.js'
@@ -32,7 +35,8 @@ const spectrumHelp = peakAssignmentEnabled
         purple reagent / artifact, grey unassigned. Click a peak to focus it:
         the view zooms in, the inspector shows its assignment, and the predicted
         isotope pattern is drawn in crimson with circles at the expected peak
-        heights. Zoomed in, dots mark the points the instrument recorded, about
+        heights. <b>Peak</b> zooms to the peak alone, <b>Pattern</b> to all the
+        isotopes predicted for its formula. Zoomed in, dots mark the points the instrument recorded, about
         three across each peak in an Orbitrap file. A file measured as several
         scan ranges is drawn range by range, with a dotted line where two meet;
         the signal can step there.
@@ -80,6 +84,22 @@ const mzHalfWindow = computed(() =>
   sampleInstrumentType(app.data.sample.focused) === 'tof' ? 0.3 : 0.05
 )
 
+// The view a focused peak gets: the peak, or its formula's whole isotope
+// pattern. A peak with no formula has no pattern, so it is shown by itself
+// whatever the choice, which is kept for the next peak.
+const noPatternReason = computed(() => {
+  if (data.pattern) return null
+  return app.data.peak.focused
+    ? 'Pattern needs a formula: this peak has none, so no isotopes are predicted for it'
+    : 'Pattern needs a peak with a formula: click a peak to focus it'
+})
+const view = computed(() => (data.pattern ? app.ui.spectrumView.view : VIEW_PEAK))
+const viewOptions = computed(() => [
+  { label: 'Peak', value: VIEW_PEAK, disabled: false },
+  { label: 'Pattern', value: VIEW_PATTERN, disabled: !data.pattern }
+])
+const reasonId = useId()
+
 const traces = computed(() =>
   scale.value.mode === 'average'
     ? data.traces
@@ -100,6 +120,34 @@ const traces = computed(() =>
       })
 )
 
+// The Pattern view's m/z window: every predicted isotope and a margin. A
+// previewed line of another formula, a search hit's, widens it where it falls
+// outside. Each bound is a number of its own, so that a redraw which leaves the
+// window as it was does not undo the user's own zoom.
+const patternBounds = computed(() => {
+  if (view.value !== VIEW_PATTERN) return null
+  const mzs = [data.pattern.low, data.pattern.high]
+  if (preview.peak) mzs.push(preview.peak.mz)
+  const low = Math.min(...mzs)
+  const high = Math.max(...mzs)
+  const margin = Math.max(mzHalfWindow.value, 0.1 * (high - low))
+  return [low - margin, high + margin]
+})
+const patternLow = computed(() => patternBounds.value?.[0])
+const patternHigh = computed(() => patternBounds.value?.[1])
+// The tallest point drawn in that window, signal, peaks and envelope alike
+const patternTop = computed(() => {
+  let top = 0
+  if (!patternBounds.value) return top
+  const [low, high] = patternBounds.value
+  for (const { x, y } of traces.value) {
+    for (let i = 0; i < x.length; i++) {
+      if (x[i] >= low && x[i] <= high && y[i] > top) top = y[i]
+    }
+  }
+  return top
+})
+
 const zoom = reactive({
   rangeX: null,
   rangeY: null
@@ -112,22 +160,31 @@ watch(
   }
 )
 
+// The Peak view's window: the peak's m/z, or a previewed line's, and the height
+// of the taller of the two
+function peakWindow() {
+  const mz = preview.peak?.mz ?? app.data.peak.focused.mz
+  const factor = scale.value.mode == 'sum' ? sampleLength.value : 1
+  // A previewed line is drawn at its expected height, which may stand above
+  // the focused peak's: a dibromide's M+2 over its M0, say
+  const previewed = preview.peak
+    ? (preview.peak.relative_abundance / preview.peak.abundance_reference) *
+      preview.peak.intensity_reference
+    : null
+  return {
+    range: [mz - mzHalfWindow.value, mz + mzHalfWindow.value],
+    height:
+      factor * Math.max(app.data.peak.focused.height, Number.isFinite(previewed) ? previewed : 0)
+  }
+}
+
 watchEffect(() => {
   if (app.data.peak.focused) {
-    const mz = preview.peak?.mz ?? app.data.peak.focused.mz
-    const factor = scale.value.mode == 'sum' ? sampleLength.value : 1
-    // A previewed line is drawn at its expected height, which may stand above
-    // the focused peak's: a dibromide's M+2 over its M0, say
-    const previewed = preview.peak
-      ? (preview.peak.relative_abundance / preview.peak.abundance_reference) *
-        preview.peak.intensity_reference
-      : null
-    const height =
-      factor * Math.max(app.data.peak.focused.height, Number.isFinite(previewed) ? previewed : 0)
-    zoom.rangeX = {
-      range: [mz - mzHalfWindow.value, mz + mzHalfWindow.value],
-      autorange: false
-    }
+    const { range, height } =
+      view.value === VIEW_PATTERN
+        ? { range: [patternLow.value, patternHigh.value], height: patternTop.value }
+        : peakWindow()
+    zoom.rangeX = { range, autorange: false }
     zoom.rangeY = scale.value.log
       ? { range: null, autorange: true }
       : { range: [0, height * 1.2], autorange: false }
@@ -198,6 +255,26 @@ const config = {
   >
     <template v-slot:settings>
       <ToolbarIntensityScale v-model="scale" :sumOffered="sumOffered" />
+    </template>
+    <template v-if="peakAssignmentEnabled" v-slot:controls>
+      <span
+        v-tooltip.bottom="noPatternReason"
+        :aria-describedby="noPatternReason ? reasonId : undefined"
+      >
+        <SelectButton
+          :modelValue="view"
+          :options="viewOptions"
+          optionLabel="label"
+          optionValue="value"
+          optionDisabled="disabled"
+          :allowEmpty="false"
+          size="small"
+          aria-label="Spectrum view"
+          data-testid="spectrum-view"
+          @update:modelValue="(next) => (app.ui.spectrumView.view = next)"
+        />
+      </span>
+      <span v-if="noPatternReason" :id="reasonId" hidden>{{ noPatternReason }}</span>
     </template>
   </BaseChartPlotly>
 </template>
