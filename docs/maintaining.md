@@ -540,10 +540,10 @@ not wait for the frontend, and you check the site yourself.
 #### An image that is not the release's
 
 A release tag such as `v1.18.3` can be moved to another image after the release
-was built. A release's manifest can therefore name the digest of each image it
-pushed. When it does, every update to that release, by hand or by the timer,
-compares the images it pulled with those digests before it recreates any
-container. An image with another digest stops the update:
+was built. A release's manifest therefore names the digest of each image it
+pushed, and every update to that release, by hand or by the timer, compares the
+images it pulled with those digests before it recreates any container. An image
+with another digest stops the update:
 
 ```text
 Fast update to v1.18.3 refused: ghcr.io/ultra-trace-systems/mascope/backend:v1.18.3
@@ -576,15 +576,19 @@ holds v1.18.3 until 'mascope prod update --confirm'.
 - A pull that fails halfway is checked as well: an image that did arrive and
   does not match is refused in the same way.
 
-Then find out what moved the tag: compare the release on GitHub with the image
-in the registry, and install a later release or the same one once its tag is
-right. *(its container already runs it)* in the message means that image is
-already in use on this server, so treat the server accordingly.
+Then find out what moved the tag. A second run of the release's image build
+does: it pushes new images first and replaces the manifest last, and the two do
+not match until it has finished. If there was no such run, compare the release
+on GitHub with the image in the registry. Install a later release, or the same
+one once its tag is right. *(its container already runs it)* in the message
+means that image is already in use on this server, so treat the server
+accordingly.
 
-Nothing is compared for `latest`, or for a release whose manifest names no
-digests. If the manifest cannot be fetched or read, the update warns that the
-images are not checked and goes on. `mascope prod update --check --manifest
-<file>` makes the same comparison, and exits 2 on a mismatch.
+An update whose images match logs `The images of <release> match its release
+manifest.` Nothing is compared for `latest`, or for an older release whose
+manifest names no digests. If the manifest cannot be fetched or read, the
+update warns that the images are not checked and goes on. `mascope prod update
+--check --manifest <file>` makes the same comparison, and exits 2 on a mismatch.
 
 #### Running a release candidate
 
