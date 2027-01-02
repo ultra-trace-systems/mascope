@@ -282,10 +282,13 @@ migrations. To roll back, check out the previous tag and repeat
 `mascope prod docker pull && mascope prod up` (restore the pre-migration backup
 if a migration had run).
 
-`mascope prod update` does the pull-and-recreate in one step, and
-`mascope prod update --check` tells you up front whether a release carries a
-database migration (downtime) or not. Servers can also update themselves on a
-schedule - see the [maintainer runbook](maintaining.md).
+`mascope prod update` does the pull-and-recreate in one step. Only this command
+checks that the images are [the release's
+own](maintaining.md#an-image-that-is-not-the-releases): `mascope prod docker
+pull` and `mascope prod up` compare nothing. `mascope prod update --check` tells
+you up front whether a release carries a database migration (downtime) or not.
+Servers can also update themselves on a schedule - see the
+[maintainer runbook](maintaining.md).
 
 #### Persistence & backups
 
@@ -310,7 +313,7 @@ it is installed:
 
 | Name | What for |
 |---|---|
-| `api.github.com`, `github.com`, `release-assets.githubusercontent.com` | Release discovery and the release manifest (`mascope prod update --check`, the [unattended updater](maintaining.md#unattended-updates-the-timer), and an update by hand to a release, which reads the manifest for the [digests of its images](maintaining.md#an-image-that-is-not-the-releases)), and the tag fetch that aligns the checkout with the release. Without these names an update by hand warns and goes on with its images unchecked. The third name is where `github.com` redirects the download of a release's assets, the manifest among them. Without it a wheel install's unattended update exits with an error every night and never updates, while a checkout install still updates. Release downloads went to `objects.githubusercontent.com` until 2025, so the name can change: check the `domains` in [GitHub's own list](https://api.github.com/meta) when writing the rule |
+| `api.github.com`, `github.com`, `release-assets.githubusercontent.com` | Release discovery and the release manifest (`mascope prod update --check`, the [unattended updater](maintaining.md#unattended-updates-the-timer), and `mascope prod update` to a release by hand, which reads the manifest for the [digests of its images](maintaining.md#an-image-that-is-not-the-releases)), and the tag fetch that aligns the checkout with the release. Without these names `mascope prod update` by hand warns and goes on with its images unchecked. The third name is where `github.com` redirects the download of a release's assets, the manifest among them. Without it a wheel install's unattended update exits with an error every night and never updates, while a checkout install still updates. Release downloads went to `objects.githubusercontent.com` until 2025, so the name can change: check the `domains` in [GitHub's own list](https://api.github.com/meta) when writing the rule |
 | `ghcr.io`, `pkg-containers.githubusercontent.com` | The release images (`mascope prod docker pull`) |
 | `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` | The Postgres and Redis images (`postgres:16-alpine`, `redis:7-alpine`), from Docker Hub. `mascope prod update` pulls every image the compose file names, so without these names the update stops at the pull, before anything running is touched. The third name is where Docker Hub sent layer downloads in November 2026. It has changed before, so check [Docker's allow-list](https://docs.docker.com/desktop/setup/allow-list/) when writing the rule |
 | `pypi.org`, `files.pythonhosted.org` | The CLI reinstall at each release |
