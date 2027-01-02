@@ -44,6 +44,20 @@ def test_the_exploris_120_is_not_given_opentfraws_accession():
     assert term.accession != "MS:1003199"
 
 
+def test_ionicons_model_maps_to_its_term():
+    assert vocabulary.instrument_model_term("PTR-TOF 8000") == CvTerm(
+        "MS:1003550", "PTR-TOF 8000"
+    )
+
+
+@pytest.mark.parametrize("model", ["PTR-TOF", "Ionicon Analytik instrument model"])
+def test_the_vendors_general_term_is_given_for_no_model(model):
+    assert vocabulary.IONICON_INSTRUMENT_MODEL == CvTerm(
+        "MS:1003452", "Ionicon Analytik instrument model"
+    )
+    assert vocabulary.instrument_model_term(model) is None
+
+
 @pytest.mark.parametrize(
     "model",
     ["orbitrap exploris 120", "  Orbitrap   Exploris 120 ", "ORBITRAP EXPLORIS 120"],
@@ -93,8 +107,9 @@ def test_a_model_the_table_does_not_know_maps_to_nothing(model):
 
 
 def test_the_model_table_is_consistent():
-    accessions = [term.accession for term in vocabulary.ORBITRAP_MODELS]
-    names = [term.name.casefold() for term in vocabulary.ORBITRAP_MODELS]
+    models = vocabulary.ORBITRAP_MODELS + vocabulary.TOF_MODELS
+    accessions = [term.accession for term in models]
+    names = [term.name.casefold() for term in models]
     assert len(set(accessions)) == len(accessions)
     assert len(set(names)) == len(names)
     assert all(ACCESSION.fullmatch(accession) for accession in accessions)
@@ -126,6 +141,12 @@ def test_an_instrument_class_maps_to_its_source_analyser_and_detector(
     assert vocabulary.source_term(instrument_type) == source
     assert vocabulary.analyser_term(instrument_type) == analyser
     assert vocabulary.detector_term(instrument_type) == detector
+
+
+def test_proton_transfer_reaction_has_a_source_term_of_its_own():
+    assert vocabulary.source_term("tof", ptr=True) == CvTerm(
+        "MS:1003248", "proton transfer reaction"
+    )
 
 
 @pytest.mark.parametrize("instrument_type", [None, "", "quad"])

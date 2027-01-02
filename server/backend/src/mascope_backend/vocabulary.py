@@ -28,7 +28,7 @@ from typing import NamedTuple
 
 
 #: The PSI-MS release every accession below was checked against.
-PSI_MS_VERSION = "4.2.6"
+PSI_MS_VERSION = "4.2.25"
 
 
 class CvTerm(NamedTuple):
@@ -85,6 +85,15 @@ ORBITRAP_MODELS: tuple[CvTerm, ...] = (
     CvTerm("MS:1003990", "Orbitrap Excedion"),
 )
 
+#: The TOF models the ontology has among those Mascope reads: one of Ionicon's,
+#: and none of TOFWERK's.
+TOF_MODELS: tuple[CvTerm, ...] = (CvTerm("MS:1003550", "PTR-TOF 8000"),)
+
+#: The ontology's parent of every Ionicon model, true of any Ionicon
+#: instrument. As :data:`THERMO_INSTRUMENT_MODEL`, it is for a format that asks
+#: for a model term when the model is not known, and is given for no model.
+IONICON_INSTRUMENT_MODEL = CvTerm("MS:1003452", "Ionicon Analytik instrument model")
+
 #: The ontology's parent of every Thermo model: what an mzML file of a
 #: Thermo raw file says the instrument is when :func:`instrument_model_term`
 #: does not know its model, since mzML asks for a model term and this one is
@@ -108,7 +117,8 @@ MODEL_ALIASES: dict[str, str] = {
     "Orbitrap XL": "MS:1000556",
 }
 
-#: Ion source by instrument class. Every instrument Mascope reads ionizes by
+#: Ion source by instrument class, but for a file ionized by proton transfer
+#: reaction (:data:`PTR_SOURCE`). Every instrument Mascope reads ionizes by
 #: chemical ionization - a reagent ion reacting with the neutral, which is
 #: what an ionization mode's mechanisms describe - at atmospheric or reduced
 #: pressure depending on the inlet, which nothing recorded says. So the
@@ -117,6 +127,11 @@ SOURCES: dict[str, CvTerm] = {
     "orbi": CvTerm("MS:1000071", "chemical ionization"),
     "tof": CvTerm("MS:1000071", "chemical ionization"),
 }
+
+#: Ion source of a file ionized by proton transfer reaction, which the ontology
+#: defines as the transfer of a proton from H3O+. It is not for a PTR
+#: instrument's other reagent ions: those keep the class's general term.
+PTR_SOURCE = CvTerm("MS:1003248", "proton transfer reaction")
 
 #: Mass analyser by instrument class.
 ANALYSERS: dict[str, CvTerm] = {
@@ -143,8 +158,8 @@ def _model_key(model: str) -> str:
     return " ".join(model.split()).casefold()
 
 
-_BY_ACCESSION = {term.accession: term for term in ORBITRAP_MODELS}
-_MODELS_BY_NAME = {_model_key(term.name): term for term in ORBITRAP_MODELS} | {
+_BY_ACCESSION = {term.accession: term for term in ORBITRAP_MODELS + TOF_MODELS}
+_MODELS_BY_NAME = {_model_key(term.name): term for term in _BY_ACCESSION.values()} | {
     _model_key(alias): _BY_ACCESSION[accession]
     for alias, accession in MODEL_ALIASES.items()
 }
@@ -156,22 +171,23 @@ def instrument_model_term(model: str | None) -> CvTerm | None:
 
     :param model: The model as the raw file names it (the Thermo reader's
         ``instrument_details()["Model"]``), such as "Orbitrap Exploris 120".
-    :return: Its term, or None for a model the table does not know: a TOF
-        (the ontology has no Tofwerk models), a family name, an empty name.
+    :return: Its term, or None for a model the tables do not know: one of
+        TOFWERK's (the ontology has none), a family name, an empty name.
     """
     if not model:
         return None
     return _MODELS_BY_NAME.get(_model_key(model))
 
 
-def source_term(instrument_type: str | None) -> CvTerm | None:
+def source_term(instrument_type: str | None, *, ptr: bool = False) -> CvTerm | None:
     """
-    The ion source term of an instrument class.
+    The ion source term of a file.
 
     :param instrument_type: ``"orbi"`` or ``"tof"``, as ``sample_file`` records it.
+    :param ptr: Whether its ions were made by proton transfer reaction.
     :return: Its term, or None for a class this module does not know.
     """
-    return SOURCES.get(instrument_type or "")
+    return PTR_SOURCE if ptr else SOURCES.get(instrument_type or "")
 
 
 def analyser_term(instrument_type: str | None) -> CvTerm | None:
