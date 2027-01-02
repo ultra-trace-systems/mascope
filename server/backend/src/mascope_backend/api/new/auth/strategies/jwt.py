@@ -20,7 +20,7 @@ from mascope_backend.db import User
 from mascope_backend.runtime import runtime
 
 
-class _Claims(NamedTuple):
+class Claims(NamedTuple):
     """The claims of a token whose signature, audience and expiry hold."""
 
     user_id: str
@@ -95,13 +95,18 @@ class SessionJWTStrategy(JWTStrategy[User, int]):
         :return: The session; ``None`` when the token is invalid or expired,
             its account is gone, or its session has been revoked or ended.
         """
-        claims = self._decode(token)
+        claims = self.decode(token)
         if claims is None:
             return None
 
-        # Before the account is read, so a Redis that hangs is not waited for
-        # with a database connection in hand.
-        if not await session_is_open(claims.session_id):
+        # A request has asked already, before it took its database permit
+        # (auth/web_session.py). A caller that has not, as the socket's connect,
+        # asks here: before the account is read, so a Redis that hangs is not
+        # waited for with a database connection in hand.
+        checked = getattr(user_manager, "open_session_id", None)
+        if checked != claims.session_id and not await session_is_open(
+            claims.session_id
+        ):
             runtime.logger.info(
                 f"Refused a web session of user {claims.user_id} that was signed out"
             )
@@ -136,7 +141,7 @@ class SessionJWTStrategy(JWTStrategy[User, int]):
         :raises SessionCheckUnavailableException: When the end could not be
             recorded; the logout then answers 503 and clears no cookie.
         """
-        claims = self._decode(token)
+        claims = self.decode(token)
         if claims is None:
             # Expired since the request authenticated: refused already.
             return
@@ -153,10 +158,10 @@ class SessionJWTStrategy(JWTStrategy[User, int]):
         :param token: The encoded token.
         :return: Its ``iat``, or ``None`` when it has none or is invalid.
         """
-        claims = self._decode(token)
+        claims = self.decode(token)
         return claims.issued_at if claims else None
 
-    def _decode(self, token: Optional[str]) -> Optional[_Claims]:
+    def decode(self, token: Optional[str]) -> Optional[Claims]:
         """
         A token's claims, once its signature, audience and expiry hold.
 
@@ -190,7 +195,7 @@ class SessionJWTStrategy(JWTStrategy[User, int]):
         if expires_at is not None:
             expires_at = int(expires_at)
         # Nor does it let a token pass whose id is not text.
-        return _Claims(user_id, issued_at, expires_at, data.get("jti"))
+        return Claims(user_id, issued_at, expires_at, data.get("jti"))
 
     async def read_token(
         self, token: Optional[str], user_manager: BaseUserManager[User, int]

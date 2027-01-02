@@ -41,7 +41,7 @@ from mascope_backend.api.new.auth.mfa.pending import create_pending_token
 from mascope_backend.api.new.auth.turnstile import TOKEN_FIELD, verify_turnstile
 from mascope_backend.api.new.users.user_manager.dependencies import get_user_manager
 from mascope_backend.api.new.users.user_manager.service import UserManager
-from mascope_backend.db import User
+from mascope_backend.db import User, release_request_session
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.eviction import sign_out_session
 
@@ -147,6 +147,8 @@ async def logout_route(
     :return: The transport's logout response, which clears the cookie.
     """
     user, token = user_token
+    # Ending the session waits for Redis: not with a database permit.
+    await release_request_session(request)
     response = await auth_backend_jwt.logout(strategy, user, token)
     await sign_out_session(
         user.id, strategy.issued_at(token), request.headers.get("x-sid")

@@ -67,6 +67,10 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
     )
     verification_token_audience = auth_settings.VERIFICATION_TOKEN_AUDIENCE
 
+    # The web session sign-in has found open before it took the database
+    # session (auth/web_session.py), so the token's read need not ask again.
+    open_session_id: Optional[str] = None
+
     # Minimum password length. Length is the single strongest lever on password
     # strength; kept simple deliberately (no forced character-class rules).
     MIN_PASSWORD_LENGTH = 12
