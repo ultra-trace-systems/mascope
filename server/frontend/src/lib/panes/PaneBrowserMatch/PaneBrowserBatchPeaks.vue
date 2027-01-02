@@ -48,6 +48,7 @@ import {
   ENTRY_MEMBER,
   GROUP_CHANNELS,
   LEDGER_ROW_HEIGHT,
+  LedgerIonText,
   LedgerLevelSources,
   LedgerMenuChoice,
   LedgerRowMenu,
@@ -1619,12 +1620,10 @@ watch(
 
     <!-- The ion the batch peak is, and the xN pill where the batch reads its
          neutral through N channels: it opens the channels together. The text is
-         the ledger's `ion-text`: cut on a narrow ledger, its hover
-         the full ion (lib/ledger/narrow.css). -->
+         the ledger's own, its hover the full ion
+         (lib/ledger/LedgerIonText.vue). -->
     <template #ion="{ data }">
-      <span class="ion ion-text" v-tooltip.top="data.consensus_ion_formula || null">{{
-        data.consensus_ion_formula ?? ''
-      }}</span>
+      <LedgerIonText class="ion" :text="data.consensus_ion_formula" />
       <button
         v-if="channelGroupOf(data)"
         type="button"

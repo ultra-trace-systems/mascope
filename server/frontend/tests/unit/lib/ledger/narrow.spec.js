@@ -33,8 +33,8 @@ const STEPS = [
   ['.ledger .intensity-bar', 680]
 ]
 // The steps that narrow a cell and drop none: the tier's word goes from sight,
-// the Ion cell's text is cut, and last the padding, the formula and a list's
-// name give way (MAS-1791).
+// the row's buttons leave their column to the Ion (MAS-2018), and last the
+// padding, the formula and a list's name give way (MAS-1791).
 const WORD_STEP = 720
 const ION_STEP = 630
 const LAST_STEP = 550
@@ -82,7 +82,7 @@ describe('the narrow ledger', () => {
     // ledger gives the bar its display.
     const style = file.slice(file.indexOf('<style')).replace(/\/\*[\s\S]*?\*\//g, '')
     for (const { selector, declarations } of parseNarrowRules()) {
-      const cls = selector.split(' ').at(-1).replace('.', '\\.')
+      const cls = selector.split(' ').at(-1).replace(/[.*]/g, '\\$&')
       for (const property of Object.keys(declarations)) {
         const own = new RegExp(
           `(^|\\})(?!\\s*:where\\()[^{}]*${cls}(?![\\w-])[^{}]*\\{[^}]*(^|[\\s;])${property}\\s*:`
@@ -104,7 +104,7 @@ describe('the narrow ledger', () => {
   })
 
   it('reads every rule it holds', () => {
-    expect(parseNarrowRules()).toHaveLength(58)
+    expect(parseNarrowRules()).toHaveLength(65)
   })
 
   // The rules for a ledger with no lens are as they were: a lens's rules are
@@ -308,51 +308,96 @@ describe('the narrow ledger', () => {
     }
   })
 
-  // The Ion cell's text is cut from ION_STEP px down, to the column's own
-  // 5 rem: the cell holds 4 rem, the column's minimum less its padding. It
-  // narrows a cell and drops none, and the xN pill beside the text is styled
-  // by no rule.
-  it.each(LEDGERS)("cuts the Ion cell's text at its step, %s", SLOW, (_, lens, sooner) => {
-    for (let width = 300; width <= 1600; width += 0.5) {
+  // From ION_STEP px down the Ion cell is capped at 19 characters, and past the
+  // cap the ion's head is cut, never its tail, where the adduct and the charge
+  // are. A lens's last step caps it at 4 rem. The xN pill goes under the text,
+  // and is styled by no rule.
+  it.each(LEDGERS)('caps the Ion cell at its step, %s', SLOW, (_, lens, sooner) => {
+    for (const width of EDGES) {
       const at = `at ${width} px`
-      const cut = width <= ION_STEP + sooner
-      expect(styleAt('.ledger .ion-cell', 'max-width', width, { lens }), at).toBe(
-        cut ? '4rem' : undefined
+      const capped = width <= ION_STEP + sooner
+      const read = (selector, property) => styleAt(selector, property, width, { lens })
+      expect(read('.ledger .ion-cell', 'max-width'), at).toBe(
+        lens && width <= LAST_STEP + LENS ? '4rem' : capped ? '10.5rem' : undefined
       )
-      expect(styleAt('.ledger .ion-cell', 'display', width, { lens }), at).toBe(
-        cut ? 'inline-flex' : undefined
+      expect(
+        [
+          read('.ledger .ion-cell', 'display'),
+          read('.ledger .ion-cell', 'flex-direction'),
+          read('.ledger .ion-cell', 'align-items'),
+          read('.ledger .ion-cell', 'vertical-align'),
+          read('.ledger .ion-text', 'display'),
+          read('.ledger .ion-text', 'max-width'),
+          read('.ledger .ion-head', 'min-width'),
+          read('.ledger .ion-head', 'overflow'),
+          read('.ledger .ion-head', 'text-overflow')
+        ],
+        at
+      ).toEqual(
+        capped
+          ? [
+              'inline-flex',
+              'column',
+              'flex-start',
+              'middle',
+              'inline-flex',
+              '100%',
+              '0',
+              'hidden',
+              'ellipsis'
+            ]
+          : Array(9).fill(undefined)
       )
-      expect(styleAt('.ledger .ion-cell', 'align-items', width, { lens }), at).toBe(
-        cut ? 'baseline' : undefined
-      )
-      expect(styleAt('.ledger .ion-text', 'text-overflow', width, { lens }), at).toBe(
-        cut ? 'ellipsis' : undefined
-      )
-      expect(styleAt('.ledger .ion-text', 'overflow', width, { lens }), at).toBe(
-        cut ? 'hidden' : undefined
-      )
-      expect(styleAt('.ledger .ion-text', 'min-width', width, { lens }), at).toBe(
-        cut ? '0' : undefined
-      )
-      expect(hiddenAt(width, { lens }), at).not.toContain('.ledger .ion-text')
-      expect(outOfSightAt(width, { lens }), at).not.toContain('.ledger .ion-text')
     }
     for (const { selector } of parseNarrowRules()) {
-      expect(selector).not.toMatch(/channel-pill/)
+      expect(selector).not.toMatch(/channel-pill|ion-tail/)
     }
   })
 
-  // The Column's inline 5 rem is the floor the cut stops at: no query lowers it.
+  // The Column's inline 5 rem is the floor the cap stops at: no query lowers it.
   it('keeps the Ion column its inline 5 rem minimum', () => {
     expect(LEDGER).toMatch(/<Column :field="fields\.ion" sortable style="min-width: 5rem">/)
   })
 
-  // The actions column holds its two buttons, and at the last step no more
-  // than they take: its width is here, and not inline, so the step can lower it.
-  it.each(LEDGERS)('gives the actions column its width, %s', (_, lens, sooner) => {
+  // The row's buttons hold a column of 5 rem until the Ion needs the room: from
+  // ION_STEP px down they stand one over the other at the row's end, laid over
+  // it, and the column keeps none. Its width is here, and not inline, so the
+  // step can lower it.
+  it.each(LEDGERS)('lays the row buttons over its end at the Ion step, %s', (_, lens, sooner) => {
     for (const width of EDGES) {
-      expect(styleAt('.ledger .col-actions', 'min-width', width, { lens }), `at ${width} px`).toBe(
-        width <= LAST_STEP + sooner ? '0' : '5rem'
+      const over = width <= ION_STEP + sooner
+      const read = (selector, property) => styleAt(selector, property, width, { lens })
+      expect(
+        [
+          read('.ledger .col-actions', 'min-width'),
+          read('.ledger .col-actions', 'width'),
+          read('.ledger .col-actions', 'padding-inline'),
+          read('.ledger .col-actions', 'position'),
+          read('.ledger .col-actions', 'overflow'),
+          read('.ledger .row-actions', 'position'),
+          read('.ledger .row-actions', 'inset'),
+          read('.ledger .row-actions', 'flex-direction'),
+          read('.ledger .row-actions', 'justify-content'),
+          read('.ledger .row-actions > *', 'width'),
+          read('.ledger .row-actions > *', 'height')
+        ],
+        `at ${width} px`
+      ).toEqual(
+        over
+          ? [
+              '0',
+              '0.5rem',
+              '0',
+              'relative',
+              'visible',
+              'absolute',
+              '0 0 0 auto',
+              'column',
+              'center',
+              '1.5rem',
+              '1.5rem'
+            ]
+          : ['5rem', ...Array(10).fill(undefined)]
       )
     }
     const column = LEDGER.match(/<Column[^>]*headerClass="col-actions"[^>]*>/)
@@ -432,12 +477,12 @@ describe('the narrow ledger', () => {
   })
 
   // What a reader gets at the usual windows: the last step at 1280 px, the
-  // tier's dot and the cut ion at 1600, the tier's word and the bar at 1920.
+  // tier's dot and the buttons over the row's end at 1600, the tier's word and the bar at 1920.
   it('fits its steps to the usual windows', () => {
     const dot = '.ledger .tier-cell .tier-word'
     const reads = USUAL.map((width) => [
-      styleAt('.ledger .col-actions', 'min-width', width) === '0',
-      styleAt('.ledger .ion-cell', 'max-width', width) === '4rem',
+      styleAt('.ledger .compound-listing', 'max-width', width) === '8rem',
+      styleAt('.ledger .ion-cell', 'max-width', width) === '10.5rem',
       outOfSightAt(width).includes(dot),
       hiddenAt(width).includes('.ledger .intensity-bar')
     ])

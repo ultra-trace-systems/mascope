@@ -2285,13 +2285,16 @@ at every width. After **Across the batch** goes, each tier chip shows its dot al
 its hover names the tier; a reagent or artifact chip keeps its word. The **Tier** header's
 *provisional* mark shortens to an asterisk there, its explanation still on hover. Where the
 bar goes, the **Intensity** column narrows to its number and its header reads **Int.**, the
-full name on hover. Narrower still, a long ion is cut with an ellipsis, then a long formula
-and a listed name; each shows in full on hover. There **Write listed names in full** writes
-the name without its list, which the hover names. The **×N** pill beside an ion stays whole
-and still opens the channels.
+full name on hover. Narrower still, the row's buttons stand one over the other at its end,
+on the row you point at, select or reach with the keyboard, and the **×N** pill moves under
+the ion. The ion keeps the room this frees: one of more than about 19 characters is
+shortened in its middle, so its adduct and charge still show. Then a long formula and a
+listed name are cut. Each shows in full on hover. There **Write listed names in full**
+writes the name without its list, which the hover names.
 
 Under a lens, whose **Channel** or **Step** column takes room of its own, each of these
-comes sooner.
+comes sooner, and on the narrowest ledger the ion is shortened to about its last six
+characters.
 
 ### The filter bar
 
