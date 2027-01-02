@@ -1,5 +1,6 @@
 """The route fact: two routes co-varying above the run's own bar (MAS-1704)."""
 
+import json
 import math
 
 import numpy as np
@@ -235,15 +236,27 @@ def test_the_bar_rises_where_neighbours_co_vary_too():
     assert under and not any(row.passes(5, 10.0) for row in under)
 
 
-def test_bar_record_keeps_neutrals_decoys_and_shares():
-    traces = _run(CHO[:5])
-    record = calibrate(common_trend_residuals(traces), DEPROTONATION, NITRATE).to_json()
-    assert record["base"] == DEPROTONATION and record["cluster"] == NITRATE
-    assert [one["formula"] for one in record["neutrals"]] == sorted(CHO[:5])
-    assert set(record["decoys"]) == set(NEIGHBOUR_DELTAS)
-    assert len(record["decoys"]["+CH2"]) == 5
+def test_bar_record_keeps_counts_and_shares():
+    # A sixth neutral without its cluster is counted, and not among those read.
+    lone = {(CHO[5], DEPROTONATION): np.linspace(-1, 1, len(SPECTRA))}
+    traces = _run(CHO[:5], extra=lone)
+    bar = calibrate(common_trend_residuals(traces), DEPROTONATION, NITRATE)
+    record = bar.to_json()
+    assert record == {
+        "base": DEPROTONATION,
+        "cluster": NITRATE,
+        "bar": bar.bar,
+        "reason": None,
+        "lr": None if bar.row.lr is None else round(bar.row.lr, 3),
+        "unbounded": bar.row.unbounded,
+        "n_neutrals": 6,
+        "n_own_read": 5,
+        "n_decoys": {delta: len(pairs) for delta, pairs in bar.decoys.items()},
+        "rows": [row.to_json() for row in bar.rows],
+    }
+    assert set(record["n_decoys"]) == set(NEIGHBOUR_DELTAS)
+    assert record["n_decoys"]["+CH2"] == 5
     assert [row["bar"] for row in record["rows"]] == list(ROUTE_FACT_GRID)
-    assert record["bar"] is not None
 
 
 # --- a partition's facts -------------------------------------------------------------
@@ -547,6 +560,10 @@ def test_partition_summary():
         }
     ]
     assert summary["files"] == 30 and summary["traces"] == len(traces)
+    assert summary["bars"] == [bar.to_json() for bar in out.bars]
+    # It names no formula, so its size does not grow with the batch.
+    text = json.dumps(summary)
+    assert not any(formula in text for formula, _ in traces)
 
 
 # --- the null's median, the lower bar, side channels and labels ----------------------

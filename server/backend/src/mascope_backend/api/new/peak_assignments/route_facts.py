@@ -13,8 +13,9 @@ What it records:
 
 - **Per run and route pair** (:func:`read_batch_route_facts`' summary, kept in
   the "Read co-variation" step's outcome): each bar the partition calibrated,
-  with the CHO neutrals and the formula-neighbour decoys it read, the shares at
-  each r, and the bar or why there is none.
+  with how many CHO neutrals and how many formula-neighbour decoys per delta it
+  read, the shares at each r, and the bar or why there is none. The neutrals
+  and the decoys themselves are not kept.
 - **Per batch peak** (:data:`ROUTE_FACT_KEY`): every route pair the peak sits on
   whose other route ion is a batch peak too, with the route r beyond the common
   trend, the spectra shared, the bar and whether the r clears it, the files the

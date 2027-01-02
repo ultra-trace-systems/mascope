@@ -164,7 +164,7 @@ class TestTheRecord:
         assert record["fact"] is False
         assert record["exclusions"] == [{"kind": EXCLUDED_TWIN, "elements": ["N"]}]
 
-    def test_the_summary_keeps_each_bar_with_its_neutrals_and_decoys(self):
+    def test_the_summary_keeps_each_bar_with_its_counts(self):
         anchors, committed = _batch(CHO)
         _, summary = _read(anchors, committed)
         assert summary["thresholds"] == THRESHOLDS
@@ -175,8 +175,9 @@ class TestTheRecord:
         assert part["clusters"] == ["[M+NO3]-"]
         (bar,) = part["bars"]
         assert (bar["base"], bar["cluster"]) == ("[M-H]-", "[M+NO3]-")
-        assert sorted(n["formula"] for n in bar["neutrals"]) == sorted(CHO)
-        assert "+CH2" in bar["decoys"]
+        assert bar["n_neutrals"] == bar["n_own_read"] == len(CHO)
+        assert bar["n_decoys"]["+CH2"] == 0  # the batch holds no neighbour
+        assert "neutrals" not in bar and "decoys" not in bar
         assert len(bar["rows"]) == 10
         assert part["files"] == len(SAMPLES)
         assert summary["rows_read"] == 10 and summary["rows_two_routes"] == 10

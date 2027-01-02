@@ -471,8 +471,10 @@ class RouteBar:
         return next((row for row in self.rows if row.bar == self.bar), None)
 
     def to_json(self) -> dict:
-        """The calibration as a run's record keeps it: the neutrals and the
-        decoys it read, the shares at each r, the bar or why there is none."""
+        """The calibration as a run's record keeps it: how many neutrals it
+        read and how many decoys per delta, the shares at each r, the bar or
+        why there is none. The neutrals and the decoys themselves are not
+        kept: they made a pass's summary megabytes long."""
         row = self.row
         return {
             "base": self.base,
@@ -483,20 +485,13 @@ class RouteBar:
             "unbounded": bool(row and row.unbounded),
             "n_neutrals": len(self.neutrals),
             "n_own_read": sum(1 for one in self.own if one.r is not None),
-            "neutrals": [
-                {"formula": formula, **one.to_json()}
-                for formula, one in zip(self.neutrals, self.own)
-            ],
-            "decoys": {
-                delta: [{"formula": formula, **one.to_json()} for formula, one in pairs]
-                for delta, pairs in self.decoys.items()
-            },
+            "n_decoys": {delta: len(pairs) for delta, pairs in self.decoys.items()},
             "rows": [one.to_json() for one in self.rows],
         }
 
     def summary(self) -> dict:
-        """The calibration without the neutrals and decoys, for a row's
-        record."""
+        """The calibration without the decoy counts and the shares at each r,
+        for a row's record."""
         row = self.row
         return {
             "base": self.base,
@@ -751,8 +746,8 @@ class PartitionRouteFacts:
 
     def summary(self) -> dict:
         """The partition's record in a run's summary: every bar it read, with
-        its neutrals, decoys and shares, and how many rows the fact holds
-        for."""
+        its counts of neutrals and decoys and its shares, and how many rows
+        the fact holds for."""
         return {
             "polarity": self.polarity,
             "reason": self.reason,
