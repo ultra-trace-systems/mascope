@@ -660,7 +660,7 @@ async def test_the_ro_crate_root_is_the_datasets_record(package, dataset):
     model = next(term for term in terms if term["termCode"] == "MS:1003095")
     assert model["@id"] == "http://purl.obolibrary.org/obo/MS_1003095"
     assert model["name"] == "Orbitrap Exploris 120"
-    assert entities[model["inDefinedTermSet"]["@id"]]["version"] == "4.2.6"
+    assert entities[model["inDefinedTermSet"]["@id"]]["version"] == "4.2.25"
 
 
 @pytest.mark.asyncio
@@ -986,7 +986,7 @@ async def test_provenance_names_the_dataset_its_batches_and_the_build(package, d
     assert produced["mascope_version"] == "v9.9.9-test"
     assert set(provenance["produced_with"]) < set(produced)
     assert produced["opentfraw_version"].startswith("opentfraw==")
-    assert manifest["vocabulary"] == {"PSI-MS": "4.2.6"}
+    assert manifest["vocabulary"] == {"PSI-MS": "4.2.25"}
 
 
 @pytest.mark.asyncio

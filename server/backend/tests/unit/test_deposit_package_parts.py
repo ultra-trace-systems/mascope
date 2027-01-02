@@ -88,7 +88,7 @@ def _manifest(**dataset) -> dict:
             "peak_assignment_engine_version": "0.5.0",
             "opentfraw_version": "opentfraw==3.1.0",
         },
-        "vocabulary": {"PSI-MS": "4.2.6"},
+        "vocabulary": {"PSI-MS": "4.2.25"},
         "provenance": {"deployment_id": "dep"},
         "raw": [_raw_entry("file-a")],
         "batches": [],
