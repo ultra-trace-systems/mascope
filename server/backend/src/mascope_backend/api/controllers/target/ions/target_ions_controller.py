@@ -480,7 +480,7 @@ async def update_target_ion(target_ion_id: str, target_ion_update: TargetIonUpda
     await emit_record_reload(
         record_type="match_ion",
         record_id=target_ion_id,
-        room=list(affected_batch_ids),
+        room=list(all_affected_batches),
     )
 
     return {

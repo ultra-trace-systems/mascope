@@ -60,6 +60,7 @@ from mascope_backend.api.controllers.calibration.lib.recalibration_done import (
 )
 from mascope_backend.api.controllers.match import match_controller
 from mascope_backend.api.controllers.sample.batches.status import service
+from mascope_backend.api.controllers.target.ions import target_ions_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
 from mascope_backend.db import (
     Dataset,
@@ -466,6 +467,67 @@ async def test_editing_a_target_ion_keeps_recalibrate(
 
     assert resp.status_code == 200, resp.text
     assert await _status(async_session_factory, batch_id) == after
+
+
+@pytest.mark.asyncio
+async def test_editing_an_ion_for_two_instruments_reloads_both_ones_batches(
+    owner_client, async_session_factory, status_dataset, monkeypatch
+):
+    """The reload names the batches of every instrument the edit changed."""
+    first, ion_id = await _ion_chain(async_session_factory, status_dataset, "ready")
+    other_file = gen_id()
+    async with async_session_factory() as session:
+        session.add(
+            SampleFile(
+                sample_file_id=other_file,
+                filename=f"other-orbion_{other_file}.raw",
+                instrument="other-orbion",
+                datetime=_NOW_NAIVE,
+                datetime_utc=_NOW,
+                length=60.0,
+                range={"min": 0, "max": 500},
+                polarity="+",
+            )
+        )
+        await session.commit()
+        mode_id = await session.scalar(
+            select(SampleItem.ionization_mode_id).where(
+                SampleItem.sample_batch_id == first
+            )
+        )
+        collection_id = await session.scalar(
+            select(TargetCollectionInSampleBatch.target_collection_id).where(
+                TargetCollectionInSampleBatch.sample_batch_id == first
+            )
+        )
+    second = await _batch(
+        async_session_factory,
+        {**status_dataset, "file_id": other_file},
+        "ready",
+        ionization_mode_id=mode_id,
+    )
+    async with async_session_factory() as session:
+        session.add(
+            TargetCollectionInSampleBatch(
+                target_collection_id=collection_id, sample_batch_id=second
+            )
+        )
+        await session.commit()
+    reload = AsyncMock()
+    monkeypatch.setattr(target_ions_controller, "emit_record_reload", reload)
+
+    resp = await owner_client.patch(
+        f"/api/target/ions/{ion_id}",
+        json={
+            "match_params": {"test-orbion": _ION_PARAMS, "other-orbion": _ION_PARAMS}
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert await _status(async_session_factory, first) == "rematch"
+    assert await _status(async_session_factory, second) == "rematch"
+    reload.assert_awaited_once()
+    assert sorted(reload.await_args.kwargs["room"]) == sorted([first, second])
 
 
 @pytest.mark.asyncio
