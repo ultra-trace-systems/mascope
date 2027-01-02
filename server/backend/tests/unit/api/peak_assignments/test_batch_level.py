@@ -27,7 +27,6 @@ from mascope_backend.api.new.peak_assignments.batch_level import (
     fact_records,
     level_columns,
     levels_outcome,
-    partner_facts,
     read_levels,
     row_batch_level,
     series_out,
@@ -36,8 +35,6 @@ from mascope_backend.api.new.peak_assignments.batch_level import (
 from mascope_backend.api.new.peak_assignments.level_rules import (
     FINAL_RUN,
     Options,
-    PairFacts,
-    Reading,
     decide,
 )
 from mascope_backend.api.new.peak_assignments.split_facts import record_splits
@@ -1095,64 +1092,145 @@ def test_the_record_carries_the_level_beside_the_members_own():
     assert "pair_facts" in saved and "split_facts" in saved
 
 
-CLUSTER = Reading("C5H8O3", "[M+CH4N2O+H]+", committed=True)
-COVALENT = Reading("C6H12N2O4", "[M+H]+")
+# --- the urea cluster-partner rule, over the pass -----------------------------------
 
 
-def _cluster_pair() -> PairFacts:
-    return PairFacts(
-        neutral="C5H8O3",
-        adduct="[M+CH4N2O+H]+",
-        ion="C6H13N2O4+",
-        polarity="positive",
-        uronium=True,
-        readings=(CLUSTER, COVALENT),
-    )
+def a_urea_cluster(*, two_routes=True, by_a_series=False, ions=9):
+    """A uronium batch: C5H8O3 protonated and as its urea cluster, the two
+    co-varying, beside ``ions`` more that set the common trend. With
+    ``by_a_series``, the protonated ion's one competitor went out by its CH2
+    chain's two anchors."""
 
+    def route(adduct, partner, partner_id):
+        return seen_through(
+            partner_id,
+            adduct=adduct,
+            partner_adduct=partner,
+            r=0.95,
+            n_spectra=40,
+            bar=0.7,
+            clears=True,
+            two_routes=two_routes,
+        )
 
-def test_partner_facts_read_the_partner_the_route_record_and_y():
-    cluster = _cluster_pair()
-    partner = PairFacts(
-        neutral="C5H8O3",
-        adduct="[M+H]+",
-        ion="C5H9O3+",
-        polarity="positive",
-        uronium=True,
-        readings=(Reading("C5H8O3", "[M+H]+", committed=True),),
-    )
-    pairs = [cluster, partner]
-    levels = [decide(pair) for pair in pairs]
-    route = {"routes": [{"partner_adduct": "[M+H]+", "r": 0.95, "n_spectra": 40}]}
-    facts = partner_facts(0, pairs, levels, {}, route, FINAL_RUN)
-    assert facts.partner_level == scale.LEVEL_4B
-    assert (facts.r, facts.spectra) == (0.95, 40)
-    assert not facts.y_committed and not facts.y_covarying
-    assert partner_facts(1, pairs, levels, {}, route, FINAL_RUN) is None
-
-
-def test_a_y_on_another_adduct_that_co_varies_with_the_cluster_is_its_evidence():
-    cluster = _cluster_pair()
-    y = PairFacts(
-        neutral="C6H12N2O4",
-        adduct="[M+NH4]+",
-        ion="C6H16N3O4+",
-        polarity="positive",
-        uronium=True,
-    )
-    pairs = [cluster, y]
-    levels = [decide(pair) for pair in pairs]
-    shared = {f"s-{k}": float(100 + 37 * (k % 7) + k) for k in range(40)}
-    traces = {
-        ("C5H8O3", "[M+CH4N2O+H]+"): shared,
-        ("C6H12N2O4", "[M+NH4]+"): copy.deepcopy(shared),
+    anchors = [
+        anchor(
+            "bp-u",
+            formula="C5H8O3",
+            ion="C6H13N2O4+",
+            mechanism="m-u",
+            route=route("[M+CH4N2O+H]+", "[M+H]+", "bp-mh"),
+        ),
+        anchor(
+            "bp-mh",
+            formula="C5H8O3",
+            ion="C5H9O3+",
+            mechanism="m-mh",
+            route=route("[M+H]+", "[M+CH4N2O+H]+", "bp-u"),
+            competitors=[COMPETITOR] if by_a_series else None,
+            chains=chains([member(1, "bp-a"), member(2, "bp-b")], [TESTED])
+            if by_a_series
+            else None,
+        ),
+    ]
+    records = {
+        "bp-u": record(
+            "[M+CH4N2O+H]+",
+            [
+                reading_entry("C5H8O3", "[M+CH4N2O+H]+", committed=True),
+                reading_entry("C6H12N2O4", "[M+H]+"),
+            ],
+        ),
+        "bp-mh": own_split("C5H8O3", "[M+H]+"),
     }
-    # The run's other committed traces, each its own, set the common trend.
-    for n in range(5):
-        traces[(f"C{n + 7}H10O3", "[M+H]+")] = {
-            f"s-{k}": float(500 + 13 * ((k * (n + 3)) % 11)) for k in range(40)
-        }
-    facts = partner_facts(0, pairs, levels, traces, None, FINAL_RUN)
-    assert facts.y_covarying
+    for key, carbons in (("bp-a", 6), ("bp-b", 7)):
+        formula = f"C{carbons}H{2 * carbons - 2}O3"
+        for peak_id, channel, mechanism, other in (
+            (key, "[M+H]+", "m-mh", f"{key}-u"),
+            (f"{key}-u", "[M+CH4N2O+H]+", "m-u", key),
+        ):
+            anchors.append(
+                anchor(
+                    peak_id,
+                    formula=formula,
+                    ion=f"{formula}-{channel}",
+                    mechanism=mechanism,
+                    route=seen_through(other),
+                )
+            )
+            records[peak_id] = own_split(formula, channel)
+    for n in range(ions - 4):
+        formula = f"C{n + 8}H10O4"
+        anchors.append(
+            anchor(f"bp-{n}", formula=formula, ion=f"{formula}+", mechanism="m-mh")
+        )
+        records[f"bp-{n}"] = own_split(formula, "[M+H]+")
+    for found in records.values():
+        found["split_facts"]["space"] = {"profile": "UR"}
+    return anchors, records
+
+
+def read_urea_cluster(anchors, records) -> tuple[str, dict]:
+    held = {peak.batch_peak_id: members() for peak in anchors}
+    ctx = batch_context({"class": "orbitrap", "assessed": True}, (), records)
+    summary = read_levels(anchors, held, records, ctx)
+    assert records["bp-mh"]["level"] in (scale.LEVEL_4A, scale.LEVEL_4B)
+    return records["bp-u"]["level"], summary
+
+
+def test_a_urea_cluster_its_protonated_partner_settles_reads_4b():
+    level_of_it, summary = read_urea_cluster(*a_urea_cluster())
+    assert level_of_it == scale.LEVEL_4B
+    assert summary["settled_by_cluster_partner"] == 1
+
+
+def test_a_common_trend_over_few_ions_settles_no_urea_cluster():
+    # Two routes of the pair and the chain's four make six, and ten are asked.
+    assert read_urea_cluster(*a_urea_cluster(ions=7))[0] == scale.LEVEL_4C
+    assert read_urea_cluster(*a_urea_cluster(ions=8))[0] == scale.LEVEL_4B
+
+
+def test_a_partner_read_at_4b_by_a_series_the_pair_anchors_settles_nothing():
+    assert read_urea_cluster(*a_urea_cluster(by_a_series=True))[0] == scale.LEVEL_4C
+    # The pair is no anchor of its own: others put the competitor out.
+    alone = a_urea_cluster(by_a_series=True, two_routes=False)
+    assert read_urea_cluster(*alone)[0] == scale.LEVEL_4B
+
+
+@pytest.mark.parametrize(
+    ("lines", "settled"),
+    [
+        ({"lines": [{"label": "13C", "tested_at_gate": 3}]}, False),
+        ({"lines": [{"label": "13C", "tested_at_gate": 2}]}, True),
+        (
+            {
+                "lines": [{"label": "13C", "tested_at_gate": 3}],
+                "matched": {"neutral": [], "lines": ["13C"]},
+            },
+            True,
+        ),
+    ],
+)
+def test_a_urea_cluster_missing_a_line_its_files_could_show_is_not_settled(
+    lines, settled
+):
+    anchors, records = a_urea_cluster()
+    records["bp-u"]["pair_facts"]["isotope_lines"].update(lines)
+    found, _ = read_urea_cluster(anchors, records)
+    assert found == (scale.LEVEL_4B if settled else scale.LEVEL_4C)
+
+
+def test_a_urea_clusters_lines_in_band_are_the_series_where_it_was_read():
+    anchors, records = a_urea_cluster()
+    records["bp-u"]["pair_facts"]["isotope_lines"].update(
+        lines=[{"label": "13C", "tested_at_gate": 3}],
+        matched={"neutral": [], "lines": ["13C"]},
+    )
+    records["bp-u"]["pair_facts"]["series_lines"] = {
+        "read": True,
+        "matched": {"neutral": [], "lines": []},
+    }
+    assert read_urea_cluster(anchors, records)[0] == scale.LEVEL_4C
 
 
 # --- what the ledger and the export serve -------------------------------------------
