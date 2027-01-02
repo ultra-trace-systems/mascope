@@ -533,6 +533,12 @@ A ticket whose command is gone (killed, or its pid given to another
 process since) is dropped by the next waiter that looks. The lock file,
 `bench.lock`, names the command that holds it while it is held.
 
+**The turn limit.** `--turn-limit-min M` stops a run that has held the lock
+for `M` minutes. The clock starts when the run's turn comes, so the wait
+before it does not count. The run ends as one that is stopped does (below),
+with the limit as the reason. There is no such limit by default; the nightly
+baseline sets one ("Develop's nightly baseline").
+
 **A run that is stopped.** SIGTERM, SIGHUP and Ctrl-C end a run through its
 cleanup, not at once: it stops the ref's backend, puts the database back
 from the restore point, removes the worktree and frees the lock, as at a
@@ -876,12 +882,12 @@ command without `--check` posts it in seconds.
 line asks for the arms only where the step changes the scorer, the tiering
 rules, the mass gate, the rival or corroboration tests, or what a decoy arm
 reads. The arms are three more engine runs per sample: a card with them
-takes about 90 minutes of the one bench, one without about 32. Develop's
-nightly baseline always runs them, so a card with the arms diffs its decoy
-rows against develop's. A card without them compares the control readings
-alone, and its baseline line says the baseline's decoy rows were not run on
-this ref. The missing arms are no move, no miss and nothing left out: the
-card keeps the verdict and the exit it would have had.
+takes two to five hours of the one bench, one without about half that.
+Develop's nightly baseline always runs them, so a card with the arms diffs
+its decoy rows against develop's. A card without them compares the control
+readings alone, and its baseline line says the baseline's decoy rows were
+not run on this ref. The missing arms are no move, no miss and nothing left
+out: the card keeps the verdict and the exit it would have had.
 
 In order:
 
@@ -997,11 +1003,20 @@ units for the box the bench lives on, never a deployment's. Every night at
 01:30 the service moves a checkout of its own to develop's head and runs
 `bench run origin/develop --baseline --decoys --fresh` from it, so develop's
 card is made by develop's own comparison tool, made every night, and holds
-the decoy arms a PR card may diff against. With the arms it takes about an
-hour and a half. A whole card becomes the rolling baseline.
+the decoy arms a PR card may diff against. With the arms it takes two to
+five hours, by how busy the box is. A whole card becomes the rolling baseline.
 A card that failed its gate still exits 1, which the unit counts as
 success; a run that made no card fails the unit. The install steps are in
 `docs/dev/assignment_bench.md`, "Operations".
+
+It waits behind the runs queued before it, however long they take, so after
+a busy night its turn can come in the afternoon. It then reads develop's head
+as it is at that time, with the comparison tool of 01:30. A run that is not
+done at the next 01:30 is not started twice: the next one starts when it
+ends. `--turn-limit-min 660` stops a run that has held the bench for 11
+hours. That is twice the slowest of the 89 cards with the arms over all six
+sets that the bench had made by 2027-01-02 (322 minutes), rounded up to the
+hour.
 
 ## Verdicts from the engines' disagreements
 

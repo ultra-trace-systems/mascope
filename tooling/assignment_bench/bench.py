@@ -2,7 +2,7 @@
 
     bench.py init <manifest> [--ref REF] [--rebuild] [--checkout DIR] [--keep-running] [--wait]
     bench.py reference --pin vX.Y.Z [--settings FILE] [--reinstall] [--jobs N] [--set NAME ...] [--wait]
-    bench.py run <ref> [--sets A,D,...] [--decoys] [--batch] [--baseline] [--config JSON | --config-file PATH] [--post PR] [--fresh] [--no-wait] [--jobs N] [--budget-min M] [--run-limit-min M] [--pass-limit-min M] [--workers N]
+    bench.py run <ref> [--sets A,D,...] [--decoys] [--batch] [--baseline] [--config JSON | --config-file PATH] [--post PR] [--fresh] [--no-wait] [--jobs N] [--budget-min M] [--run-limit-min M] [--pass-limit-min M] [--turn-limit-min M] [--workers N]
     bench.py baseline [CARD]
     bench.py review [--sets A,D,...] [--top N] | --record SHEET [--recalibrate] [--wait]
     bench.py post <ref> --pr N
@@ -86,7 +86,13 @@ import reference as bench_reference  # noqa: E402
 import review as bench_review  # noqa: E402
 import run as bench_run  # noqa: E402
 from manifest import Manifest, ManifestError, ResolvedFile  # noqa: E402
-from stopping import STOPPER, QuietStream, Stopped, watch_parent  # noqa: E402
+from stopping import (  # noqa: E402
+    STOPPER,
+    QuietStream,
+    Stopped,
+    turn_limit,
+    watch_parent,
+)
 
 
 REPO = _HERE.parents[1]
@@ -2704,6 +2710,14 @@ def main(argv: list[str] | None = None) -> int:
         f"{bench_run.PASS_LIMIT_MIN:g}; with --batch)",
     )
     p_run.add_argument(
+        "--turn-limit-min",
+        type=float,
+        default=None,
+        help="minutes the run may hold the bench, counted from its turn and not "
+        "from the wait before it, before it is stopped with no card (default no "
+        "limit)",
+    )
+    p_run.add_argument(
         "--workers",
         type=int,
         default=bench_run.WORKERS,
@@ -2883,7 +2897,9 @@ def _main(args) -> int:
                 hint="without --no-wait a run waits for it",
                 what=f"run {args.ref}",
             ):
-                return runner.run(args.ref, fresh=args.fresh, **ask)
+                # Inside the lock: the wait for it is not the run's time.
+                with turn_limit(args.turn_limit_min):
+                    return runner.run(args.ref, fresh=args.fresh, **ask)
 
         def prepare() -> None:
             # The build the bench's data was ingested with, at its head:

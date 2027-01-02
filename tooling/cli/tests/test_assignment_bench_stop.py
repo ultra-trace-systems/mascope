@@ -1,12 +1,14 @@
 """How a bench command waits its turn and how it ends (MAS-1055).
 
-The lock's queue, with live processes waiting on a live lock; a run stopped
+The lock's queue, with live processes waiting on a live lock; the limit on a
+run's turn, which leaves the wait before it out; a run stopped
 by a signal, in the process and through the command line with a stand-in
 backend listening on a port; a backend an earlier run left on the port and a
 stranger there; and the stopper itself (``tooling/assignment_bench/stopping.py``).
 No host, no server.
 """
 
+import contextlib
 import json
 import os
 import signal
@@ -238,6 +240,95 @@ def test_the_command_line_names_what_takes_the_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(brun, "BenchRun", Runner)
     assert bench.main(["--home", str(tmp_path / "home"), "run", "topic"]) == 0
     assert json.loads(seen[0])["what"] == "run topic"
+
+
+# ------------------------------------------------------------- the turn limit
+
+
+def test_a_run_s_turn_limit_leaves_out_its_wait_for_the_lock(tmp_path, monkeypatch):
+    """The nightly baseline was ended in the middle of its run by a limit that
+    the wait behind other runs had used up."""
+    home = bench.Home(tmp_path / "home")
+    events = []
+    held = threading.Event()
+
+    def run_ahead():
+        with home.lock(what="run ahead"):
+            held.set()
+            _until(lambda: _tickets(home), what="the waiting run's ticket")
+            time.sleep(0.2)  # the waiting run looks at the lock many times
+            events.append("the run ahead ends")
+
+    @contextlib.contextmanager
+    def turn_limit(minutes):
+        events.append(f"a limit of {minutes:g} min starts")
+        yield
+
+    class Runner:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self, ref, **kwargs):
+            events.append(f"{ref} runs")
+            return 0
+
+    monkeypatch.setattr(bench, "LOCK_POLL_S", 0.02)
+    monkeypatch.setattr(bench, "turn_limit", turn_limit)
+    monkeypatch.setattr(brun, "BenchRun", Runner)
+    ahead = threading.Thread(target=run_ahead)
+    ahead.start()
+    assert held.wait(timeout=20)
+    argv = ["run", "topic", "--fresh", "--turn-limit-min", "90"]
+    assert bench.main(["--home", str(home.root), *argv]) == 0
+    ahead.join()
+    assert events == [
+        "the run ahead ends",
+        "a limit of 90 min starts",
+        "topic runs",
+    ]
+
+
+def test_a_run_past_its_turn_limit_ends_as_a_stopped_run(tmp_path, monkeypatch, capsys):
+    cleaned = []
+
+    class Runner:
+        def __init__(self, **kwargs):
+            pass
+
+        def run(self, ref, **kwargs):
+            try:
+                time.sleep(60)
+            finally:
+                cleaned.append(ref)
+
+    monkeypatch.setattr(brun, "BenchRun", Runner)
+    argv = ["run", "topic", "--fresh", "--turn-limit-min", "0.001"]
+    assert bench.main(["--home", str(tmp_path / "home"), *argv]) == 143
+    assert cleaned == ["topic"]
+    why = "it held the bench past its limit of 0.001 min"
+    assert f"bench: stopped ({why}); cleaned up" in capsys.readouterr().err
+    with bench.Home(tmp_path / "home").lock():  # free
+        pass
+
+
+def test_a_turn_that_ends_within_its_limit_is_sent_nothing():
+    sent = []
+    before = set(threading.enumerate())
+    with stopping.turn_limit(600, kill=lambda pid, signum: sent.append(signum)):
+        (clock,) = set(threading.enumerate()) - before
+    clock.join(timeout=20)
+    assert not clock.is_alive()
+    assert sent == []
+
+
+def test_a_run_has_no_turn_limit_unless_asked(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(bench, "_main", lambda args: asked.append(args) or 0)
+    assert bench.main(["--home", str(tmp_path), "run", "topic"]) == 0
+    assert asked[0].turn_limit_min is None
+    before = set(threading.enumerate())
+    with stopping.turn_limit(None):
+        assert set(threading.enumerate()) <= before
 
 
 # ------------------------------------------------------------- a stopped run

@@ -14,11 +14,15 @@ Type=oneshot
 EnvironmentFile=%h/.config/mascope/bench-baseline.env
 # A login shell, for the PATH uv and docker are on. The bench's lock holds
 # this run behind another bench command, and the next one behind it.
-ExecStart=/bin/bash -lc 'set -eu; cd "$$BENCH_CHECKOUT"; git fetch -q origin develop; git checkout -q --force --detach origin/develop; uv sync --frozen --all-groups -q; exec uv run --no-sync python tooling/assignment_bench/bench.py run origin/develop --baseline --decoys --fresh'
+ExecStart=/bin/bash -lc 'set -eu; cd "$$BENCH_CHECKOUT"; git fetch -q origin develop; git checkout -q --force --detach origin/develop; uv sync --frozen --all-groups -q; exec uv run --no-sync python tooling/assignment_bench/bench.py run origin/develop --baseline --decoys --fresh --turn-limit-min 660'
 # Exit 1 is a card that failed its gate or left samples out: a card was made,
 # and it became the baseline if it read everything. Exit 2 made no card.
 SuccessExitStatus=1
-# A run with the decoy arms takes about an hour and a half, after any run it
-# waits for: the arms are three more engine runs per sample.
-TimeoutStartSec=8h
+# No limit here: it would count the wait for the bench's lock, which can take
+# most of a day, and the timer does not start a run twice meanwhile. The limit
+# is --turn-limit-min above, which counts from the run's turn. A card with the
+# decoy arms takes two to five hours, by how busy the box is, and the slowest
+# by 2027-01-02 took 322 minutes: the limit is twice that, rounded up to the
+# hour.
+TimeoutStartSec=infinity
 Nice=10

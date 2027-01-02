@@ -1,6 +1,6 @@
 """``bench run``: a ref's in-app engine on the bench sets, beside the pinned reference.
 
-    bench.py run <ref> [--sets A,D,...] [--decoys] [--batch] [--baseline] [--config JSON] [--post PR] [--no-wait] [--jobs N] [--budget-min M] [--run-limit-min M] [--pass-limit-min M] [--workers N]
+    bench.py run <ref> [--sets A,D,...] [--decoys] [--batch] [--baseline] [--config JSON] [--post PR] [--no-wait] [--jobs N] [--budget-min M] [--run-limit-min M] [--pass-limit-min M] [--turn-limit-min M] [--workers N]
     bench.py baseline [CARD]
 
 The command the bench exists for (step 6.5 of the assignment quality plan).
