@@ -3,7 +3,7 @@
 # Assignment levels: one statement of confidence, apart from the engine's own choice
 
 - **Status:** building
-- **As of:** 2027-01-01
+- **As of:** 2027-01-02
 - **Tracked in:** [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b)
   (Linear, P-MAS-27; the steps are listed under "The steps"; the gate it works
   towards is MAS-1118 in the Release 2.0 project)
@@ -632,6 +632,78 @@ Read with them:
   An ion that two sets share counts once.
 - **No constant changes here.** The width is the level's window, so a change
   waits for MAS-1634. The choice is MAS-1985.
+
+### Br-(HF) and hydrates, looked for
+
+The science review of 2027-01-01 asked whether two kinds of cluster go unread.
+MAS-1896 looked for both. Neither is there to claim, and no rule changes.
+
+**Br-(HF) and CF3O- on a bromide source.** Read with `bromide_hf.py` from the
+stored peaks and averaged spectra of the public demo's 80 bromide files (bundle
+1.5.0), each ion within 5 ppm:
+
+| ion | m/z | files with a peak | files with any signal | median height | median S/N |
+|---|---|---|---|---|---|
+| 79Br-(H2O) | 96.9295 | 46 | 46 | 315 | 1.3 |
+| 81Br-(H2O) | 98.9274 | 77 | 77 | 622 | 2.7 |
+| 79Br-(HF) | 98.9251 | 0 | 0 | - | - |
+| 81Br-(HF) | 100.9231 | 0 | 0 | - | - |
+| CF3O- | 84.9907 | 0 | 0 | - | - |
+
+- **Neither ion is there**, in the peak lists or in the spectra under them.
+- **Br-(HF) does not explain the hydrate's strong 81Br line (MAS-723) here.** That
+  line reads strong on the demo too, a median 1.92 times the 79Br line over the 45
+  files with both, where 0.97 is predicted. It is one line 6.0 ppm wide, 0.33 ppm
+  from its own mass, and Br-(HF) would stand apart 23 ppm below it.
+- **It is a weak test.** The hydrate is itself near the noise, so Br-(HF) is only
+  known to be under about a third of its 81Br line: the weakest peak a file stores
+  is about 200 high. The files start at m/z 82, so nothing can be read against Br-.
+  MAS-723 was seen on another instrument.
+
+**Peaks one or two waters above a committed ion.** Read with `bench.py hydrates
+--card origin-develop/20261231-013003`, develop's baseline card of 2026-12-31
+(c58b11cbb). An ion counts where it is assigned or candidate. Each figure is the
+number of peaks inside the run's search window, 3 ppm on an Orbitrap and up to 10
+on a TOF, less the number by chance. Chance is the median over 34 steps 8 to 40 mDa
+off. First, the peaks with no formula or with one the engine refused:
+
+| | Db | Du | Nm | Nc | Na | Nq |
+|---|---|---|---|---|---|---|
+| reagent | bromide | uronium | nitrate | nitrate | nitrate | nitrate |
+| class | Orbitrap | Orbitrap | TOF | TOF | TOF | Orbitrap |
+| peaks read | 20,598 | 9,953 | 1,567 | 573 | 2,024 | 2,495 |
+| one water up | 833 | 2,243 | 50 | 35 | 62 | 448 |
+| one water down, the mirror | 976 | 2,729 | 93 | 45 | 93 | 306 |
+| two waters up | 396 | 1,339 | 3 | 10 | 20 | 137 |
+| two waters down | 249 | 1,557 | 8 | 17 | 44 | 118 |
+| CH2 up / down | 1,556 / 2,056 | 2,672 / 2,336 | 76 / 114 | 40 / 46 | 67 / 122 | 480 / 540 |
+| O up / down | 1,314 / 1,790 | 2,370 / 2,084 | 86 / 110 | 52 / 53 | 76 / 66 | 631 / 412 |
+
+Then the peaks with no formula at all, as counted, with chance in brackets:
+
+| | Db | Du | Nm | Nc | Na | Nq |
+|---|---|---|---|---|---|---|
+| peaks read | 3,811 | 1,316 | 128 | 124 | 202 | 351 |
+| one water up | 1 (1) | 4 (11) | 0 (1) | 0 (0) | 3 (0) | 1 (0) |
+| one water down | 4 (0) | 20 (38) | 11 (1) | 2 (0) | 1 (1) | 0 (0) |
+| two waters up | 10 (0) | 4 (6) | 0 (0) | 0 (0) | 1 (0) | 2 (0) |
+| two waters down | 0 (0) | 89 (42) | 3 (2) | 2 (0) | 1 (0) | 0 (0) |
+
+- **Peaks with no formula are too few to hold a hydrate series:** a step of water up
+  finds ten at most on any set.
+- **No reagent shows hydrates clearly above the mirror.** One water up finds fewer
+  peaks than one water down on bromide and uronium, and about as many over the four
+  nitrate sets (595 against 537).
+- **Most steps find far more than chance, and water is not the largest.** Formulas
+  of one sample differ by whole groups, and CH2 and O, which no cluster adds, find
+  as many or more.
+- **Nq leans up, for oxygen as for water:** 1.5 times the mirror for both. Db's two
+  waters lean up by 1.6, with 38 different ions over chance against 29, where its
+  one water leans down.
+- **What this cannot see.** A hydrate that the engine read as a molecule holding one
+  water more is explained here, so it is not counted. A fragment that lost water sits
+  on the mirror and raises it.
+- **So no analyte-hydrate channel is asked for.**
 
 ## The fact map
 
@@ -1353,6 +1425,7 @@ review are kept here only so that older text can be followed.
 | **6 · What the card still shows** | TOF, the assignment reads its calibration's span: MAS-1638 | 10.9 |
 | | MS/MS levels: MAS-942; the same air on two instruments: MAS-944 | 5.8e, 5.8g |
 | | the mass scatter of committed rows against the width they were scored at, measured: MAS-1889, decision MAS-1985 | |
+| | Br-(HF) on a bromide source, and unexplained peaks a water above a committed ion, looked for and not found ("Br-(HF) and hydrates, looked for"): MAS-1896 | |
 | | two batch peaks with one consensus reading counted, then each marked with its principal (`shared_reading`): MAS-1732 | 12.8, item 25 |
 | | the fit score measured three ways on real and decoy rows ("The fit score three ways"): MAS-1888; the choice it leaves, a decision: MAS-1956 | |
 
