@@ -375,6 +375,10 @@ class TestReagentSegments:
         ]
         assert _summary(path)["reagent"] == {
             "source": f"{REACTION}: PrimIon_Act",
+            "reagents": [
+                {"index": 0, "reagent": "H3O+"},
+                {"index": 1, "reagent": "O2+"},
+            ],
             "segment_count": 3,
             "segments": [
                 {"first_cycle": 0, "last_cycle": 1, "reagent": "H3O+", "index": 0},
@@ -443,6 +447,52 @@ class TestReagentSegments:
         assert reagent["segment_count"] == cycles
         assert len(reagent["segments"]) == MAX_SUMMARY_SEGMENTS
         assert [segment["first_cycle"] for segment in reagent["segments"]] == list(
+            range(MAX_SUMMARY_SEGMENTS)
+        )
+
+    def test_the_summary_names_a_reagent_past_the_listed_segments(self, tmp_path):
+        switches = [0, 3] * MAX_SUMMARY_SEGMENTS
+        path = _write(tmp_path, cycles=len(switches) + 1, reagent=[*switches, 1])
+        reagent = _summary(path)["reagent"]
+        assert {segment["index"] for segment in reagent["segments"]} == {0, 3}
+        assert reagent["reagents"] == [
+            {"index": 0, "reagent": "H3O+"},
+            {"index": 3, "reagent": "NO+"},
+            {"index": 1, "reagent": "O2+"},
+        ]
+
+    def test_cycles_without_an_index_add_no_reagent(self, tmp_path):
+        path = _write(tmp_path)
+        _set_traces(
+            path,
+            REACTION,
+            {
+                "PrimIon_Act": ("Idx", [0, np.nan, 7, 0.5]),
+                "Udrift_Act": ("V", [600] * 4),
+            },
+        )
+        reagent = _summary(path)["reagent"]
+        assert reagent["segment_count"] == 4
+        assert reagent["reagents"] == [
+            {"index": 0, "reagent": "H3O+"},
+            {"index": 7, "reagent": None},
+        ]
+
+    def test_the_summary_stays_small_whatever_the_trace_holds(self, tmp_path):
+        """A trace that counts up is no list of reagents, and is stored as one
+        of bounded length."""
+        cycles = 3 * MAX_SUMMARY_SEGMENTS
+        path = _write(tmp_path, cycles=cycles)
+        _set_traces(
+            path,
+            REACTION,
+            {
+                "PrimIon_Act": ("Idx", np.arange(cycles)),
+                "Udrift_Act": ("V", [600] * cycles),
+            },
+        )
+        reagent = _summary(path)["reagent"]
+        assert [row["index"] for row in reagent["reagents"]] == list(
             range(MAX_SUMMARY_SEGMENTS)
         )
 
@@ -661,6 +711,7 @@ class TestSummary:
             },
             "reagent": {
                 "source": f"{REACTION}: PrimIon_Act",
+                "reagents": [{"index": 0, "reagent": "H3O+"}],
                 "segment_count": 1,
                 "segments": [
                     {"first_cycle": 0, "last_cycle": 3, "reagent": "H3O+", "index": 0}

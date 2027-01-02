@@ -187,8 +187,8 @@ def _stop_all_patches():
 def status():
     """The processing-status writer, recorded instead of written.
 
-    Also stubs the scan stream census, which would read the file's props
-    from the filestore, the method-binding learner, which would write to
+    Also stubs the scan stream census and the note of a PTR file's reagents,
+    which would read the file's props from the filestore, the method-binding learner, which would write to
     the database, and the reading of the file's acquisition record, which
     would query it: these files have none unless a test says so through
     ``status.declares``, and the rung that reads it is covered in
@@ -206,6 +206,11 @@ def status():
         patch(f"{_SVC}.read_store_stitch", new_callable=AsyncMock) as stitched,
         patch(f"{_SVC}.pooled_streams_note") as note,
         patch(f"{_SVC}.overlap_readings_note", return_value=None) as overlaps,
+        patch(
+            f"{_SVC}.read_pooled_reagents_note",
+            new_callable=AsyncMock,
+            return_value=None,
+        ) as reagents,
         patch(f"{_SVC}.learn_method_bindings", new_callable=AsyncMock) as learn,
         patch(
             f"{_SVC}._modes_its_record_declares",
@@ -222,6 +227,7 @@ def status():
         note.return_value = None
         record.note = note
         record.overlaps = overlaps
+        record.reagents = reagents
         record.declares = declares
         record.census = census
         record.stitched = stitched
@@ -2159,6 +2165,20 @@ async def test_every_status_carries_the_pooled_streams_note(status):
     assert [state for state, _ in recorded] == ["bound", "calibrated", "done"]
     assert all(detail.endswith(note) for _, detail in recorded)
     assert recorded[1][1] == note
+
+
+@pytest.mark.asyncio
+async def test_every_status_says_what_reagents_a_ptr_file_pools(status):
+    note = "The file's spectrum pools two reagent ions."
+    status.reagents.return_value = note
+    _start_single()
+
+    await _run_pipeline()
+
+    recorded = _recorded(status)
+    assert [state for state, _ in recorded] == ["bound", "calibrated", "done"]
+    assert all(detail.endswith(note) for _, detail in recorded)
+    status.reagents.assert_awaited_with(_make_sample_file().filename)
 
 
 @pytest.mark.asyncio

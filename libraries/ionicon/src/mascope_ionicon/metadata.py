@@ -66,9 +66,9 @@ ACQUISITION_SERVER_TRACES = (
     ("AddTraces/Misc", "Misc.DataCollection.ACQ_SRV_"),
 )
 
-#: How many reagent segments the summary lists. An instrument that switches
-#: reagents every few seconds makes thousands a day, and the summary is stored
-#: with the file's properties.
+#: How many reagent segments the summary lists, and how many reagents at most.
+#: An instrument that switches reagents every few seconds makes thousands of
+#: segments a day, and the summary is stored with the file's properties.
 MAX_SUMMARY_SEGMENTS = 100
 
 
@@ -270,6 +270,9 @@ def get_acquisition_params(h5_file, acquisition: Acquisition | None = None) -> d
 
     ``reagent`` lists at most :data:`MAX_SUMMARY_SEGMENTS` segments, the first
     ones, beside how many the file has. :func:`get_reagent_segments` gives all.
+    Its ``reagents`` name each reagent of the whole file once, in the order they
+    came in, those past the listed segments included. Cycles the reagent was not
+    recorded for add none.
 
     :param h5_file: An open IoniTOF file (``mascope_tofwerk.tofwerk.open_h5_file``).
     :param acquisition: What the reader says of the file, when it has been asked
@@ -459,12 +462,22 @@ def _condition_summary(condition: Condition | None) -> dict | None:
 def _reagent_summary(
     reagent_index: Condition | None, primary_ions: dict | None
 ) -> dict | None:
-    """The reagent segments for the summary, None when the file records none."""
+    """The reagents and their segments for the summary, None when the file
+    records none."""
     segments = get_reagent_segments(reagent_index, primary_ions)
     if segments is None:
         return None
+    reagents = {
+        segment.index: segment.reagent
+        for segment in segments
+        if segment.index is not None
+    }
     return {
         "source": reagent_index.source,
+        "reagents": [
+            {"index": index, "reagent": reagent}
+            for index, reagent in list(reagents.items())[:MAX_SUMMARY_SEGMENTS]
+        ],
         "segment_count": len(segments),
         "segments": [
             {

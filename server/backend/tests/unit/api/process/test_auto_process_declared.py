@@ -64,6 +64,11 @@ def pipeline():
         patch(f"{_SVC}.fetch_sample_file", new_callable=AsyncMock) as fetch,
         patch(f"{_SVC}.read_scan_streams", new_callable=AsyncMock) as census,
         patch(f"{_SVC}.pooled_streams_note", return_value=None),
+        patch(
+            f"{_SVC}.read_pooled_reagents_note",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
         patch(f"{_SVC}.get_acquisition_dataset", new_callable=AsyncMock) as dataset,
         patch(f"{_SVC}._modes_its_record_declares", new_callable=AsyncMock) as declares,
         patch(
