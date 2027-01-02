@@ -320,3 +320,250 @@ def test_a_steps_table_ranks_the_tables_by_the_rows_written():
     rows = [line for line in text.splitlines() if line.startswith("| `")]
     assert rows[0].startswith("| `b` | +0 | 0 | 500 | 20 % | 0 | +400 |")
     assert rows[1].startswith("| `a` |")
+
+
+# --- a batch peak's records, before and after --------------------------------------
+
+
+def _dump(records, runs):
+    return {
+        "sample_batch_id": "b",
+        "runs": runs,
+        "stage_of_key": {"batch_checks": "batch_checks", "series": "series"},
+        "records": records,
+    }
+
+
+def _check(run, version, **over):
+    return {"batch_peak_run_id": run, "version": version, "r": 0.9} | over
+
+
+def test_a_record_written_again_differs_by_its_run_then_by_its_version():
+    before = _dump({"p": {"batch_checks": _check("run1", 1)}}, ["run1"])
+    again = _dump({"p": {"batch_checks": _check("run2", 1)}}, ["run1", "run2"])
+    later = _dump({"p": {"batch_checks": _check("run2", 2)}}, ["run2"])
+    row = storage.moved(before, again)["keys"]["batch_checks"]
+    assert (row["both"], row["stored"], row["no_run"], row["no_version"]) == (
+        1,
+        1,
+        0,
+        0,
+    )
+    # The first dump's run was pruned from the second's: both lists are read.
+    row = storage.moved(before, later)["keys"]["batch_checks"]
+    assert (row["stored"], row["no_run"], row["no_version"]) == (1, 1, 0)
+    assert not row["fields"]
+
+
+def test_a_run_named_deeper_in_a_record_is_set_aside_too():
+    record = {"facts": [{"co_variation_run_id": "run1", "r": 1}], "version": 3}
+    assert storage.set_aside(record, {"run1"}) == {"facts": [{"r": 1}], "version": 3}
+    assert storage.set_aside(record, {"run1"}, versions=True) == {"facts": [{"r": 1}]}
+
+
+def test_a_record_that_moved_names_its_fields():
+    before = _dump({"p": {"batch_checks": _check("run1", 1)}}, ["run1"])
+    after = _dump({"p": {"batch_checks": _check("run2", 2, r=0.8)}}, ["run2"])
+    row = storage.moved(before, after)["keys"]["batch_checks"]
+    assert (row["stored"], row["no_run"], row["no_version"]) == (1, 1, 1)
+    assert dict(row["fields"]) == {"r": 1}
+
+
+def test_a_moved_field_is_a_path_and_a_list_says_how_it_moved():
+    fields = storage.moved_fields
+    assert fields({"a": {"b": 1}}, {"a": {"b": 2}, "c": 1}) == {"a.b", "c"}
+    assert fields({"a": [1, 2]}, {"a": [2, 1]}) == {"a[] (order)"}
+    assert fields({"a": [1]}, {"a": [1, 2]}) == {"a[] (length)"}
+    assert fields({"a": [{"b": 1, "c": 1}]}, {"a": [{"b": 2, "c": 1}]}) == {"a[].b"}
+    assert fields([], []) == set()
+    # A map by sample is one field, however many samples moved in it.
+    by_sample = ({"m": {"aB3dEfGh1jKlMn0p": 1}}, {"m": {"aB3dEfGh1jKlMn0p": 2}})
+    assert fields(*by_sample) == {"m.{id}"}
+    assert fields({"membersrewritten": 1}, {}) == {"membersrewritten"}
+    # A record that is one value has no field to name.
+    assert fields(3, 4) == {"(its value)"}
+
+
+def test_records_that_came_or_went_are_not_counted_as_moved():
+    before = _dump({"p": {"series": {"n": 1}}, "q": {}}, [])
+    after = _dump({"p": {"blend": {"n": 1}}, "r": {}}, [])
+    found = storage.moved(before, after)
+    assert (found["batch_peaks"], found["only_before"], found["only_after"]) == (
+        1,
+        1,
+        1,
+    )
+    assert (found["keys"]["series"]["gone"], found["keys"]["series"]["both"]) == (1, 0)
+    assert found["keys"]["blend"]["new"] == 1
+    # No stage owns the key: the consensus's own.
+    assert found["keys"]["blend"]["stage"] == storage.NO_STAGE
+
+
+def test_the_moved_table_gives_each_record_its_share_and_a_total():
+    records = {str(i): {"batch_checks": _check("run1", 1)} for i in range(4)}
+    later = {str(i): {"batch_checks": _check("run2", 2)} for i in range(4)}
+    later["0"]["batch_checks"]["r"] = 0.1
+    text = storage.render_moved(
+        storage.moved(_dump(records, ["run1"]), _dump(later, ["run2"]))
+    )
+    cells = "| 4 | 0 | 0 | 4 (100 %) | 4 (100 %) | 1 (25 %) |"
+    assert f"| batch_checks | `batch_checks` {cells} `r` 1 |" in text
+    assert f"| all | {cells} |" in text
+
+
+def test_the_moved_table_names_the_most_moved_fields_and_counts_the_rest():
+    after = _check("run1", 1, a=1, b=1, c=1, d=1, e=1)
+    text = storage.render_moved(
+        storage.moved(
+            _dump({"p": {"batch_checks": _check("run1", 1)}}, ["run1"]),
+            _dump({"p": {"batch_checks": after}}, ["run1"]),
+        )
+    )
+    assert "`a` 1, `b` 1, `c` 1, `d` 1, 1 more |" in text
+
+
+# --- who writes and reads the batch peaks ------------------------------------------
+
+
+def test_an_update_of_the_batch_peaks_is_told_with_its_columns():
+    assert storage.updated_columns(
+        "UPDATE batch_peak SET provenance=$1::JSON, consensus_tier=$2::VARCHAR "
+        "WHERE batch_peak.batch_peak_id = $3::VARCHAR"
+    ) == ("consensus_tier", "provenance")
+    assert storage.updated_columns("UPDATE batch_peak_run SET status=$1") is None
+    assert storage.updated_columns("SELECT batch_peak.mz FROM batch_peak") is None
+
+
+def test_a_whole_row_select_asks_for_every_column():
+    columns = ["batch_peak_id", "mz"]
+    whole = "SELECT batch_peak.batch_peak_id, batch_peak.mz \nFROM batch_peak"
+    assert storage.selects_whole_row(whole, columns)
+    assert not storage.selects_whole_row(
+        "SELECT batch_peak.batch_peak_id \nFROM batch_peak WHERE batch_peak.mz > 1",
+        columns,
+    )
+    # Another column whose name starts the same is not it.
+    assert not storage.selects_whole_row(
+        "SELECT batch_peak.batch_peak_id, batch_peak.mz_tol_ppm \nFROM batch_peak",
+        columns,
+    )
+
+
+def test_the_caller_is_the_backend_function_behind_the_greenlet():
+    greenlet = pytest.importorskip("greenlet")
+
+    def compiled(path, source):
+        scope = {"storage": storage, "greenlet": greenlet}
+        exec(compile(source, path, "exec"), scope)
+        return scope
+
+    package = f"{storage.BACKEND}api{storage.os.sep}"
+    # A database helper asks for the stage: its frame is passed over.
+    helper = compiled(
+        f"{storage.BACKEND}db{storage.os.sep}h.py", "def ask(f): return f()"
+    )
+    stage = compiled(
+        f"{package}batch_checks.py",
+        "def write(ask):\n    return greenlet.greenlet(lambda_).switch(ask)\n",
+    )
+    stage["lambda_"] = lambda ask: ask(storage.caller)
+    assert stage["write"](helper["ask"]) == "batch_checks.write"
+    assert storage.caller() == "unknown"
+    # Dating the ledger, or marking a stage stale, writes the step's own
+    # changes out first.
+    for name in ("touch_ledger", "mark_stale", "mark_every_stage_stale"):
+        last = compiled(f"{package}batch_runs.py", f"def {name}(f): return f()")
+        stage["lambda_"] = lambda ask, last=last[name]: last(storage.caller)
+        assert stage["write"](None) == "batch_checks.write"
+
+
+def test_a_caller_inside_a_function_is_named_with_it():
+    scope = {"storage": storage}
+    source = "def write():\n    def one(): return storage.caller()\n    return one()\n"
+    path = f"{storage.BACKEND}api{storage.os.sep}batch_checks.py"
+    exec(compile(source, path, "exec"), scope)
+    assert scope["write"]() == "batch_checks.write.one"
+
+
+def test_touches_are_counted_per_stage_caller_and_columns():
+    stage = ["series"]
+    counted = storage.Touches(["batch_peak_id"], lambda: stage[0])
+    counted.count("UPDATE batch_peak SET provenance=$1 WHERE x", 10)
+    counted.count("UPDATE batch_peak SET provenance=$1 WHERE x", 5)
+    # A driver that does not know how many rows it touched says -1.
+    counted.count("UPDATE batch_peak SET mz=$1 WHERE x", -1)
+    stage[0] = "level"
+    counted.count("SELECT batch_peak.batch_peak_id FROM batch_peak", 7)
+    counted.count("SELECT 1", 1)
+    assert [
+        (t["what"], t["stage"], t["columns"], t["statements"], t["rows"])
+        for t in counted.listed()
+    ] == [
+        ("update", "series", ["provenance"], 2, 15),
+        ("update", "series", ["mz"], 1, 0),
+        ("select", "level", [], 1, 7),
+    ]
+
+
+def test_a_batch_of_updates_counts_every_row_it_was_given():
+    sqlalchemy = pytest.importorskip("sqlalchemy")
+    counted = storage.Touches(["batch_peak_id", "mz"], lambda: "fold")
+    counted.attach()
+    engine = sqlalchemy.create_engine("sqlite://")
+    with engine.begin() as connection:
+        run = lambda sql, *rows: connection.execute(sqlalchemy.text(sql), *rows)  # noqa: E731
+        run("CREATE TABLE batch_peak (batch_peak_id TEXT, mz REAL)")
+        rows = [{"i": "a"}, {"i": "b"}, {"i": "c"}]
+        run("INSERT INTO batch_peak VALUES (:i, 1.0)", rows)
+        # One statement of many rows, as a flush sends them, and one of its own.
+        run("UPDATE batch_peak SET mz=2 WHERE batch_peak_id = :i", rows)
+        run("UPDATE batch_peak SET mz=3 WHERE mz = 2")
+    assert [(t["statements"], t["rows"]) for t in counted.listed()] == [(2, 6)]
+
+
+def test_a_span_is_the_stage_and_whether_it_judges():
+    def scope(kind, name):
+        return type("Scope", (), {"kind": kind, "name": name})()
+
+    step, stage = scope("step", "pass"), scope("stage", "series")
+    assert storage.span_of([step, stage]) == "series"
+    judging = [step, stage, scope("judge_again", "series"), scope("judging", "s1")]
+    assert storage.span_of(judging) == "series, judging"
+    assert storage.span_of([step]) == "pass, outside a stage"
+    assert storage.span_of([]) == "outside"
+
+
+def test_the_touches_table_gives_updates_per_batch_peak_and_the_readers():
+    def touch(what, stage, caller, columns, n, rows):
+        return dict(
+            what=what,
+            stage=stage,
+            caller=caller,
+            columns=columns,
+            statements=n,
+            rows=rows,
+        )
+
+    text = storage.render_touches(
+        {
+            "use": "whole",
+            "n": 4,
+            "commit": "abc",
+            "batch_peaks": 100,
+            "touches": [
+                touch("update", "fold", "f.g", ["mz"], 1, 50),
+                touch("update", "fold", "f.g", ["provenance"], 2, 100),
+                touch("select", "fold", "r.a", [], 1, 100),
+                touch("select", "level", "r.b", [], 2, 200),
+                touch("select", "fold", "r.b", [], 3, 300),
+            ],
+        }
+    )
+    assert "100 batch peaks, 150 row updates (1.5 per batch peak), 100 of them" in text
+    assert "| fold | `f.g` | 3 | 150 | 1.50 | 100 |" in text
+    assert "Whole rows selected 6 times, 600 rows" in text
+    rows = [line for line in text.splitlines() if line.startswith("| `r.")]
+    assert rows == [
+        "| `r.b` | 5 | 500 | level 2, fold 3 |",
+        "| `r.a` | 1 | 100 | fold 1 |",
+    ]

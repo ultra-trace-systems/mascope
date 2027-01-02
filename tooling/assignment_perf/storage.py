@@ -1,7 +1,7 @@
 """What peak assignment keeps on disk, and what a pass writes to get there.
 
 ``perf.py`` beside this file times a pass; this reads the database it
-leaves. Two questions, per table of the assignment ledger:
+leaves. Four questions. Per table of the assignment ledger:
 
 1. **What is stored**: the rows, the heap, each index with the scans it has
    served, the TOAST relation, and each column's stored bytes, with a JSON
@@ -9,6 +9,14 @@ leaves. Two questions, per table of the assignment ledger:
 2. **What a step wrote**: between two snapshots, the rows inserted, updated
    (and how many of those in place, "HOT") and deleted, the dead rows left
    behind, each table's growth, and the WAL the cluster wrote.
+
+And of the batch peak table, which a pass writes over and over (MAS-1929):
+
+3. **What moved in its records**: between two dumps of a batch's records,
+   how many of each stage's differ as stored, and how many still do once the
+   id of the run that wrote them, and then its version, are set aside.
+4. **Who writes and reads it**: during a pass, the rows each stage updates
+   and the whole rows it selects, by the function that asked.
 
 Everything is read from the env's own database through the backend's
 engine, so it runs wherever ``perf.py`` does, and on a copy that holds
@@ -20,6 +28,9 @@ Usage (from a checkout, ``MASCOPE_ENV`` naming the env)::
     uv run python tooling/assignment_perf/storage.py table OUT.json
     uv run python tooling/assignment_perf/storage.py diff BEFORE.json AFTER.json
     uv run python tooling/assignment_perf/storage.py keys TABLE COLUMN [--path a.b]
+    uv run python tooling/assignment_perf/storage.py records BATCH OUT.json
+    uv run python tooling/assignment_perf/storage.py moved BEFORE.json AFTER.json
+    uv run python tooling/assignment_perf/storage.py touches {whole,again,foldin} BATCH OUT.json
 
 ``README.md`` beside this file has the recipe.
 """
@@ -30,8 +41,10 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 
@@ -560,6 +573,384 @@ def render_difference(diff: dict) -> str:
     return "\n".join(lines)
 
 
+# --- a batch peak's records, before and after --------------------------------------
+
+#: What a record is filed under where no stage owns its key: the consensus's
+#: own, which every fold and every rewriting stage computes again, and the
+#: search's mark on a batch peak it searched and found nothing for.
+NO_STAGE = "no stage"
+
+#: The column beside ``provenance`` that holds a stage's record, and its stage.
+CONTINUITY = "continuity"
+
+
+async def records(sample_batch_id: str) -> dict:
+    """Every batch peak's records as they stand: the keys of its
+    ``provenance`` and its ``continuity``, with the stage that writes each
+    key and the ids of the batch's runs."""
+    from mascope_backend.api.new.peak_assignments.batch_staleness import STAGE_OF_KEY
+    from mascope_backend.db import async_session, configure_database_engine
+
+    await configure_database_engine()
+    async with async_session() as session:
+        rows = await _rows(
+            session,
+            "select batch_peak_id as id, provenance::text as p, continuity::text as c "
+            "from batch_peak where sample_batch_id = :b",
+            b=sample_batch_id,
+        )
+        runs = await _rows(
+            session,
+            "select batch_peak_run_id as id from batch_peak_run "
+            "where sample_batch_id = :b",
+            b=sample_batch_id,
+        )
+    held = {}
+    for row in rows:
+        of = dict(json.loads(row["p"] or "null") or {})
+        if continuity := json.loads(row["c"] or "null"):
+            of[CONTINUITY] = continuity
+        held[row["id"]] = of
+    return {
+        "sample_batch_id": sample_batch_id,
+        "runs": [r["id"] for r in runs],
+        "stage_of_key": {
+            k: str(getattr(v, "value", v)) for k, v in STAGE_OF_KEY.items()
+        }
+        | {CONTINUITY: CONTINUITY},
+        "records": held,
+    }
+
+
+def set_aside(value: Any, runs: set[str], versions: bool = False) -> Any:
+    """A record without the fields that name a run, at any depth, and with
+    ``versions`` without the count of its stage's runs either."""
+    if isinstance(value, dict):
+        return {
+            k: set_aside(v, runs, versions)
+            for k, v in value.items()
+            if not (isinstance(v, str) and v in runs)
+            and not (versions and k == "version")
+        }
+    if isinstance(value, list):
+        return [set_aside(v, runs, versions) for v in value]
+    return value
+
+
+#: A key that is a sample's or a batch peak's id and not a field's name.
+ID = re.compile(r"(?=.*[A-Z0-9])[A-Za-z0-9]{16}")
+
+
+def moved_fields(before: Any, after: Any, path: str = "") -> set[str]:
+    """Where two records differ, as dotted paths with a list's items as
+    ``[]`` and a key that is an id as ``{id}``. A list whose items only changed places is its path and
+    ``(order)``, one that grew or shrank its path and ``(length)``."""
+    if before == after:
+        return set()
+    if isinstance(before, dict) and isinstance(after, dict):
+        found = set()
+        for key in before.keys() | after.keys():
+            name = "{id}" if ID.fullmatch(key) else key
+            at = f"{path}.{name}" if path else name
+            if key in before and key in after:
+                found |= moved_fields(before[key], after[key], at)
+            else:
+                found.add(at)
+        return found
+    if isinstance(before, list) and isinstance(after, list):
+        if len(before) != len(after):
+            return {f"{path}[] (length)"}
+        if sorted(map(_text, before)) == sorted(map(_text, after)):
+            return {f"{path}[] (order)"}
+        return set().union(
+            *(moved_fields(b, a, f"{path}[]") for b, a in zip(before, after))
+        )
+    return {path or "(its value)"}
+
+
+def _text(value: Any) -> str:
+    return json.dumps(value, sort_keys=True)
+
+
+def moved(before: dict, after: dict) -> dict:
+    """What moved between two dumps of one batch, per record key: the batch
+    peaks both hold that carry it in both, in one alone, and of the first
+    how many differ as stored, without the run, and without the version."""
+    runs = set(before["runs"]) | set(after["runs"])
+    shared = before["records"].keys() & after["records"].keys()
+    keys: dict[str, dict] = {}
+    for anchor in shared:
+        then, now = before["records"][anchor], after["records"][anchor]
+        for key in then.keys() | now.keys():
+            row = keys.setdefault(
+                key,
+                {
+                    "stage": after["stage_of_key"].get(key, NO_STAGE),
+                    **dict.fromkeys(
+                        ("both", "gone", "new", "stored", "no_run", "no_version"), 0
+                    ),
+                    "fields": Counter(),
+                },
+            )
+            if key not in now or key not in then:
+                row["gone" if key in then else "new"] += 1
+                continue
+            row["both"] += 1
+            one, two = then[key], now[key]
+            row["stored"] += one != two
+            one, two = set_aside(one, runs), set_aside(two, runs)
+            row["no_run"] += one != two
+            one, two = set_aside(one, runs, True), set_aside(two, runs, True)
+            row["no_version"] += one != two
+            row["fields"].update(moved_fields(one, two))
+    return {
+        "batch_peaks": len(shared),
+        "only_before": len(before["records"]) - len(shared),
+        "only_after": len(after["records"]) - len(shared),
+        "keys": keys,
+    }
+
+
+#: How many of a key's moved fields its row names.
+FIELDS_NAMED = 4
+
+
+def render_moved(found: dict) -> str:
+    lines = [
+        f"{_n(found['batch_peaks'])} batch peaks in both dumps, "
+        f"{_n(found['only_before'])} in the first alone, "
+        f"{_n(found['only_after'])} in the second alone.",
+        "",
+        "| stage | record | in both | gone | new | differ as stored "
+        "| without the run id | without the version too | the fields that moved then |",
+        "| -- | -- | -- | -- | -- | -- | -- | -- | -- |",
+    ]
+    total = Counter()
+    for key, r in sorted(found["keys"].items(), key=lambda kv: (kv[1]["stage"], kv[0])):
+        total.update({k: v for k, v in r.items() if isinstance(v, int)})
+        named = [
+            f"`{f}` {_n(n)}"
+            for f, n in sorted(r["fields"].items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        if len(named) > FIELDS_NAMED:
+            named[FIELDS_NAMED:] = [f"{len(named) - FIELDS_NAMED} more"]
+        lines.append(
+            f"| {r['stage']} | `{key}` {_moved_cells(r)} | {', '.join(named)} |"
+        )
+    lines.append(f"| all | {_moved_cells(total)} | |")
+    return "\n".join(lines)
+
+
+def _moved_cells(r: dict) -> str:
+    return "| " + " | ".join(
+        [_n(r["both"]), _n(r["gone"]), _n(r["new"])]
+        + [
+            f"{_n(r[k])} ({_share(r[k], r['both'])})"
+            for k in ("stored", "no_run", "no_version")
+        ]
+    )
+
+
+# --- who writes and reads the batch peaks ------------------------------------------
+
+UPDATE = re.compile(r"\s*UPDATE batch_peak SET (.*?)(?: WHERE |$)", re.S)
+ASSIGNED = re.compile(r"(\w+)\s*=")
+
+#: A frame under here is the backend's own; the database package's sessions
+#: and helpers ask on someone else's behalf.
+BACKEND = f"{os.sep}mascope_backend{os.sep}"
+NOT_A_CALLER = f"{BACKEND}db{os.sep}"
+
+#: A step calls these last before its commit, to date the ledger and to mark
+#: the stages after it stale. Neither writes a batch peak, but the session
+#: writes the step's own changes out first: they are the step's.
+WRITE_FOR_THEIR_CALLER = {"touch_ledger", "mark_stale", "mark_every_stage_stale"}
+
+
+def updated_columns(statement: str) -> Optional[tuple[str, ...]]:
+    """The columns an UPDATE of the batch peak table sets, None for any other
+    statement."""
+    match = UPDATE.match(statement)
+    return tuple(sorted(ASSIGNED.findall(match[1]))) if match else None
+
+
+def selects_whole_row(statement: str, columns: list[str]) -> bool:
+    """Whether a SELECT asks for every column of the batch peak table."""
+    words = statement.lstrip()
+    if not words.startswith("SELECT"):
+        return False
+    asked = words.split("FROM", 1)[0]
+    return all(re.search(rf"\bbatch_peak\.{c}\b", asked) for c in columns)
+
+
+def caller() -> str:
+    """The backend function that asked for the statement being executed.
+
+    SQLAlchemy runs an async statement in a greenlet of its own, so the
+    frames above it end at the greenlet's start; the coroutine that awaits it
+    is on the parent greenlet's."""
+    import greenlet
+
+    here, frame = greenlet.getcurrent(), sys._getframe(1)
+    while True:
+        while frame is not None:
+            path = frame.f_code.co_filename
+            name = frame.f_code.co_qualname.replace(".<locals>", "")
+            if (
+                BACKEND in path
+                and NOT_A_CALLER not in path
+                and name not in WRITE_FOR_THEIR_CALLER
+            ):
+                return f"{Path(path).stem}.{name}"
+            frame = frame.f_back
+        here = here.parent
+        if here is None:
+            return "unknown"
+        frame = here.gr_frame
+
+
+class Touches:
+    """The batch peak rows a run updates and the whole rows it selects, per
+    span of ``perf.py``'s meter and calling function."""
+
+    def __init__(self, columns: list[str], where: Any) -> None:
+        self.columns = columns
+        #: Names the span now running.
+        self.where = where
+        self.rows: dict[tuple, list[int]] = {}
+
+    def count(self, statement: str, rows: int) -> None:
+        columns = updated_columns(statement)
+        if columns is not None:
+            what = "update"
+        elif selects_whole_row(statement, self.columns):
+            what, columns = "select", ()
+        else:
+            return
+        entry = self.rows.setdefault((what, self.where(), caller(), columns), [0, 0])
+        entry[0] += 1
+        entry[1] += max(rows, 0)
+
+    def attach(self) -> None:
+        from sqlalchemy import event
+        from sqlalchemy.engine import Engine
+
+        def after(conn, cursor, statement, parameters, context, executemany):
+            self.count(statement, len(parameters) if executemany else cursor.rowcount)
+
+        event.listen(Engine, "after_cursor_execute", after)
+
+    def listed(self) -> list[dict]:
+        return [
+            {
+                "what": what,
+                "stage": where,
+                "caller": by,
+                "columns": list(columns),
+                "statements": n,
+                "rows": rows,
+            }
+            for (what, where, by, columns), (n, rows) in self.rows.items()
+        ]
+
+
+def span_of(stack: list) -> str:
+    """The stage a meter's open scopes are in, and whether its samples are
+    being judged again; outside a stage, the step."""
+    kinds = {scope.kind: scope.name for scope in stack}
+    if "stage" in kinds:
+        return kinds["stage"] + (", judging" if "judge_again" in kinds else "")
+    return f"{kinds['step']}, outside a stage" if "step" in kinds else "outside"
+
+
+async def touches(use: str, sample_batch_id: str, out: str) -> None:
+    """One pass with the batch peak table's updates and whole-row selects
+    counted: **Assign batch** from nothing (``whole``), every stage again on a
+    consistent batch (``again``), or one arrival and its pass (``foldin``)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import perf
+
+    from mascope_backend.api.new.peak_assignments.batch_stages import STAGES
+    from mascope_backend.db.models import BatchPeak
+
+    await perf._start()
+    counted = Touches(
+        [c.name for c in BatchPeak.__table__.columns],
+        lambda: span_of(perf.METER.stack),
+    )
+    counted.attach()
+    result = {
+        "use": use,
+        "n": await perf._batch_size(sample_batch_id),
+        **perf._environment(),
+    }
+    if use == "foldin":
+        result["sample"], result["landing"] = await perf.arrive(sample_batch_id)
+    result["pass"] = await perf.run_pass(
+        sample_batch_id,
+        fold="always" if use == "whole" else "auto",
+        from_stage=STAGES[0].stage.value if use == "again" else None,
+    )
+    perf.METER.stop_sampler()
+    existed, _ = await perf.batch_peaks_now(sample_batch_id)
+    result["batch_peaks"] = len(existed)
+    result["touches"] = counted.listed()
+    Path(out).write_text(json.dumps(result, indent=1, default=str))
+    print(render_touches(result), flush=True)
+    if why := perf.refusal(result):
+        raise SystemExit(f"Not a measurement: {why}.")
+
+
+def render_touches(result: dict) -> str:
+    """Who updated the batch peaks, in the order the stages ran, and who
+    selected whole rows of them, most statements first."""
+    peaks = result["batch_peaks"]
+    updates = [t for t in result["touches"] if t["what"] == "update"]
+    selects = [t for t in result["touches"] if t["what"] == "select"]
+    rows = sum(t["rows"] for t in updates)
+    records_ = sum(t["rows"] for t in updates if "provenance" in t["columns"])
+    lines = [
+        f"**{result['use']}**, N = {result['n']}, commit `{result['commit']}`: "
+        f"{_n(peaks)} batch peaks, {_n(rows)} row updates "
+        f"({rows / peaks if peaks else 0:.1f} per batch peak), "
+        f"{_n(records_)} of them writing `provenance`.",
+        "",
+        "| stage | function | statements | rows updated | per batch peak | writing `provenance` |",
+        "| -- | -- | -- | -- | -- | -- |",
+    ]
+    merged: dict[tuple, list[int]] = {}
+    for t in updates:
+        entry = merged.setdefault((t["stage"], t["caller"]), [0, 0, 0])
+        entry[0] += t["statements"]
+        entry[1] += t["rows"]
+        entry[2] += t["rows"] if "provenance" in t["columns"] else 0
+    for (stage, by), (n, touched, wrote) in merged.items():
+        each = f"{touched / peaks:.2f}" if peaks else "-"
+        lines.append(
+            f"| {stage} | `{by}` | {_n(n)} | {_n(touched)} | {each} | {_n(wrote)} |"
+        )
+    readers: dict[str, dict] = {}
+    for t in selects:
+        entry = readers.setdefault(t["caller"], {"n": 0, "rows": 0, "stages": {}})
+        entry["n"] += t["statements"]
+        entry["rows"] += t["rows"]
+        entry["stages"][t["stage"]] = (
+            entry["stages"].get(t["stage"], 0) + t["statements"]
+        )
+    lines += [
+        "",
+        f"Whole rows selected {_n(sum(r['n'] for r in readers.values()))} times, "
+        f"{_n(sum(r['rows'] for r in readers.values()))} rows:",
+        "",
+        "| function | selects | rows | in |",
+        "| -- | -- | -- | -- |",
+    ]
+    for by, r in sorted(readers.items(), key=lambda kv: (-kv[1]["n"], kv[0])):
+        stages = ", ".join(f"{s} {_n(n)}" for s, n in r["stages"].items())
+        lines.append(f"| `{by}` | {_n(r['n'])} | {_n(r['rows'])} | {stages} |")
+    return "\n".join(lines)
+
+
 def main(argv: Optional[list[str]] = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -575,8 +966,31 @@ def main(argv: Optional[list[str]] = None) -> None:
     p.add_argument("table")
     p.add_argument("column")
     p.add_argument("--path", default="", help="dotted keys to descend first")
+    p = sub.add_parser("records", help="dump every batch peak's records")
+    p.add_argument("batch")
+    p.add_argument("out")
+    p = sub.add_parser("moved", help="what differs between two dumps of the records")
+    p.add_argument("before")
+    p.add_argument("after")
+    p = sub.add_parser(
+        "touches", help="run a pass and count who writes and reads the batch peaks"
+    )
+    p.add_argument("use", choices=("whole", "again", "foldin", "table"))
+    p.add_argument("batch", help="the batch; for `table`, a saved run to print again")
+    p.add_argument("out", nargs="?")
     args = parser.parse_args(argv)
 
+    if args.command == "moved":
+        before, after = (
+            json.loads(Path(f).read_text()) for f in (args.before, args.after)
+        )
+        if before["sample_batch_id"] != after["sample_batch_id"]:
+            raise SystemExit("The two dumps are of different batches.")
+        print(render_moved(moved(before, after)))
+        return
+    if args.command == "touches" and args.use == "table":
+        print(render_touches(json.loads(Path(args.batch).read_text())))
+        return
     if args.command == "table":
         print(render(json.loads(Path(args.out).read_text())))
         return
@@ -594,6 +1008,17 @@ def main(argv: Optional[list[str]] = None) -> None:
         path = tuple(part for part in args.path.split(".") if part)
         rows = asyncio.run(keys(args.table, args.column, path))
         print(render_keys(rows, ".".join((f"{args.table}.{args.column}", *path))))
+        return
+    if args.command == "records":
+        held = asyncio.run(records(args.batch))
+        Path(args.out).write_text(json.dumps(held))
+        print(f"{len(held['records'])} batch peaks")
+        return
+    if args.command == "touches":
+        if not args.out:
+            parser.error("touches needs OUT.json")
+        os.environ.setdefault("MASCOPE_PEAK_ASSIGNMENT", "1")
+        asyncio.run(touches(args.use, args.batch, args.out))
         return
     snap = asyncio.run(snapshot(args.batch))
     Path(args.out).write_text(json.dumps(snap, indent=1, default=str))
