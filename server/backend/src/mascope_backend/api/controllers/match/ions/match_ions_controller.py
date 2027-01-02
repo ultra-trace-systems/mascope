@@ -1,4 +1,3 @@
-import pandas as pd
 from sqlalchemy import (
     delete,
     select,
@@ -8,7 +7,9 @@ from mascope_backend.api.controllers.match.lib.match_upsert import (
     bulk_upsert_match_level,
     row_value,
 )
-from mascope_backend.api.controllers.match.lib.match_util import deduplicate_match_df
+from mascope_backend.api.controllers.match.lib.match_util import (
+    one_collection_per_match,
+)
 from mascope_backend.api.controllers.match.lib.match_write_lock import (
     acquire_match_write_locks,
 )
@@ -24,7 +25,6 @@ from mascope_backend.api.lib.sorting import (
     order_by_clauses,
     order_distinct_on,
 )
-from mascope_backend.api.lib.utils import strings_json_safe
 from mascope_backend.api.models.match.ions.match_ion_pydantic_model import (
     MatchIonBase,
     MatchIonSortColumn,
@@ -76,11 +76,11 @@ async def get_match_ions(
     7. Add target ion details if `show_target_ion` is True.
     8. Join the `IonizationMechanism` table and add ionization mechanism details if `show_ionization_mechanism` is True.
     9. Join with target collection tables if `show_target_collection` is True to include related collection data.
+    If deduplication is requested too, keep one row per ion and sample.
     10. Count the total number of matched ions for pagination, before sorting.
     11. Apply sorting based on the specified `sort` column and `order` direction.
     12. Limit the query for pagination and execute it to fetch the results.
     13. Format the fetched data into a list of dictionaries for the response.
-    14. If deduplication is requested and `show_target_collection` is True, deduplicate the ions.
 
     :param sample_item_id: Filter matches by the sample item ID, defaults to None.
     :type sample_item_id: str | None, optional
@@ -214,8 +214,13 @@ async def get_match_ions(
                     TargetCollection.target_collection_name,
                     TargetCollection.target_collection_type,
                 )
-                .distinct(MatchIon.match_ion_id)
             )
+            if deduplicate:
+                query = one_collection_per_match(
+                    query, MatchIon.target_ion_id, MatchIon.sample_item_id
+                )
+            else:
+                query = query.distinct(MatchIon.match_ion_id)
 
         # Step 10: Count total, before ordering (count_rows says why); on the
         # collection path that is the DISTINCT ON select, before it is wrapped
@@ -226,11 +231,13 @@ async def get_match_ions(
         # its pages neither repeat nor skip a row (order_by_clauses says why).
         paged = limit is not None
         if sort and show_target_collection:
-            # The collection join selects DISTINCT ON the match ion id.
+            # The collection join selects DISTINCT ON, by the match ion id or,
+            # deduplicated, by the ids it stands for.
             query = order_distinct_on(query, MatchIon, sort, order, MatchIonSortColumn)
         elif sort or paged:
             # Unsorted, the DISTINCT ON select is ordered here as well: its
-            # id leads.
+            # id leads. A deduplicated one is in the order of its ids already,
+            # which the clauses added here follow without changing it.
             query = query.order_by(
                 *order_by_clauses(MatchIon, sort, order, MatchIonSortColumn)
             )
@@ -270,18 +277,6 @@ async def get_match_ions(
         if show_ionization_mechanism:
             ion_data["ionization_mechanism"] = row.ionization_mechanism
         data.append(ion_data)
-
-    # Step 14: Deduplicate if requested and `show_target_collection` is True
-    if deduplicate and show_target_collection:
-        data_df = pd.DataFrame(data)
-        data_df = deduplicate_match_df(
-            data_df, id_keys=("target_ion_id", "sample_item_id")
-        )
-        # Nullable label columns come back as NaN under pandas 3's str dtype,
-        # which starlette cannot serialize.
-        data = strings_json_safe(data_df).to_dict(orient="records")
-        # Update total after deduplication
-        total = len(data)
 
     return {
         "message": "Match ions retrieved successfully",

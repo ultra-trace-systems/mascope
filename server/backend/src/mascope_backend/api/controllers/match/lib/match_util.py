@@ -1,5 +1,10 @@
+from typing import Any
+
 import numpy as np
 import pandas as pd
+from sqlalchemy import Select, case
+
+from mascope_backend.db import TargetCollection
 
 
 def sort_and_paginate_match_sample_df(
@@ -65,32 +70,36 @@ def sort_and_paginate_match_sample_df(
     return df
 
 
-def deduplicate_match_df(df: pd.DataFrame, id_keys: tuple) -> pd.DataFrame:
+#: Which collection a match listed under several is shown with: the lowest wins.
+_COLLECTION_TYPE_PRIORITY = {"TARGETS": 1, "DIAGNOSTICS": 2, "CALIBRANTS": 3}
+
+
+def one_collection_per_match(stmt: Select, *keys: Any) -> Select:
     """
-    Deduplicate match items in a DataFrame based on target_collection_type priority.
-    Priority: TARGETS > DIAGNOSTICS > CALIBRANTS.
+    Keep one row per ``keys`` of a match list that is joined to its collections.
 
-    :param df: DataFrame of match items to deduplicate.
-    :type df: pd.DataFrame
-    :param id_keys: Keys to identify unique items (e.g., 'target_compound_id', 'sample_item_id').
-    :type id_keys: tuple
-    :return: Deduplicated DataFrame with highest priority items kept.
-    :rtype: pd.DataFrame
+    The join lists a match once per collection of the batch that holds its
+    target. The row kept is the one of the collection whose type comes first
+    in TARGETS > DIAGNOSTICS > CALIBRANTS, any other type last, and of the
+    lowest ``target_collection_id`` among collections of one type, so every
+    page and every call picks the same one.
+
+    The pick is a ``DISTINCT ON`` in the statement, so a list counts and pages
+    what is left after it. The statement comes back ordered by ``keys``, a
+    total order of the rows it keeps. To sort by another column, pass it
+    through :func:`~mascope_backend.api.lib.sorting.order_distinct_on`.
+
+    :param stmt: A select joined to ``TargetCollection``, with no DISTINCT and
+        no ORDER BY of its own.
+    :param keys: The columns that tell one match from another: the target's id
+        and the sample item's.
+    :return: The select of one row per match, ordered by ``keys``.
     """
-    # Check if DataFrame is empty
-    if df.empty:
-        return df
-
-    collection_priority = {"TARGETS": 1, "DIAGNOSTICS": 2, "CALIBRANTS": 3}
-
-    def prioritize_group(group):
-        # Sort the group by target_collection_type priority
-        return group.sort_values(
-            by="target_collection_type", key=lambda col: col.map(collection_priority)
-        ).head(1)
-
-    # Apply deduplication
-    deduplicated_df = df.groupby(list(id_keys), as_index=False)[df.columns].apply(
-        prioritize_group
+    priority = case(
+        _COLLECTION_TYPE_PRIORITY,
+        value=TargetCollection.target_collection_type,
+        else_=len(_COLLECTION_TYPE_PRIORITY) + 1,
     )
-    return deduplicated_df.reset_index(drop=True)
+    return stmt.distinct(*keys).order_by(
+        *keys, priority, TargetCollection.target_collection_id
+    )
