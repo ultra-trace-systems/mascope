@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
@@ -117,6 +118,10 @@ async function toSum(wrapper) {
 
 const toolbar = (wrapper) => wrapper.findComponent({ name: 'ToolbarIntensityScale' })
 const plot = (wrapper) => wrapper.findComponent(BaseChartPlotly)
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
 
 describe.each([
   ['ChartBatchOverview', ChartBatchOverview],

@@ -358,7 +358,10 @@ one-line hint on what the thing is for, an optional note, and the action that
 fixes it in the `actions` slot ("Create the first dataset"). A search miss is
 the same component with the search icon and "No datasets match the search". An
 empty chart draws the empty state over the frame, not an instruction in the
-title line above empty axes (S3, MAS-315).
+title line above empty axes. A chart that already draws something keeps it, and
+says what would add more in a line above it, with the button that does it: the
+batch chart draws the TIC before a target collection is selected (S3, MAS-315,
+decided in MAS-1984).
 
 **Disabled controls** carry their reason: a tooltip, plus `aria-describedby`
 to a visually hidden span, with `pointer-events: auto` so the tooltip fires on

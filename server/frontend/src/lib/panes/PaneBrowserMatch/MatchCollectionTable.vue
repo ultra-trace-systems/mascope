@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import Button from 'primevue/button'
 import DataTable from 'primevue/datatable'
@@ -14,10 +14,22 @@ import { collectionTypeIcons, isAlarmCollectionType } from '@/lib/constants'
 
 import { useApp } from '@/stores'
 import { useCollectionContextMenu } from './stores'
+import { useCollectionTable } from './stores/collectionTable'
 import MatchCollectionContextMenu from './MatchCollectionContextMenu.vue'
 
 const app = useApp()
 const contextMenu = useCollectionContextMenu()
+const collectionTable = useCollectionTable()
+
+// Asked for from elsewhere (the batch chart's prompt): the focus goes to the
+// first collection, where the arrow keys and Enter take over, or to the button
+// that creates one where there is none.
+const panel = ref(null)
+watch(
+  () => collectionTable.requests,
+  () =>
+    panel.value?.$el.querySelector('tr[data-p-selectable-row="true"], .empty-state button')?.focus()
+)
 
 // The create button is icon-only beside a list, where the icon is enough,
 // and spells itself out above an empty one, where it is the only way forward.
@@ -42,6 +54,8 @@ const count = computed(() =>
 
 <template>
   <BaseTabbedPanel
+    ref="panel"
+    :class="{ 'tab-moved': collectionTable.flashing }"
     label="Target collections"
     :count="count"
     icon="pi ph ph-crosshair"

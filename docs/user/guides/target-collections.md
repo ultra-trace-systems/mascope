@@ -292,9 +292,10 @@ up to date.
   an ion made with a labelled reagent such as 15N-nitrate it is the labelled
   line rather than the reagent's unlabelled remainder one mass unit below it.
 - **Batch tab** — the batch-wide overview chart. It always plots the TIC of
-  each sample in the batch. Until you select a collection, its subtitle asks
-  for one; then it adds the matched intensities per sample of the collection's
-  selected ions. An ion's square is filled where it is a probable match in at
+  each sample in the batch. Until you select a collection, a line above the
+  chart asks for one, and its **Go to target collections** button takes you to
+  the list. With a collection selected, the chart adds the matched intensities
+  per sample of the collection's selected ions. An ion's square is filled where it is a probable match in at
   least one sample, and open otherwise. Its title counts the samples and the
   selected ions; the batch and the collection are named in the breadcrumb.
   Click an ion's data point to jump to that sample's match.

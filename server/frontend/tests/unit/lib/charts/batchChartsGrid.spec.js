@@ -1,8 +1,10 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { ink } from '@/lib/charts/colors.js'
+import { useCollectionTable } from '@/lib/panes/PaneBrowserMatch/stores/collectionTable'
 
 // The two batch charts draw their axes' grid in the theme's grid colour, and
 // redraw it when the theme changes. #333333 at 60 %, the grid both themes drew
@@ -18,7 +20,7 @@ vi.mock('@/stores', async () => {
       data: {
         batch: { focused: { sample_batch_name: 'Batch' } },
         sample: { list: [], selectedIds: [], unfocus: () => {} },
-        match: { collection: { focused: null }, ion: { selected: [] } }
+        match: { collection: { focused: null, pending: false, list: [] }, ion: { selected: [] } }
       },
       ui: {
         darkmode: { active: false },
@@ -63,6 +65,10 @@ const { default: ChartBatchAssignments } =
   await import('@/lib/charts/ChartBatchAssignments/ChartBatchAssignments.vue')
 
 enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
 
 afterEach(() => {
   app.ui.darkmode.active = false
@@ -119,13 +125,13 @@ describe('ChartBatchOverview title', () => {
     return { title: plot.props('title'), subtitle: plot.props('subtitle'), plot }
   }
 
-  it('counts the samples, and asks for a collection, without naming the batch', async () => {
+  it('counts the samples, and says only the TIC is drawn, without naming the batch', async () => {
     app.data.sample.list = [{ length: 1 }, { length: 1 }]
 
     const { title, subtitle } = await titled()
 
     expect(title).toBe('2 samples')
-    expect(subtitle).toBe('Select a target collection to visualize matches')
+    expect(subtitle).toBe('<i>TIC only</i>')
     expect(title).not.toContain('Batch')
   })
 
@@ -192,5 +198,97 @@ describe('ChartBatchOverview title', () => {
     const { plot } = await titled()
 
     expect(plot.props('layout').yaxis.title.text).toBe('Intensity [counts]')
+  })
+})
+
+// Without a target collection the chart still draws the TIC of every sample
+// (MAS-1984), and a line above it says how to add the matches, with a button
+// that goes to the collection table (MAS-315).
+describe('ChartBatchOverview prompt for a collection', () => {
+  beforeEach(() => {
+    app.data.sample.list = [{ length: 1 }]
+  })
+
+  afterEach(() => {
+    app.data.batch.focused = { sample_batch_name: 'Batch' }
+    app.data.sample.list = []
+    Object.assign(app.data.match.collection, { focused: null, pending: false, list: [] })
+  })
+
+  const mounted = async () => {
+    const wrapper = mount(ChartBatchOverview, {
+      global: { stubs: { Select: true, FloatLabel: true } }
+    })
+    await nextTick()
+    return wrapper
+  }
+  const prompt = (wrapper) => wrapper.find('[data-testid="collection-prompt"]')
+  const plot = (wrapper) => wrapper.findComponent(BaseChartPlotly)
+
+  it('shows beside the chart, and leaves as a collection opens', async () => {
+    const wrapper = await mounted()
+    expect(prompt(wrapper).text()).toContain('Select a target collection')
+    expect(plot(wrapper).exists()).toBe(true)
+
+    app.data.match.collection.focused = { target_collection_name: 'Calibrants' }
+    await nextTick()
+    expect(prompt(wrapper).exists()).toBe(false)
+    expect(plot(wrapper).exists()).toBe(true)
+  })
+
+  it('waits for the first load of the collections, which may open one', async () => {
+    const { collection } = app.data.match
+    collection.pending = true
+    const wrapper = await mounted()
+    expect(prompt(wrapper).exists()).toBe(false)
+
+    Object.assign(collection, { pending: false, list: [{}] })
+    await nextTick()
+    expect(prompt(wrapper).exists()).toBe(true)
+  })
+
+  // The batch's id arrives after the store's first, empty sync has ended.
+  it('does not take the sync from before a batch is open for that load', async () => {
+    const { collection } = app.data.match
+    app.data.batch.focused = null
+    const wrapper = await mounted()
+
+    app.data.batch.focused = { sample_batch_name: 'Batch' }
+    collection.pending = true
+    await nextTick()
+    expect(prompt(wrapper).exists()).toBe(false)
+  })
+
+  it('stays through a later load, with collections listed or none', async () => {
+    const { collection } = app.data.match
+    const wrapper = await mounted()
+    collection.pending = true
+    await nextTick()
+    expect(prompt(wrapper).exists()).toBe(true)
+
+    // A chart mounted during such a load has the rows to go by.
+    collection.list = [{}]
+    expect(prompt(await mounted()).exists()).toBe(true)
+  })
+
+  it('goes to the collection table on its button', async () => {
+    const collectionTable = useCollectionTable()
+    const wrapper = await mounted()
+    expect(collectionTable.requests).toBe(0)
+
+    await prompt(wrapper).get('button').trigger('click')
+    expect(collectionTable.requests).toBe(1)
+  })
+
+  it('does not ask with no batch open, or for a batch without samples', async () => {
+    app.data.sample.list = []
+    expect(prompt(await mounted()).exists()).toBe(false)
+
+    app.data.sample.list = [{ length: 1 }]
+    const wrapper = await mounted()
+    expect(prompt(wrapper).exists()).toBe(true)
+    app.data.batch.focused = null
+    await nextTick()
+    expect(prompt(wrapper).exists()).toBe(false)
   })
 })
