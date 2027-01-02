@@ -33,6 +33,7 @@ uv run python tooling/assignment_bench/bench.py status
 uv run python tooling/assignment_bench/bench.py inspect
 uv run python tooling/assignment_bench/bench.py mass-scatter
 uv run python tooling/assignment_bench/bench.py hydrates
+uv run python tooling/assignment_bench/bench.py base-peak
 ```
 
 - **`init <manifest> [--ref REF]`** builds the instance, or brings it up to
@@ -144,6 +145,10 @@ uv run python tooling/assignment_bench/bench.py hydrates
 - **`hydrates [--card PATH]`** counts the same card's unexplained peaks one and
   two waters from a committed ion, against the count by chance; "Unexplained
   peaks a water away" below. It reads as `inspect` does.
+- **`base-peak [--card PATH] [--more FILE]`** reads the same card's peak lists
+  for what the limits set against the brightest peak let through where a scan
+  starts above the reagent ion; "Limits set against the base peak" below. It
+  reads as `inspect` does.
 - `--checkout DIR` names a `corpus checkout` for a manifest that names
   corpus objects. `--keep-running` leaves the backend up. `--wait` queues
   behind the bench commands that hold the lock or wait for it ("One run at
@@ -1270,6 +1275,34 @@ are counted. It takes about 25 seconds.
 `bromide_hf.py FILESTORE` is apart from the bench: it reads the peak lists and
 averaged spectra of a filestore's bromide files, such as the public demo
 bundle's, for Br-(HF), CF3O- and the two lines of Br-(H2O).
+
+## Limits set against the base peak (`base-peak`)
+
+`bench.py base-peak` asks what gets through when a scan starts above its reagent
+ion. The engine opens a secondary channel, claims a source ion and grows a solvent
+ladder at a share of the brightest peak, which is then no longer the reagent's. It
+takes about 15 seconds, and prints Markdown tables:
+
+| table | what |
+|---|---|
+| Where the scans start | per set, the files that start above the reagent ion, and their brightest peak |
+| Cut, three tables | every file that holds the reagent ion, cut above each anchor and read again with the engine's own functions: the channels, the claims and the mass correction that differ |
+| Channels on a probe | how tall each probe is beside the base peak and the file's faint peaks, and what the run made of its peak |
+| A limit off the noise | the files that would open each channel if its probe were asked for 10 times the file's faint peaks, beside those that open it now |
+| Files that start above, three tables | the limit a full scan would have set, estimated from the sets of the same reagent that hold the ion, and the probes, rows and claims under it |
+| Opened unseen | the channels whose probes the scan could not show, and the rows committed through them |
+
+- **The cut is read twice:** at its own base peak and at the whole scan's. What
+  goes away at the whole scan's passed on the lower limit alone. A channel the cut
+  opens that way may still be there: its probe's height over the file's faint peaks
+  is printed beside it.
+- **`--more FILE`** adds sets from another env of the same dev stack, for reagents
+  and windows the bench lacks: `{"env": NAME, "sets": {"A": [SAMPLE, ...]}}`, each
+  sample by its newest completed in-app run. The file holds sample ids, so keep it
+  out of the checkout.
+- **The `check` lines** compare the channel verdicts and the claims it works out
+  with the ones the runs stored. On a card of this engine they agree exactly; on
+  runs of an older one the claims can differ.
 
 ## The bench's home
 

@@ -10,6 +10,7 @@
     bench.py inspect
     bench.py mass-scatter [--card PATH]
     bench.py hydrates [--card PATH]
+    bench.py base-peak [--card PATH] [--more FILE]
 
 ``init`` builds the bench instance (env ``bench``) from a sets manifest
 (``manifest.py``; ``manifests/demo.json`` is the public one): it binds the env
@@ -47,6 +48,8 @@ database sessions and without the lock (``inspection.py``).
 against the width they were scored at, by S/N and instrument class
 (``mass_scatter.py``). ``hydrates`` counts its unexplained peaks one and two
 waters from a committed ion, against the count by chance (``hydrates.py``).
+``base-peak`` reads what the limits set against the brightest peak let through
+where a scan starts above the reagent ion (``base_peak.py``).
 
 Everything the bench keeps lives in its home, ``$MASCOPE_PATH/.runtime/bench``
 (``--home`` or ``MASCOPE_BENCH_HOME`` elsewhere): a copy of the manifest with
@@ -2574,6 +2577,31 @@ def hydrates(home: Home, instance: Instance, card=None, out=None) -> int:
     )
 
 
+def base_peak(
+    home: Home, instance: Instance, card=None, more: Path | None = None, out=None
+) -> int:
+    """``bench base-peak``: what the limits set against the base peak let
+    through where a scan starts above the reagent ion (``base_peak.py``), read
+    as ``inspect`` reads. ``more`` names sets of another env beside the
+    card's."""
+    import base_peak as bench_base_peak  # here for the reason above
+
+    options = {}
+    if more is not None:
+        env, sets = bench_base_peak.read_more(more)
+        other = DevInstance(home, env=env, read_only=True)
+        options = {"more": sets, "elsewhere": bench_base_peak.Reader(other._query)}
+    return inspect_bench(
+        home,
+        instance,
+        out,
+        look=bench_base_peak.BasePeak,
+        reader=bench_base_peak.Reader,
+        card_path=card,
+        **options,
+    )
+
+
 # ---------------------------------------------------------------------- cli
 
 
@@ -2836,6 +2864,23 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PATH",
         help="the card to read, as `status` names it; develop's baseline if left out",
     )
+    p_base_peak = sub.add_parser(
+        "base-peak",
+        help="what the limits set against the brightest peak let through where a "
+        "scan starts above the reagent ion, on a card's peak lists; read-only and "
+        "without the lock, names scrubbed",
+    )
+    p_base_peak.add_argument(
+        "--card",
+        metavar="PATH",
+        help="the card to read, as `status` names it; develop's baseline if left out",
+    )
+    p_base_peak.add_argument(
+        "--more",
+        type=Path,
+        metavar="FILE",
+        help='more sets, from another env: {"env": NAME, "sets": {"A": [SAMPLE, ...]}}',
+    )
     args = parser.parse_args(argv)
 
     # A signal or a starter that goes away ends the command through its
@@ -2870,7 +2915,7 @@ def _main(args) -> int:
     try:
         home = Home(args.home or default_home())
         instance = DevInstance(home, env=args.env)
-        if args.command in ("inspect", "mass-scatter", "hydrates"):
+        if args.command in ("inspect", "mass-scatter", "hydrates", "base-peak"):
             # Every session it opens read-only: the server refuses a write.
             instance.read_only = True
 
@@ -2889,6 +2934,8 @@ def _main(args) -> int:
             return mass_scatter(home, instance, args.card)
         if args.command == "hydrates":
             return hydrates(home, instance, args.card)
+        if args.command == "base-peak":
+            return base_peak(home, instance, args.card, args.more)
         if args.command == "post":
             runner = bench_run.BenchRun(
                 home=home,
