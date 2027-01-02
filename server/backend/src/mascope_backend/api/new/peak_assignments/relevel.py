@@ -24,20 +24,23 @@ script ``relevel_runs``); a run already on this version is skipped.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from functools import partial
 from typing import Any, Optional
 
 from sqlalchemy import select
 
+from mascope_backend.api.new.cheminfo.utils import to_explicit_isotope_format
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.identification_level import (
     BEFORE,
     IDENTIFICATION_LEVEL,
     LEVEL_SUMMARY,
+    hand_level,
     level_rows,
     of_an_older_scale,
 )
-from mascope_backend.api.new.peak_assignments.level_inputs import run_facts
+from mascope_backend.api.new.peak_assignments.level_inputs import recorded_facts
 from mascope_backend.api.new.peak_assignments.level_rules import (
     FINAL_RUN,
     RULES_VERSION,
@@ -97,14 +100,7 @@ def relevel_rows(
         )
         if isinstance(record, dict) and record.get("rules_version") != RULES_VERSION:
             before[id(row)] = record
-    resolved = config.get("resolved_profile") or {}
-    run = run_facts(
-        rows,
-        notation_by_id=notation_by_id,
-        measurement_model=config.get("measurement_model"),
-        profile_name=resolved.get("profile") if isinstance(resolved, dict) else None,
-        level_space=config.get(LEVEL_SPACE_KEY),
-    )
+    run = recorded_facts(rows, config, notation_by_id)
     summary = level_rows(rows, run, options=options)
     for row in rows:
         record = before.get(id(row))
@@ -115,7 +111,9 @@ def relevel_rows(
 
 
 async def notations(session) -> dict[str, str]:
-    """Every mechanism's notation by id."""
+    """Every mechanism's notation by id, a labelled element spelled as a run
+    spells it (``sample_mechanisms._untargeted_ionization_notations``):
+    ``[M+[15N]O3]-`` for ``[M+^NO3]-``."""
     found = (
         await session.execute(
             select(
@@ -124,7 +122,63 @@ async def notations(session) -> dict[str, str]:
             )
         )
     ).all()
-    return {str(mechanism_id): str(notation) for mechanism_id, notation in found}
+    return {
+        str(mechanism_id): to_explicit_isotope_format(str(notation))[0]
+        for mechanism_id, notation in found
+    }
+
+
+def level_in_run(
+    row: dict, config: Optional[dict], notation_by_id: Mapping[str, str]
+) -> dict:
+    """The level of a row no stage of its run elected (``identification_level.
+    hand_level``), with the facts the run recorded: what a re-level of the
+    run gives the row.
+
+    :param row: The row, as it is written.
+    :param config: The run's stored config.
+    :param notation_by_id: The mechanisms' notations (:func:`notations`).
+    """
+    return hand_level(row, recorded_facts([row], config, notation_by_id))
+
+
+async def in_app_levels(
+    session, run_ids: Iterable[str]
+) -> dict[str, Callable[[dict], dict]]:
+    """What levels a row a batch writes into each of these runs
+    (:func:`level_in_run`).
+
+    :param run_ids: The runs whose rows the batch may rewrite.
+    :return: By run, the in-app engine's alone: a batch rewrites no row of
+        another engine's run.
+    """
+    config = PeakAssignmentRun.config
+    found = (
+        await session.execute(
+            select(
+                PeakAssignmentRun.peak_assignment_run_id,
+                config["measurement_model"],
+                config[("resolved_profile", "profile")],
+                config[(LEVEL_SPACE_KEY, "nox_skeleton")],
+            ).where(
+                PeakAssignmentRun.peak_assignment_run_id.in_(sorted(set(run_ids))),
+                PeakAssignmentRun.engine == IN_APP_ENGINE,
+            )
+        )
+    ).all()
+    notation_by_id = await notations(session) if found else {}
+    return {
+        run_id: partial(
+            level_in_run,
+            config={
+                "measurement_model": model,
+                "resolved_profile": {"profile": profile},
+                LEVEL_SPACE_KEY: {"nox_skeleton": nox_skeleton},
+            },
+            notation_by_id=notation_by_id,
+        )
+        for run_id, model, profile, nox_skeleton in found
+    }
 
 
 _ROW_COLUMNS = (
@@ -228,7 +282,9 @@ async def stale_runs(session, *, limit: Optional[int] = None) -> list[str]:
 
 __all__ = [
     "BEFORE",
+    "in_app_levels",
     "is_stale",
+    "level_in_run",
     "notations",
     "relevel_rows",
     "relevel_run",

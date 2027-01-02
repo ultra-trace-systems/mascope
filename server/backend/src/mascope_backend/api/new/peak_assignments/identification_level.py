@@ -254,7 +254,8 @@ def hand_level(row: dict, run: Optional[RunFacts] = None) -> dict:
 
     :param row: The row: its ``role``, ``assigned_formula``,
         ``ion_formula``, mechanism and ``provenance``.
-    :param run: Its run's facts, where the caller has them.
+    :param run: Its run's facts (``level_inputs.recorded_facts``), or None
+        where no run of this engine holds it.
     """
     if row.get("role") == ROLE_ISO_CHILD:
         return inherited_level(None, "")

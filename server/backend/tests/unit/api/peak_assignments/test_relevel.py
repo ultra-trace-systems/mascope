@@ -7,12 +7,17 @@ them and level them again, once as they are, once with a rule changed.
 
 from __future__ import annotations
 
+import asyncio
 import copy
+from types import SimpleNamespace
+
+import pytest
 
 from mascope_backend.api.new.peak_assignments import (
     identification_level,
     level_rules,
     relevel,
+    sample_mechanisms,
 )
 from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_backend.api.new.peak_assignments.identification_level import (
@@ -22,6 +27,7 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
 from mascope_backend.api.new.peak_assignments.relevel import (
     BEFORE,
     is_stale,
+    level_in_run,
     relevel_rows,
     rules_version_of,
 )
@@ -312,7 +318,7 @@ def test_a_row_no_stage_elected_reads_its_level_again_and_asks_no_rerun():
     rows = [stored(), hand, written, line_of(hand)]
     for one in (hand, written):
         del one["provenance"]["peak_facts"]
-        record = identification_level.hand_level(one)
+        record = level_in_run(one, CONFIG, NOTATIONS)
         one["level"] = record["level"]
         one["provenance"][IDENTIFICATION_LEVEL] = record
     stated = copy.deepcopy([hand, written])
@@ -322,6 +328,80 @@ def test_a_row_no_stage_elected_reads_its_level_again_and_asks_no_rerun():
     assert "needs_rerun" not in summary
     assert summary["levels"] == {"4a": 1, "5a": 2}
     assert summary["isotopologue_levels"] == {"5a": 1}
+
+
+def hand(formula, ion, mechanism="im-no3") -> dict:
+    """A person's row as an edit writes it: none of its run's facts on it."""
+    one = row("hand", formula=formula, ion=ion, mechanism=mechanism)
+    one["source"] = "manual"
+    del one["provenance"]["peak_facts"]
+    return one
+
+
+@pytest.mark.parametrize(
+    "one, recorded, level",
+    [
+        pytest.param(
+            hand("C10H16O4", "C10H16NO7-"),
+            {"measurement_model": {"instrument_class": {"class": "tof"}}},
+            scale.NOT_ASSESSED,
+            id="a TOF sample",
+        ),
+        pytest.param(
+            hand("HNO3", "HN2O6-"), {}, scale.REAGENT, id="the reagent's own acid"
+        ),
+        pytest.param(
+            hand("CH4N2O", "CH5N2O+", "im-mh"),
+            {"resolved_profile": {"profile": "UR"}},
+            scale.REAGENT,
+            id="the reagent's own urea",
+        ),
+        pytest.param(
+            hand("C5H7N3O12", "C5H7N4O15-"), {}, scale.LEVEL_5B, id="past the O cap"
+        ),
+        pytest.param(
+            hand("C5H7N3O12", "C5H7N4O15-"),
+            {"level_space": {**LEVEL_SPACE, "nox_skeleton": True}},
+            scale.LEVEL_5A,
+            id="a nitrate skeleton the run reads",
+        ),
+    ],
+)
+def test_a_row_written_into_a_run_reads_what_a_re_level_gives_it(one, recorded, level):
+    # The run recorded its instrument's class, its level space and, by the
+    # row's mechanism, the channel: what the level of a row no stage elected
+    # reads on the day it is written, and again in a re-level.
+    config = {**CONFIG, **recorded}
+    record = level_in_run(one, config, NOTATIONS)
+    assert record["level"] == level
+    one["level"] = record["level"]
+    one["provenance"][IDENTIFICATION_LEVEL] = record
+    stated = copy.deepcopy(one)
+    relevel_rows([one], config, NOTATIONS)
+    assert one == stated
+
+
+def test_the_notations_are_spelled_as_a_run_spells_them():
+    # A level's text names the channel: the run's own table gives the labelled
+    # nitrate as [M+[15N]O3]-, the mechanism's row as [M+^NO3]-.
+    stored_rows = [("im-15n", "[M+^NO3]-"), ("im-h", "[M-H]-")]
+
+    class Session:
+        async def execute(self, _statement):
+            return SimpleNamespace(all=lambda: stored_rows)
+
+    spelled, mechanism_id_by_notation = (
+        sample_mechanisms._untargeted_ionization_notations(
+            [
+                SimpleNamespace(ionization_mechanism_id=key, ionization_mechanism=text)
+                for key, text in stored_rows
+            ]
+        )
+    )
+    assert spelled[0] != stored_rows[0][1]
+    assert asyncio.run(relevel.notations(Session())) == {
+        key: text for text, key in mechanism_id_by_notation.items()
+    }
 
 
 def test_a_run_from_before_any_level_record_is_stale():

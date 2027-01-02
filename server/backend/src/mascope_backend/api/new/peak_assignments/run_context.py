@@ -355,7 +355,10 @@ class RunContext:
     :param chosen: A hand assignment's row, the person's reading already
         measured (``curation``).
     :param recorded: The run config a recorded measurement is read off; None
-        reads the sample's latest in-app run's.
+        reads the sample's latest in-app run's. A person's choice is levelled
+        with the facts it holds (``level_inputs.recorded_facts``).
+    :param notation_by_id: The mechanisms' notations a person's choice is
+        levelled with (``relevel.notations``).
     :param recorded_artifact_peak_ids: The peaks the run a person's choice is
         made on claimed as the detector's ringing, which its spectrum's rules
         read as neither a line nor an absence; None reads the claim stage's.
@@ -390,6 +393,7 @@ class RunContext:
     series_by_peak: dict[str, dict] = field(default_factory=dict)
     chosen: list[dict] = field(default_factory=list)
     recorded: dict | None = None
+    notation_by_id: dict[str, str] = field(default_factory=dict)
     recorded_artifact_peak_ids: frozenset[str] | None = None
     held_peak_ids: frozenset[str] = frozenset()
     floors: dict[str, str] = field(default_factory=dict)

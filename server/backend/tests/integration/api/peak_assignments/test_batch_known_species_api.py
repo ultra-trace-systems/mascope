@@ -41,6 +41,7 @@ from mascope_backend.api.new.peak_assignments import (
     batch_peaks_routes,
     batch_rejudge,
     pipeline,
+    relevel,
     stage_resolve,
 )
 from mascope_backend.api.new.peak_assignments.batch_decisions import (
@@ -71,6 +72,7 @@ from mascope_backend.api.new.peak_assignments.batch_shared_readings import (
 )
 from mascope_backend.api.new.peak_assignments.batch_stages import assign_batch
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+from mascope_backend.api.new.peak_assignments.identification_level import hand_level
 from mascope_backend.api.new.peak_assignments.known_species import batch_species_for
 from mascope_backend.api.new.peak_assignments.row_terms import MEASUREMENT_MODEL_KEY
 from mascope_backend.db import (
@@ -871,9 +873,53 @@ async def test_a_listed_compound_is_claimed_where_present_and_its_holds_recorded
     assert row.provenance["reference_identities"] == IDENTITIES
     assert row.provenance["batch_known_species"]["read_as"]["formula"] == OTHER
     assert row.alternatives[0]["assigned_formula"] == OTHER
+    # No run enumerated the compound's competitors, and this one recorded no
+    # instrument class.
+    assert row.level == "5a"
     # The hand assignment is a person's, and stays.
     imported = await _run_rows(async_session_factory, batch["runs"][IMPORT_SAMPLE])
     assert imported["d"].assigned_formula == OTHER
+
+
+async def test_a_claimed_row_is_levelled_with_the_facts_its_run_recorded(
+    async_session_factory, known_batch, monkeypatch
+):
+    """MAS-1634: no stage of the sample's run elected the claimed row, so its
+    level reads what the run recorded. A TOF sample alone is not assessed, and
+    a re-level of the run states the same."""
+    run_id = known_batch["runs"]["S02"]
+    instrument = {"class": "tof", "r200": 9000.0}
+    async with async_session_factory() as session:
+        run = await session.get(PeakAssignmentRun, run_id)
+        run.config = {
+            "measurement_model": {"instrument_class": instrument},
+            "resolved_profile": {"profile": "UR"},
+            "level_space": {"nox_skeleton": True},
+        }
+        await session.commit()
+    read = []
+
+    def spy(row, run):
+        read.append(run)
+        return hand_level(row, run)
+
+    monkeypatch.setattr(relevel, "hand_level", spy)
+    await run_batch_known_species(known_batch["batch_id"])
+
+    row = (await _run_rows(async_session_factory, run_id))["d"]
+    assert row.assigned_formula == D4
+    assert row.level == "NA"
+    [facts] = read
+    assert facts.instrument_class == instrument
+    assert facts.uronium and facts.nox_skeleton
+    assert facts.notation_by_id[MECH] == NOTATION
+    async with async_session_factory() as session:
+        await relevel.relevel_run(session, run_id)
+        again = await session.get(PeakAssignment, row.peak_assignment_id)
+        assert (
+            again.provenance["identification_level"]
+            == (row.provenance["identification_level"])
+        )
 
 
 async def test_an_ordinary_analyte_is_never_claimed(async_session_factory, known_batch):

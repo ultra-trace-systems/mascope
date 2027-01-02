@@ -29,6 +29,7 @@ from mascope_backend.api.new.peak_assignments.hand_undo import (
     MAX_UNDONE,
     archived_lines,
 )
+from mascope_backend.api.new.peak_assignments.relevel import relevel_run
 from mascope_backend.api.new.peak_assignments.row_archive import (
     MAX_UNDO_DEPTH,
     engine_verdict,
@@ -512,6 +513,82 @@ async def test_a_curated_row_states_the_level_a_hand_assignment_can(
     )
     child = await _row(async_session_factory, curated_run["child_id"])
     assert child.level is None
+
+
+async def _levelled_again(async_session_factory, data: dict, row_id: str) -> dict:
+    """The level record a re-level of the run gives one of its rows; nothing
+    of it is stored."""
+    async with async_session_factory() as session:
+        await relevel_run(session, data["run_id"])
+        row = await session.get(PeakAssignment, row_id)
+        return dict(row.provenance["identification_level"])
+
+
+@pytest.mark.asyncio
+async def test_a_curated_row_of_a_tof_run_is_not_assessed(
+    editor_client, curated_run, async_session_factory
+):
+    """A TOF sample alone is not assessed, and the run recorded its
+    instrument's class: a person's row in it reads NA, as the run's own rows
+    do and as a re-level of the run states it (MAS-1634)."""
+    await _set_run(
+        async_session_factory,
+        curated_run["run_id"],
+        config={
+            "run_untargeted": True,
+            "measurement_model": {"instrument_class": {"class": "tof", "r200": 9e3}},
+        },
+    )
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]),
+        json={"action": "promote_alternative", "alternative_index": 0},
+    )
+    assert response.status_code == 200, response.text
+
+    m0 = await _row(async_session_factory, curated_run["m0_id"])
+    assert m0.level == "NA"
+    assert m0.provenance["identification_level"] == await _levelled_again(
+        async_session_factory, curated_run, curated_run["m0_id"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_reagent_molecule_assigned_by_hand_reads_reagent(
+    editor_client, curated_run, async_session_factory
+):
+    """The channel tells the reagent's own molecule from an analyte, and the
+    edit reads its notation: urea on the urea cluster (MAS-1634)."""
+    notation = "[M+CH4N2O+H]+"
+    async with async_session_factory() as session:
+        # The notations are unique, and another suite may have stored this one.
+        mechanism_id = (
+            await session.execute(
+                select(IonizationMechanism.ionization_mechanism_id).where(
+                    IonizationMechanism.ionization_mechanism == notation
+                )
+            )
+        ).scalar_one_or_none() or curated_run["mechanism_id"]
+        mechanism = await session.get(IonizationMechanism, mechanism_id)
+        mechanism.ionization_mechanism = notation
+        await session.commit()
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["blank_id"]),
+        json={
+            "action": "set_assignment",
+            "assigned_formula": "CH4N2O",
+            "ion_formula": "C2H9N4O2+",
+            "ionization_mechanism_id": mechanism_id,
+            "isotope_label": "M0",
+            "fit_score": 0.9,
+        },
+    )
+    assert response.status_code == 200, response.text
+
+    row = await _row(async_session_factory, curated_run["blank_id"])
+    assert row.level == "reagent"
+    assert row.provenance["identification_level"] == await _levelled_again(
+        async_session_factory, curated_run, curated_run["blank_id"]
+    )
 
 
 @pytest.mark.asyncio

@@ -237,7 +237,10 @@ Mascope's facts:
   are decision MAS-1710's.
 - **A row no stage elected** (a person's, a batch's listed species) reads the
   ion formula at best, 4c, where its run's facts reach it, and 5a where no run
-  enumerated its competitors.
+  enumerated its competitors. What its run recorded of the instrument, the
+  level space and the channels levels it on the day it is written, as a
+  re-level levels it (`level_inputs.recorded_facts`): `NA` on a TOF sample,
+  the reagent's bucket for its own molecule.
 - **The claims' mapping** (version 3) reads the level map's evidence sets: a
   standard alone, a separation alone and the data and a list agreeing name a
   compound, 3c; a pattern with its split open is 4c.
