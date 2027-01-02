@@ -85,6 +85,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import post as bench_post  # noqa: E402
+import truth as bench_truth  # noqa: E402
 from stopping import STOPPER, Stopped  # noqa: E402
 
 
@@ -196,6 +197,41 @@ ARM_OFF = {
     "shared": "its batch holds another set's samples",
 }
 
+#: Why a truth set has no in-app reading: the batch arm's reasons, and one of
+#: its own. Printed by the truth section alone, whose words are its own.
+TRUTH_OFF = {**ARM_OFF, "unread": "its batch ledger could not be read"}
+
+#: Why a truth set's live reference column is empty, in the card's words.
+TRUTH_NO_LIVE = (
+    "no live reference: the bench's reference is not a batch one of this set "
+    "(`bench reference --settings`)"
+)
+
+#: Every word the truth section prints of the bench's own: its wording
+#: (``truth.VOCABULARY``) and why a column is empty. The scrub takes them as
+#: the card's own even where a set's private label holds one (MAS-1632: a
+#: label describing the sets as the hand-over's refused the note that says
+#: the scorers are the hand-over's). Nothing read from a set or a scorer is
+#: among them.
+TRUTH_WORDS = bench_truth.VOCABULARY | {
+    word.lower()
+    for text in [
+        *TRUTH_OFF.values(),
+        TRUTH_NO_LIVE,
+        "no in-app reading",
+        # Where a pass left the batch (:func:`behind_note`): the server's
+        # stage names, marks and states, codes of its own.
+        "read as the pass left it: the pass left stale; the batch's state after "
+        "the pass is not read",
+        "water_ladders known_species search isotope_lines series co_variation "
+        "continuity batch_checks blends level",
+        "fold rebuild import curation interrupted partial read_again consensus "
+        "upstream behind current running failed cancelled folded_only none unread",
+    ]
+    for word in re.split(r"[^A-Za-z0-9]+", text)
+    if word
+}
+
 #: How the engine says a decoy it refused at run time, in the run's error.
 DECOY_REFUSAL = "no decoy:"
 
@@ -241,6 +277,13 @@ RUN_LIMIT_DECOYS_MIN = 60.0
 #: passes over 15 ``--batch`` runs, the slowest 27.1 min (MAS-1266, README
 #: "The pass limit").
 PASS_LIMIT_MIN = 60.0
+
+#: The same two for a truth set (MAS-1632), whose files are up to 230: its
+#: pass judges the set's files one after another, so it grows with them, and
+#: one of 80 files was still running at the limit above. PROVISIONAL, until
+#: the first run is measured (README "Truth sets", "What it costs").
+TRUTH_BUDGET_MIN = 720.0
+TRUTH_PASS_LIMIT_MIN = 600.0
 
 #: ``run.json``'s format.
 SUMMARY_FORMAT = 1
@@ -595,6 +638,30 @@ class RunApi(Protocol):
     def assignment_status(self, batch: str) -> dict:
         """Where the batch's assignment stands; :class:`TransientError` as above."""
 
+    def batch_anchors(self, batch: str) -> list[dict]:
+        """Each batch peak's consensus, one row each, off the batch's ledger."""
+
+    def peak_mzs(self, sample: str) -> list[float]:
+        """A sample's peaks, as their m/z."""
+
+
+#: The batch ledger's columns that are the batch peak's own (its consensus),
+#: which every member row repeats: a truth set reads these (``batch_anchors``).
+ANCHOR_COLUMNS = (
+    "batch_peak_id",
+    "batch_mz",
+    "consensus_formula",
+    "consensus_role",
+    "consensus_ionization_mechanism_id",
+    "consensus_tier",
+    "n_present",
+    "isotopologue_of",
+    "batch_level",
+)
+
+#: The most rows a page of a batch's ledger holds (the route's own cap).
+MEMBER_PAGE = 5000
+
 
 class TokenApi:
     """The two routes a run needs, over HTTP with the bench's SDK token.
@@ -679,6 +746,52 @@ class TokenApi:
             raise RunError(f"the assignment status of a batch answered {r.status_code}")
         data = _json(r).get("data")
         return data if isinstance(data, dict) else {}
+
+    def batch_anchors(self, batch: str) -> list[dict]:
+        anchors: dict[str, dict] = {}
+        offset = 0
+        while True:
+            r = self._send(
+                "GET",
+                f"/api/batch-peaks/batch/{batch}/members",
+                (batch,),
+                params={"limit": MEMBER_PAGE, "offset": offset},
+            )
+            if r.status_code != 200:
+                raise RunError(f"the ledger of a batch answered {r.status_code}")
+            body = _json(r)
+            rows = body.get("data")
+            rows = rows if isinstance(rows, list) else []
+            for row in rows:
+                key = str(row.get("batch_peak_id"))
+                if key not in anchors:
+                    anchors[key] = {c: row.get(c) for c in ANCHOR_COLUMNS}
+            offset += len(rows)
+            if not rows or offset >= int(body.get("total") or 0):
+                return list(anchors.values())
+
+    def peak_mzs(self, sample: str) -> list[float]:
+        r = self._send(
+            "GET",
+            f"/api/samples/{sample}/peaks",
+            (sample,),
+            params={"areas": "false", "heights": "true"},
+        )
+        if r.status_code != 200:
+            raise RunError(f"the peaks of a sample answered {r.status_code}")
+        body = _json(r)
+        data = body.get("data", body) if isinstance(body, dict) else body
+        if isinstance(data, dict):
+            for key in ("mz", "sample_peak_mz"):
+                if isinstance(data.get(key), list):
+                    return [float(v) for v in data[key] if v is not None]
+            data = data.get("peaks") or []
+        return [
+            float(row.get("mz", row.get("sample_peak_mz")))
+            for row in data
+            if isinstance(row, dict)
+            and row.get("mz", row.get("sample_peak_mz")) is not None
+        ]
 
 
 #: The server's own context before its message on an unhandled error,
@@ -951,6 +1064,9 @@ class SetPlan:
     reference: dict[str, str] = field(default_factory=dict)
     left_out: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     causes: dict[str, dict[str, int]] = field(default_factory=dict)
+    #: A truth set (MAS-1632): read off its batch ledger by its scorer, with
+    #: no per-sample card and no per-sample reference.
+    truth: bool = False
 
     def leave_out(
         self, reason: str, sample: str, why: str, cause: str | None = None
@@ -973,10 +1089,41 @@ class SetPlan:
         return {r: len(rows) for r, rows in self.left_out.items()}
 
 
+#: ``--sets truth`` names every truth set: no set is named so (``SET_NAME``).
+TRUTH_WORD = "truth"
+
+
+def reference_python(root: Path) -> Path | None:
+    """The Python of the reference's own tool environment, which runs a truth
+    set's scorer (``truth.py``); None before ``bench reference`` installs one."""
+    record = root / "reference" / "installed.json"
+    try:
+        dist = json.loads(record.read_text(encoding="utf-8"))["dist"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return root / "reference" / "tools" / dist / "bin" / "python"
+
+
+def default_sets(state: dict) -> list[str]:
+    """The sets on the default card: every set the bench holds but those read
+    only when named (a truth set's ``named_only``, MAS-1632)."""
+    return [n for n, held in state["sets"].items() if not held.get("named_only")]
+
+
+def truth_sets(state: dict, chosen: list[str]) -> list[str]:
+    """The chosen sets that are scored on their truth (a ``scorer``)."""
+    return [n for n in chosen if (state["sets"].get(n) or {}).get("scorer")]
+
+
 def choose_sets(state: dict, sets: list[str] | None) -> list[str]:
     if not state["sets"]:
         raise RunError("the bench holds no sets yet: run `bench.py init` first")
-    names = list(sets) if sets else list(state["sets"])
+    names = list(sets) if sets else default_sets(state)
+    if names == [TRUTH_WORD]:
+        # The weekly truth card names them so, whatever their letters.
+        names = [n for n, held in state["sets"].items() if held.get("scorer")]
+        if not names:
+            raise RunError("the bench holds no truth set (a set with a scorer)")
     unknown = [n for n in names if n not in state["sets"]]
     if unknown:
         raise RunError(
@@ -1018,7 +1165,11 @@ def plan_sets(state: dict, chosen: list[str], reference: dict) -> dict[str, SetP
     plans = {}
     for name in chosen:
         held = state["sets"][name]
-        p = SetPlan(name=name, instrument=held.get("instrument_class") or "orbitrap")
+        p = SetPlan(
+            name=name,
+            instrument=held.get("instrument_class") or "orbitrap",
+            truth=bool(held.get("scorer")),
+        )
         runs = (reference.get("runs") or {}).get(name, {})
         unrunnable = (reference.get("unrunnable") or {}).get(name)
         for key, record in held["samples"].items():
@@ -1031,6 +1182,12 @@ def plan_sets(state: dict, chosen: list[str], reference: dict) -> dict[str, SetP
                 p.total += 1
                 if record.get("problems"):
                     p.leave_out("not_ready", sample, "; ".join(record["problems"]))
+                    continue
+                if p.truth:
+                    # Its engine runs on every file of the selection: the
+                    # reference reads them by its own batch, and the card
+                    # says how many of them that batch assigned.
+                    p.samples.append(sample)
                     continue
                 entry = runs.get(sample) or {}
                 if not entry.get("run_id"):
@@ -1386,12 +1543,15 @@ class BenchRun:
     :ivar compare: Makes the card (:class:`CompareRuns`, a fake in the tests).
     :ivar api_of: The run's API, from the bench's URL and SDK token.
     :ivar workers: The ref's backend's uvicorn workers.
+    :ivar budget_s: Seconds a set may take; None for :data:`BUDGET_MIN`, or
+        :data:`TRUTH_BUDGET_MIN` on a truth set.
     :ivar run_limit_s: Seconds one run may take from its 202 before the bench
         stops waiting on it; None for :data:`RUN_LIMIT_MIN`, or
         :data:`RUN_LIMIT_DECOYS_MIN` on a run with the decoy arms.
     :ivar pass_limit_s: Seconds a pass of the batch stages may take from the
-        launch that returned its run id before the bench stops waiting on it
-        (:data:`PASS_LIMIT_MIN`).
+        launch that returned its run id before the bench stops waiting on it;
+        None for :data:`PASS_LIMIT_MIN`, or :data:`TRUTH_PASS_LIMIT_MIN` on a
+        truth set.
     :ivar stall_s: Seconds the comparison may write nothing before it is stopped.
     :ivar tool: The bench and comparison folders the card is made with, for
         the engine digest (:func:`tool_digest`).
@@ -1405,9 +1565,9 @@ class BenchRun:
     compare: Callable[..., int] = field(default_factory=CompareRuns)
     api_of: Callable[[str, str], RunApi] = TokenApi
     jobs: int = JOBS
-    budget_s: float = BUDGET_MIN * 60
+    budget_s: float | None = None
     run_limit_s: float | None = None
-    pass_limit_s: float = PASS_LIMIT_MIN * 60
+    pass_limit_s: float | None = None
     workers: int = WORKERS
     stall_s: float = COMPARE_STALL_MIN * 60
     tool: tuple[Path, ...] = TOOL
@@ -1423,6 +1583,18 @@ class BenchRun:
         if self.run_limit_s is not None:
             return self.run_limit_s
         return (RUN_LIMIT_DECOYS_MIN if decoys else RUN_LIMIT_MIN) * 60
+
+    def budget(self, truth: bool = False) -> float:
+        """Seconds a set may take (:attr:`budget_s`)."""
+        if self.budget_s is not None:
+            return self.budget_s
+        return (TRUTH_BUDGET_MIN if truth else BUDGET_MIN) * 60
+
+    def pass_limit(self, truth: bool = False) -> float:
+        """Seconds a pass may take from its launch (:attr:`pass_limit_s`)."""
+        if self.pass_limit_s is not None:
+            return self.pass_limit_s
+        return (TRUTH_PASS_LIMIT_MIN if truth else PASS_LIMIT_MIN) * 60
 
     def run(
         self,
@@ -1645,7 +1817,8 @@ class BenchRun:
                 sha,
                 say,
                 restore_point=not self.instance.is_on_develop(sha),
-                always=batch,
+                # A pass writes decisions a later control would read.
+                always=batch or any(p.truth for p in plans.values()),
             )
             base_url = self.instance.start(peak_assignment=True, workers=self.workers)
             self.connect(base_url)
@@ -1805,6 +1978,8 @@ class BenchRun:
     def _check_references(self, api, plans, reference, runlog) -> None:
         """Leave out a sample whose newest reference run is not the pin's."""
         for p in plans.values():
+            if p.truth:
+                continue
             before = p.snapshot()
             for sample in list(p.samples):
                 try:
@@ -1886,10 +2061,13 @@ class BenchRun:
         Every run is asked with ``config``; a decoy arm with ``config`` and
         its own block, as a decoy must share its control's settings.
         """
-        arms = DECOY_ARMS.get(p.instrument, ()) if decoys else ()
+        arms = DECOY_ARMS.get(p.instrument, ()) if decoys and not p.truth else ()
+        # A truth set has its own pass (``_truth_arm``), on its control runs.
+        batch = batch and not p.truth
         before = p.snapshot()
         start = self.clock()
-        deadline = start + self.budget_s
+        budget = self.budget(p.truth)
+        deadline = start + budget
         limit = self.run_limit(decoys)
         lock = threading.Lock()
         done = [0]
@@ -1950,7 +2128,7 @@ class BenchRun:
             f"set {p.name}: running the engine on {len(p.samples)} sample(s)"
             + (f" and {len(arms)} decoy arm(s) each" if arms else "")
             + (" and once more for the batch pass" if batch and arm_off is None else "")
-            + f", {self.jobs} at once, within {self.budget_s / 60:.0f} min"
+            + f", {self.jobs} at once, within {budget / 60:.0f} min"
             + f", each run within {limit / 60:g} min"
         )
         rows = self._pooled(list(p.samples), work)
@@ -1986,7 +2164,7 @@ class BenchRun:
             for sample in list(p.samples):
                 p.leave_out("over_budget", sample, "the set's budget ran out")
             runlog.say(
-                f"set {p.name}: over its budget of {self.budget_s / 60:.0f} min; "
+                f"set {p.name}: over its budget of {budget / 60:.0f} min; "
                 f"not on the card"
             )
         self._note_left_out(runlog, p, before)
@@ -1997,6 +2175,14 @@ class BenchRun:
             "over_budget": over,
             "arms": [arm_name(a) for a in arms],
         }
+        if p.truth:
+            arm_start = self.clock()
+            if over or not p.samples:
+                result["truth"] = {"off": "over_budget" if over else "runs_failed"}
+            else:
+                result["truth"] = self._truth_arm(api, p, controls, deadline, runlog)
+            result["truth"]["minutes"] = round((self.clock() - arm_start) / 60, 1)
+            result["minutes"] = round((self.clock() - start) / 60, 1)
         if batch:
             arm_start = self.clock()
             if over or not p.samples:
@@ -2011,6 +2197,80 @@ class BenchRun:
                 result["batch"]["minutes"] = round((self.clock() - arm_start) / 60, 1)
             result["minutes"] = round((self.clock() - start) / 60, 1)
         return result
+
+    def _truth_arm(
+        self,
+        api: "RunApi",
+        p: SetPlan,
+        controls: dict[str, "Outcome"],
+        deadline: float,
+        runlog: RunLog,
+    ) -> dict:
+        """A truth set's pass and its batch ledger (MAS-1632, decision MAS-1737).
+
+        One engine run a sample is enough: the pass folds the control runs,
+        whose stored rows its stages rewrite, and the card reads the batch
+        ledger, not the samples. The set sits alone in its own batch
+        (``own_batch``), so the pass reads it alone. A sample whose control
+        did not complete is left out of the fold, and counted. The ledger is
+        read as each batch peak's consensus (``batch_anchors``), and every
+        sample's peaks as their m/z, for the ceiling. The database is put back
+        after the run, as after ``--batch``.
+
+        A pass that completed but left the batch behind, a stage stale by a
+        consensus recompute of its own say, still wrote the ledger a user
+        reads after it: the column reads that ledger and says what the
+        status said (``behind``, :func:`behind_note`). The default card's
+        batch arm stays off on it, since its runs after the pass would read
+        decisions the status calls stale.
+
+        :return: ``{"passes", "anchors", "peaks", "off", "behind"}``.
+        """
+        arm: dict = {
+            "passes": [],
+            "anchors": [],
+            "peaks": [],
+            "off": None,
+            "behind": None,
+        }
+        batches = self.instance.sample_batches()
+        groups = sorted({batches.get(s) for s in p.samples} - {None})
+        if len(groups) != 1 or any(batches.get(s) is None for s in p.samples):
+            runlog.say(
+                f"set {p.name}: its samples sit in {len(groups)} batch(es); a truth "
+                "set reads one of its own (`init` makes it)"
+            )
+            return {**arm, "off": "no_batch"}
+        batch_id = groups[0]
+        runlog.say(f"set {p.name}: a pass of the batch stages on its own batch")
+        one = self._pass(api, batch_id, deadline, runlog, self.pass_limit(truth=True))
+        arm["passes"].append(one)
+        runlog.say(f"set {p.name}: {pass_line(one)}")
+        if one["status"] != "completed":
+            return {**arm, "off": one["status"]}
+        if not one["current"]:
+            arm["behind"] = behind_note(one)
+            runlog.say(
+                f"set {p.name}: its ledger is read as the pass left it: {arm['behind']}"
+            )
+        try:
+            arm["anchors"] = api.batch_anchors(batch_id)
+            for sample in p.samples:
+                if (
+                    controls.get(sample) is not None
+                    and controls[sample].status == "completed"
+                ):
+                    arm["peaks"] += api.peak_mzs(sample)
+        except (TransientError, RunError) as error:
+            runlog.say(
+                f"set {p.name}: its batch ledger could not be read: {answer_of(error)}"
+            )
+            return {**arm, "off": "unread"}
+        runlog.say(
+            f"set {p.name}: read {len(arm['anchors'])} batch peak(s) and "
+            f"{len(arm['peaks'])} peak(s) of its samples"
+        )
+        return arm
 
     def _shared_batches(self, plans: dict, chosen: list[str]) -> dict[str, str]:
         """The sets whose batch holds another chosen set's samples: a pass on
@@ -2062,7 +2322,7 @@ class BenchRun:
         that is refused, fails, is cancelled or ends with a stage stale, and a
         sample whose run after the pass does not complete leave the arm off
         the set's card (:data:`ARM_OFF`); the control stands. So does a pass
-        still running :attr:`pass_limit_s` after its launch (``stalled``):
+        still running at :meth:`pass_limit` after its launch (``stalled``):
         it stays in flight on the server, so nothing more is launched on its
         batch, nor on the set's other batches, in this run.
 
@@ -2129,16 +2389,23 @@ class BenchRun:
             return self._arm_off(p, "runs_failed", runlog, arm)
         return {**arm, "off": None}
 
-    def _pass(self, api: RunApi, batch: str, deadline: float, runlog: RunLog) -> dict:
+    def _pass(
+        self,
+        api: RunApi,
+        batch: str,
+        deadline: float,
+        runlog: RunLog,
+        limit_s: float | None = None,
+    ) -> dict:
         """Launch one pass of the batch stages on ``batch`` and wait for it,
-        while the set's budget lasts, and for at most :attr:`pass_limit_s`
-        from the launch that returned its run id. The waits on a busy batch
+        while the set's budget lasts, and for at most ``limit_s`` seconds
+        (None for :meth:`pass_limit`) from the launch that returned its run id. The waits on a busy batch
         before that launch do not count toward the limit; whichever of the
         budget and the limit comes first ends the wait.
 
         :return: ``{"run_id", "status", "minutes", "stages", "state",
-            "current", "stale_stages", "samples", "folded", "failed",
-            "not_read"}``: ``status`` is the pass's (``completed``,
+            "current", "stale_stages", "stale_reasons", "samples", "folded",
+            "failed", "not_read"}``: ``status`` is the pass's (``completed``,
             ``failed``, ``cancelled``), or ``refused``, ``lost``,
             ``over_budget`` or ``stalled`` (still not ended at the limit:
             the server may never end it, MAS-1278); ``current`` whether the
@@ -2154,6 +2421,7 @@ class BenchRun:
             "state": None,
             "current": False,
             "stale_stages": [],
+            "stale_reasons": {},
             **fold_counts(None),
         }
 
@@ -2184,7 +2452,9 @@ class BenchRun:
             return end("refused", f"{launch.code}: {launch.reason}")
         out["run_id"] = launch.run_id
         launched = self.clock()
-        stall_at = launched + self.pass_limit_s
+        if limit_s is None:
+            limit_s = self.pass_limit()
+        stall_at = launched + limit_s
         status = None
         transient = 0
         while True:
@@ -2218,7 +2488,7 @@ class BenchRun:
                     "stalled",
                     f"status {status or 'not read'}, no end "
                     f"{(now - launched) / 60:.1f} min after its launch, past the "
-                    f"{self.pass_limit_s / 60:g} min limit",
+                    f"{limit_s / 60:g} min limit",
                 )
             self.sleep(self.poll_s)
         summary = run.get("summary") if isinstance(run.get("summary"), dict) else {}
@@ -2235,6 +2505,27 @@ class BenchRun:
         out["state"] = status.get("state")
         out["stale_stages"] = sorted(map(str, status.get("stale_stages") or []))
         out["current"] = out["state"] == "current" and not out["stale_stages"]
+        out["stale_reasons"] = {
+            str(e.get("stage")): str(e.get("stale_reason"))
+            for e in status.get("stages") or []
+            if isinstance(e, dict) and str(e.get("stage")) in out["stale_stages"]
+        }
+        if not out["current"]:
+            # Why, in the run log: the reasons may name samples.
+            runlog.note(
+                f"batch {batch}: behind its pass: "
+                + json.dumps(
+                    {
+                        "behind": status.get("behind") or [],
+                        "stale": [
+                            e
+                            for e in status.get("stages") or []
+                            if isinstance(e, dict) and e.get("state") == "stale"
+                        ],
+                    },
+                    default=str,
+                )
+            )
         return end("completed")
 
     def _batch_status(self, api: RunApi, batch: str) -> dict:
@@ -2407,6 +2698,9 @@ class BenchRun:
         reference run: they must be this run's control and the pin's."""
         for name, result in results.items():
             p = plans[name]
+            if p.truth:
+                # Read off the batch ledger, by no sample's newest run.
+                continue
             before = p.snapshot()
             arm = result.get("batch") or {}
             for sample in list(p.samples):
@@ -2555,6 +2849,14 @@ class BenchRun:
             say("no set was read: there is no card")
             card["verdict"] = "none"
             return card
+        # A truth set is read by its scorer (``_truth_readings``), never by
+        # the per-sample comparison.
+        truths = [n for n in read if plans[n].truth]
+        read = [n for n in read if not plans[n].truth]
+        if not read:
+            return self._truth_only(
+                card, truths, plans, results, state, work, out, runlog
+            )
         workspaces = self.instance.sample_workspaces()
         manifest = {"sets": {}, "deny": deny[2]}
         for name in read:
@@ -2653,7 +2955,15 @@ class BenchRun:
         made = json.loads(files["card.json"])
         cr = _compare_module()
         own = _card_words(made, cr)
-        tokens = self._tokens(deny, read, sorted(own))
+        if truths:
+            self._add_truth(files, truths, plans, results, state, work, runlog)
+            for name in ("truth.md", "truth.json"):
+                (staging / name).write_text(files[name], encoding="utf-8")
+            files["card.md"] += "\n" + files["truth.md"]
+            (staging / "card.md").write_text(files["card.md"], encoding="utf-8")
+            own |= set(_words(files["truth.md"])) - self._denied_words(deny)
+            own |= TRUTH_WORDS
+        tokens = self._tokens(deny, read + truths, sorted(own))
         try:
             cr.scrub(files, tokens)
         except cr.CardRefused as refused:
@@ -2677,6 +2987,202 @@ class BenchRun:
         card["gate"] = cr.gate_line(gate) if gate else None
         card["diff"] = made.get("baseline")
         return card
+
+    def _denied_words(self, deny) -> set[str]:
+        """Every word of the names and ids the scrub denies: none of them may
+        pass as a word of the truth section's own."""
+        return {w for group in deny[:2] for item in group for w in _words(str(item))}
+
+    def _add_truth(self, files, truths, plans, results, state, work, runlog) -> None:
+        """The truth section's files, ``truth.md`` and ``truth.json``."""
+        readings = self._truth_readings(truths, plans, results, state, work, runlog)
+        files["truth.md"] = bench_truth.section(readings)
+        files["truth.json"] = (
+            json.dumps({"sets": readings}, indent=1, default=str) + "\n"
+        )
+
+    def _truth_only(
+        self, card, truths, plans, results, state, work, out, runlog
+    ) -> dict:
+        """A card of truth sets alone: their section, scrubbed, and no gate."""
+        files: dict[str, str] = {}
+        self._add_truth(files, truths, plans, results, state, work, runlog)
+        files["card.md"] = "# Bench card: truth sets\n\n" + files["truth.md"]
+        deny = card["deny"]
+        cr = _compare_module()
+        own = set(_words(files["card.md"])) - self._denied_words(deny)
+        own |= TRUTH_WORDS
+        tokens = self._tokens(deny, truths, sorted(own))
+        try:
+            cr.scrub(files, tokens)
+        except cr.CardRefused as refused:
+            runlog.note(f"the bench's scrub refused the card: {refused}")
+            runlog.say(
+                f"the card was refused by the scrub: {refused.where} holds a denied "
+                f"name; nothing written (run.log names it)"
+            )
+            card["verdict"] = "refused"
+            card["refusal"] = (refused.where, self._kind(refused.token, deny))
+            return card
+        for name, text in files.items():
+            (out / name).write_text(text, encoding="utf-8")
+        card["files"] = sorted(files)
+        card["markdown"] = files["card.md"]
+        card["own"] = own
+        # The truth sets are readings: no gate judges them (decision MAS-1737).
+        card["verdict"] = "written"
+        return card
+
+    def _truth_readings(self, names, plans, results, state, work, runlog) -> dict:
+        """Each truth set's three columns, each scored by its wrapper."""
+        say = runlog.say
+        reference = state.get("reference") or {}
+        python = reference_python(self.home.root)
+        readings: dict[str, dict] = {}
+        for name in names:
+            held = state["sets"][name]
+            scorer = held["scorer"]
+            p = plans[name]
+            arm = (results.get(name) or {}).get("truth") or {}
+            folder = work / "truth" / name
+            reading: dict = {"scorer": None}
+            readings[name] = reading
+            try:
+                if python is None or not python.exists():
+                    raise bench_truth.TruthError(
+                        "the reference's environment is not installed (`bench reference`)"
+                    )
+                bench_truth.check_pins(scorer)
+            except bench_truth.TruthError as error:
+                reading["error"] = str(error)
+                say(f"set {name}: not scored: {error}")
+                if error.detail:
+                    runlog.note(f"set {name}: not scored: {error.detail}")
+                continue
+            runlog.note(f"set {name}: scorer code {scorer['code']!r}")
+
+            def scored(column: dict, run_dir: Path, tag: str, peaks=None) -> dict:
+                try:
+                    answer = bench_truth.score(
+                        python, scorer, run_dir, folder / f"{tag}.json", peaks
+                    )
+                except bench_truth.TruthError as error:
+                    say(f"set {name}: the {tag} column was not scored: {error}")
+                    if error.detail:
+                        runlog.note(f"set {name}: the {tag} column: {error.detail}")
+                    return {**column, "error": str(error)}
+                reading["scorer"] = reading["scorer"] or answer.get("scorer")
+                return {**column, "answer": answer, "ceiling": answer.get("ceiling")}
+
+            archived = Path(scorer["archived"]) if scorer.get("archived") else None
+            live = self._live_reference(reference, name)
+            spelled = bench_truth.spellings(
+                bench_truth.reference_rows(live)
+                if live is not None
+                else bench_truth.reference_rows(archived)
+                if archived is not None
+                else []
+            )
+            # The in-app engine, off its batch ledger.
+            if arm.get("off") is None and arm.get("anchors"):
+                rows, facts = bench_truth.inapp_rows(
+                    arm["anchors"], self.instance.mechanisms(), spelled
+                )
+                ran = sum(
+                    1
+                    for o in ((results.get(name) or {}).get("controls") or {}).values()
+                    if o.status == "completed"
+                )
+                peaks = (
+                    bench_truth.write_peaks(folder / "peaks.csv", arm["peaks"])
+                    if arm.get("peaks")
+                    else None
+                )
+                column = {"ledger": facts, "files": {"assigned": ran, "of": p.total}}
+                if arm.get("behind"):
+                    column["note"] = f"read as the pass left it: {arm['behind']}"
+                reading["inapp"] = scored(
+                    column,
+                    bench_truth.write_run(folder / "inapp", rows),
+                    "inapp",
+                    peaks,
+                )
+            else:
+                off = arm.get("off") or "runs_failed"
+                reading["inapp"] = {
+                    "why": f"no in-app reading: {TRUTH_OFF.get(off, off)}"
+                }
+            # The reference, live, as `bench reference --settings` left it.
+            if live is not None:
+                runs = (reference.get("runs") or {}).get(name) or {}
+                reading["reference"] = scored(
+                    {
+                        "files": {
+                            "assigned": sum(
+                                1 for e in runs.values() if not e.get("left_out")
+                            ),
+                            "of": p.total,
+                        }
+                    },
+                    bench_truth.write_run(
+                        folder / "reference",
+                        bench_truth.reference_rows(live),
+                        live / "batch_summary.json",
+                    ),
+                    "reference",
+                )
+            else:
+                reading["reference"] = {"why": TRUTH_NO_LIVE}
+            # The reference's archived run, which checks the scorer.
+            if archived is not None:
+                summary = archived / "batch_summary.json"
+                try:
+                    facts = json.loads(summary.read_text(encoding="utf-8"))
+                    files = {
+                        "assigned": facts.get("n_files"),
+                        "of": (facts.get("selection") or {}).get("n_samples"),
+                    }
+                except (OSError, ValueError):
+                    files = {}
+                reading["archived"] = scored(
+                    {"files": files},
+                    bench_truth.write_run(
+                        folder / "archived",
+                        bench_truth.reference_rows(archived),
+                        summary,
+                    ),
+                    "archived",
+                )
+            say(
+                f"set {name}: scored"
+                + "".join(
+                    f"; {k} {'not read' if (reading.get(k) or {}).get('error') else 'read'}"
+                    for k in ("inapp", "reference", "archived")
+                    if reading.get(k) and not reading[k].get("why")
+                )
+            )
+        return readings
+
+    def _live_reference(self, reference: dict, name: str) -> Path | None:
+        """The run folder of the live reference's batch of a truth set: the
+        batch block's run of the set's own batch, where there is one."""
+        if reference.get("mode") != "batch":
+            return None
+        batches = ((reference.get("sets") or {}).get(name) or {}).get("batches") or {}
+        for batch_id, done in batches.items():
+            folder = (
+                self.home.root
+                / "reference"
+                / "runs"
+                / reference["pin"]
+                / "batch"
+                / name
+                / batch_id
+                / str(done.get("run"))
+            )
+            if (folder / "merged_ledger.csv").is_file():
+                return folder
+        return None
 
     def _baseline_for(self, base: dict, read: list[str], work: Path) -> Path:
         """The baseline card to diff against: as it is when this card reads
@@ -2723,6 +3229,30 @@ class BenchRun:
                 out["decoys"][arm] = dict(sorted(tally.items()))
             if "batch" in result:
                 out["batch"] = arm_summary(result["batch"])
+            if "truth" in result:
+                truth = result["truth"]
+                out["truth"] = {
+                    "on_card": truth.get("off") is None,
+                    "minutes": truth.get("minutes"),
+                    "passes": [
+                        # Its time per stage too: the pass is most of what a
+                        # large truth set costs (README, "What it costs").
+                        {
+                            k: one.get(k)
+                            for k in ("status", "minutes", "current", "stages")
+                        }
+                        for one in truth.get("passes") or []
+                    ],
+                    **({"behind": truth["behind"]} if truth.get("behind") else {}),
+                    **(
+                        {
+                            "off": truth["off"],
+                            "why": TRUTH_OFF.get(truth["off"], truth["off"]),
+                        }
+                        if truth.get("off")
+                        else {}
+                    ),
+                }
         # Why the failed and stalled samples were left out, counted: only on
         # a set that has any, so a whole set's summary keeps its keys.
         causes = {
@@ -3771,6 +4301,9 @@ def run_problems(sets: dict) -> list[str]:
         arm = s.get("batch")
         if arm is not None and arm.get("off"):
             problems.append(f"set {name}: no batch arm: {arm.get('why')}")
+        truth = s.get("truth")
+        if truth is not None and truth.get("off"):
+            problems.append(f"set {name}: no in-app truth reading: {truth.get('why')}")
     return problems
 
 
@@ -3799,6 +4332,20 @@ def arm_summary(arm: dict | None) -> dict | None:
     }
 
 
+def behind_note(one: dict) -> str:
+    """Where a completed pass left a batch that is not current, in the
+    card's words: each stale stage with its mark, else the state. Stage
+    names and marks are the server's codes, never a name."""
+    marks = one.get("stale_reasons") or {}
+    stale = [
+        f"{stage} stale ({marks[stage]})" if marks.get(stage) else f"{stage} stale"
+        for stage in one.get("stale_stages") or []
+    ]
+    if stale:
+        return "the pass left " + ", ".join(stale)
+    return f"the batch's state after the pass is {one.get('state') or 'not read'}"
+
+
 def pass_line(one: dict) -> str:
     """A pass of the batch stages on the console: how it ended, in how long,
     and where the batch's stages stood then."""
@@ -3811,7 +4358,11 @@ def pass_line(one: dict) -> str:
         return line + ", every stage current"
     line += f", state {one['state']}"
     if one["stale_stages"]:
-        line += f", stale: {', '.join(one['stale_stages'])}"
+        marks = one.get("stale_reasons") or {}
+        line += ", stale: " + ", ".join(
+            f"{stage} ({marks[stage]})" if marks.get(stage) else stage
+            for stage in one["stale_stages"]
+        )
     return line
 
 
@@ -3826,8 +4377,14 @@ def arm_line(arm: dict | None) -> str:
 
 def not_whole(card_sets: list[str], bench_sets, problems: list[str]) -> str | None:
     """Why a card of develop is no baseline, or None: it must read every set
-    the bench holds, with nothing left out."""
-    if set(card_sets) != set(bench_sets):
+    on the default card, those alone, with nothing left out. A set read only
+    when named is on no baseline: the weekly truth card is read on its own.
+
+    :param bench_sets: The bench's sets, as the state holds them.
+    """
+    if set(card_sets) != {
+        n for n in bench_sets if not (bench_sets[n] or {}).get("named_only")
+    }:
         return "it reads only some of the bench's sets"
     if problems:
         return "samples were left out (" + "; ".join(problems) + ")"

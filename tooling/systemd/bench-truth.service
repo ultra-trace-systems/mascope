@@ -1,0 +1,26 @@
+[Unit]
+Description=Mascope assignment bench: develop's truth card
+Documentation=https://github.com/ultra-trace-systems/mascope/blob/develop/tooling/assignment_bench/README.md
+# A user unit of the box the bench runs on, never a deployment's: `mascope
+# prod units install` does not install it. docs/dev/assignment_bench.md
+# ("Operations") has the install steps.
+
+[Service]
+Type=oneshot
+# The nightly baseline's environment file: MASCOPE_PATH is the runtime home
+# the bench lives in, BENCH_CHECKOUT a checkout of this repository kept for
+# the bench's own runs, moved to develop's head first, so develop's truth
+# card is made by develop's own bench.
+EnvironmentFile=%h/.config/mascope/bench-baseline.env
+# The truth sets are off the default card (decision MAS-1737): this card
+# names them all (`--sets truth`), as a control without the decoy arms. It is
+# never the baseline. The bench's lock holds it behind another bench command,
+# and the next one behind it.
+ExecStart=/bin/bash -lc 'set -eu; cd "$$BENCH_CHECKOUT"; git fetch -q origin develop; git checkout -q --force --detach origin/develop; uv sync --frozen --all-groups -q; exec uv run --no-sync python tooling/assignment_bench/bench.py run origin/develop --sets truth --fresh'
+# Exit 1 is a card with a set left out or not read: a card was made. Exit 2
+# made no card.
+SuccessExitStatus=1
+# About 1,450 samples, a pass a set and three scorer calls a set: the first
+# run's time is in the bench's README ("What it costs").
+TimeoutStartSec=24h
+Nice=10

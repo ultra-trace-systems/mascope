@@ -439,7 +439,7 @@ def test_the_set_s_budget_still_wins_where_it_comes_first(rig):
 
 def test_the_default_pass_limit_is_the_measured_one(rig):
     assert brun.PASS_LIMIT_MIN == 60.0
-    assert rig.runner().pass_limit_s == brun.PASS_LIMIT_MIN * 60
+    assert rig.runner().pass_limit() == brun.PASS_LIMIT_MIN * 60
 
 
 def test_a_card_whose_pass_stalled_serves_no_request_with_the_arm(rig):
@@ -474,7 +474,8 @@ def test_the_command_line_takes_the_pass_limit(tmp_path, monkeypatch):
     bench.main(["--home", home, "run", "topic", "--batch", "--pass-limit-min", "45"])
     bench.main(["--home", home, "run", "topic", "--batch"])
     assert calls[0]["pass_limit_s"] == 2700.0
-    assert calls[1]["pass_limit_s"] == brun.PASS_LIMIT_MIN * 60
+    # Not named: the run takes the limit of each set's kind.
+    assert calls[1]["pass_limit_s"] is None
 
 
 def test_a_set_over_its_budget_on_its_control_runs_no_arm(rig):
