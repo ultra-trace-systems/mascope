@@ -1,11 +1,13 @@
 """The batch's marks: what a batch stage leaves on a member it rewrites.
 
 A mark keeps what the member read before (:func:`member_state`), so a
-withdrawn decision can put it back (:func:`restore_marked`).
+withdrawn decision can put it back (:func:`restore_marked`). A member that
+held nothing before gets the short mark, which leaves that state out.
 
 Split from ``batch_peaks``, which re-exports every public name here, so
 ``from ...batch_peaks import mark_member`` keeps working. Of its five modules
-this one imports only ``batch_peak_terms``, ``config`` and ``level_codes``.
+this one imports only ``batch_peak_terms``, ``config``, ``level_codes`` and
+``tiers``.
 """
 
 from __future__ import annotations
@@ -15,13 +17,17 @@ from typing import Any, Optional
 
 from mascope_backend.api.new.peak_assignments.batch_peak_terms import (
     DEFAULT_DRIFT_MARGIN_PPM,
+    ROLE_UNASSIGNED,
     _member,
+    role_code,
+    tier_code,
 )
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.level_codes import (
     level_state,
     restore_level,
 )
+from mascope_backend.api.new.peak_assignments.tiers import TIER_UNASSIGNED
 
 
 def resolution_from_tol_ppm(
@@ -54,6 +60,29 @@ def member_state(member: Any) -> dict:
     }
 
 
+def _state_before(member: Any) -> dict:
+    """What a mark keeps of a member under ``before``: its own fields and the
+    engine that read it (``engine``)."""
+    before = member_state(member)
+    before.pop("sample_item_id", None)
+    before["engine"] = _member(member, "engine")
+    return before
+
+
+#: What a member the in-app fold wrote for an unassigned peak read: nearly
+#: every member a batch stage claims. A mark leaves this state out, and one
+#: without a ``before`` means it, so a change to it changes what the stored
+#: short marks put back.
+BLANK_BEFORE = _state_before(
+    {
+        "tier": tier_code(TIER_UNASSIGNED),
+        "role": role_code(ROLE_UNASSIGNED),
+        "target_read": True,
+        "engine": IN_APP_ENGINE,
+    }
+)
+
+
 #: The batch stages that rewrite members, as their marks name them
 #: (``batch_staleness.BatchStage`` spells the same names).
 MARK_WATER_LADDERS = "water_ladders"
@@ -82,17 +111,22 @@ def batch_mark(member: Any, stage: str) -> dict:
     own fields, the engine that read it (``engine``), and the mark an earlier
     stage left nested inside - so a withdrawn decision can put it back.
 
+    A member that read nothing before (:data:`BLANK_BEFORE`) and carries no
+    earlier mark gets the stage and the version alone: that is nearly every
+    mark, and the state was two fifths of the member's row (MAS-1920).
+
     It lives on the member, not on the batch peak's record of the decision,
     so it outlives that record (MAS-891): a later stage tells the batch's
     claim from the sample's own by it whatever became of the record.
     """
-    before = member_state(member)
-    before.pop("sample_item_id", None)
-    before["engine"] = _member(member, "engine")
+    mark = {"stage": stage, "version": STAGE_VERSION.get()}
+    before = _state_before(member)
     earlier = batch_mark_of(member)
     if earlier is not None:
         before["batch_written"] = earlier
-    return {"stage": stage, "version": STAGE_VERSION.get(), "before": before}
+    if before != BLANK_BEFORE:
+        mark["before"] = before
+    return mark
 
 
 def mark_member(member: Any, stage: Optional[str]) -> None:
@@ -137,7 +171,8 @@ def restore_marked(member: Any, stage: str) -> bool:
     mark = batch_mark_of(member)
     if mark is None or mark.get("stage") != stage:
         return False
-    before = mark.get("before") or {}
+    # The short mark: the member read nothing before.
+    before = mark.get("before", BLANK_BEFORE)
     for key in (
         "candidate",
         "target_compound_id",

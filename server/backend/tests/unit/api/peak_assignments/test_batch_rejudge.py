@@ -139,6 +139,117 @@ class TestTheMark:
         assert batch_mark_of(member) is None
 
 
+#: What the fold writes of an unassigned peak.
+_BLANK = dict(
+    candidate=None,
+    target_compound_id=None,
+    target_read=True,
+    tier=tier_code("unassigned"),
+    fit_score=None,
+    role=role_code("unassigned"),
+    owner_batch_peak_id=None,
+    p_correct=None,
+    engine="mascope",
+    level=None,
+    level_by=None,
+    level_evidence=None,
+    level_lift=None,
+)
+
+#: What a stage writes over it.
+_CLAIM = dict(
+    candidate=3,
+    tier=tier_code("assigned"),
+    fit_score=0.9,
+    role=role_code("iso_child"),
+    owner_batch_peak_id="bp-2",
+    p_correct=0.4,
+    level=2,
+    level_by=1,
+    level_evidence="evidence",
+    level_lift="lift",
+)
+
+
+class TestTheShortMark:
+    """MAS-1920: nearly every member a stage claims read nothing before."""
+
+    def test_a_blank_member_gets_the_stage_and_the_version_alone(self):
+        member = _member(**_BLANK)
+        token = STAGE_VERSION.set(4)
+        try:
+            mark_member(member, "search")
+        finally:
+            STAGE_VERSION.reset(token)
+        assert member.batch_written == {"stage": "search", "version": 4}
+        assert batch_mark_of(member) == member.batch_written
+
+    def test_it_puts_back_what_the_full_mark_does(self):
+        full = {
+            "stage": "search",
+            "version": 1,
+            "before": {k: v for k, v in _BLANK.items() if not k.startswith("level")},
+        }
+        restored = []
+        for mark in ({"stage": "search", "version": 1}, full):
+            member = _member(**{**_BLANK, **_CLAIM}, batch_written=mark)
+            member.target_read, member.engine = False, "peaky"
+            assert restore_marked(member, "search")
+            restored.append(vars(member))
+        short, long = restored
+        for key in long:
+            assert short[key] == long[key], key
+        assert {key: short[key] for key in _BLANK} == _BLANK
+        assert short["batch_written"] is None
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            ("candidate", 0),
+            ("target_compound_id", "tc-1"),
+            ("target_read", False),
+            ("tier", None),
+            ("tier", tier_code("candidate")),
+            ("fit_score", 0.0),
+            ("role", None),
+            ("role", role_code("M0")),
+            ("owner_batch_peak_id", "bp-2"),
+            ("p_correct", 0.0),
+            ("engine", None),
+            ("engine", "peaky"),
+            ("level", 0),
+            ("level_evidence", "evidence"),
+        ],
+    )
+    def test_a_member_that_held_anything_gets_the_full_mark(self, field, value):
+        member = _member(**{**_BLANK, field: value})
+        mark_member(member, "search")
+        assert batch_mark_of(member)["before"][field] == value
+        for key, claimed in _CLAIM.items():
+            setattr(member, key, claimed)
+        assert restore_marked(member, "search")
+        assert {key: getattr(member, key) for key in _BLANK} == {
+            **_BLANK,
+            field: value,
+        }
+
+    def test_an_earlier_mark_is_kept_whatever_the_member_reads(self):
+        """The first mark is short, the second keeps it: both withdrawals
+        put back what was there."""
+        member = _member(**_BLANK)
+        mark_member(member, "search")
+        for key, value in _BLANK.items():
+            setattr(member, key, value)
+        mark_member(member, "known_species")
+        before = batch_mark_of(member)["before"]
+        assert before["batch_written"] == {"stage": "search", "version": None}
+        assert restore_marked(member, "known_species")
+        assert batch_mark_of(member) == {"stage": "search", "version": None}
+        assert restore_marked(member, "search")
+        assert {key: getattr(member, key) for key in _BLANK} == _BLANK
+        assert member.batch_written is None
+
+
 class TestTheWithdrawal:
     def test_a_member_reads_again_what_it_read_before_the_stage(self):
         member = _member(target_compound_id="tc-1")

@@ -3442,12 +3442,13 @@ class BatchPeakOccurrence(Base):
     p_correct: Mapped[Optional[float]] = mapped_column(REAL)
     # The batch's mark on a member a batch stage rewrote: the stage, the
     # version it wrote at, and what the member read before (``before``, the
-    # member's own fields, with an earlier stage's mark nested inside). NULL
-    # on a member that reads its sample's own run or fold. It lives on the
+    # member's own fields, with an earlier stage's mark nested inside; left
+    # out where it read nothing, ``batch_marks.BLANK_BEFORE``). NULL on a
+    # member that reads its sample's own run or fold. It lives on the
     # member, so it outlives the batch peak's record of the decision: a later
     # stage tells the batch's claim from the sample's own by it, and a
     # withdrawn decision puts back what the member read
-    # (``batch_stages.batch_mark``). A fold replaces the member, mark and all.
+    # (``batch_marks.batch_mark``). A fold replaces the member, mark and all.
     batch_written: Mapped[Optional[dict]] = mapped_column(JSON)
     # The identification level the batch stated of this member's reading, on a
     # member no run's row stands behind (MAS-1353): its code, what stated it
