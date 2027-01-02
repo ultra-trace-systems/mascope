@@ -78,7 +78,8 @@ class Condition:
     One condition of the reaction over a file.
 
     :param values: Its value in each recorded cycle, NaN in one it was not
-        written for.
+        written for: a cycle past the end of the traces, or one whose traces are
+        all zero.
     :param unit: The unit as the file states it, empty when it states none. The
         values are not converted.
     :param source: The trace it was read from, as ``<group>: <name>``.
@@ -317,9 +318,19 @@ def _condition(
     rows: np.ndarray,
     spellings: Iterable[str],
     groups: Iterable[str] = CONDITION_GROUPS,
+    zero_rows_written: bool = False,
 ) -> Condition | None:
-    """A trace under the first of its names that holds a value in a recorded
-    cycle, group by group, or None when none does."""
+    """
+    A trace under the first of its names that holds a value in a recorded cycle,
+    group by group, or None when none does.
+
+    A row of a group that holds nothing but zeros and NaN was never written, and
+    has no value: a drift tube in use is not at 0 V and 0 mbar, and the zero in the
+    reagent's column would read as H3O+. A zero beside other values is a value.
+
+    :param zero_rows_written: Take such a row as written all the same, for a
+        group whose traces can all be zero.
+    """
     for group in groups:
         info = _values(h5_file, f"{group}/Info", 2)
         data = h5_file.get(f"{group}/Data")
@@ -327,17 +338,21 @@ def _condition(
             continue
         if not isinstance(data, h5py.Dataset) or data.ndim != 2:
             continue
+        data = data[()]
+        # The traces can be shorter than the spectra in an aborted file.
+        written = rows < data.shape[0]
+        if not zero_rows_written:
+            filled = (np.isfinite(data) & (data != 0)).any(axis=1)
+            written[written] = filled[rows[written]]
         names, units = [[_text(text).strip() for text in row] for row in info[:2]]
         for name in spellings:
             if name not in names or names.index(name) >= data.shape[1]:
                 continue
             column = names.index(name)
-            # The traces can be shorter than the spectra in an aborted file.
-            written = rows < data.shape[0]
             # A float type that holds the stored one: NaN marks a missing value.
             dtype = np.promote_types(data.dtype, np.float32)
             values = np.full(rows.size, np.nan, dtype=dtype)
-            values[written] = data[:, column][rows[written]]
+            values[written] = data[rows[written], column]
             if np.isfinite(values).any():
                 return Condition(values, units[column], f"{group}: {name}")
     return None
@@ -469,7 +484,10 @@ def _auto_calibration(h5_file, rows: np.ndarray) -> dict:
 
     def trace(name: str) -> float | None:
         for group, prefix in ACQUISITION_SERVER_TRACES:
-            found = _condition(h5_file, rows, [prefix + name], [group])
+            # Off, and a period of zero, are settings.
+            found = _condition(
+                h5_file, rows, [prefix + name], [group], zero_rows_written=True
+            )
             if found is not None:
                 return _condition_summary(found)["median"]
         return None
