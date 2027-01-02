@@ -231,6 +231,10 @@ $S touches table whole.json            # prints a saved run's tables again
   first, with `[]` for a list's items.
 - `again` starts at the first stage without folding. **Assign batch** on a
   batch where nothing changed has no stage to run and writes nothing.
+- `again` and `foldin` start from the ledger as it stands. They are refused,
+  with the reasons and before anything runs, where the pass would fold every
+  sample first: after an engine version or the library changed, for example.
+  Run `whole` first.
 - The counts are of statements and rows, so they do not depend on the box's
   load. An update the database makes itself, for a foreign key, is in
   `diff` and not here.
