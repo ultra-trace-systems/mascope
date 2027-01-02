@@ -20,6 +20,7 @@ from mascope_backend.api.new.workspaces.exceptions import (
 )
 from mascope_backend.db import Dataset, User, Workspace, WorkspaceMember, async_session
 from mascope_backend.db.id import gen_id
+from mascope_backend.socket.eviction import evict_lost_rooms
 from mascope_backend.socket.records.service import (
     emit_record_reload,
 )
@@ -45,6 +46,16 @@ async def _check_last_owner(session, workspace_id: str) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Each workspace must have at least one owner.",
         )
+
+
+async def workspace_member_ids(session, workspace_id: str) -> list[int]:
+    """The accounts that are members of a workspace."""
+    result = await session.execute(
+        select(WorkspaceMember.user_id).where(
+            WorkspaceMember.workspace_id == workspace_id
+        )
+    )
+    return list(result.scalars())
 
 
 def _enforce_role_ceiling(caller_role: str, target_role: str) -> None:
@@ -322,9 +333,13 @@ async def delete_workspace(
             deleted_via="workspace",
             deleted_by=deleted_by,
         )
+        # Read before the cascade takes the memberships: whose open sockets
+        # may be in the workspace's rooms.
+        member_ids = await workspace_member_ids(session, workspace_id)
         await session.delete(workspace)
         await session.commit()
 
+    await evict_lost_rooms(member_ids)
     await emit_record_reload(record_type="workspace")
     return {"data": {"workspace_id": workspace_id, "deleted": True}}
 
@@ -465,6 +480,7 @@ async def update_workspace_member(
         member.workspace_role = workspace_role
         await session.commit()
 
+    await evict_lost_rooms([user_id])
     # The member too: their browser is in the workspace's room only while it
     # shows that workspace, and reads what it may offer from their role.
     await emit_record_reload(
@@ -514,6 +530,9 @@ async def remove_workspace_member(
         await session.delete(member)
         await session.commit()
 
+    # Before the reload below, which the workspace's room hears too; the
+    # removed member's tabs hear it on their own.
+    await evict_lost_rooms([user_id])
     await emit_record_reload(
         record_type="workspace",
         record_id=workspace_id,

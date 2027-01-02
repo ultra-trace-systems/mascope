@@ -32,7 +32,7 @@ from mascope_backend.socket.auth import (
     SocketUnauthenticatedError,
     authenticate_socket_connection,
 )
-from mascope_backend.socket.eviction import evict_ended_sessions
+from mascope_backend.socket.eviction import evict_ended_sessions, evict_lost_rooms
 from mascope_backend.socket.records.service import (
     emit_record_created,
     emit_record_deleted,
@@ -466,6 +466,10 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
         # A password write or a disable may leave this account's open sockets
         # in rooms subscribe would now refuse them; eviction decides which.
         await evict_ended_sessions(user.id, user)
+        # A lower global role loses the rooms only the higher one reached: every
+        # instrument's for an admin, everything for an owner.
+        if "role_id" in update_dict:
+            await evict_lost_rooms([user.id])
 
         user_dict = await self._get_user_dict_with_role(user)
         validated_user_dict = UserRead.model_validate(user_dict).model_dump()
