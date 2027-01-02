@@ -73,6 +73,7 @@ from mascope_backend.api.controllers.sample.files.process.status import (
     compose_detail,
     overlap_readings_note,
     pooled_streams_note,
+    read_pooled_reagents_note,
     read_scan_streams,
     read_store_stitch,
     record_processing_status,
@@ -998,14 +999,17 @@ async def _streams_of(sample_file: SampleFile) -> tuple[list[dict] | None, str |
     """A file's scan-stream census, and the note its statuses carry of it.
 
     :param sample_file: The file.
-    :return: The census (:func:`read_scan_streams`) and the pooled-streams
-        and overlap note, if any.
+    :return: The census (:func:`read_scan_streams`), and the note of what the
+        file's spectrum pools, of streams or of reagents, and of what its
+        stitched ranges read where they overlap, if any.
     """
     scan_streams = await read_scan_streams(sample_file.filename)
     stitch = await read_store_stitch(sample_file.filename)
     return scan_streams, compose_detail(
         pooled_streams_note(scan_streams or [], stitch.keys),
         overlap_readings_note(stitch.keys, stitch.overlaps),
+        # Only a PTR file pools reagents, and its reader takes no census
+        None if scan_streams else await read_pooled_reagents_note(sample_file.filename),
     )
 
 

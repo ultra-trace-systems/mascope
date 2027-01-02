@@ -11,8 +11,9 @@ list.
 
 The detail is one or two plain sentences for a person: what the status means
 for this file, and, for a file whose MS1 scans of one polarity come from more
-than one scan stream, that peak detection pools them. A file stitched from
-its streams says more of them: what two scan ranges read where they overlap,
+than one scan stream, that peak detection pools them. A PTR file whose
+instrument switched its reagent ion says that its spectrum pools the reagents.
+A file stitched from its streams says more of them: what two scan ranges read where they overlap,
 which ranges have no fit of their own and run on a neighbour's m/z
 calibration, and how wide each range's peaks are. Its ranges are named as
 the views name them, by scan range, so that what is said of them has room
@@ -132,6 +133,57 @@ def pooled_streams_note(
     return " ".join(notes) or None
 
 
+def pooled_reagents_note(acquisition_params: dict) -> str | None:
+    """Name the reagent ions of a PTR file measured with more than one.
+
+    An instrument with switchable reagents can change its reagent ion between
+    two cycles. Mascope sums a file's cycles into one spectrum, so such a file's
+    holds what every one of its reagents made.
+
+    A switch is between two reagent indices the file records. A cycle the index
+    was not written for is none.
+
+    :param acquisition_params: The file's ``SampleFileProps.acquisition_params``.
+        Only IoniTOF's has a ``reagent``
+        (``mascope_ionicon.metadata.get_acquisition_params``).
+    :return: One sentence, or None for a file with one reagent or none recorded.
+    """
+    # Of the whole file: the summary's segments are only the first ones
+    reagents = (acquisition_params.get("reagent") or {}).get("reagents") or []
+    if len(reagents) < 2:
+        return None
+    names = [reagent["reagent"] for reagent in reagents]
+    labels = [
+        name
+        if name and names.count(name) == 1
+        else f"{name or 'unnamed'} ({reagent['index']})"
+        for name, reagent in zip(names, reagents, strict=True)
+    ]
+    return (
+        "The instrument switched its reagent ion during the file, and the file's "
+        f"spectrum pools them: {', '.join(labels)}."
+    )
+
+
+async def read_pooled_reagents_note(filename: str) -> str | None:
+    """:func:`pooled_reagents_note` for a stored file, read from its ``.props``.
+
+    As with the census (:func:`read_scan_streams`), nothing that reads this may
+    cost the file its processing.
+
+    :param filename: The sample file's stored name.
+    :return: The note, or None, also where the ``.props`` cannot be read.
+    """
+    try:
+        props = await asyncio.to_thread(read_props, filename)
+        return pooled_reagents_note(props.get("acquisition_params") or {})
+    except Exception:  # noqa: BLE001 - a missing note is not a processing error
+        runtime.logger.opt(exception=True).debug(
+            f"Could not read the reagents of {filename} from its .props"
+        )
+        return None
+
+
 async def read_scan_streams(filename: str) -> list[dict] | None:
     """A stored file's scan-stream census, from its ``.props``.
 
@@ -226,14 +278,16 @@ async def read_store_stitch(filename: str) -> StoreStitch:
 async def read_pooled_streams_note(filename: str) -> str | None:
     """:func:`pooled_streams_note` for a stored file, read from its ``.props``
     and its peak store, with what a stitched file's ranges read where they
-    overlap (:func:`overlap_readings_note`).
+    overlap (:func:`overlap_readings_note`), and for a PTR file with the
+    reagents its spectrum pools (:func:`pooled_reagents_note`), which has no
+    streams.
 
     :param filename: The sample file's stored name.
     :return: The note, or None.
     """
     streams = await read_scan_streams(filename)
     if not streams:
-        return None
+        return await read_pooled_reagents_note(filename)
     stitch = await read_store_stitch(filename)
     return compose_detail(
         pooled_streams_note(streams, stitch.keys),

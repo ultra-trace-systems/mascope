@@ -4,13 +4,16 @@ Unit tests for the sample file processing status helpers.
 The status a stage records carries a detail for a person. For a file whose
 MS1 scans of one polarity come from more than one scan stream, the detail
 says that peak detection pools them, read from the converter's census in the
-file's ``.props``. Writing the status is best effort: a failure to write it
+file's ``.props``. Of a PTR file whose reagent ion changed it says that the
+spectrum pools the reagents. Writing the status is best effort: a failure to write it
 must never fail the processing it reports on.
 """
 
 from unittest.mock import AsyncMock, patch
 
+import h5py
 import pytest
+from ionitof_acquisition import ionicon_test_support  # the tests root, on sys.path
 from test_utils import captured_logs
 
 from mascope_backend.api.controllers.sample.files.process import status
@@ -18,6 +21,7 @@ from mascope_backend.api.models.sample.files.config import (
     IN_PROGRESS,
     ProcessingStatus,
 )
+from mascope_ionicon.metadata import get_acquisition_params
 
 
 def _stream(key: str, polarity: str, ms_order: int = 1) -> dict:
@@ -241,6 +245,110 @@ async def test_the_note_still_reads_an_unreadable_props_as_nothing():
     """Registration reads it too, and must not fail on it."""
     with patch.object(status, "read_props", side_effect=OSError("gone")):
         assert await status.read_pooled_streams_note("x.raw") is None
+
+
+# ---------------------------------------------------------------------------
+# The reagents a PTR file pools
+# ---------------------------------------------------------------------------
+
+
+def _reagents(*reagents) -> dict:
+    """The acquisition summary of a file with these ``(index, name)`` reagents."""
+    return {
+        "reagent": {"reagents": [{"index": i, "reagent": name} for i, name in reagents]}
+    }
+
+
+SWITCHED = (
+    "The instrument switched its reagent ion during the file, and the file's "
+    "spectrum pools them: "
+)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"source": "opentfraw", "constant": {}, "varying": []},
+        {"reagent": None},
+        _reagents(),
+        _reagents((0, "H3O+")),
+    ],
+)
+def test_a_file_of_one_reagent_or_none_pools_none(params):
+    assert status.pooled_reagents_note(params) is None
+
+
+@pytest.mark.parametrize(
+    "reagents, listed",
+    [
+        (((0, "H3O+"), (1, "O2+")), "H3O+, O2+"),
+        (((0, "H3O+"), (3, "NO+"), (1, "O2+")), "H3O+, NO+, O2+"),
+        # Told apart by its index where the file has no name, or one for two
+        (((0, "H3O+"), (7, None)), "H3O+, unnamed (7)"),
+        (((0, "H3O+"), (4, "H3O+")), "H3O+ (0), H3O+ (4)"),
+    ],
+)
+def test_a_file_of_more_reagents_names_each_once(reagents, listed):
+    assert status.pooled_reagents_note(_reagents(*reagents)) == f"{SWITCHED}{listed}."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reagent, unwritten, note",
+    [
+        ((0, 0, 1, 1), (), f"{SWITCHED}H3O+, O2+."),
+        ((0, 0, 0, 0), (), None),
+        # There and back again
+        ((0, 1, 0, 1), (), f"{SWITCHED}H3O+, O2+."),
+        # Cycles the index was not written for are no switch, and hide none
+        ((0, 0, 0, 0), (1,), None),
+        ((0, 0, 1, 1), (1,), f"{SWITCHED}H3O+, O2+."),
+        # Past the 100 segments the summary lists: a third reagent, and the
+        # only switch of a file with every other cycle unwritten
+        ((0, 3) * 51 + (1,) * 5, (), f"{SWITCHED}H3O+, NO+, O2+."),
+        ((0,) * 120 + (1,) * 60, range(1, 180, 2), f"{SWITCHED}H3O+, O2+."),
+    ],
+)
+async def test_the_note_of_an_ionitof_file_is_read_from_its_props(
+    tmp_path, reagent, unwritten, note
+):
+    """Of the summary its converter stores, as :func:`get_acquisition_params`
+    writes it."""
+    support = ionicon_test_support()
+    path = support.write_ionitof_file(
+        tmp_path / "ptr.h5",
+        cycles=len(reagent),
+        bins=30_000,
+        peaks=(support.Peak(21.0221, 1000.0, 4000.0),),
+        reagent=reagent,
+    )
+    with h5py.File(path, "r+") as h5_file:
+        for cycle in unwritten:
+            h5_file["AddTraces/PTR-Reaction/Data"][cycle] = 0.0
+    with h5py.File(path, "r") as h5_file:
+        props = {
+            "scan_streams": [],
+            "acquisition_params": get_acquisition_params(h5_file),
+        }
+
+    with patch.object(status, "read_props", return_value=props) as read:
+        assert await status.read_pooled_streams_note("Ptr_x") == note
+        assert await status.read_pooled_reagents_note("Ptr_x") == note
+
+    read.assert_called_with("Ptr_x")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "params", ["not a summary", {"reagent": {"reagents": ["no reagent", "nor this"]}}]
+)
+async def test_a_summary_of_the_wrong_shape_reports_nothing(params):
+    """Registration reads it too, and must not fail on it."""
+    with patch.object(
+        status, "read_props", return_value={"acquisition_params": params}
+    ):
+        assert await status.read_pooled_reagents_note("x.h5") is None
 
 
 # ---------------------------------------------------------------------------
