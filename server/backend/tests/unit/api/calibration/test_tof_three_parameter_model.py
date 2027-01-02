@@ -187,7 +187,7 @@ async def test_a_bent_axis_keeps_mode_0_and_records_both_errors(filestore):
     assert list(held_out) == [0, 2]
     assert held_out[0] == pytest.approx(2.29, abs=0.01)
     assert held_out[2] < 1e-3
-    assert handler.fitted_on["node_version"] == TOF_CALIBRATION_NODE_VERSION == 4
+    assert handler.fitted_on["node_version"] == TOF_CALIBRATION_NODE_VERSION == 5
 
 
 #: A nitrate file of one instrument, as its mode-0 fit read it: each line's
@@ -715,7 +715,7 @@ async def test_a_version_3_curve_is_off_target_and_refitted_in_mode_0(filestore)
     assert record["mode"] == 2
     assert not recalibrate_tof.on_target(record, target)
     assert recalibrate_tof.on_target(
-        {**record, "quality": {**record["quality"], "node_version": 4}}, target
+        {**record, "quality": {**record["quality"], "node_version": 5}}, target
     )
 
     mode = recalibrate_tof.ModeTarget(

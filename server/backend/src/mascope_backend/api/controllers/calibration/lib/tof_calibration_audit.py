@@ -31,7 +31,9 @@ weighing a candidate against the other lines of its ion, and the audit can
 search that way too (``mark_contradicted``), to reproduce a fit of that node.
 Versions 2 and 3 kept mode 2 where it predicted the calibrants better, which
 the node no longer does, and the audit can choose that way too
-(``gain_rule``), to reproduce their fits.
+(``gain_rule``), to reproduce their fits. Up to version 4 the node dropped the
+parts of a calibrant line the peak list holds as several peaks, and the audit
+can drop them too (``join_parts``).
 
 A TOF fit is absolute (the m/z of a peak is ``tof_to_mass`` of its stored TOF
 index), so any fit can be evaluated on any file's peaks after the fact: an
@@ -210,6 +212,10 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         0's by more than :data:`GAIN_RULE_MIN_GAIN_PPM`, as the node did in
         its versions 2 and 3, instead of mode 0 for every file. Only for the
         node's own fit, ``model`` None.
+    :param join_parts: Read a calibrant line the peak list holds as several
+        peaks at the centre of its parts, as the node does since its version
+        5; False drops them as overlapping, as it did before, and so does
+        ``windowed``.
     :raises ValueError: When ``gain_rule`` is asked for a model alone.
     """
 
@@ -223,6 +229,7 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         windowed: bool = False,
         mark_contradicted: bool = True,
         gain_rule: bool = False,
+        join_parts: bool = True,
     ):
         super().__init__(stored.filename, params, notification=None, model=model)
         if gain_rule and model is not None:
@@ -236,6 +243,7 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         self._windowed = windowed
         self._mark_contradicted = mark_contradicted
         self._gain_rule = gain_rule
+        self._join_parts = join_parts
         #: Every reading that passed the node's match filters, retained by
         #: the fit or not: what presence and held-out accuracy are read from.
         self.good_matches: pd.DataFrame | None = None
@@ -250,6 +258,10 @@ class AuditCalibrationHandler(TofCalibrationHandler):
     @property
     def _marks_contradicted(self) -> bool:
         return self._mark_contradicted
+
+    @property
+    def _joins_line_parts(self) -> bool:
+        return self._join_parts and not self._windowed
 
     async def _resolve_calibration_isotopes(self) -> pd.DataFrame | None:
         if self._isotopes.empty:
@@ -320,15 +332,6 @@ class AuditCalibrationHandler(TofCalibrationHandler):
 
     def _peaks_to_match(self, stream: str | None = None):
         return self._stored.peaks
-
-    async def _filter_overlapping_peaks(
-        self, peak_mzs: np.ndarray, stream: str | None = None
-    ) -> np.ndarray:
-        if peak_mzs.size <= 1:
-            return peak_mzs
-        return self._remove_overlapping_mzs(
-            peak_mzs, self._resolution_function, reach_ppm=self._overlap_reach_ppm
-        )
 
     async def _load_peak_timeseries(
         self, peak_mzs: np.ndarray, stream: str | None = None
@@ -431,6 +434,7 @@ async def refit(
     windowed: bool = False,
     mark_contradicted: bool = True,
     gain_rule: bool = False,
+    join_parts: bool = True,
 ) -> Refit:
     """Fit one file under one calibrant set and model, as the node would.
 
@@ -442,6 +446,8 @@ async def refit(
         version 3 (:class:`AuditCalibrationHandler`).
     :param gain_rule: Choose the model as the node did in its versions 2
         and 3 (:class:`AuditCalibrationHandler`); with ``model`` None only.
+    :param join_parts: False to drop the parts of a split calibrant line as
+        the node did up to its version 4 (:class:`AuditCalibrationHandler`).
     """
     handler = AuditCalibrationHandler(
         stored,
@@ -452,6 +458,7 @@ async def refit(
         windowed=windowed,
         mark_contradicted=mark_contradicted,
         gain_rule=gain_rule,
+        join_parts=join_parts,
     )
     await handler.fit()
     good = handler.good_matches

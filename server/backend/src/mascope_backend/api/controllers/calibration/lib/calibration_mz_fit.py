@@ -6,7 +6,9 @@ General calibration workflow:
    isotopes for the requested ionization mechanisms and instrument resolution.
 - Load detected peaks from the sample file and filter candidate peaks by polarity,
    signal-to-noise ratio, proximity to target m/z values, and instrument
-   resolution to remove overlapping peaks.
+   resolution to remove overlapping peaks. On a TOF, overlapping peaks that
+   are the parts of one calibrant line are read as that line instead
+   (``tof_line_parts``).
 - Load peak time series for the remaining candidates, reduce them to scan
    timestamps, and extract instrument-specific peak intensities.
 - Match each target isotope to the most intense sample peak within the refine
@@ -67,6 +69,7 @@ import mascope_signal.stitch as m_stitch
 from mascope_backend.api.controllers.calibration.lib import (
     calibrant_neighbours,
     tof_calibrant_search,
+    tof_line_parts,
 )
 from mascope_backend.api.controllers.samples.lib.samples_segments import (
     segment_label,
@@ -151,12 +154,19 @@ LARGE_SAMPLE_SIZE_THRESHOLD = 5
 #: (``recalibrate_tof``), so the curves stored are refitted: the sites had
 #: not been re-calibrated yet when it came.
 #:
+#: Version 5 reads a calibrant line the peak list holds as several peaks at
+#: the centre of its parts, where the overlap filter dropped them all
+#: (``tof_line_parts``, MAS-2007): on one APi-TOF, Br3-, its bromide set's
+#: heaviest calibrant, in nearly every file. A file in which no calibrant is
+#: split that way is fitted as version 4 fitted it. The sites had still not
+#: been re-calibrated.
+#:
 #: The automatic calibration's single attempt on a TOF file
 #: (``calibration_attempts``, MAS-1765) made no version of its own, on
 #: purpose: a fit made at the first attempt is the same before and after
 #: that change, and only a file whose fit needed a wider tolerance now gets
 #: none, and keeps the axis it has.
-TOF_CALIBRATION_NODE_VERSION = 4
+TOF_CALIBRATION_NODE_VERSION = 5
 
 #: The TOF models the node fits, by Tofwerk mode, as a TOF fit's record names
 #: its model (``quality.model``). ``tof_to_mass`` evaluates more of them.
@@ -396,6 +406,7 @@ class BaseCalibrationHandler:
         peaks = await self._load_and_filter_peaks(
             target_mzs=self._search_targets(target_isotopes_df),
             stream=stream,
+            isotopes=target_isotopes_df,
         )
         # A row of one stream is fitted on what the stream read, which is
         # not always where the store keeps the row
@@ -558,6 +569,7 @@ class BaseCalibrationHandler:
         self,
         target_mzs: pd.Series,
         stream: str | None = None,
+        isotopes: pd.DataFrame | None = None,
     ):
         """Load peak timeseries of the potential calibration peaks.
 
@@ -578,6 +590,10 @@ class BaseCalibrationHandler:
             key, and to read them over the scans of; see
             :meth:`_peaks_to_match`.
         :type stream: str | None
+        :param isotopes: The calibrants' isotopes, which tell a TOF file's
+            overlapping peaks that are one line from two ions
+            (:meth:`TofCalibrationHandler._filter_overlapping_peaks`).
+        :type isotopes: pd.DataFrame | None
         :return: DataArray containing detected peaks with their m/z, intensity, and time information.
         :rtype: xarray.DataArray
         """
@@ -592,7 +608,9 @@ class BaseCalibrationHandler:
             self._sync_load_and_filter_peaks, np.asarray(target_mzs), stream
         )
         # Stays on the loop: it awaits the instrument config.
-        candidate_mzs = await self._filter_overlapping_peaks(candidate_mzs, stream)
+        candidate_mzs = await self._filter_overlapping_peaks(
+            candidate_mzs, stream, isotopes
+        )
 
         peak_timeseries = await self._load_peak_timeseries(candidate_mzs, stream=stream)
         peak_timeseries = await asyncio.to_thread(
@@ -734,13 +752,18 @@ class BaseCalibrationHandler:
         return peak_mzs[mz_mask]
 
     async def _filter_overlapping_peaks(
-        self, peak_mzs: np.ndarray, stream: str | None = None
+        self,
+        peak_mzs: np.ndarray,
+        stream: str | None = None,
+        isotopes: pd.DataFrame | None = None,
     ) -> np.ndarray:
         """Filter out peaks that are too close to each other based on the instrument resolution.
 
         :param stream: The one scan stream the peaks are of, whose own
             instrument function then says how wide they are; None for the
             peaks of the polarity, each as wide as the stream it came from.
+        :param isotopes: The calibrants' isotopes, which only the TOF node
+            reads (:class:`TofCalibrationHandler`).
         """
         if peak_mzs.size <= 1:
             return peak_mzs
@@ -770,23 +793,37 @@ class BaseCalibrationHandler:
         With ``reach_ppm``, an envelope is at most that wide, so two peaks
         further apart than it never overlap.
         """
-        sorted_idx = np.argsort(peak_mzs)
-        sorted_mzs = peak_mzs[sorted_idx]
+        sorted_mzs = np.sort(peak_mzs)
+        overlap_with_next = BaseCalibrationHandler._overlaps_with_next(
+            sorted_mzs, resolution_function, reach_ppm
+        )
+        keep_mask = np.ones(sorted_mzs.size, dtype=bool)
+        keep_mask[:-1] &= ~overlap_with_next
+        keep_mask[1:] &= ~overlap_with_next
+        return sorted_mzs[keep_mask]
 
+    @staticmethod
+    def _overlaps_with_next(
+        sorted_mzs: np.ndarray,
+        resolution_function,
+        reach_ppm: float | None = None,
+    ) -> np.ndarray:
+        """Whether each peak overlaps the next, as
+        :meth:`_remove_overlapping_mzs` has it.
+
+        :param sorted_mzs: The peaks' m/z, ascending, (N,).
+        :return: (N - 1,)
+        """
         fwhm = sorted_mzs / resolution_function(sorted_mzs)
         if reach_ppm is not None:
             fwhm = np.minimum(fwhm, reach_ppm * 1e-6 * sorted_mzs)
         left_edges = sorted_mzs - fwhm / 2
         right_edges = sorted_mzs + fwhm / 2
 
-        overlap_with_next = np.logical_and(
+        return np.logical_and(
             right_edges[:-1] >= left_edges[1:],
             left_edges[:-1] <= right_edges[1:],
         )
-        keep_mask = np.ones(sorted_mzs.size, dtype=bool)
-        keep_mask[:-1] &= ~overlap_with_next
-        keep_mask[1:] &= ~overlap_with_next
-        return sorted_mzs[keep_mask]
 
     async def _load_peak_timeseries(
         self, peak_mzs: np.ndarray, stream: str | None = None
@@ -1177,6 +1214,9 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         #: window, and how many lines and ions the winning axis found
         #: (:meth:`_match_isotopes`); None until a search ran.
         self.search: dict | None = None
+        #: The calibrant lines the peak list holds as several peaks, each
+        #: read as one (:meth:`_filter_overlapping_peaks`).
+        self.joined_lines: list[tof_line_parts.JoinedLine] = []
 
     @property
     def _marks_contradicted(self) -> bool:
@@ -1215,6 +1255,98 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         for a neighbour: as far as it saw when the refine window bounded the
         peaks it was given, now that the search window brings it more."""
         return calibration_config.TOF_OVERLAP_REACH_PPM
+
+    @property
+    def _joins_line_parts(self) -> bool:
+        """Whether overlapping peaks that are the parts of one calibrant line
+        are read as that line, as the node does since its version 5. The
+        calibration audit turns it off to reproduce an earlier fit
+        (``tof_calibration_audit``)."""
+        return True
+
+    async def _filter_overlapping_peaks(
+        self,
+        peak_mzs: np.ndarray,
+        stream: str | None = None,
+        isotopes: pd.DataFrame | None = None,
+    ) -> np.ndarray:
+        """Drop the peaks that overlap, but for the parts of a calibrant line.
+
+        The detector stores a strong line that does not match the file's peak
+        shape as two peaks or more, which overlap. Those that are one line of
+        a calibrant (``tof_line_parts``) are let through, and
+        :meth:`_match_isotopes` reads them as one peak at their centre. Any
+        other overlapping peaks are dropped.
+
+        :param stream: Always None: a TOF file is not fitted stream by stream.
+        :param isotopes: The calibrants' isotopes; None joins nothing.
+        """
+        self.joined_lines = []
+        if peak_mzs.size <= 1:
+            return peak_mzs
+        resolution_function = await self._read_resolution_function()
+        kept = self._remove_overlapping_mzs(
+            peak_mzs, resolution_function, reach_ppm=self._overlap_reach_ppm
+        )
+        if isotopes is None or not self._joins_line_parts or kept.size == peak_mzs.size:
+            return kept
+        self.joined_lines, parts = await asyncio.to_thread(
+            self._join_line_parts, np.sort(peak_mzs), resolution_function, isotopes
+        )
+        return np.sort(np.concatenate([kept, parts]))
+
+    def _join_line_parts(
+        self,
+        peak_mzs: np.ndarray,
+        resolution_function: Callable,
+        isotopes: pd.DataFrame,
+    ) -> tuple[list[tof_line_parts.JoinedLine], np.ndarray]:
+        """The calibrant lines held as several of the candidate peaks.
+
+        Synchronous: it reads the filestore, so it runs in a worker thread.
+
+        :param peak_mzs: The candidate peaks' m/z, ascending, those that
+            overlap included.
+        :return: The lines, and the m/z of all their parts.
+        """
+        ions = self._ions_of_one_element(isotopes)
+        if not ions:
+            return [], np.empty(0)
+        peak_data = self._peaks_to_match()
+        rows = np.flatnonzero(np.isin(peak_data.mz.values, peak_mzs))
+        mz = peak_data.mz.values[rows].astype(np.float64)
+        tof = peak_data.tof.values[rows].astype(np.float64)
+        lines = tof_line_parts.joined_lines(
+            mz=mz,
+            tof=tof,
+            area=peak_data.sum_peak_areas.values[rows].astype(np.float64),
+            snr=peak_data.signal_to_noise.values[rows].astype(np.float64),
+            overlaps_with_next=self._overlaps_with_next(
+                mz, resolution_function, self._overlap_reach_ppm
+            ),
+            ions=ions,
+            window_ppm=self._search_window_ppm,
+            tolerance_ppm=float(self.params.mz_error_tolerance)
+            * calibration_config.TOF_SEARCH_TIGHT_SHARE,
+            snr_threshold=float(self.params.snr_threshold),
+        )
+        parts = [line.tof for line in lines]
+        return lines, mz[np.isin(tof, np.concatenate(parts))] if parts else np.empty(0)
+
+    def _ions_of_one_element(
+        self, isotopes: pd.DataFrame
+    ) -> list[tuple[np.ndarray, np.ndarray]]:
+        """The exact m/z and the abundance of the lines the fit can be made
+        on, for each calibrant ion made of one element
+        (``tof_line_parts.one_element``)."""
+        offered = isotopes[
+            isotopes.relative_abundance >= self.params.isotope_abundance_min
+        ]
+        return [
+            (ion.mz.to_numpy(np.float64), ion.relative_abundance.to_numpy(np.float64))
+            for _, ion in offered.groupby("target_ion_id")
+            if tof_line_parts.one_element(ion.target_ion_formula.iloc[0])
+        ]
 
     def _search_targets(self, target_isotopes_df: pd.DataFrame) -> pd.Series:
         """The lines the fit can be made on, those at the abundance floor or
@@ -1263,10 +1395,12 @@ class TofCalibrationHandler(BaseCalibrationHandler):
 
         :param match_df: The isotopes, with empty match columns.
         :param peaks: The candidate peaks' ``mz``, ``tof``, ``snr`` and
-            ``intensity``, as arrays.
+            ``intensity``, as arrays. The parts of a line the peak list holds
+            as several (:meth:`_filter_overlapping_peaks`) are read as one.
         :return: The isotopes, with the match columns of each matched one set.
         """
         match_df = match_df.reset_index(drop=True)
+        peaks = tof_line_parts.put_together(peaks, self.joined_lines)
         near_window = calibration_config.TOF_SEARCH_NEAR_WINDOW_PPM
         self.search = {
             "window_ppm": _finite_or_none(near_window),
@@ -1715,7 +1849,10 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         - ``points``: every line the fit chose its calibrants from, in the
           order of their peaks' m/z: its ion, its exact and observed m/z, its
           residual under the fit in ppm, its peak's S/N, and whether the fit
-          kept it. The residual is the one the calibration audit reads
+          kept it. A line the peak list holds as several peaks is one point,
+          at the centre of its parts, and ``parts`` says how many they are
+          (:meth:`_filter_overlapping_peaks`); any other point has no such
+          key. The residual is the one the calibration audit reads
           (``tof_calibration_audit.ppm_error``): the fit's m/z at the peak's
           TOF index against the exact m/z. A line the search found no peak
           for within the tolerance of its axis, or the match filters turned
@@ -1771,6 +1908,7 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         """
         kept = set(retained["sample_peak_mz"])
         residuals = self._evaluate_fit(candidates, self.fit_result)["post_dmz"]
+        parts = {line.centre_tof: line.tof.size for line in self.joined_lines}
         points = [
             {
                 "ion": ion if isinstance(ion, str) else None,
@@ -1779,11 +1917,13 @@ class TofCalibrationHandler(BaseCalibrationHandler):
                 "residual_ppm": _finite_or_none(residual),
                 "snr": _finite_or_none(snr),
                 "retained": observed in kept,
+                **({"parts": parts[tof]} if tof in parts else {}),
             }
-            for ion, target, observed, residual, snr in zip(
+            for ion, target, observed, tof, residual, snr in zip(
                 candidates["target_ion_formula"],
                 candidates["mz"],
                 candidates["sample_peak_mz"],
+                candidates["sample_peak_tof"],
                 residuals,
                 candidates["sample_peak_snr"],
             )
@@ -1874,7 +2014,9 @@ class TofCalibrationHandler(BaseCalibrationHandler):
     ) -> calibrant_neighbours.PolarityPeaks:
         """The file's peaks of the fit's polarity, among those the calibrants
         are looked for in (:meth:`_peaks_to_match`), each with the carbon
-        count of the collection line matched to it.
+        count of the collection line matched to it. A calibrant line held as
+        several peaks is one of them, so that its parts are not each other's
+        neighbours (:meth:`_filter_overlapping_peaks`).
 
         Synchronous: it reads the filestore, so it runs in a worker thread.
         """
@@ -1885,10 +2027,16 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             if matches is None or matches.empty or "target_ion_formula" not in matches
             else zip(matches["sample_peak_mz"], matches["target_ion_formula"])
         )
+        peaks = tof_line_parts.put_together(
+            {
+                "mz": peak_data.mz.values[same],
+                "tof": peak_data.tof.values[same],
+                "intensity": peak_data.sum_peak_areas.values[same],
+            },
+            self.joined_lines,
+        )
         return calibrant_neighbours.PolarityPeaks(
-            peak_data.mz.values[same],
-            peak_data.sum_peak_areas.values[same],
-            carbons,
+            peaks["mz"], peaks["intensity"], carbons
         )
 
     def _strong_peaks(self) -> dict:
