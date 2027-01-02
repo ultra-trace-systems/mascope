@@ -136,7 +136,7 @@ An editor of an instrument workspace may create a target collection scoped to it
 
 ### The batches a global collection is used by
 
-Everyone reads a global collection, and batches of any workspace may use it. Reading the collection does not show who uses it: its batch list and the count beside it cover only the batches in workspaces the user is a member of. A global admin, who manages the global collections, sees every batch, as an owner does. `GET /api/target/collections/{target_collection_id}` and `GET /api/target/associations/target_collections_in_sample_batch` both follow this rule.
+Everyone reads a global collection, and batches of any workspace may use it. Reading the collection does not show who uses it: its batch list and the count beside it cover only the batches in workspaces the user is a member of. A global admin, who manages the global collections, sees every batch, as an owner does. `GET /api/target/collections/{target_collection_id}` and `GET /api/target/associations/target_collections_in_sample_batch` both follow this rule. Listing the collections of one batch (`GET /api/target/collections?sample_batch_id=...`) needs at least **guest** in the batch's workspace; anyone else gets 403.
 
 Saving the batch list (`sample_batch_ids` on `PATCH /api/target/collections/{target_collection_id}`) replaces the part of it the user sees. Attaching or detaching a batch needs at least **editor** in the batch's workspace. A batch the user cannot see stays attached, and a request that names one is refused.
 
