@@ -36,6 +36,7 @@ from mascope_backend.socket.eviction import evict_ended_sessions, evict_lost_roo
 from mascope_backend.socket.records.service import (
     emit_record_created,
     emit_record_deleted,
+    emit_record_reload,
     emit_record_updated,
 )
 
@@ -471,6 +472,14 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
         # instrument's for an admin, everything for an owner.
         if "role_id" in update_dict:
             await evict_lost_rooms([user.id])
+            # The role decides which instruments and, for an owner, which
+            # workspaces the account's tabs list. A tab asks for a room only
+            # when its list changes, so it has to hear of a role lowered to ask
+            # again once the role is raised.
+            for record_type in ("workspace", "instrument"):
+                await emit_record_reload(
+                    record_type=record_type, room=f"user-{user.id}"
+                )
 
         user_dict = await self._get_user_dict_with_role(user)
         validated_user_dict = UserRead.model_validate(user_dict).model_dump()

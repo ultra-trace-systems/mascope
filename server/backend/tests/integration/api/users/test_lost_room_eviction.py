@@ -265,6 +265,20 @@ async def _open_socket(sio, sid: str, user: User, *rooms: str) -> None:
     assert sio.held[sid] == {*rooms, f"user-{user.id}", SIGNED_IN_ROOM}
 
 
+async def _join(async_session_factory, user: User, workspace_id: str) -> None:
+    async with async_session_factory() as session:
+        session.add(
+            WorkspaceMember(
+                workspace_member_id=gen_id(),
+                workspace_id=workspace_id,
+                user_id=user.id,
+                workspace_role="guest",
+                granted_at=_NOW,
+            )
+        )
+        await session.commit()
+
+
 async def _hears(sio, room: str) -> set[str]:
     """The sockets that receive a record event emitted to ``room`` now."""
     sio.received.clear()
@@ -302,7 +316,9 @@ async def test_a_removed_member_hears_no_more_of_the_workspace(
     # The removal's own reload reached the workspace's room without them, and
     # their tabs on their own.
     own_room = f"user-{world.leaver.id}"
-    assert {room for sid, _, room in sio.received if sid == "left-a"} == {own_room}
+    assert [got for got in sio.received if got[0] == "left-a"] == [
+        ("left-a", "workspace_reload", own_room)
+    ]
     for room in rooms:
         assert await _hears(sio, room) == {"stays"}
     assert await _hears(sio, own_room) == {"left-a", "left-b"}
@@ -312,6 +328,30 @@ async def test_a_removed_member_hears_no_more_of_the_workspace(
     # Notification routing no longer counts them as in the room.
     assert not await room_tracker.is_in_room(world.leaver.id, world.batch)
     assert await room_tracker.is_in_room(world.stayer.id, world.batch)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost_by", ["removal", "deletion"])
+async def test_a_lost_instrument_reloads_the_member_s_instrument_list(
+    owner_client, world, sio, instrument_workspace, async_session_factory, lost_by
+):
+    """
+    A tab asks for an instrument's room when its list of readable instruments
+    changes, so it has to hear of the loss to ask again once access is back.
+    """
+    await _join(async_session_factory, world.leaver, instrument_workspace)
+    await _open_socket(sio, "sid-a", world.leaver, INSTRUMENT)
+    await _open_socket(sio, "other", world.stayer, world.batch)
+
+    path = f"/api/workspaces/{instrument_workspace}"
+    if lost_by == "removal":
+        path += f"/members/{world.leaver.id}"
+    resp = await owner_client.delete(path)
+    assert resp.status_code == 200, resp.text
+
+    reloads = [got for got in sio.received if got[1] == "instrument_reload"]
+    assert reloads == [("sid-a", "instrument_reload", f"user-{world.leaver.id}")]
+    assert await _hears(sio, INSTRUMENT) == set()
 
 
 @pytest.mark.asyncio
@@ -358,6 +398,8 @@ async def test_a_deleted_workspace_s_rooms_are_left(owner_client, world, sio):
     resp = await owner_client.delete(f"/api/workspaces/{world.source}")
     assert resp.status_code == 200, resp.text
 
+    # No instrument's workspace, so no tab reads its instruments again.
+    assert "instrument_reload" not in {event for _, event, _ in sio.received}
     assert await _hears(sio, world.batch) == set()
     assert await _hears(sio, world.source) == set()
     assert await _hears(sio, world.target) == {"sid-b"}
@@ -397,6 +439,11 @@ async def test_a_lowered_global_role_leaves_the_instrument_s_room(
     )
     assert resp.status_code == 200, resp.text
 
+    # Its tab reads again what it may list, to ask for the rooms once more
+    # when the role is raised.
+    own_room = f"user-{world.leaver.id}"
+    for event in ("workspace_reload", "instrument_reload"):
+        assert ("sid-a", event, own_room) in sio.received
     assert await _hears(sio, INSTRUMENT) == set()
     assert await _hears(sio, world.batch) == {"sid-a"}
 
