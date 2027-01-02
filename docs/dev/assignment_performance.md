@@ -1,12 +1,13 @@
 # Assignment performance: folding a sample in and assigning a batch
 
 - **Status:** building
-- **As of:** 2027-01-01
+- **As of:** 2027-01-02
 - **Tracked in:** [Assignment speed and fold-in](https://linear.app/ultra-trace/project/assignment-speed-and-fold-in-7a4f821da666)
   (Linear, P-MAS-28 since 2026-12-14, before that the Assignment quality plan;
   MAS-1179 the first measurement, MAS-1199 the second, on
   develop after MAS-1172, and the third, after MAS-1346 (#3697); MAS-1363
-  the grid's rivals in the batch steps, section 5.2; the
+  the grid's rivals in the batch steps, section 5.2; MAS-1929 what a pass
+  rewrites in the batch peaks' records, section 10; the
   fold-in design was the Decision
   MAS-1187, decided 2026-11-24, and is section 8, MAS-1224, with its steps
   MAS-1231 to MAS-1233 and the Decision MAS-1230 on its defaults; the
@@ -1518,3 +1519,152 @@ once MAS-1231 is in.
   for the whole process only.
 - **A worker pool.** 5.1 measures what a pool could take and what it would
   hand a worker; no pool was built.
+
+## 10. Storage: what a pass rewrites
+
+### 10.1 The batch peaks' records (MAS-1929)
+
+[#4271](https://github.com/ultra-trace-systems/mascope/issues/4271) found
+that a pass updates each batch peak's row 8 to 10 times, mostly to write the
+`provenance` records again, and asked whether an unchanged record could be
+left alone (MAS-1919). This is what the updates are and how much of what they
+write is new.
+
+**How it was measured.** `storage.py` (`tooling/assignment_perf/README.md`,
+"What is on disk") on the uronium batch, on develop at `b15046896`. Three
+steps one after another on one copy: a whole pass from nothing; *again*,
+every stage from the first on a batch where nothing changed; and a fold-in,
+one more sample and its pass. The records were dumped after each. The
+counts are of rows, statements and records, so they do not depend on the
+box, and the updates counted are the database's own count to the row in all
+six steps. **Assign batch** where nothing changed runs no stage and writes
+nothing: *again* is made by asking for the first stage.
+
+**Who updates the rows.** Rows updated, N = 20 (2,855 batch peaks; 2,859
+after the fold-in), by the stage and what it was writing:
+
+| stage | what | whole | again | fold-in |
+| -- | -- | -- | -- | -- |
+| fold, or the arrival's | the consensus | 2,882 | - | 1,811 |
+| known species | its record | 15 | 15 | 15 |
+| | its version | 15 | 15 | 15 |
+| search | the names it found and its marks | 1,899 | 0 | 11 |
+| | the consensus | 1,793 | 17 | 1,170 |
+| isotope lines | the strips | 84 | 0 | 30 |
+| | the stamped lines' records | 2,117 | 2,118 | 2,122 |
+| | their version | 2,142 | 2,118 | 2,131 |
+| series | its record | 436 | 436 | 439 |
+| | its version | 436 | 435 | 438 |
+| | the consensus, and names | 42 | 0 | 15 |
+| co-variation | its three records | 2,085 | 2,085 | 2,088 |
+| | their version | 2,085 | 2,085 | 2,088 |
+| ratio stability | `continuity` | 1,963 | 2 | 1,433 |
+| batch checks | its record | 2,113 | 2,113 | 2,116 |
+| | its version | 2,113 | 2,113 | 2,116 |
+| level | the calibrated window | 2,085 | 2,085 | 2,088 |
+| | its version | 2,085 | 2,085 | 2,088 |
+| judging again, every stage | | 127 | 0 | 1 |
+| **all** | | **26,517** | **17,722** | **22,215** |
+| per batch peak | | 9.3 | 6.2 | 7.8 |
+| writing `provenance` | | 22,581 | 17,720 | 19,554 |
+
+At N = 4 it is the same picture: 9.7, 6.4 and 8.6 updates per batch peak.
+
+- **Every record is written twice.** A stage writes its records, and then
+  `batch_stages.stamp_versions` reads every row back and writes the same
+  records again with the stage's version in them. That second write is 33 %
+  of a whole pass's updates, 40 % of a fold-in's and 50 % of *again*'s. The
+  version is known before the stage runs (`batch_marks.STAGE_VERSION`), so
+  the first write could carry it.
+- The rest is about one update per recording stage, for the three quarters
+  of the batch peaks it records something on, and the consensus.
+
+**What moved in the records.** How many of each stage's records differ
+between two dumps, N = 20: as stored, and with the run ids and the version
+set aside. Setting the run ids aside alone changes nothing: the version, a
+count of the stage's runs, differs wherever the run does. *In both* is of
+the first two dumps; the fold-in's pair differs by a few.
+
+| stage | record | in both | again: as stored | again: moved | fold-in: as stored | fold-in: moved |
+| -- | -- | -- | -- | -- | -- | -- |
+| known species | `known_species` | 15 | 15 | 15 | 15 | 15 |
+| isotope lines | `diagnostic_isotopologues` | 2,063 | 2,063 | 0 | 2,064 | 1,184 |
+| | `stamped_isotopologue_of` | 56 | 56 | 0 | 56 | 45 |
+| | `merged_isotopologue_of`, `merged_isotopologues` | 56 | 0 | 0 | 20 | 20 |
+| series | `series` | 435 | 435 | 0 | 434 | 4 |
+| co-variation | `co_variation` | 1,371 | 1,371 | 0 | 1,371 | 1,270 |
+| | `flat_series` | 2,085 | 2,085 | 0 | 2,085 | 2,085 |
+| | `route_fact` | 1,371 | 1,371 | 631 | 1,371 | 934 |
+| ratio stability | `continuity` | 1,963 | 2 | 2 | 1,431 | 1,431 |
+| batch checks | `batch_checks` | 2,113 | 2,113 | 4 | 2,113 | 1,426 |
+| level | `calibrated_window` | 2,085 | 2,085 | 0 | 2,085 | 1,939 |
+| no stage | the consensus's five values and `searched_empty` | 13,855 | 34 | 34 | 3,565 | 3,565 |
+| **all** | | **27,468** | **11,630** | **686** | **16,610** | **13,918** |
+
+- **Where nothing changed, 94 % of the rewritten records are the same but
+  for their stamps.** What is left is `route_fact`'s `r` (631, by 0.003 at
+  the median and 0.04 at most) and 55 others. That `r` is read beyond the
+  batch's common trend, and 17 batch peaks' votes did move between the two
+  passes; whether those moved the trend was not traced. At N = 4 it is 24
+  of 7,927.
+- **Where a sample arrived, most of them did change**: 84 %. Nearly all of
+  it is counts and measured numbers that move with every sample
+  (`n_spectra`, `n_present`, a spread, a `z`, a line's m/z), not verdicts.
+  The series is the exception: 4 of 434.
+- **The ratio stability already does this.** It compares its record with
+  the stored one without its time stamp (`continuity._settled`) and writes
+  only what differs: 2 rows of 1,963 in *again*. The other stages compare
+  nothing. SQLAlchemy leaves out an update whose value is equal, so
+  their stamps alone are what makes every row a write.
+
+**What each cure would save**, by these counts, in rows updated at N = 20.
+The second and third count, per stage, the batch peaks with a record that
+moved between the dumps, so they are estimates:
+
+| | whole | again | fold-in |
+| -- | -- | -- | -- |
+| now | 26,517 | 17,722 | 22,215 |
+| the version in the first write | 17,641 | 8,871 | 13,339 |
+| and a record left alone where only its stamps moved | 17,641 | about 700 | about 11,200 |
+| of these, a changed record written for its numbers | - | about 650 | about 6,700 |
+
+So leaving an unchanged record alone pays where a pass is run again. For a
+fold-in, which is the case #4271 is about, the double write is the larger
+part, and what remains needs a cheaper write (a row or a column per record,
+or one write at the end of the pass), not fewer of them.
+
+**What leaving a record alone would touch.** Its version and run id would
+then be those of the pass that last changed it, and some readers compare
+them with the current ones: `batch_rejudge.series_corroborated` takes only
+the series records of the stage's version, and `batch_vetoes` holds a check
+to the run that stamped its line. Those need the stage's row
+(`batch_peak_stage`), or another mark, to say a record still stands.
+
+**Who reads whole rows.** #4271's 376 whole-row selects were those of one
+statement in the profiled pass; on this build that statement runs 363
+times, and a second form of it, joined to the members, 178 times. The
+callers of all 541, N = 20, whole pass:
+
+| function | selects | rows | reads the records |
+| -- | -- | -- | -- |
+| `batch_decisions.member_decisions` | 178 | 792 | yes |
+| `known_species.batch_species_for` | 178 | 0 | yes |
+| `batch_peaks_controller._recompute_consensus_chunk` | 66 | 9,574 | yes, and writes |
+| `batch_propagation._write_measured_members` | 40 | 27,584 | no |
+| `batch_peaks_controller.fold_sample_into_batch_peaks` | 20 | 47,382 | no |
+| `batch_untargeted._apply_search_rows` | 20 | 1,793 | no |
+| `batch_stages.stamp_versions` | 8 | 22,840 | yes, and writes |
+| `batch_known_species._load_batch` | 2 | 5,710 | yes |
+| `batch_series._write_records` | 2 | 5,710 | yes, and writes |
+| `batch_search_records.write_anchor_records` | 2 | 3,798 | yes, and writes |
+| 25 more, once each | 25 | 60,842 | 18 do |
+
+A whole pass reads 186,025 rows this way, 65 times each batch peak. 54 % of
+them (100,499) are for callers that read no record. The callers by name, and
+what each needs, are
+[#4415](https://github.com/ultra-trace-systems/mascope/issues/4415).
+
+**Not measured.** A batch whose samples have runs of their own: the demo's
+were folded without one, so the level stage states no
+`identification_level`, and such a batch has one more record per batch peak
+to write and stamp. Other batches, and TOF data. The bytes: #4271 has those.
