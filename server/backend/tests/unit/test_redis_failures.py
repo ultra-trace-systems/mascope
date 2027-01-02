@@ -186,7 +186,7 @@ async def _authenticate(monkeypatch, error: Exception) -> None:
     user = SimpleNamespace(id=1, username="someone", role_id=400)
 
     async def _validate(token):
-        return user, 1000, 2000
+        return user, 1000, 2000, "session-1"
 
     monkeypatch.setattr(service, "validate_jwt_token", _validate)
     monkeypatch.setattr(service, "hold_from_broadcasts", _noop)

@@ -39,7 +39,9 @@ async def subscribe(sid, room):
     A socket whose web session has been ended since it authenticated - the
     account's session cutoff has moved past the token's issue time, the same
     comparison the cookie strategy makes - is held to the same room, and so is
-    one whose token has expired, and a disabled account. The tab hears there
+    one a logout ended, one whose token has expired, and a disabled account.
+    When Redis cannot say whether a logout ended it, the event is dropped. The
+    tab hears there
     that its session is over, and its next REST request is refused. A socket
     already subscribed when any of this happens is evicted from its rooms by
     whatever changed the account, and one whose user loses access to a room is
@@ -83,8 +85,11 @@ async def subscribe(sid, room):
     # committed and enters the room just after eviction ran keeps that room
     # until it reconnects. The window is milliseconds; a reconnect is gated.
     if room != f"user-{user_id}" and (
-        reason := socket_hold_reason(
-            user, session.get("issued_at"), session.get("expires_at")
+        reason := await socket_hold_reason(
+            user,
+            session.get("issued_at"),
+            session.get("expires_at"),
+            session.get("session_id"),
         )
     ):
         runtime.logger.warning(

@@ -3,8 +3,8 @@ Socket.IO session management with Redis storage.
 
 Stores authentication sessions in Redis for cross-worker access.
 Each session contains user_id, username, and role_id for RBAC checks, and for
-a web session the issued_at and expires_at of the token it was authenticated
-with.
+a web session the issued_at, expires_at and session_id of the token it was
+authenticated with.
 
 Sessions persist for a configurable TTL (default 24 hours) as a safety net.
 Primary cleanup occurs on socket disconnect. TTL is refreshed on each
@@ -58,6 +58,7 @@ async def save_user_session(
     namespace: str = "/",
     issued_at: Optional[int] = None,
     expires_at: Optional[int] = None,
+    session_id: Optional[str] = None,
 ) -> None:
     """
     Save authenticated user session to Redis.
@@ -81,6 +82,10 @@ async def save_user_session(
     :param expires_at: The ``exp`` of that token: the session is signed out
         when it passes. ``None`` for a service token.
     :type expires_at: Optional[int]
+    :param session_id: What a logout ends that token's session by
+        (``api/new/auth/sessions.py``), asked about on subscribe. ``None`` for
+        a service token.
+    :type session_id: Optional[str]
     :raises SocketSessionError: If session cannot be saved to Redis
     """
     try:
@@ -91,6 +96,7 @@ async def save_user_session(
             "role_id": user.role_id,
             "issued_at": issued_at,
             "expires_at": expires_at,
+            "session_id": session_id,
         }
 
         # Store in Redis with configured TTL

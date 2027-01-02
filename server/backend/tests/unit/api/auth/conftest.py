@@ -4,6 +4,9 @@
 permit, with no database: the session maker opens nothing, and the worker's
 ``db_semaphore`` is replaced by one with a single permit, so ``locked()``
 says whether the request's session is still open.
+
+``ended_sessions`` is where a logout records the session it ended, and what
+every read of a session token asks.
 """
 
 import asyncio
@@ -13,6 +16,39 @@ from fastapi import BackgroundTasks, Depends, FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from mascope_backend import db as db_module
+from mascope_backend.socket.storage import redis_storage_client
+
+
+class EndedSessionsRedis:
+    """The Redis commands the record of ended sessions uses, over a dict.
+
+    ``expiries`` holds the lifetime each record was given. Set ``error`` and
+    every command raises it.
+    """
+
+    def __init__(self):
+        self.values: dict[str, str] = {}
+        self.expiries: dict[str, int | None] = {}
+        self.error: Exception | None = None
+
+    async def exists(self, *keys: str) -> int:
+        if self.error:
+            raise self.error
+        return sum(key in self.values for key in keys)
+
+    async def set(self, key: str, value: str, ex: int | None = None) -> bool:
+        if self.error:
+            raise self.error
+        self.values[key] = value
+        self.expiries[key] = ex
+        return True
+
+
+@pytest.fixture
+def ended_sessions(monkeypatch) -> EndedSessionsRedis:
+    stub = EndedSessionsRedis()
+    monkeypatch.setattr(redis_storage_client, "_client", stub)
+    return stub
 
 
 class _NoDatabase:

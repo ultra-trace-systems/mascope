@@ -143,9 +143,11 @@ class AuthConfig(BaseModel):
     JWT_SECRET_KEY: str = (
         jwt_secret_key  # PRIVATE_KEY used for signing and verifying JWT tokens
     )
-    # Token lifetime - 7 days in seconds (JWT expiration). The JWT is stateless
-    # and cannot be revoked server-side, so this bounds how long a stolen token
-    # or cookie stays valid. Users re-authenticate weekly.
+    # Token lifetime - 7 days in seconds (JWT expiration). The server can end a
+    # session sooner: a logout ends its own, and a password change, a disable or
+    # a sign-out-everywhere ends all of the account's (api/new/auth/sessions.py).
+    # This bounds how long a stolen cookie that none of them reached stays
+    # valid. Users re-authenticate weekly.
     JWT_EXPIRATION_SECONDS: int = 7 * 24 * 60 * 60
     JWT_AUDIENCE: list = ["mascope-users:auth"]  # Audience claim for token validation
     JWT_ALGORITHM: str = (

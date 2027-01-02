@@ -1649,7 +1649,7 @@ def guest(scratch):
 
     Made as an owner would make a colleague's account: registered with a
     temporary password, which the first sign-in replaces, and then the
-    token, minted over that sign-in's session.
+    token, minted over a second one: the change ends the session it is made in.
     """
     from mascope_sdk import MascopeClient
 
@@ -1685,7 +1685,7 @@ def guest(scratch):
             },
         )
         token = _api(
-            session,
+            _signed_in(user["data"]["email"], password),
             "POST",
             "auth/access_token/regenerate",
             json={"service_name": "mascope_sdk"},

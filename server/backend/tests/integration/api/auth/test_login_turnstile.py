@@ -129,6 +129,10 @@ class _CountingRedis:
         self.expiries[key] = seconds
         return True
 
+    async def exists(self, *keys: str) -> int:
+        # Asked of every cookie: none of these sessions was signed out.
+        return 0
+
     async def ttl(self, key: str) -> int:
         return 60
 

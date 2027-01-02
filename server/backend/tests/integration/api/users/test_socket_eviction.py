@@ -30,6 +30,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import delete
 from test_utils import captured_logs
 
+from mascope_backend.api.new.auth.backend import auth_backend_jwt
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.app.fast import fast
 from mascope_backend.db import AccessToken, User
@@ -80,7 +81,7 @@ from mascope_backend.socket.storage.config import storage_config
 ORIGINAL_PASSWORD = "nine bushels of slate"
 COMPLIANT_PASSWORD = "sixteen tonnes of quartz"
 
-#: Comfortably beyond the session cutoff's one-minute tolerance.
+#: Comfortably beyond the session cutoff's tolerance.
 LONG_AGO = timedelta(minutes=10)
 
 RESOURCE_ROOM = "some-sample-batch-id"
@@ -202,7 +203,12 @@ async def stop_renewals():
 
 async def _open_socket(sid: str, user: User, issued: datetime) -> None:
     """Connect a web socket and subscribe it to a resource and its own room."""
-    cookie = f"{auth_settings.COOKIE_NAME}={_token(user, issued)}"
+    await _connect_with(sid, user, _token(user, issued))
+
+
+async def _connect_with(sid: str, user: User, token: str) -> None:
+    """:func:`_open_socket`, with the session of ``token``."""
+    cookie = f"{auth_settings.COOKIE_NAME}={token}"
     assert await connect(sid, {"HTTP_COOKIE": cookie})
     assert await get_session_user(sid), "the socket did not authenticate"
     await subscribe(sid, RESOURCE_ROOM)
@@ -538,18 +544,19 @@ async def test_the_clear_script_notifies_nothing_when_nobody_is_held(
 
 
 @pytest.mark.asyncio
-async def test_a_password_change_keeps_the_socket_its_tolerance_keeps(person, sio):
+async def test_a_password_change_keeps_the_socket_of_a_later_session(person, sio):
     """
-    Changing one's own password evicts the old tab, not the one changing it.
+    Changing one's own password evicts the sockets of the sessions it ended.
 
-    The cutoff's one-minute tolerance keeps a session issued just before it, so
-    subscribe would still admit the fresh socket; evicting it would cut a tab
-    the REST API still serves off its rooms. The room both sockets were in stays
-    the user's for notification routing, because one socket still holds it.
+    Subscribe would still admit a socket whose session postdates the change;
+    evicting it would cut a tab the REST API serves off its rooms. The room
+    both sockets were in stays the user's for notification routing, because one
+    socket still holds it.
     """
     now = datetime.now(timezone.utc)
-    await _open_socket("sid-old", person, now - LONG_AGO)
-    await _open_socket("sid-fresh", person, now)
+    await _open_socket("sid-old", person, now - timedelta(seconds=30))
+    # Signed in after the change, which a moment ahead stands for.
+    await _open_socket("sid-fresh", person, now + timedelta(seconds=30))
 
     async with _cookie_client(_token(person, now)) as client:
         resp = await client.patch(
@@ -992,11 +999,18 @@ async def _no_retries() -> bool:
 async def test_a_logout_redis_missed_signs_the_tabs_out_once_it_answers(
     person, sio, live_rate_limiter, quick_retries
 ):
+    """Redis took the record that the session ended, and then went away."""
     await _open_socket("sid-a", person, THIS_BROWSER)
     await _open_socket("sid-b", person, THIS_BROWSER)
+    record = live_rate_limiter.set
 
-    live_rate_limiter.out_of_reach = True
-    await _logout(person, "sid-a")
+    async def record_then_go(*args, **kwargs):
+        await record(*args, **kwargs)
+        live_rate_limiter.out_of_reach = True
+
+    with patch.object(live_rate_limiter, "set", record_then_go):
+        await _logout(person, "sid-a")
+    assert live_rate_limiter.out_of_reach
     await asyncio.sleep(0.05)
     sio.leave_room.assert_not_awaited()
 
@@ -1508,6 +1522,41 @@ async def test_a_lost_eviction_is_caught_up_at_the_socket_s_renewal(
     await _until(lambda: _rooms_left("sid-a"))
 
     await _assert_evicted(sio, "sid-a", person)
+
+
+@pytest.mark.parametrize("token_id", ["an id", "no id"])
+@pytest.mark.asyncio
+async def test_a_lost_sign_out_is_caught_up_at_the_socket_s_renewal(
+    person, sio, monkeypatch, token_id
+):
+    """
+    A logout whose sockets were not signed out (the worker that kept it for
+    Redis stopped) leaves its mark in the record of ended sessions. It used to
+    leave none, and the browser's other tabs kept their rooms for days.
+    """
+    strategy = auth_backend_jwt.get_strategy()
+    if token_id == "an id":
+        token = await strategy.write_token(person)
+    else:
+        token = _token(person, datetime.now(timezone.utc))
+    await _connect_with("sid-a", person, token)
+    # Another browser of the account, which the logout does not concern.
+    await _connect_with("sid-b", person, await strategy.write_token(person))
+
+    with patch(
+        "mascope_backend.api.new.auth.login.sign_out_session", AsyncMock()
+    ) as lost:
+        async with _cookie_client(token) as client:
+            assert (await client.post("/api/auth/logout")).status_code == 204
+    lost.assert_awaited_once()
+    assert RESOURCE_ROOM in await room_tracker.socket_rooms("sid-a")
+
+    monkeypatch.setattr(storage_config, "session_renewal_interval", 0.01)
+    session_store.start_session_renewal("sid-a")
+    await _until(lambda: _rooms_left("sid-a"))
+
+    assert _left(sio, "sid-a") == {RESOURCE_ROOM, SIGNED_IN_ROOM}
+    assert _left(sio, "sid-b") == set()
 
 
 @pytest.mark.asyncio
@@ -2149,9 +2198,18 @@ async def test_a_held_account_hears_no_broadcast(person, sio, async_session_fact
 
 @pytest.mark.asyncio
 async def test_a_held_account_hears_broadcasts_once_it_changes_its_password(
-    person, sio, async_session_factory
+    person, sio, async_session_factory, monkeypatch
 ):
-    """The tab that changed the password is let back in; an older one is not."""
+    """
+    A tab whose session outlives the change is let back in; an older one is not.
+
+    Only a session opened within the cutoff's tolerance outlives it. That is a
+    second, which a slow run can spend before the change, so it is a minute here.
+    """
+    monkeypatch.setattr(
+        "mascope_backend.api.new.auth.sessions.SESSION_CUTOFF_TOLERANCE",
+        timedelta(minutes=1),
+    )
     await _hold(async_session_factory, person)
     now = datetime.now(timezone.utc)
     for sid, issued in (("sid-fresh", now), ("sid-old", now - LONG_AGO)):

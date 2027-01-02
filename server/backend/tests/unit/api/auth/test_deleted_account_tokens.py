@@ -65,7 +65,9 @@ async def test_the_user_manager_raises_a_404_for_a_missing_account():
 
 
 @pytest.mark.asyncio
-async def test_a_session_token_of_a_deleted_account_reads_as_no_session():
+async def test_a_session_token_of_a_deleted_account_reads_as_no_session(
+    ended_sessions,
+):
     strategy = get_jwt_strategy()
     manager = UserManager(_EmptyUserTable())
     assert await strategy.read_session(_session_token(), manager) is None

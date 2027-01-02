@@ -41,6 +41,9 @@ characters, must differ from your current password, and cannot be a commonly use
 password or contain your email address or user name. The rest of Mascope stays
 unavailable until you set it.
 
+Setting the password signs you out everywhere, so Mascope then asks you to sign
+in once more, with the new password.
+
 One thing to know: changing your password replaces your API access tokens. If you
 use Mascope from a Jupyter notebook or the SDK, or you have paired an instrument
 agent, you will need to generate a new token or pair again afterwards.
