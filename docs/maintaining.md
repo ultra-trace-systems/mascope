@@ -2666,7 +2666,9 @@ with the error "Interrupted: the server restarted while this run was in
 progress.", so the run no longer holds its sample against new work; re-run the
 assignment. A batch run (a pass of **Assign batch**, a rebuild, a search, an
 import of an external engine's batch result) is reset the same way, and so is
-a batch stage a pass left running, so its batch takes a new pass again. The
+a batch stage a pass left running, so its batch takes a new pass again. A run
+or a pass whose worker alone was replaced, while the backend kept serving,
+waits for that next start too ([Troubleshooting](#troubleshooting)). The
 same holds for a run or a stage that fails while Postgres refuses connections
 ("too many clients already"): the backend retries recording its end for about
 a minute, and one whose end it still cannot write stays running until that
@@ -4656,6 +4658,25 @@ and `systemctl cat mascope.service | grep WorkingDirectory` - a unit without a
 `latest` (re-run `./tooling/ubuntu.sh install` to fix it). The CLI logs a
 warning whenever it cannot resolve a version and falls back:
 `journalctl -u mascope.service | grep -i "rolling 'latest'"`.
+
+**The backend log warns that a worker was replaced.** The backend serves from
+several worker processes, and puts a new one in the place of one that is gone.
+The warning says why:
+
+- `Worker 123 died with exit code -9`: something else killed it, nearly always
+  the kernel when the machine ran out of memory, which
+  `journalctl -k | grep -i "out of memory"` on the host shows. Another code is
+  a crash of its own.
+- `Worker 123 did not answer for 60 s and was killed`: it hung, or the machine
+  has so much more work than CPUs that the worker got no turn. A worker that
+  is only busy answers well within that, so look at what else ran on the
+  machine at that time.
+
+The requests that worker was serving have failed. An assignment run or a batch
+pass it was working on still reads as running, and a batch it was matching or
+calibrating as processing, so that sample or batch takes no new work until the
+backend's next start. Once nothing else is running,
+`mascope prod restart backend`, then start that work again.
 
 **Update timer never fires / always fails.** `systemctl list-timers` to confirm
 it is enabled; `journalctl -u mascope-update.service` for the reason. Exit 2 is
