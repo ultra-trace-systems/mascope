@@ -127,6 +127,9 @@ from mascope_backend.api.new.peak_assignments.hand_lines import (
     decides_own_peak,
     link_put_back,
 )
+from mascope_backend.api.new.peak_assignments.identification_level import (
+    keep_older_scale_apart,
+)
 from mascope_backend.api.new.peak_assignments.known_species import (
     _COMMITTED,
     ALREADY,
@@ -1259,6 +1262,8 @@ def restore_row(row: Any) -> bool:
     still carries the claim and no person chose its reading since: a hand
     assignment replaces the row's reading and is left alone (MAS-874). A row
     a newer run wrote is another row, which no member of this decision links.
+    A level of an older scale is kept apart
+    (``identification_level.keep_older_scale_apart``).
 
     :return: Whether the row was put back.
     """
@@ -1268,6 +1273,7 @@ def restore_row(row: Any) -> bool:
         return False
     for key, value in before.items():
         setattr(row, key, value)
+    keep_older_scale_apart(row)
     return True
 
 

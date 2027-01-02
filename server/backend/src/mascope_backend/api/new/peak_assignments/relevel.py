@@ -31,9 +31,11 @@ from sqlalchemy import select
 
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.identification_level import (
+    BEFORE,
     IDENTIFICATION_LEVEL,
     LEVEL_SUMMARY,
     level_rows,
+    of_an_older_scale,
 )
 from mascope_backend.api.new.peak_assignments.level_inputs import run_facts
 from mascope_backend.api.new.peak_assignments.level_rules import (
@@ -44,10 +46,6 @@ from mascope_backend.api.new.peak_assignments.level_rules import (
 from mascope_backend.api.new.peak_assignments.row_terms import LEVEL_SPACE_KEY
 from mascope_backend.db import IonizationMechanism, PeakAssignment, PeakAssignmentRun
 
-
-#: Where a row keeps the level its run stated on an older scale, beside the
-#: one this build derives, so nothing a run stated is lost.
-BEFORE = "identification_level_before"
 
 #: The run statuses whose rows a re-level reads: a run that completed.
 COMPLETED = "completed"
@@ -110,7 +108,7 @@ def relevel_rows(
     summary = level_rows(rows, run, options=options)
     for row in rows:
         record = before.get(id(row))
-        if record is not None and record.get("rules_version") is None:
+        if of_an_older_scale(record):
             # A level of the scale before peaky's: kept apart, never relabelled.
             row["provenance"][BEFORE] = record
     return summary
