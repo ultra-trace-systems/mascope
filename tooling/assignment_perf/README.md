@@ -206,6 +206,35 @@ $S keys batch_peak_run summary --path stages.outcomes.data
 $S keys batch_peak provenance --path batch_checks
 ```
 
+The batch peak table is the one a pass writes over and over. `touches` runs
+a pass as `perf.py` does, counting the rows each stage updates and the whole
+rows it selects, by the function that asked; `records` dumps every batch
+peak's records (the keys of `provenance`, and `continuity`), and `moved`
+says how many differ between two dumps:
+
+```sh
+$S touches whole $B whole.json         # Assign batch, from nothing
+$S records $B after-whole.json
+$S touches again $B again.json         # every stage again, nothing changed
+$S records $B after-again.json
+$S touches foldin $B foldin.json       # one held sample arrives, and its pass
+$S records $B after-foldin.json
+$S moved after-whole.json after-again.json
+$S moved after-again.json after-foldin.json
+$S touches table whole.json            # prints a saved run's tables again
+```
+
+- Every stage stamps its record with the run's id and with its version, a
+  count of the stage's runs. So `moved` counts three times: as stored,
+  without the run ids, and without the version too. The last is what the
+  stage read or decided differently; its fields are named, most moved
+  first, with `[]` for a list's items.
+- `again` starts at the first stage without folding. **Assign batch** on a
+  batch where nothing changed has no stage to run and writes nothing.
+- The counts are of statements and rows, so they do not depend on the box's
+  load. An update the database makes itself, for a foreign key, is in
+  `diff` and not here.
+
 The sizes are of the run's own database. Postgres reuses the space a
 vacuum frees but does not hand it back, so a table's size is the most it
 has needed, not what its rows need now; the counters are since the

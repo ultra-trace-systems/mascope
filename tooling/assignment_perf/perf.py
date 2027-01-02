@@ -758,15 +758,21 @@ async def _batch_size(sample_batch_id: str) -> int:
 PASS_DONE = "success"
 
 
-async def run_pass(sample_batch_id: str, fold: str) -> dict:
-    """One pass of the batch stages, timed as one step. Its stages are read
+async def run_pass(
+    sample_batch_id: str, fold: str, from_stage: Optional[str] = None
+) -> dict:
+    """One pass of the batch stages, timed as one step, from ``from_stage``
+    or from the first stage that is not current. Its stages are read
     from the run it opened: a pass that opened none has no stages of its own."""
     from mascope_backend.api.new.peak_assignments import batch_stages
 
     before, _ = await newest_pass(sample_batch_id)
     with METER.scope("step", "pass", fold=fold) as scope:
         outcome = await batch_stages.assign_batch(
-            sample_batch_id, fold=fold, independent_transaction=True
+            sample_batch_id,
+            from_stage=from_stage,
+            fold=fold,
+            independent_transaction=True,
         )
         scope.meta["status"] = outcome.get("status")
     run_id, summary = await newest_pass(sample_batch_id)
