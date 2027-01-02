@@ -55,12 +55,15 @@ status given to a batch, stays. A batch that was ``processing`` stays at
 ``rematch``: the run that held it may have ended since, and would not release
 it again. What is only a cache is made again on request, and is not put back.
 
-Another detection of the file can have waited for this one, and it removes
-the matches and writes its store once its peaks are detected. The put-back
-does not wait for it, as it would then undo that. The one exception is the
-recorded decision of a file with no peak store, which the other detection
-reads as it begins: that is put back once it has ended, if there is still no
-store.
+It is put back before the file's detection lock is let go (the
+``on_failure`` of ``compute_peaks``; an empty store is written under the lock
+the same way). Another detection of the file, such as *Detect peaks*, takes no
+claim and can be waiting for that lock. It removes the matches and writes its
+store once its peaks are detected, and a put-back that came later would undo
+that. The lock also covers ``.props``: a detection, a weak-peak reflag and the
+apply of an m/z calibration write theirs under it, so none is lost between the
+put-back's read and its write. A rebuild of a stale peak
+store puts back the same way (:class:`PutBack`).
 
 **It holds the file's processing claim.** A run of the pipeline makes and
 matches the file's samples and writes its stream rows, and would do so on
@@ -508,9 +511,9 @@ async def _release(claim: HeldClaim) -> None:
 def _only_conversion(filename: str) -> Iterator[None]:
     """Hold a file for one conversion at a time, in whichever process.
 
-    The detection lock does not cover it: a conversion puts back what it
-    changed after its detection has let go of that, and would put it back
-    over another conversion's changes.
+    The detection lock does not cover it: a conversion drops the cached sum
+    signals before its detection takes that, and writes the stream rows and
+    the TIC after its detection has let go of it.
 
     :raises NotConvertible: When another conversion holds the file. It is not
         waited for, as it does the same work.
@@ -539,11 +542,7 @@ async def _convert(reading: Reading) -> Converted:
     outcome, functions, fitted = await _instrument_functions(reading)
 
     change = _Change(reading, outcome, fitted)
-    try:
-        await _write_store(filename, outcome, functions, change.make)
-    except Exception as error:
-        await change.put_back(error)
-        raise
+    await _write_store(filename, outcome, functions, change.make, change.put_back)
     await change.settle()
 
     try:
@@ -607,12 +606,19 @@ async def _write_store(
     outcome: str,
     functions: tuple | None,
     before_write: Callable[[], Awaitable[None]],
+    on_failure: Callable[[Exception], Awaitable[None]],
 ) -> None:
     """Write a file's peak store as its conversion does, and await
-    ``before_write`` first, once its peaks are detected."""
+    ``before_write`` first, once its peaks are detected. When that or the
+    write fails, await ``on_failure`` with the error. Both run under the
+    file's detection lock."""
     if outcome == PEAKS:
         await rebuild._detect_and_write(
-            filename, functions, before_write, per_stream=composites_scan_streams()
+            filename,
+            functions,
+            before_write,
+            per_stream=composites_scan_streams(),
+            on_failure=on_failure,
         )
         return
 
@@ -623,8 +629,12 @@ async def _write_store(
     def write_empty() -> None:
         # Under the lock a detection holds, as an m/z calibration waits for it
         with m_io.zarr_write_lock(m_io.peak_detection_lock_path(filename)):
-            asyncio.run_coroutine_threadsafe(before_write(), loop).result()
-            write_empty_peak_timeseries(filename, scan_type=scan_type)
+            try:
+                asyncio.run_coroutine_threadsafe(before_write(), loop).result()
+                write_empty_peak_timeseries(filename, scan_type=scan_type)
+            except Exception as error:
+                asyncio.run_coroutine_threadsafe(on_failure(error), loop).result()
+                raise
 
     await asyncio.to_thread(write_empty)
 
@@ -634,7 +644,7 @@ async def _write_store(
 
 @dataclass(frozen=True)
 class _Before:
-    """What a conversion changes before the store is written, as it was."""
+    """What is changed before the store is written, as it was."""
 
     props: dict
     #: The row's columns, :data:`ROW_FIELDS` and ``instrument_function_id``.
@@ -650,22 +660,23 @@ class _Before:
     had_ms2_store: bool
 
 
-class _Change:
-    """The steps between a file's detected peaks and its new peak store.
+class PutBack:
+    """What is changed of a file before its new peak store is written, and how
+    it is put back when one of the steps, or the write, fails.
 
-    :param reading: The file as it was read again.
-    :param outcome: How it is converted.
-    :param fitted: The peak shape and resolution coefficients of an
-        instrument function fitted for it, None where none was.
+    For a conversion of the file (:class:`_Change`) and for a rebuild of its
+    peak store (``db.scripts.rebuild_stale_peak_stores``). Recorded, changed
+    and put back under the file's detection lock.
+
+    :param sample_file_id: The file.
+    :param filename: Its stored name.
     """
 
-    def __init__(self, reading: Reading, outcome: str, fitted: tuple | None):
-        self.reading = reading
-        self.outcome = outcome
-        self.fitted = fitted
-        #: The file's samples when the steps ran: a copy can have been made
-        #: while its peaks were detected.
-        self.samples: list[FileSample] = []
+    def __init__(self, sample_file_id: str, filename: str):
+        self.sample_file_id = sample_file_id
+        self.filename = filename
+        self._item_ids: list[str] = []
+        self._batch_ids: list[str] = []
         self._before: _Before | None = None
         # What was written, and the steps begun: only those are put back. One
         # not begun has changed nothing, and what differs is someone else's.
@@ -674,52 +685,26 @@ class _Change:
         self._function_id: str | None = None
         self._begun: set[str] = set()
 
-    async def make(self) -> None:
-        """Take every step, after recording what each of them changes."""
-        file_id, filename = self.reading.sample_file_id, self.reading.filename
-        self.samples = await samples_of(file_id)
+    async def record(self, item_ids: list[str], batch_ids: list[str]) -> None:
+        """Record the file as it is, before the first step.
+
+        :param item_ids: The samples whose matches will be removed.
+        :param batch_ids: The batches that will be set to ``rematch``.
+        """
+        self._item_ids, self._batch_ids = item_ids, batch_ids
         self._before = await self._record()
 
-        # Read under the detection lock, so no calibration comes between
-        calibrated = _is_calibrated(self._before.props)
-        kept = CALIBRATED_FIELDS if calibrated else ()
-        props = {**self.reading.fields, "instrument_type": ORBITRAP}
-        self._props = {name: value for name, value in props.items() if name not in kept}
-        await asyncio.to_thread(m_io.update_props, filename, self._props)
-        await self._write_row(
-            {name: props[name] for name in ROW_FIELDS if name not in kept}
-        )
-        self._begun.add("tic")
-        await self.refresh_tic()
-        self._begun.add("ms2")
-        await self._write_ms2()
-        if self.samples:
-            self._begun.add("statuses")
-            await rebuild._queue_rematch(batches_of(self.samples))
-            self._begun.add("matches")
-            await rebuild._remove_matches(
-                [sample.sample_item_id for sample in self.samples]
-            )
-
-    async def refresh_tic(self) -> None:
-        """Read the samples' TIC again, but for a polarity the file no
-        longer has: it holds no scan to read one from."""
-        gone = {
-            sample.polarity
-            for sample in self.samples
-            if not _has_polarity(self.reading.read.polarity, sample.polarity)
-        }
-        await rebuild._refresh_tic(
-            self.reading.sample_file_id, self.reading.filename, skip=gone
-        )
+    def begin(self, step: str) -> None:
+        """Say that a step begins: ``tic``, ``ms2``, ``statuses`` or
+        ``matches``."""
+        self._begun.add(step)
 
     async def _record(self) -> _Before:
-        file_id, filename = self.reading.sample_file_id, self.reading.filename
-        item_ids = [sample.sample_item_id for sample in self.samples]
+        file_id, filename = self.sample_file_id, self.filename
         async with async_session() as session:
             row = await session.get(SampleFile, file_id)
             if row is None:
-                raise NotConvertible("it was deleted while it was being converted")
+                raise NotConvertible("it was deleted while its peaks were detected")
             columns = {
                 name: getattr(row, name)
                 for name in (*ROW_FIELDS, "instrument_function_id")
@@ -738,7 +723,7 @@ class _Change:
                 (
                     await session.execute(
                         select(SampleBatch.sample_batch_id, SampleBatch.status).where(
-                            SampleBatch.sample_batch_id.in_(batches_of(self.samples))
+                            SampleBatch.sample_batch_id.in_(self._batch_ids)
                         )
                     )
                 ).all()
@@ -746,7 +731,9 @@ class _Change:
             matches = [
                 (
                     table,
-                    await _rows(session, table, table.c.sample_item_id.in_(item_ids)),
+                    await _rows(
+                        session, table, table.c.sample_item_id.in_(self._item_ids)
+                    ),
                 )
                 for table in _MATCH_TABLES
             ]
@@ -764,55 +751,10 @@ class _Change:
             had_ms2_store=await asyncio.to_thread(_copy_ms2_store, filename),
         )
 
-    async def _write_row(self, columns: dict[str, Any]) -> None:
-        """Write the row's columns, with the id of a function fitted for the
-        file. One with no MS1 scan has none, as at conversion."""
-        async with async_session() as session:
-            row = await session.get(SampleFile, self.reading.sample_file_id)
-            if row is None:
-                raise NotConvertible("it was deleted while it was being converted")
-            function_id = None
-            if self.fitted is not None:
-                peakshape, coefficients = self.fitted
-                function_id = gen_id(32)
-                session.add(
-                    InstrumentFunction(
-                        instrument_function_id=function_id,
-                        instrument=row.instrument,
-                        instrument_id=await instrument_id_for(session, row.instrument),
-                        method_file=columns["method_file"],
-                        datetime_utc=row.datetime_utc,
-                        peakshape=peakshape.model_dump(),
-                        resolution_function=coefficients,
-                    )
-                )
-                await session.flush()
-            if self.fitted is not None or self.outcome == NO_MS1_SCANS:
-                columns = {**columns, "instrument_function_id": function_id}
-            # Through the ORM: assigning the range sets the row's m/z bounds
-            for name, value in columns.items():
-                setattr(row, name, value)
-            await session.commit()
-        self._row, self._function_id = columns, function_id
-
-    async def _write_ms2(self) -> None:
-        """Write the file's MS2 store by its new census, or remove it, and
-        list its groups."""
-        filename = self.reading.filename
-        try:
-            await asyncio.to_thread(m_ms2_store.refresh_ms2_store, filename)
-        except Exception:
-            # As at conversion. The store it has is the old conversion's.
-            runtime.logger.exception(
-                f"Could not write the MS2 store of {filename}; its MS2 routes "
-                "read the raw file"
-            )
-            await asyncio.to_thread(m_ms2_store.remove_ms2_store, filename)
-        await write_ms2_inventory(self.reading.sample_file_id, filename)
-
     async def put_back(self, error: Exception) -> None:
         """Put back what the steps changed, after ``error`` stopped them or
-        the write of the store.
+        the write of the store. Under the file's detection lock, which the
+        caller holds and nothing here may take.
 
         :raises NotPutBack: When not all of it could be.
         """
@@ -820,11 +762,6 @@ class _Change:
         if before is None:  # nothing was changed yet
             await self.settle()
             return
-        # Another detection can have waited for this one to end. It removes
-        # the matches and writes its store once its peaks are detected, and
-        # nothing may be put back over that. So nothing here waits for it,
-        # except the decision of a file with no store. The rows come first,
-        # as they wait for none of the file's locks.
         # Each on its own: a full disk is no reason to leave the samples
         # without their matches
         failures = []
@@ -836,7 +773,7 @@ class _Change:
                 await put_back
             except Exception as failure:
                 runtime.logger.opt(exception=failure).info(
-                    f"Could not put back the {what} of {self.reading.filename}"
+                    f"Could not put back the {what} of {self.filename}"
                 )
                 failures.append(f"its {what} ({failure})")
         if failures:
@@ -848,7 +785,7 @@ class _Change:
 
     def _put_back_files(self, before: _Before) -> None:
         """Put back the MS2 store and the props."""
-        filename = self.reading.filename
+        filename = self.filename
         if "ms2" in self._begun:
             path = m_ms2_store.store_path(filename)
             with m_io.zarr_write_lock(path):
@@ -856,37 +793,20 @@ class _Change:
                 if before.had_ms2_store:
                     os.replace(_ms2_copy(filename), path)
 
-        names = list(self._props)
+        # ``compute_peaks`` puts back the decision it recorded, except in a
+        # file with no store, whose first store is to follow it. That one is
+        # not written, so the decision goes back here.
+        names = [*self._props, PER_STREAM_PROP]
         if "ms2" in self._begun:
             names.append("ms2_store")
-        # An m/z calibration can have waited for the detection to end. One
-        # that got in between the read and the write would be lost from the
-        # props, and the axes it moved would stay moved. It writes them under
-        # this lock, and under the detection's. That one could be held by
-        # another detection, which would be waited for.
-        with m_io.zarr_write_lock(m_io.mz_calibration_lock_path(filename)):
-            _put_back_props(filename, before.props, names)
-
-        # ``compute_peaks`` puts back the decision it recorded, except in a
-        # file with no store, whose first store is to follow it. Another
-        # detection of such a file reads it as it begins, and can write that
-        # store by it. So this one thing does wait for that detection, and is
-        # put back only if there is still no store.
-        store = m_name.filename_to_zarr_path(filename, "peak_timeseries")
-        if os.path.exists(store):
-            return
-        with m_io.zarr_write_lock(m_io.peak_detection_lock_path(filename)):
-            if not os.path.exists(store):
-                _put_back_props(filename, before.props, [PER_STREAM_PROP])
+        _put_back_props(filename, before.props, names)
 
     async def _put_back_rows(self, before: _Before) -> None:
         """Put back the rows, in one transaction."""
-        file_id = self.reading.sample_file_id
+        file_id = self.sample_file_id
         async with async_session() as session:
             if "matches" in self._begun:
-                await acquire_match_write_locks(
-                    session, [sample.sample_item_id for sample in self.samples]
-                )
+                await acquire_match_write_locks(session, self._item_ids)
             row = await session.get(SampleFile, file_id, with_for_update=True)
             if row is None:
                 return  # deleted since, and all of this with it
@@ -940,12 +860,115 @@ class _Change:
 
     async def settle(self) -> None:
         """Drop the copy of the MS2 store, once it is not to be put back."""
-        copy = _ms2_copy(self.reading.filename)
+        copy = _ms2_copy(self.filename)
         try:
             await asyncio.to_thread(m_io.remove_path, copy)
         except OSError:
             # Nothing reads it, and the file's next conversion removes it
             runtime.logger.opt(exception=True).info(f"Could not remove {copy}")
+
+
+class _Change(PutBack):
+    """The steps between a file's detected peaks and its new peak store.
+
+    :param reading: The file as it was read again.
+    :param outcome: How it is converted.
+    :param fitted: The peak shape and resolution coefficients of an
+        instrument function fitted for it, None where none was.
+    """
+
+    def __init__(self, reading: Reading, outcome: str, fitted: tuple | None):
+        super().__init__(reading.sample_file_id, reading.filename)
+        self.reading = reading
+        self.outcome = outcome
+        self.fitted = fitted
+        #: The file's samples when the steps ran: a copy can have been made
+        #: while its peaks were detected.
+        self.samples: list[FileSample] = []
+
+    async def make(self) -> None:
+        """Take every step, after recording what each of them changes."""
+        self.samples = await samples_of(self.sample_file_id)
+        item_ids = [sample.sample_item_id for sample in self.samples]
+        batch_ids = batches_of(self.samples)
+        await self.record(item_ids, batch_ids)
+
+        # Read under the detection lock, so no calibration comes between
+        calibrated = _is_calibrated(self._before.props)
+        kept = CALIBRATED_FIELDS if calibrated else ()
+        props = {**self.reading.fields, "instrument_type": ORBITRAP}
+        self._props = {name: value for name, value in props.items() if name not in kept}
+        await asyncio.to_thread(m_io.update_props, self.filename, self._props)
+        await self._write_row(
+            {name: props[name] for name in ROW_FIELDS if name not in kept}
+        )
+        self.begin("tic")
+        await self.refresh_tic()
+        self.begin("ms2")
+        await self._write_ms2()
+        if self.samples:
+            self.begin("statuses")
+            await rebuild._queue_rematch(batch_ids)
+            self.begin("matches")
+            await rebuild._remove_matches(item_ids)
+
+    async def refresh_tic(self) -> None:
+        """Read the samples' TIC again, but for a polarity the file no
+        longer has: it holds no scan to read one from."""
+        gone = {
+            sample.polarity
+            for sample in self.samples
+            if not _has_polarity(self.reading.read.polarity, sample.polarity)
+        }
+        await rebuild._refresh_tic(
+            self.reading.sample_file_id, self.reading.filename, skip=gone
+        )
+
+    async def _write_row(self, columns: dict[str, Any]) -> None:
+        """Write the row's columns, with the id of a function fitted for the
+        file. One with no MS1 scan has none, as at conversion."""
+        async with async_session() as session:
+            row = await session.get(SampleFile, self.reading.sample_file_id)
+            if row is None:
+                raise NotConvertible("it was deleted while it was being converted")
+            function_id = None
+            if self.fitted is not None:
+                peakshape, coefficients = self.fitted
+                function_id = gen_id(32)
+                session.add(
+                    InstrumentFunction(
+                        instrument_function_id=function_id,
+                        instrument=row.instrument,
+                        instrument_id=await instrument_id_for(session, row.instrument),
+                        method_file=columns["method_file"],
+                        datetime_utc=row.datetime_utc,
+                        peakshape=peakshape.model_dump(),
+                        resolution_function=coefficients,
+                    )
+                )
+                await session.flush()
+            if self.fitted is not None or self.outcome == NO_MS1_SCANS:
+                columns = {**columns, "instrument_function_id": function_id}
+            # Through the ORM: assigning the range sets the row's m/z bounds
+            for name, value in columns.items():
+                setattr(row, name, value)
+            await session.commit()
+        self._row, self._function_id = columns, function_id
+
+    async def _write_ms2(self) -> None:
+        """Write the file's MS2 store by its new census, or remove it, and
+        list its groups."""
+        filename = self.reading.filename
+        try:
+            await asyncio.to_thread(m_ms2_store.refresh_ms2_store, filename)
+        except Exception:
+            # As at conversion. The store it has is the old conversion's.
+            runtime.logger.exception(
+                f"Could not write the MS2 store of {filename}; its MS2 routes "
+                "read the raw file"
+            )
+            await asyncio.to_thread(m_ms2_store.remove_ms2_store, filename)
+        await write_ms2_inventory(self.reading.sample_file_id, filename)
 
 
 def _put_back_props(filename: str, before: dict, names: list[str]) -> None:

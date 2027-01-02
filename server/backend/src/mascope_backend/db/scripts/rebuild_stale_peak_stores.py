@@ -50,6 +50,12 @@ file that needs it:
   it again. A file whose instrument configuration cannot be read, or whose
   detection fails, fails before any of this: its batches and matches are
   left as they were, however many runs fail on it.
+- **A failure in those steps, or in the write of the store, puts back what
+  they changed**, before the file's detection lock is let go (the
+  ``on_failure`` of ``compute_peaks``), as a failed conversion of the file
+  does (``file_converter.reconvert.PutBack``). So a *Detect peaks* waiting
+  for the lock begins on the file as it was, and nothing is put back over
+  what it writes.
 - **It holds the file's processing claim** while it rebuilds it, the claim
   that Re-process and the pipeline's own starts take
   (``process.status.claim_keeping_status``): neither starts on the file
@@ -407,10 +413,24 @@ class Steps:
     refresh_ms2: Callable[[str, str], Awaitable[bool]] | None = None
     #: Detects a file's peaks again and writes its store, by file name,
     #: awaiting the second argument between the two: the steps above, which
-    #: are for a file whose peaks could be detected.
-    rebuild: Callable[[str, Callable[[], Awaitable[None]]], Awaitable[None]] | None = (
-        None
-    )
+    #: are for a file whose peaks could be detected. When they or the write
+    #: fail, it awaits the third with the error, None where there is nothing
+    #: to put back.
+    rebuild: (
+        Callable[
+            [
+                str,
+                Callable[[], Awaitable[None]],
+                Callable[[Exception], Awaitable[None]] | None,
+            ],
+            Awaitable[None],
+        ]
+        | None
+    ) = None
+    #: Makes what records a file as it is before the steps above change it,
+    #: and puts that back, by file id and name
+    #: (``file_converter.reconvert.PutBack``).
+    put_back: Callable[[str, str], Any] | None = None
     #: The check, asked again once the store is written.
     check_one: Callable[[str], Checked] | None = None
     #: Takes a file's processing claim, by its id: the claim, or None for a
@@ -584,6 +604,19 @@ async def _rebuild_one(
         f"{len(samples)} sample(s), {len(batches)} batch(es)"
     )
     if not dry_run:
+        before = (
+            None
+            if steps.put_back is None
+            else steps.put_back(candidate["sample_file_id"], filename)
+        )
+
+        # What the steps wrote again, counted once the rebuild has worked: a
+        # failed one is put back
+        written: Counter = Counter()
+
+        def begin(step: str) -> None:
+            if before is not None:
+                before.begin(step)
 
         async def reset(
             file_id=candidate["sample_file_id"],
@@ -595,19 +628,28 @@ async def _rebuild_one(
             # a file whose detection fails keeps its batches and its
             # matches. The resets come last, after the steps that read
             # the file again and can fail on it too.
+            if before is not None:
+                await before.record(samples, batches)
             if steps.refresh_tic is not None:
-                counts["tic_items"] += await steps.refresh_tic(file_id, filename)
-            if steps.refresh_ms2 is not None and await steps.refresh_ms2(
-                file_id, filename
-            ):
-                counts["ms2_stores"] += 1
+                begin("tic")
+                written["tic_items"] = await steps.refresh_tic(file_id, filename)
+            if steps.refresh_ms2 is not None:
+                begin("ms2")
+                if await steps.refresh_ms2(file_id, filename):
+                    written["ms2_stores"] = 1
             if batches and steps.queue_rematch is not None:
+                begin("statuses")
                 await steps.queue_rematch(batches)
             if samples and steps.remove_matches is not None:
+                begin("matches")
                 await steps.remove_matches(samples)
 
         try:
-            await steps.rebuild(filename, reset)
+            await steps.rebuild(
+                filename, reset, None if before is None else before.put_back
+            )
+            if before is not None:
+                await before.settle()
         except Exception as exc:  # noqa: BLE001 - one file, never the run
             counts["failed"] += 1
             outcome.failed.append(filename)
@@ -615,6 +657,7 @@ async def _rebuild_one(
                 f"  {filename}: could not be rebuilt; the next run tries again"
             )
             return
+        counts.update(written)
         if steps.check_one is not None:
             try:
                 again = await asyncio.to_thread(steps.check_one, filename)
@@ -809,20 +852,35 @@ async def _refresh_ms2(sample_file_id: str, filename: str) -> bool:
     return True
 
 
-async def _rebuild(filename: str, before_write: Callable[[], Awaitable[None]]) -> None:
+def _put_back(sample_file_id: str, filename: str) -> Any:
+    """What puts a file back when its rebuild fails, as a failed conversion
+    of it does."""
+    from mascope_backend.file_converter.reconvert import PutBack
+
+    return PutBack(sample_file_id, filename)
+
+
+async def _rebuild(
+    filename: str,
+    before_write: Callable[[], Awaitable[None]],
+    on_failure: Callable[[Exception], Awaitable[None]] | None = None,
+) -> None:
     """Detect a file's peaks again and write its store, as *Detect peaks*
     does: by the decision its props record, on the calibration it has.
 
     :param before_write: Awaited once the peaks are detected, before the
         store is written; not at all when the file's instrument
         configuration cannot be read or its detection fails.
+    :param on_failure: See :func:`_detect_and_write`.
     """
     from mascope_backend.api.new.instrument_configs.lib import (
         read_instrument_functions,
     )
 
     instrument_functions = await read_instrument_functions(filename=filename)
-    await _detect_and_write(filename, instrument_functions, before_write)
+    await _detect_and_write(
+        filename, instrument_functions, before_write, on_failure=on_failure
+    )
 
 
 async def _detect_and_write(
@@ -830,6 +888,7 @@ async def _detect_and_write(
     instrument_functions: tuple,
     before_write: Callable[[], Awaitable[None]],
     per_stream: bool | None = None,
+    on_failure: Callable[[Exception], Awaitable[None]] | None = None,
 ) -> None:
     """Detect a file's peaks in a thread of its own, await ``before_write``
     on this loop once they are detected, and write the store.
@@ -841,6 +900,8 @@ async def _detect_and_write(
     :param per_stream: The decision to detect them by, and record
         (``mascope_signal.peak.compute_peaks``). None, as a rebuild asks,
         goes by the one the file's ``.props`` records.
+    :param on_failure: Awaited on this loop with the error when
+        ``before_write`` or the write fails, inside the detection lock too.
     """
     from mascope_signal.peak import compute_peaks
 
@@ -849,12 +910,16 @@ async def _detect_and_write(
     def in_loop() -> None:
         asyncio.run_coroutine_threadsafe(before_write(), loop).result()
 
+    def failed(error: Exception) -> None:
+        asyncio.run_coroutine_threadsafe(on_failure(error), loop).result()
+
     await asyncio.to_thread(
         compute_peaks,
         filename,
         instrument_functions,
         per_stream=per_stream,
         before_write=in_loop,
+        on_failure=None if on_failure is None else failed,
     )
 
 
@@ -922,6 +987,24 @@ def _counts_line(found: Counter) -> str:
     )
 
 
+def _steps(dry_run: bool) -> Steps:
+    """The steps of a run, against the database and the filestore."""
+    if dry_run:
+        return Steps(samples_of=_samples_of)
+    return Steps(
+        samples_of=_samples_of,
+        queue_rematch=_queue_rematch,
+        remove_matches=_remove_matches,
+        refresh_tic=_refresh_tic,
+        refresh_ms2=_refresh_ms2,
+        rebuild=_rebuild,
+        put_back=_put_back,
+        check_one=check,
+        claim=_claim,
+        release=_release,
+    )
+
+
 async def run() -> None:
     """Find the raw Orbitrap stores their files no longer read back, and
     rebuild them."""
@@ -936,22 +1019,8 @@ async def run() -> None:
         return
     runtime.logger.info(f"Orbitrap files: {len(candidates)}")
 
-    if dry_run:
-        steps = Steps(samples_of=_samples_of)
-    else:
-        steps = Steps(
-            samples_of=_samples_of,
-            queue_rematch=_queue_rematch,
-            remove_matches=_remove_matches,
-            refresh_tic=_refresh_tic,
-            refresh_ms2=_refresh_ms2,
-            rebuild=_rebuild,
-            check_one=check,
-            claim=_claim,
-            release=_release,
-        )
     outcome, counts = await find_and_rebuild(
-        candidates, _is_raw, check, steps, limit, uncounted
+        candidates, _is_raw, check, _steps(dry_run), limit, uncounted
     )
     done = outcome.counts
 

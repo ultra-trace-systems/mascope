@@ -92,6 +92,7 @@ async def _reconvert():
         reconvert.PEAKS,
         (),
         lambda: reconvert.rebuild._remove_matches(SAMPLES),
+        on_failure=AsyncMock(),
     )
 
 

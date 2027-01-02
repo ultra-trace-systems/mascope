@@ -448,7 +448,7 @@ def _real_steps(rebuilt, during=None):
         meanwhile. What it raises fails the detection.
     """
 
-    async def rebuild(filename, before_write):
+    async def rebuild(filename, before_write, on_failure=None):
         if during is not None:
             await during()
         # The detection succeeds, then the steps run before the store is

@@ -148,7 +148,7 @@ def test_a_run_rebuilds_the_stale_file_and_reports_it(acquire, instrument_functi
     async def samples_of(sample_file_id):
         return ["item-1", "item-2"], ["batch-1"]
 
-    async def rebuild(filename, before_write):
+    async def rebuild(filename, before_write, on_failure=None):
         """The script's rebuild but for the instrument functions, which the
         database would hold."""
         await script._detect_and_write(filename, instrument_functions, before_write)
@@ -267,3 +267,100 @@ def test_a_before_write_that_fails_records_no_new_decision(
         )
 
     assert m_io.read_props(SAMPLE_FILENAME)[m_peak.PER_STREAM_PROP] is True
+
+
+# --- a failure, told to the caller before the lock is let go --------------------
+
+
+def _lock_is_free() -> bool:
+    """Whether another detection of the file could begin now."""
+    lock = m_io.get_zarr_write_lock(m_io.peak_detection_lock_path(SAMPLE_FILENAME))
+    if free := lock.acquire(blocking=False):
+        lock.release()
+    return free
+
+
+@pytest.mark.parametrize("fails", ["before_write", "write"])
+def test_a_failure_is_told_under_the_detection_lock(
+    acquire, instrument_functions, monkeypatch, fails
+):
+    """``on_failure`` of a detection whose ``before_write`` or whose write
+    fails: a caller that puts back there is done before a waiting detection
+    begins. By then the file's own decision is recorded again."""
+    acquire(SCANS)
+    m_peak.compute_peaks(SAMPLE_FILENAME, instrument_functions)
+    m_io.update_props(SAMPLE_FILENAME, {m_peak.PER_STREAM_PROP: True})
+    error = OSError("broken on purpose")
+    told = []
+
+    def fail(*_args, **_kwargs):
+        raise error
+
+    def on_failure(raised):
+        recorded = m_io.read_props(SAMPLE_FILENAME)[m_peak.PER_STREAM_PROP]
+        told.append((raised, _lock_is_free(), recorded))
+
+    if fails == "write":
+        monkeypatch.setattr(m_io, "write_peaks", fail)
+
+    with pytest.raises(OSError, match="broken on purpose"):
+        m_peak.compute_peaks(
+            SAMPLE_FILENAME,
+            instrument_functions,
+            per_stream=False,
+            before_write=fail if fails == "before_write" else None,
+            on_failure=on_failure,
+        )
+
+    assert told == [(error, False, True)]
+    assert _lock_is_free()
+
+
+def test_what_the_failure_s_callback_raises_is_raised(acquire, instrument_functions):
+    acquire(SCANS)
+
+    def refuse():
+        raise OSError("broken on purpose")
+
+    def on_failure(_error):
+        raise RuntimeError("could not be put back")
+
+    with pytest.raises(RuntimeError, match="could not be put back"):
+        m_peak.compute_peaks(
+            SAMPLE_FILENAME,
+            instrument_functions,
+            before_write=refuse,
+            on_failure=on_failure,
+        )
+
+
+@pytest.mark.parametrize("ends", ["written", "kept", "not detected"])
+def test_no_failure_is_told_of_where_nothing_was_changed(
+    acquire, instrument_functions, monkeypatch, ends
+):
+    """A store that is written, one ``write_if`` keeps, and a detection that
+    fails: ``before_write`` was not called, or nothing failed after it."""
+    acquire(SCANS)
+    told = []
+
+    def detect():
+        m_peak.compute_peaks(
+            SAMPLE_FILENAME,
+            instrument_functions,
+            write_if=lambda _found: ends != "kept",
+            on_failure=told.append,
+        )
+
+    if ends == "not detected":
+
+        class Failing:
+            async def detect_peaks(self, progress_callback=None):
+                raise ValueError("no peaks can be detected on this file")
+
+        monkeypatch.setattr(m_peak, "get_peak_detector", lambda *_: Failing())
+        with pytest.raises(ValueError, match="no peaks"):
+            detect()
+    else:
+        detect()
+
+    assert told == []
