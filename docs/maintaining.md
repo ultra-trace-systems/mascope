@@ -541,9 +541,9 @@ not wait for the frontend, and you check the site yourself.
 
 A release tag such as `v1.18.3` can be moved to another image after the release
 was built. A release's manifest therefore names the digest of each image it
-pushed, and every update to that release, by hand or by the timer, compares the
-images it pulled with those digests before it recreates any container. An image
-with another digest stops the update:
+pushed. Every `mascope prod update` to that release, by hand or by the timer,
+compares the images it pulled with those digests before it recreates any
+container. An image with another digest stops the update:
 
 ```text
 Fast update to v1.18.3 refused: ghcr.io/ultra-trace-systems/mascope/backend:v1.18.3
@@ -585,10 +585,13 @@ means that image is already in use on this server, so treat the server
 accordingly.
 
 An update whose images match logs `The images of <release> match its release
-manifest.` Nothing is compared for `latest`, or for an older release whose
-manifest names no digests. If the manifest cannot be fetched or read, the
-update warns that the images are not checked and goes on. `mascope prod update
---check --manifest <file>` makes the same comparison, and exits 2 on a mismatch.
+manifest.` One that goes through without that line compared nothing. That
+happens, with no warning, for `latest`, for an older release whose manifest
+names no digests, for a release that has no manifest, and when you update with
+`mascope prod docker pull` and `mascope prod up` instead. If the manifest cannot
+be fetched or read, the update warns that the images are not checked and goes
+on. `mascope prod update --check --manifest <file>` makes the same comparison,
+and exits 2 on a mismatch.
 
 #### Running a release candidate
 
