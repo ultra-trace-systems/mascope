@@ -592,6 +592,22 @@ describe('acquisition store: all instruments', () => {
     expect(rooms()).toEqual(new Set())
   })
 
+  // The server takes the socket out of the room when access is lost, so the
+  // list has to let go of it then, to ask for it again when access is back.
+  it('asks for a room again once its instrument is readable again', async () => {
+    instrumentStore.state.focused = { instrument: 'Orbi-1' }
+    await watching(useAcquisition())
+
+    instrumentStore.state.focused = { instrument: 'Orbi-1', disabled: true }
+    await nextTick()
+    expect(dropped()).toEqual(new Set(['Orbi-1']))
+
+    api.socket.addSubscription.mockClear()
+    instrumentStore.state.focused = { instrument: 'Orbi-1', disabled: false }
+    await nextTick()
+    expect(rooms()).toEqual(new Set(['Orbi-1']))
+  })
+
   it('takes a room for an instrument that appears later', async () => {
     await watching(useAcquisition())
     await showAll()

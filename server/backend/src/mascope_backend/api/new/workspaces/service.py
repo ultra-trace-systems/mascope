@@ -341,6 +341,12 @@ async def delete_workspace(
 
     await evict_lost_rooms(member_ids)
     await emit_record_reload(record_type="workspace")
+    if workspace.is_system:
+        # As in remove_workspace_member.
+        await emit_record_reload(
+            record_type="instrument",
+            room=[f"user-{member_id}" for member_id in member_ids],
+        )
     return {"data": {"workspace_id": workspace_id, "deleted": True}}
 
 
@@ -538,4 +544,10 @@ async def remove_workspace_member(
         record_id=workspace_id,
         room=[workspace_id, f"user-{user_id}"],
     )
+    if workspace.is_system:
+        # An instrument's workspace: the member's open tabs list the instrument
+        # as out of reach and let go of its room. A tab asks for a room only
+        # when its list changes, so one not told now would not ask again once
+        # the member is added back.
+        await emit_record_reload(record_type="instrument", room=f"user-{user_id}")
     return {"data": {"workspace_id": workspace_id, "user_id": user_id, "removed": True}}
