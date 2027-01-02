@@ -221,7 +221,8 @@ acquisition method's output accordingly.
 
 Installing, pairing, and configuring the agent (the watched folder, the file
 pattern, upgrades, and troubleshooting) is covered in full on the
-[Instruments & acquisition](../instruments/index.md) page.
+[Instruments & acquisition](../instruments/index.md) page, with the settings
+[an Ionicon PTR-TOF](../instruments/index.md#an-ionicon-ptr-tof) needs.
 
 ### Manually, from your computer
 
