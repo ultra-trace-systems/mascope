@@ -1460,7 +1460,7 @@ def get_peak_detector(
     match sample_file_type:
         case "orbi_raw":
             return OrbiPeakDetector(filename, instrument_functions, per_stream)
-        case "tof_h5":
+        case "tof_h5" | "ionicon_h5":
             return TofPeakDetector(filename, instrument_functions)
         case "orbi_zarr":
             return OrbiZarrPeakDetector(filename, instrument_functions)
