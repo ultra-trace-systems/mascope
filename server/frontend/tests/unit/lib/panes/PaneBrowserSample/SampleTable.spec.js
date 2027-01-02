@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick, reactive, provide, inject, h } from 'vue'
+import PrimeVue from 'primevue/config'
+import Column from 'primevue/column'
+import DataTable from 'primevue/datatable'
 
 // The sample table marks the row of a sample whose file holds MS2 groups,
 // beside its name, and its header says how many of the batch's samples do.
@@ -25,8 +28,7 @@ vi.mock('@/lib/base', () => ({
     template:
       '<div class="panel"><h2 class="label">{{ label }}</h2><slot name="menu" /><slot /></div>'
   },
-  BaseMatchTag: { props: ['tooltip'], template: '<span class="match-tag" :data-tip="tooltip" />' },
-  BaseCopyableField: { props: ['field'], template: '<span class="value">{{ field }}</span>' }
+  BaseMatchTag: { props: ['tooltip'], template: '<span class="match-tag" :data-tip="tooltip" />' }
 }))
 vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
   useBatchContextMenu: () => ({ downloadEntries: mocks.downloads }),
@@ -101,7 +103,7 @@ const InputTextStub = {
 function mountTable(
   list = SAMPLES,
   columns = ['sample_item_name'],
-  { edit = () => {}, fields = [] } = {}
+  { edit = () => {}, fields = [], stubs = {}, plugins = [] } = {}
 ) {
   mocks.app = makeApp(list)
   mocks.app.data.metadataField = { list: fields }
@@ -118,6 +120,7 @@ function mountTable(
   })
   return mount(SampleTable, {
     global: {
+      plugins,
       directives: { tooltip: (el, { value }) => el.setAttribute('data-tooltip', value?.value) },
       stubs: {
         DataTable: DataTableStub,
@@ -126,7 +129,8 @@ function mountTable(
         InputIcon: true,
         InputText: InputTextStub,
         SampleTableCustomizer: true,
-        SampleContextMenu: true
+        SampleContextMenu: true,
+        ...stubs
       }
     }
   })
@@ -152,7 +156,7 @@ describe('the MS2 marker', () => {
   it('stands beside the name only, not in another column', () => {
     const wrapper = mountTable(SAMPLES, ['sample_item_name', 'ms2_group_count'])
     expect(wrapper.findAll('#s-2 .ms2-marker')).toHaveLength(1)
-    expect(wrapper.find('#s-2 [data-key="ms2_group_count"] .value').text()).toBe('3')
+    expect(wrapper.find('#s-2 [data-key="ms2_group_count"]').text()).toBe('3')
   })
 })
 
@@ -293,6 +297,77 @@ describe('a shared acquisition metadata column', () => {
   it('keeps the stored label for a field the registry no longer has', () => {
     const head = cell(mountTable(list, [column]), 's-1').find('.head')
     expect(head.text()).toBe('Depth (old label)')
+  })
+})
+
+// A click on a cell selects the sample, by PrimeVue's own row click: nothing in
+// the cells may take it. PrimeVue's table and columns are the real ones here,
+// without the virtual scroller, which draws no row in a DOM without layout.
+describe('a click on a row', () => {
+  const ATTRIBUTE = { field: 'site', kind: 'custom', label: 'Site' }
+  const list = SAMPLES.map((sample) => ({ ...sample, sample_item_attributes: { site: 'North' } }))
+  const clicks = (samples = list) => {
+    const wrapper = mountTable(samples, ['sample_item_name', ATTRIBUTE], {
+      stubs: {
+        DataTable: { extends: DataTable, computed: { virtualScrollerDisabled: () => true } },
+        Column
+      },
+      plugins: [PrimeVue]
+    })
+    const row = (id) => wrapper.get(`tr#${id}`)
+    return { wrapper, row, cell: (id, n) => row(id).findAll('td')[n] }
+  }
+  const selected = () => mocks.app.data.sample.selected.map(({ sample_item_id }) => sample_item_id)
+
+  it.each([
+    ['name', 2, 'Run'],
+    ['custom attribute', 3, 'North']
+  ])('on its %s cell selects the sample', async (_, n, text) => {
+    const { cell } = clicks()
+    expect(cell('s-2', n).text()).toContain(text)
+    expect(cell('s-2', n).find('button').exists()).toBe(false)
+    await cell('s-2', n).trigger('click')
+    expect(selected()).toEqual(['s-2'])
+  })
+
+  // The value sits in `.field-row > span`, which style.css gives the "..." of a
+  // text too long for its column.
+  it.each([
+    ['name', 2, 'Run'],
+    ['custom attribute', 3, 'North']
+  ])('on the text of the %s itself selects the sample', async (_, n, text) => {
+    const { cell } = clicks()
+    const value = cell('s-2', n).get('.field.field-row > span')
+    expect(value.text()).toContain(text)
+    await value.trigger('click')
+    expect(selected()).toEqual(['s-2'])
+  })
+
+  it('selects more samples with Ctrl and with Shift', async () => {
+    const { cell } = clicks()
+    await cell('s-1', 2).get('span').trigger('click')
+    await cell('s-3', 2).get('span').trigger('click', { ctrlKey: true })
+    expect(selected()).toEqual(['s-1', 's-3'])
+    await cell('s-1', 2).get('span').trigger('click')
+    await cell('s-3', 2).get('span').trigger('click', { shiftKey: true })
+    expect(selected()).toEqual(['s-1', 's-2', 's-3'])
+  })
+
+  it('on a calibration badge that opens nothing selects the sample', async () => {
+    const { cell } = clicks()
+    await cell('s-2', 1).get('.ph-scales').trigger('click')
+    expect(selected()).toEqual(['s-2'])
+    expect(mocks.sampleMenu.dialog.calibration).toBe(false)
+  })
+
+  it('on a calibration badge that opens the dialog does only that', async () => {
+    const { cell } = clicks(
+      list.map((sample) => ({ ...sample, mz_calibration: { status: 'failed' } }))
+    )
+    await cell('s-2', 1).get('.ph-scales').trigger('click')
+    expect(selected()).toEqual([])
+    expect(mocks.sampleMenu.row.sample_item_id).toBe('s-2')
+    expect(mocks.sampleMenu.dialog.calibration).toBe(true)
   })
 })
 
