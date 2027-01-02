@@ -140,6 +140,17 @@ describe('ChartAssignmentTimeseries trace names', () => {
     expect(await traceNames()).toEqual(['M0 251.0903', '[14N] 250.0932', '[13C] 252.0936', 'Sum'])
   })
 
+  // An imported run brings its own isotope labels, as free text.
+  it('shows a label with markup in it as it was written', async () => {
+    seed([{ ...row('m0', 251.0903, null, { role: 'M0' }), isotope_label: '<b>M0</b> & "x"' }])
+    const wrapper = mountChart()
+    await flushPromises()
+
+    const [line] = wrapper.findComponent(Plot).props('data')
+    expect(line.name).toBe('&lt;b&gt;M0&lt;/b&gt; &amp; "x" 251.0903')
+    expect(line.hovertemplate).toContain(`<i>${line.name}</i>`)
+  })
+
   // An imported run need not repeat the ion formula on every isotopologue.
   it("reads an isotopologue that names no ion through its M0's", async () => {
     seed([

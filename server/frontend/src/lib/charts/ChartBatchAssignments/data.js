@@ -9,6 +9,7 @@ import { blendOf, blendSummary } from '@/lib/batchBlend'
 import { bucketName, bucketOf, ROLE_BUCKETS } from '@/lib/tiers'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
 import { chartInk, glasbey } from '../colors.js'
+import { escapePlotlyText, escapePlotlyValue } from '../plotlyText.js'
 import { useXFieldPick } from '../xField.js'
 
 // Confidence tier -> Plotly marker symbol. Fill decreases with confidence, mirroring
@@ -39,7 +40,7 @@ const markerSymbol = (record) => {
  *  closed by a break; empty for any other batch peak. */
 const blendLine = (record) => {
   const blend = blendOf(record)
-  return blend ? `${blendSummary(blend)}<br>` : ''
+  return blend ? `${escapePlotlyText(blendSummary(blend))}<br>` : ''
 }
 
 /** Batch peaks per POST /batch-peaks/records/series request. */
@@ -308,13 +309,14 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
     if (!samples.value.length) return []
 
     const xFieldName = xField.value?.field || 'index'
-    const xValues = samples.value.map(
+    const rawXValues = samples.value.map(
       xFieldName === 'time_of_day'
         ? (sample) => `1970-01-01T${sample.datetime.split('T')[1].split('.')[0]}`
         : (sample) => sample[xFieldName]
     )
+    const xValues = rawXValues.map(escapePlotlyValue)
     const customdata = samples.value.map((sample) => [sample.datetime, 'counts/s'])
-    const text = samples.value.map((sample) => sample.sample_item_name)
+    const text = samples.value.map((sample) => escapePlotlyText(sample.sample_item_name))
     const sampleIndexById = new Map(
       samples.value.map((sample, index) => [sample.sample_item_id, index])
     )
@@ -334,7 +336,7 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
       }
 
       const mz = Number(record.mz).toFixed(4)
-      const traceName = `${batchPeakLabel(record)} · ${mz}`
+      const traceName = escapePlotlyText(`${batchPeakLabel(record)} · ${mz}`)
 
       return {
         name: traceName,

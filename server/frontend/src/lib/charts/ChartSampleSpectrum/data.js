@@ -8,6 +8,7 @@ import { peakAssignmentEnabled } from '@/lib/features'
 import { notFoundLines, notFoundWord } from '@/lib/predictedEnvelope'
 import { boundaryShapes, segmentColor, segmentDetail, signalStretches } from '@/lib/segments'
 import { chartInk } from '../colors.js'
+import { escapePlotlyText } from '../plotlyText.js'
 
 // Peak coloring by confidence tier for the annotated spectrum. One Plotly trace
 // per tier; role reagent/artifact is grouped separately (orthogonal to tier).
@@ -47,7 +48,7 @@ function peakTrace(name, color, peaks, assignments = null, segments = null) {
     y: peaks.map(({ height }) => [0, height, null]).flat(),
     customdata: peaks
       .map((peak) => {
-        const formula = assignments?.forPeak(peak.peak_id)?.assigned_formula ?? ''
+        const formula = escapePlotlyText(assignments?.forPeak(peak.peak_id)?.assigned_formula)
         const segment = segments ? segmentDetail(segments, peak.segment) : ''
         const point = [peak.height, peak.area, peak.mz, formula, segment]
         return [point, point, null]

@@ -10,6 +10,7 @@ import { formatIsotopeFormula, isotopeLabelIon } from '@/lib/chem'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { chartInk, glasbey } from '../colors'
+import { escapePlotlyText } from '../plotlyText.js'
 
 // Time-series of the focused assignment's isotopologue family (M0 + M+1 ...),
 // or of the bare focused peak when it carries no assignment. Each peak's trace
@@ -228,7 +229,7 @@ const traces = computed(() => {
     line.sum
       ? trace('Sum', { color: ink.value.sum, width: 1, dash: 'dot' }, line.x, line.y)
       : trace(
-          labels.get(String(line.peakId)) ?? num.mz.format(line.mz),
+          escapePlotlyText(labels.get(String(line.peakId)) ?? num.mz.format(line.mz)),
           { color: palette.value[index % palette.value.length], width: index === 0 ? 2 : 1.3 },
           line.x,
           line.y

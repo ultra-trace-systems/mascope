@@ -467,6 +467,49 @@ describe('chart.batch.overview data store', () => {
     })
   })
 
+  describe('a name with markup in it', () => {
+    const originalSamples = mockApp.data.sample.list
+    const typed = 'A <b>1</b> & "dry"'
+    const shown = 'A &lt;b&gt;1&lt;/b&gt; &amp; "dry"'
+
+    afterEach(() => {
+      mockApp.data.sample.list = originalSamples
+    })
+
+    it('shows a compound and a mechanism as typed, in the legend and the hover', async () => {
+      const names = { target_compound_name: typed, ionization_mechanism: '<i>+H</i>' }
+      api.http.post.mockResolvedValue([{ ...oneSample('ion-1'), ...names }])
+      mockApp.data.match.ion.selectedIds = ['ion-1']
+      await flushAsync()
+
+      const [ion] = store.traces
+      expect(ion.name).toBe(`${shown}: CH5+`)
+      expect(ion.hovertemplate).toContain(`<b>${shown}: CH5+</b>`)
+      expect(ion.hovertemplate).toContain('Mechanism: &lt;i&gt;+H&lt;/i&gt;')
+    })
+
+    it('shows a sample name as typed, on the ions and on the TIC', async () => {
+      mockApp.data.sample.list = originalSamples.map((s) => ({ ...s, sample_item_name: typed }))
+      api.http.post.mockResolvedValue([oneSample('ion-1')])
+      mockApp.data.match.ion.selectedIds = ['ion-1']
+      await flushAsync()
+
+      expect(store.traces).toHaveLength(2)
+      for (const trace of store.traces) expect(trace.text).toEqual([shown, shown, shown])
+    })
+
+    it('shows a text on the x axis as typed, one point per sample still', async () => {
+      mockApp.data.sample.list = originalSamples.map((s, i) => ({
+        ...s,
+        sample_item_attributes: i === 1 ? {} : { operator: typed }
+      }))
+      await nextTick()
+      store.xField = store.xFields.find(({ field }) => field === 'operator')
+
+      expect(store.traces.at(-1).x).toEqual([shown, undefined, shown])
+    })
+  })
+
   describe('x-axis pick', () => {
     const originalSamples = mockApp.data.sample.list
 
