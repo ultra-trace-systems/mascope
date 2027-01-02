@@ -47,6 +47,10 @@ from mascope_tools.composition.line_model import (  # noqa: F401 - re-exported
     predict_resolved_isotopes,
     within_intensity_window,
 )
+from mascope_tools.composition.mechanism_notation import (
+    MechanismNotationError,
+    parse_mechanism,
+)
 from mascope_tools.composition.models import (
     CompositionSearchConfig,
     HeuristicFilterConfig,
@@ -937,6 +941,16 @@ def mechanism_multimer(notation: str | None) -> int:
         return 1
 
 
+@lru_cache(maxsize=512)
+def mechanism_adds_water(notation: str | None) -> bool:
+    """Whether a mechanism makes the molecule's hydrate, ``[M+H+H2O]+``; False
+    when the notation is missing or unparseable."""
+    try:
+        return parse_mechanism(notation or "").adds_water
+    except MechanismNotationError:
+        return False
+
+
 @lru_cache(maxsize=4096)
 def neutral_is_closed_shell(formula: str) -> bool:
     """Whether a neutral formula is an even-electron molecule.
@@ -1107,14 +1121,21 @@ def polyhalide_cluster(formula: str | None, notation: str | None) -> bool:
 def _election_key(candidate: dict[str, Any]) -> tuple:
     """How one reading of an ion ranks against the others in its family.
 
-    Closed-shell neutral first, then the most massive mechanism, then the
-    fewest molecules: one moiety makes [M+H]+ and [2M+H]+ readings of one ion,
-    and only the molecule count tells them apart. The formula breaks what is
-    left, two different moieties of identical mass, so the order is total and
-    never falls through to enumeration order.
+    Closed-shell neutral first, then a mechanism that adds no water, then the
+    most massive one, then the fewest molecules: one moiety makes [M+H]+ and
+    [2M+H]+ readings of one ion, and only the molecule count tells them apart.
+    The formula breaks what is left, two different moieties of identical mass,
+    so the order is total and never falls through to enumeration order.
+
+    Water is the moiety whose mass says nothing. Any other adduct's atoms are
+    the reagent's, so its reading is the smaller molecule plus what the source
+    is known to hold. A hydrate's are an oxygen and two hydrogens, which every
+    oxygenated molecule has: each one reads as the molecule less a water with
+    the water put back, acetone as protonated C3H4's hydrate.
     """
     return (
         not neutral_is_closed_shell(str(candidate.get("formula") or "")),
+        mechanism_adds_water(candidate.get("ionization_mechanism")),
         -mechanism_mass_contribution(candidate.get("ionization_mechanism")),
         mechanism_multimer(candidate.get("ionization_mechanism")),
         str(candidate.get("formula") or ""),
@@ -1147,9 +1168,9 @@ def elect_same_ion_families(
     One ion is one ion however the finder spelled it (:func:`utils.
     ion_identity`). The reading elected is the one whose neutral is a
     closed-shell molecule and, among those, whose mechanism carries the most
-    mass (:func:`_election_key`). A monomer and a multimer reading of one ion
-    (``[M+H]+`` on C6H12O6, ``[2M+H]+`` on C3H6O3) carry the same moiety, so
-    the mass ties them, and the reading of fewer molecules is elected: a
+    mass without adding water (:func:`_election_key`). A monomer and a
+    multimer reading of one ion (``[M+H]+`` on C6H12O6, ``[2M+H]+`` on C3H6O3)
+    carry the same moiety, so the mass ties them, and the reading of fewer molecules is elected: a
     multimer's own monomer ion is normally in the spectrum beside it, and the
     multimer reading is the one that needs that second ion to be seen.
 

@@ -166,6 +166,14 @@ class MechanismParts:
         return self.multimer == 1 and abs(self.charge) == 1 and not self.neutral_loss
 
     @property
+    def adds_water(self) -> bool:
+        """Whether the ion holds whole water the molecule does not: every
+        spelling of a hydrate, ``[M+H+H2O]+``, ``[M+(H2O)2+H]+`` and
+        ``[M+H3O]+``, whose term is a proton and a water in one."""
+        terms = (_multiplied_group(term) or (term,) for term in self.terms)
+        return self.addition and any(term[0] in ("H2O", "H3O") for term in terms)
+
+    @property
     def terms(self) -> tuple[str, ...]:
         """The moiety's terms as the standard notation writes them.
 

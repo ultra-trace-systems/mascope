@@ -388,9 +388,10 @@ memory. A five-cycle copy of file B compresses to about 530 kB
   (`ionized_by_ptr` in `registry.py`): PSI-MS defines the term as proton transfer from H3O+. Any
   other keeps chemical ionization, which is true of them all. So does a TofDaq-written PTR file,
   whose `acquisition_params` are empty until MAS-1963 reads its reagent.
-* **No PTR concepts.** There is no H3O+ mode or reagent profile; the hydronium cluster series
-  is listed only as air cations in `libraries/tools/src/mascope_tools/composition/reagents.py`.
-  Nothing reads drift-tube conditions, transmission or primary-ion normalisation, and TOF
+* **Few PTR concepts.** The H3O+ mode and its reagent profile, `PTR_H3O`, are built
+  (MAS-1607, `libraries/tools/src/mascope_tools/composition/ptr.py`; the element grid and its
+  works in [chemistry_profiles.md](chemistry_profiles.md), section 6). No SRI mode is. Nothing
+  reads drift-tube conditions, transmission or primary-ion normalisation, and TOF
   intensities are "ions".
 * **No TOF data in the goldens.** No real TOF file is committed (the TOFWERK tests write
   synthetic TofDaq files with h5py), and the demo bundle and the golden reproducibility check

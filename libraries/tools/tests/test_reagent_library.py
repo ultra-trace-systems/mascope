@@ -477,7 +477,16 @@ class TestNoAnalyteIsClaimed:
 
     @pytest.mark.parametrize(
         "profile",
-        ["BR", "IODIDE", "NO3", "NO3_15N", "UR", "EASYIC_POS", "EASYIC_NEG"],
+        [
+            "BR",
+            "IODIDE",
+            "NO3",
+            "NO3_15N",
+            "UR",
+            "EASYIC_POS",
+            "EASYIC_NEG",
+            "PTR_H3O",
+        ],
     )
     def test_no_library_ion_sits_on_an_analytes_reading(self, profile):
         library = reagent_library(profile)
@@ -890,10 +899,11 @@ class TestTheFragmentLadders:
     """The fourth family, which the pass claims after the stages: what the
     literature says a source breaks an analyte into, and how far."""
 
-    def test_only_the_charge_transfer_source_names_one(self):
-        assert [ladder.label for ladder in fragment_ladders("EASYIC_POS")] == [
-            "monoterpene"
-        ]
+    def test_only_the_sources_that_break_an_analyte_name_one(self):
+        for profile in ("EASYIC_POS", "PTR_H3O"):
+            assert [ladder.label for ladder in fragment_ladders(profile)] == [
+                "monoterpene"
+            ]
         for profile in ("BR", "IODIDE", "NO3", "NO3_15N", "UR", "EASYIC_NEG", "none"):
             assert fragment_ladders(profile) == (), profile
 

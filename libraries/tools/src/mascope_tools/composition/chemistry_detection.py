@@ -15,8 +15,10 @@ library carries the air's nitrate and carbonate, and the positive ones its
 protonated water, so they say a discharge was there, not which reagent it ran.
 A profile with no reagent - electrospray, protonation, an ambient-ion mode - has
 no fingerprint and is never called. Its spectrum's correct answer is no call.
+The one profile whose reagent is an ion of the air is the PTR's, hydronium, and
+it is held to more than the others for it (the last guard).
 
-**Five guards** stand between a fingerprint and a call, each for a way the
+**Six guards** stand between a fingerprint and a call, each for a way the
 naive probe of section 2.3, or a production read since, went wrong:
 
 - *Coverage.* A fingerprint whose anchors all fall outside the scan ranges is
@@ -45,6 +47,12 @@ naive probe of section 2.3, or a production read since, went wrong:
   NO3- at most near 3.5 and every nitrate source's at 2,000 or more, in a
   TOF's intensity units. Nothing else is held to a floor: an Orbitrap's air
   was never called, and no other reagent was measured.
+- *Hydronium.* A PTR's reagent is the air's own protonated water, so its
+  fingerprint is read on a TOF alone, where the drift tube is built, and leaves
+  the field where another reagent's reaches the score of a call: that source's
+  water is its background. What is left is told from air by its hydrates. A
+  drift tube's field keeps them under the bare ion; where they out-weigh it, or
+  the bare ion is not in the spectrum, there is no call.
 
 The answer is one of four decisions - a profile, ``ambiguous``, ``unobservable``
 or ``none`` - with the evidence behind it: per fingerprint the score, the
@@ -58,6 +66,7 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
+from mascope_tools.composition import ptr
 from mascope_tools.composition.profiles import (
     CHARGE_TRANSFER_INSTRUMENTS,
     REAGENT_PROFILES,
@@ -78,8 +87,10 @@ from mascope_tools.composition.reagents import (
 #: the anchors' disagreement adds to the claim window at the claim window
 #: itself, so a profile's tolerance is at most twice it (TOF 40 ppm, Orbitrap
 #: 10 ppm). Read again on four production sites, the cap changed no call: an
-#: answer of versions 1 to 3 stands beside one of version 4 as it was.
-DETECTOR_VERSION = 4
+#: answer of versions 1 to 3 stands beside one of version 4 as it was. Version 5
+#: reads a TOF's positive spectrum for hydronium too (the PTR profile), which
+#: gives way to every other reagent: a call of an earlier version stands.
+DETECTOR_VERSION = 5
 
 #: A profile's fingerprint dominates its spectrum and names it.
 DECISION_PROFILE = "profile"
@@ -229,21 +240,24 @@ def candidate_profiles(
     Those of the polarity with a fingerprint. The charge-transfer profiles only
     on an instrument class that has the source, as
     :func:`~mascope_tools.composition.profiles.detect_reagent_profile` reads
-    them: the fluoranthene beam is Orbitrap hardware.
+    them: the fluoranthene beam is Orbitrap hardware. The drift-tube ones only
+    on a class that has theirs (``ptr.DRIFT_TUBE_INSTRUMENTS``): an Orbitrap's
+    hydronium is its charge-transfer source's, or the air's.
 
     :param polarity: ``"+"`` or ``"-"``.
     :param instrument_type: ``"orbi"``, ``"tof"`` or None.
     :return: The profiles, in the registry's order.
     """
-    charge_transfer = (
-        instrument_type or ""
-    ).strip().lower() in CHARGE_TRANSFER_INSTRUMENTS
+    instrument = (instrument_type or "").strip().lower()
+    absent = set() if instrument in CHARGE_TRANSFER_INSTRUMENTS else _CHARGE_TRANSFER
+    if instrument not in ptr.DRIFT_TUBE_INSTRUMENTS:
+        absent = absent | ptr.LIBRARIES.keys()
     return tuple(
         profile
         for profile in REAGENT_PROFILES.values()
         if profile.polarity == polarity
         and fingerprint(profile.name)
-        and (charge_transfer or profile.name not in _CHARGE_TRANSFER)
+        and profile.name not in absent
     )
 
 
@@ -518,6 +532,61 @@ def _shown(ratio: float) -> str:
     return "inf" if ratio == float("inf") else f"{ratio:.3g}"
 
 
+def _giving_way(
+    observable: Sequence[FingerprintEvidence], rules: DetectionRules
+) -> dict[str, str]:
+    """The drift-tube fingerprints that leave the field, each with why: another
+    reagent's fingerprint claims enough of the spectrum to be called, so the
+    water it also holds is that source's background."""
+    others = [item for item in observable if item.profile not in ptr.LIBRARIES]
+    best = max(others, key=lambda item: item.score, default=None)
+    if best is None or best.score < rules.min_score:
+        return {}
+    return {
+        item.profile: f"{best.profile} over {item.profile}: protonated water is "
+        "what a source of another reagent holds too"
+        for item in observable
+        if item.profile in ptr.LIBRARIES and item.score > 0
+    }
+
+
+def _the_airs_own(
+    leader: FingerprintEvidence, rules: DetectionRules, instrument_type: str | None
+) -> str:
+    """Why the leading fingerprint is the air's rather than a reagent's: a
+    nitrate's too faint (:meth:`DetectionRules.floor`), or a hydronium its
+    hydrates out-weigh (``ptr.BARE_REAGENT``). Empty where it is a reagent's."""
+    floor = rules.floor(leader.profile, instrument_type)
+    signal = sum(anchor.intensity for anchor in leader.anchors_found)
+    if signal < floor:
+        return (
+            f"its anchors sum to an intensity of {signal:.3g}, under the "
+            f"{floor:g} a nitrate source puts in them: the air's own nitrate"
+        )
+    shares = ptr.BARE_REAGENT.get(leader.profile)
+    if shares is None or leader.brightest is None:
+        return ""
+    bare = max(
+        (
+            anchor.intensity / shares[anchor.label]
+            for anchor in leader.anchors_found
+            if anchor.label in shares
+        ),
+        default=0.0,
+    )
+    if bare >= leader.brightest.intensity:
+        return ""
+    if not bare:
+        return (
+            "the bare ion is not in the spectrum, and its hydrates alone are "
+            "the air's own protonated water as readily"
+        )
+    return (
+        "its hydrates out-weigh the bare ion, which a drift tube's field keeps "
+        "them under: the air's own protonated water"
+    )
+
+
 def detect_chemistry(
     mz: Sequence[float] | np.ndarray,
     intensity: Sequence[float] | np.ndarray,
@@ -603,8 +672,8 @@ def detect_chemistry(
     # --- Label ratio --- #
     # Whichever form loses is the winner's isotopic other half, and leaves the
     # field before the margin is read.
-    label_reasons: list[str] = []
-    out_of_field: set[str] = set()
+    gives_way = _giving_way(observable, rules)
+    label_reasons, out_of_field = list(gives_way.values()), set(gives_way)
     for labelled, unlabelled in _label_pairs(evidence):
         ratio = _label_ratio(labelled, unlabelled)
         if ratio is None:
@@ -677,15 +746,13 @@ def detect_chemistry(
         f"peak intensity; {brightest.label} ranks {brightest.rank}"
     )
 
-    # --- Nitrate signal --- #
-    floor = rules.floor(leader.profile, instrument_type)
-    signal = sum(anchor.intensity for anchor in leader.anchors_found)
-    if signal < floor:
+    # --- Nitrate signal, hydronium --- #
+    air = _the_airs_own(leader, rules, instrument_type)
+    if air:
         return answer(
             DECISION_NONE,
             dominance,
-            f"its anchors sum to an intensity of {signal:.3g}, under the "
-            f"{floor:g} a nitrate source puts in them: the air's own nitrate",
+            air,
             outside,
             score=leader.score,
             evidence=evidence,

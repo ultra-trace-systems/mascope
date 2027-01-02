@@ -48,10 +48,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from itertools import starmap
 from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
+from mascope_tools.composition import ptr
 from mascope_tools.composition.config import ELECTRON_MASS
 from mascope_tools.composition.heuristic_filter import (
     element_counts,
@@ -70,7 +72,7 @@ from mascope_tools.composition.mechanism_notation import (
     parse_mechanism,
 )
 from mascope_tools.composition.utils import (
-    composition_mass,
+    formula_mass,
     parse_composition,
     to_hill_notation,
 )
@@ -84,8 +86,7 @@ def ion_mz(formula: str, charge: int) -> float:
     :return: Its m/z: the composition's mass less the charge's electrons, over
         the charge's magnitude.
     """
-    mass = composition_mass(parse_composition(formula))
-    return (mass - charge * ELECTRON_MASS) / abs(charge)
+    return (formula_mass(formula) - charge * ELECTRON_MASS) / abs(charge)
 
 
 #: Intensity a probe ion must reach, relative to the spectrum's base peak, for
@@ -601,6 +602,13 @@ SECONDARY_CHANNELS: dict[str, tuple[SecondaryChannel, ...]] = {
             note="solvated potassium from residual salt",
         ),
     ),
+    **{
+        name: tuple(
+            SecondaryChannel(*row._replace(probes=(*starmap(ProbeIon, row.probes),)))
+            for row in rows
+        )
+        for name, rows in ptr.CHANNELS.items()
+    },
 }
 
 
@@ -1182,6 +1190,7 @@ SOURCE_ION_REFERENCES: dict[str, SourceReference] = {
         "pressure ionization mass spectrometry. Anal. Chem. 60, 1300-1307.",
         doi="10.1021/ac00164a012",
     ),
+    **{key: SourceReference(text, doi=doi) for key, text, doi in ptr.REFERENCES},
 }
 
 
@@ -1719,6 +1728,10 @@ REAGENT_CLUSTERS: dict[str, tuple[ReagentCluster, ...]] = {
         _AIR_ANIONS,
         _AIR_NOX_ANIONS,
     ),
+    **{
+        name: tuple(starmap(ReagentCluster, ions))
+        for name, ions in ptr.LIBRARIES.items()
+    },
 }
 
 
@@ -3452,11 +3465,6 @@ def _ei(share: float) -> float:
     return round(share / _PINENE_EI_PARENT, 2)
 
 
-#: Alpha-pinene's C6H9+ over its protonated molecule, the fragment proton
-#: transfer makes most of: 47.7% against 48.3% of the product ions at 130 Td,
-#: the harder of the two drift fields it was measured at (Kari et al. 2018).
-_PINENE_PTR_C6H9 = round(47.7 / 48.3, 2)
-
 #: The monoterpenes' fragments, keyed on C10H16 since the isomers break alike.
 #: Electron ionization is the hardest ionization a monoterpene meets, and its
 #: spectrum bounds what a charge-transfer source makes of one: the ratios are
@@ -3480,9 +3488,7 @@ _MONOTERPENE_LADDER = FragmentLadder(
         FragmentIon(
             "C7H9", 1, "[C7H9]+", _ei(100.0), ("nist", "wan03", "mat17", "kar18")
         ),
-        FragmentIon(
-            "C6H9", 1, "[C6H9]+", _PINENE_PTR_C6H9, ("kar18", "tan03", "mat17", "ish26")
-        ),
+        FragmentIon(*ptr.PINENE_C6H9),
         FragmentIon("C6H8", 1, "[C6H8]+.", _ei(10.0), ("nist", "mat17")),
         FragmentIon("C6H7", 1, "[C6H7]+", _ei(29.8), ("nist",)),
         FragmentIon("C6H5", 1, "[C6H5]+", _ei(36.6), ("nist", "mat17")),
@@ -3494,6 +3500,13 @@ _MONOTERPENE_LADDER = FragmentLadder(
 #: The fragment ladders per profile, keyed the way :data:`REAGENT_CLUSTERS` is.
 FRAGMENT_LADDERS: dict[str, tuple[FragmentLadder, ...]] = {
     "EASYIC_POS": (_MONOTERPENE_LADDER,),
+    **{
+        name: tuple(
+            FragmentLadder(parent, label, (*starmap(FragmentIon, ions),), works)
+            for parent, label, ions, works in ladders
+        )
+        for name, ladders in ptr.FRAGMENT_LADDERS.items()
+    },
 }
 
 

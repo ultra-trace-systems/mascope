@@ -289,6 +289,9 @@ class ReagentProfile:
     :param detection: Ionization-mechanism notations whose presence on a
         sample's mode identifies this profile. The fingerprint, in the
         standard adduct notation the mechanism table stores (``"[M+Br]-"``).
+    :param detection_whole: Whether the fingerprint is the whole of
+        ``detection`` rather than any one of it, for a source whose channels
+        each say nothing alone.
     :param secondary_adducts: Channels the source also produces but that a
         mode is rarely configured with. Searched opportunistically by step 1.2
         of the assignment plan; carried here because the panel is a fact about
@@ -325,6 +328,7 @@ class ReagentProfile:
     element_ranges: str
     reagent_formula: str | None = None
     detection: tuple[str, ...] = ()
+    detection_whole: bool = False
     secondary_adducts: tuple[str, ...] = ()
     default_context: str = "none"
     label_isotope: str | None = None
@@ -995,6 +999,31 @@ EASYIC_NEG = ReagentProfile(
     aliases=("easyic-", "easy-ic-", "charge-transfer-", "ct-"),
 )
 
+#: The proton-transfer source: hydronium in a drift tube (``ptr``), whoever
+#: built the instrument. Its one channel of its own is ``[M+H]+``, which an
+#: electrospray declares too, so what names it is the three channels together: a
+#: mode that declares protonation with its water loss and its water cluster is a
+#: drift tube's, and one that declares protonation alone stays the ESI preset.
+#:
+#: The grid is a volatile's, what the PTR literature reports with headroom over
+#: it: hydrocarbons to C20 and organic nitrates to O8 over a forest, C15, O4 and
+#: S3 in smoke. ``docs/dev/chemistry_profiles.md`` gives the works per bound.
+PTR_H3O = ReagentProfile(
+    name="PTR_H3O",
+    label="Proton transfer (PTR, H3O+)",
+    polarity="+",
+    # H to twice the carbon bound, an alkene's at C30. No silicon: the
+    # siloxanes a PTR sees indoors are read from their reference list.
+    element_ranges="C0-30 H0-60 N0-3 O0-8 S0-2",
+    reagent_formula="H3O",
+    detection=("[M+H]+", "[M+H-H2O]+", "[M+H+H2O]+"),
+    detection_whole=True,
+    secondary_adducts=("[M+H-H2O]+", "[M+H+H2O]+"),
+    default_context=AMBIENT_AIR.name,
+    # No source solvents: methanol, ethanol and acetone are what a PTR measures.
+    aliases=("ptr", "ptr-ms", "ptr-tof", "ptr-h3o", "ptr-h3o+", "h3o+", "hydronium"),
+)
+
 REAGENT_PROFILES: dict[str, ReagentProfile] = {
     profile.name: profile
     for profile in (
@@ -1006,6 +1035,7 @@ REAGENT_PROFILES: dict[str, ReagentProfile] = {
         IODIDE,
         EASYIC_POS,
         EASYIC_NEG,
+        PTR_H3O,
         ESI_POS,
         ESI_NEG,
     )
@@ -1033,7 +1063,8 @@ _PROFILE_ALIASES: dict[str, str] = {
 #: one because a 15N deployment often keeps both mechanisms on the mode.
 #: Electron transfer comes after every reagent: a reagent mode that also
 #: declares it is still that reagent's source, and only a mode with no reagent
-#: at all is read as the charge-transfer one.
+#: at all is read as the charge-transfer one. Proton transfer comes last: its
+#: channels are ones another source can run beside its own.
 _DETECTION_ORDER: tuple[ReagentProfile, ...] = (
     UR,
     NO3_15N,
@@ -1042,6 +1073,7 @@ _DETECTION_ORDER: tuple[ReagentProfile, ...] = (
     IODIDE,
     EASYIC_POS,
     EASYIC_NEG,
+    PTR_H3O,
 )
 
 #: The generic profile per polarity, used when no mechanism is diagnostic and
@@ -1138,6 +1170,18 @@ def get_chemistry_context(name: str) -> ChemistryContext:
     return CHEMISTRY_CONTEXTS[key]
 
 
+def _fingerprinted(profile: ReagentProfile, seen: set[str]) -> bool:
+    """Whether a mode's mechanisms are a profile's fingerprint: one of its
+    ``detection``, or all of it where the profile says so. A whole fingerprint
+    is of channels an electrospray runs too, so an alkali or ammonium adduct
+    beside it, which only an electrospray makes, says the mode is that."""
+    if not profile.detection_whole:
+        return bool(seen.intersection(profile.detection))
+    return seen.issuperset(profile.detection) and seen.isdisjoint(
+        ESI_POS.secondary_adducts
+    )
+
+
 def detect_reagent_profile(
     mechanism_notations: list[str] | tuple[str, ...],
     polarity: str | None = None,
@@ -1151,7 +1195,9 @@ def detect_reagent_profile(
     with no reagent whose panel carries electron transfer (``[M]+.``, which is
     how that instrument's EASY-IC charge-transfer source is declared) is that
     source; on any other instrument electron transfer names an ambient-ion
-    mode as readily, and is not read. Only when nothing is diagnostic does the
+    mode as readily, and is not read. Protonation declared with its water loss
+    and its water cluster is a PTR's drift tube; protonation alone is not
+    diagnostic. Only when nothing is diagnostic does the
     polarity decide, and then the answer is the generic ESI preset - a broad
     grid and no matrix prior, because nothing was learned.
 
@@ -1183,7 +1229,7 @@ def detect_reagent_profile(
             continue
         if profile.name in _CHARGE_TRANSFER_PROFILES and not charge_transfer:
             continue
-        if seen.intersection(profile.detection):
+        if _fingerprinted(profile, seen):
             return profile
     return _ESI_BY_POLARITY.get((polarity or "").strip().lower(), NO_PROFILE)
 
