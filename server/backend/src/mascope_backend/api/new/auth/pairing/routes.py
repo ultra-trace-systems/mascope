@@ -3,8 +3,7 @@ import ipaddress
 from fastapi import APIRouter, Body, Depends, Path, Request
 
 from mascope_backend.api.lib.rate_limit import client_ip, rate_limit
-from mascope_backend.api.new.auth.dependencies import editor_user
-from mascope_backend.api.new.auth.mfa.reauth import require_recent_mfa
+from mascope_backend.api.new.auth.dependencies import editor_user_stepped_up
 from mascope_backend.api.new.auth.pairing.schemas import (
     USER_CODE_MAX_LENGTH,
     PairingApproveRequest,
@@ -88,7 +87,7 @@ async def pairing_poll_route(
 @pairing_router.post("/approve", name="auth:pairing.approve")
 async def pairing_approve_route(
     pairing_approve_request: PairingApproveRequest = Body(...),
-    user=Depends(editor_user),
+    user=Depends(editor_user_stepped_up),
 ):
     """
     Approve a pairing code: creates a new access token for the approving
@@ -100,8 +99,6 @@ async def pairing_approve_route(
     one step in pairing that a person performs from a session, which makes it
     the step where that check belongs.
     """
-    await require_recent_mfa(user)
-
     return await approve_pairing(user=user, user_code=pairing_approve_request.user_code)
 
 
@@ -121,7 +118,7 @@ async def pairing_approve_route(
 )
 async def pairing_read_route(
     user_code: str = Path(..., max_length=USER_CODE_MAX_LENGTH),
-    user=Depends(editor_user),
+    user=Depends(editor_user_stepped_up),
 ):
     """
     Read a pending pairing before approving it: the service, what the
@@ -134,6 +131,4 @@ async def pairing_read_route(
     no limiter of its own: it sits in the edge's auth zone beside approve and
     tells an editor nothing approving the code would not.
     """
-    await require_recent_mfa(user)
-
     return await read_pairing(user_code=normalize_user_code(user_code))

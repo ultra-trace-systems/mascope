@@ -39,8 +39,10 @@ type one of your saved recovery codes instead (each works once), click
 Occasionally Mascope asks for a code *during* a session: generating an API
 access token and approving an instrument agent pairing both hand out
 long-lived credentials, so both want proof that it is really you at the
-keyboard. Signing in or completing setup counts as that proof for the next
-five minutes, so back-to-back prompts are rare.
+keyboard. Administrators and owners are asked as well before they create a
+user, save changes to one, or reset a password. Signing in or completing setup
+counts as that proof for the next five minutes in that browser, so
+back-to-back prompts are rare.
 
 !!! tip "Two-factor authentication is not configured on this server?"
     If the setup dialog says so, the server is missing its two-factor

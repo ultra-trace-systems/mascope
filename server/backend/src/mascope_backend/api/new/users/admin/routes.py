@@ -2,9 +2,11 @@ from fastapi import APIRouter, Body, Depends, Path, Request
 
 from mascope_backend.api.lib.api_features import api_route
 from mascope_backend.api.new.auth.config import auth_settings
-from mascope_backend.api.new.auth.dependencies import admin_user
+from mascope_backend.api.new.auth.dependencies import (
+    admin_user,
+    admin_user_stepped_up,
+)
 from mascope_backend.api.new.auth.exceptions import ForbiddenAccessException
-from mascope_backend.api.new.auth.mfa.reauth import require_recent_mfa
 from mascope_backend.api.new.users.access_token.service import delete_user_access_tokens
 from mascope_backend.api.new.users.exceptions import InvalidUsernameException
 from mascope_backend.api.new.users.mfa.service import reset_user_mfa
@@ -31,7 +33,7 @@ admin_router = APIRouter(prefix="/api/users/admin", tags=["User Management Admin
 async def admin_register_user_route(
     request: Request,
     user_create: UserCreate = Body(...),
-    user=Depends(admin_user),
+    user=Depends(admin_user_stepped_up),
     user_manager: UserManager = Depends(get_user_manager),
 ):
     """
@@ -71,7 +73,7 @@ async def admin_update_user_route(
     request: Request,
     user_id: int = Path(..., description="ID of the user to update"),
     user_update: UserUpdate = Body(...),
-    user=Depends(admin_user),
+    user=Depends(admin_user_stepped_up),
     user_manager: UserManager = Depends(get_user_manager),
 ):
     """
@@ -127,7 +129,7 @@ async def admin_update_user_route(
 @api_route()
 async def admin_reset_user_password(
     user_id: int = Path(..., description="ID of the user to reset password"),
-    user=Depends(admin_user),
+    user=Depends(admin_user_stepped_up),
     user_manager: UserManager = Depends(get_user_manager),
 ):
     """
@@ -153,7 +155,7 @@ async def admin_reset_user_password(
 @api_route()
 async def admin_reset_user_mfa(
     user_id: int = Path(..., description="ID of the user whose MFA to reset"),
-    user=Depends(admin_user),
+    user=Depends(admin_user_stepped_up),
 ):
     """
     Clear a user's second factor. Admins can do this for `guest` or `editor`
@@ -169,13 +171,6 @@ async def admin_reset_user_mfa(
         presented a code recently.
     :return: A success message and the updated user.
     """
-    # Clearing another account's factor is a security downgrade, so an admin who
-    # holds a factor of their own must have presented a code recently - a stolen
-    # session alone must not be able to strip a covered account's second factor,
-    # the same reason the token and pairing routes ask for one. No-op for an
-    # admin without a factor, so a deployment that does not use MFA is unchanged.
-    await require_recent_mfa(user)
-
     # Step 1: Ensure target user role is within allowed limits
     target_user_role_id = (await get_user(user_id=user_id)).get("data").role_id
     if target_user_role_id >= auth_settings.ROLE_ACCESS_LEVELS["admin"]:

@@ -58,11 +58,21 @@ kind, not the role: a person at editor is covered exactly as before. The users
 API reports it as `mfa_exempt`, and an exempt account is never
 `mfa_enrollment_required`.
 
-Two actions ask for a current code even in an open session: generating an API
-access token, and approving an agent pairing. Both hand out credentials valid
-for a year that are not tied to the browser session, so a session on its own is
-not enough to obtain one. Signing in or enrolling counts as presenting a code
-for the next five minutes, so this rarely means entering one twice.
+Some actions ask an account with a second factor for a current code even in an
+open session:
+
+- generating an API access token, and approving an agent pairing;
+- for administrators and owners: creating a user, changing one (role, password,
+  email, username), resetting a password, and resetting a second factor.
+
+Each hands out or changes a credential that outlasts the browser session, so a
+session on its own is not enough. Signing in or enrolling counts as presenting a
+code for the next five minutes, so this rarely means entering one twice. A code
+counts only for the session it was entered in: a second browser signed in to the
+same account asks for its own.
+
+Deleting a user or their access tokens, signing a user out everywhere and
+requiring a password change never ask.
 
 **If an authenticator is lost together with its recovery codes**, an
 administrator clears the factor for guests and editors, and an owner for anyone

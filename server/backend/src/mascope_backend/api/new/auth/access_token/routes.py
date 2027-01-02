@@ -6,11 +6,10 @@ from mascope_backend.api.new.auth.access_token.exceptions import (
 from mascope_backend.api.new.auth.access_token.schemas import AccessTokenRequest
 from mascope_backend.api.new.auth.access_token.service import regenerate_access_token
 from mascope_backend.api.new.auth.dependencies import (
-    guest_user,
+    guest_user_stepped_up,
     role_based_access,
 )
 from mascope_backend.api.new.auth.exceptions import ForbiddenAccessException
-from mascope_backend.api.new.auth.mfa.reauth import require_recent_mfa
 
 
 # Access token-based routes for Jupyter server or external API access
@@ -20,7 +19,7 @@ access_token_router = APIRouter(prefix="/access_token")
 @access_token_router.post("/regenerate", name="auth:access-token.regenerate")
 async def access_token_regenerate_route(
     access_token_request: AccessTokenRequest = Body(...),
-    user=Depends(guest_user),
+    user=Depends(guest_user_stepped_up),
 ):
     """
     API route to regenerate an access token.
@@ -38,13 +37,11 @@ async def access_token_regenerate_route(
     - file-converter: internal service, managed automatically
     - any other service: refused
 
-    An account with a second factor must have presented a code recently. The
-    token this returns is valid for 360 days and is not bound to the session that
-    asked for it, so a session alone must not be enough to obtain one - that
-    would let a single stolen session outlast the factor permanently.
+    An account with a second factor must have presented a code recently, in the
+    session that asks. The token this returns is valid for 360 days and is not
+    bound to that session, so a session alone must not be enough to obtain one -
+    that would let a single stolen session outlast the factor permanently.
     """
-    await require_recent_mfa(user)
-
     service_name = access_token_request.service_name
 
     match service_name:

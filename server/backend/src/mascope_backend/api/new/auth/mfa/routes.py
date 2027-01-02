@@ -1,5 +1,6 @@
+from typing import Optional
+
 from fastapi import APIRouter, Body, Depends, Request
-from fastapi_users.authentication import Strategy
 
 from mascope_backend.accounts import ACCOUNT_TYPE_MACHINE
 from mascope_backend.api.lib.api_features import api_route
@@ -38,6 +39,8 @@ from mascope_backend.api.new.auth.mfa.schemas import (
     MfaEnrollResponse,
     MfaStatusResponse,
 )
+from mascope_backend.api.new.auth.strategies.jwt import SessionJWTStrategy
+from mascope_backend.api.new.auth.web_session import check_web_session
 from mascope_backend.api.new.users.user_manager.dependencies import get_user_manager
 from mascope_backend.api.new.users.user_manager.service import UserManager
 from mascope_backend.db import User
@@ -62,7 +65,7 @@ async def verify_route(
     request: Request,
     body: MfaCodeRequest = Body(...),
     user_manager: UserManager = Depends(get_user_manager),
-    strategy: Strategy[User, int] = Depends(auth_backend_jwt.get_strategy),
+    strategy: SessionJWTStrategy = Depends(auth_backend_jwt.get_strategy),
 ):
     """
     Complete a sign-in by presenting the second factor.
@@ -115,11 +118,6 @@ async def verify_route(
     # replayed against a second code.
     await burn_pending_token(jti)
 
-    # The user just presented a code, so the step-up window opens here. Without
-    # this, minting a token immediately after signing in would ask for a second
-    # code seconds after the first.
-    await mark_recently_verified(user.id)
-
     # The sign-in is complete, so reset the per-account login limiter as a
     # form-based login does. on_after_login below cannot: it reads the
     # identifier from request.form() and this request is JSON. Clear it
@@ -127,7 +125,16 @@ async def verify_route(
     # submitted as the username, and the limiter hashes it case-folded anyway.
     await clear_login_rate_limit(user.email)
 
-    response = await auth_backend_jwt.login(strategy, user)
+    # What auth_backend_jwt.login does, in its two steps: the step-up window
+    # below opens for the session this token is.
+    token = await strategy.write_token(user)
+    response = await auth_backend_jwt.transport.get_login_response(token)
+
+    # The user just presented a code, so the step-up window opens here. Without
+    # this, minting a token immediately after signing in would ask for a second
+    # code seconds after the first.
+    await mark_recently_verified(user.id, strategy.decode(token).session_id)
+
     clear_pending_cookie(response)
     # Only now is the login complete, so this is where the hook belongs: it
     # authenticates the socket and refreshes service tokens.
@@ -174,16 +181,18 @@ async def status_route(user: User = Depends(mfa_gate_exempt_guest_user)):
 async def reauth_route(
     body: MfaCodeRequest = Body(...),
     user: User = Depends(guest_user),
+    session_id: Optional[str] = Depends(check_web_session),
 ):
     """
     Present a code to authorize the actions that need a recent one.
 
     Separate from the login verify route: this caller already holds a session,
     and is proving they still hold the factor before being handed a credential
-    that outlives it.
+    that outlives it. It counts for that session alone.
 
     :param body: A current code from the authenticator app, or a recovery code.
     :param user: The current authenticated user.
+    :param session_id: The session the request came in on.
     :raises InvalidMfaCodeException: If the code does not verify.
     :return: Confirmation message.
     """
@@ -203,7 +212,7 @@ async def reauth_route(
     if not verified:
         raise InvalidMfaCodeException()
 
-    await mark_recently_verified(user.id)
+    await mark_recently_verified(user.id, session_id)
     return {"message": "Verified.", "data": None}
 
 
@@ -232,6 +241,7 @@ async def enroll_confirm_route(
     request: Request,
     body: MfaCodeRequest = Body(...),
     user: User = Depends(mfa_gate_exempt_guest_user),
+    session_id: Optional[str] = Depends(check_web_session),
 ):
     """
     Confirm enrollment with the first code and return the recovery codes.
@@ -242,6 +252,7 @@ async def enroll_confirm_route(
     :param request: The incoming request; its ``X-SID`` names the tab's socket.
     :param body: The code from the authenticator app.
     :param user: The current authenticated user.
+    :param session_id: The session the request came in on.
     :raises InvalidMfaCodeException: If the code does not verify.
     :return: The recovery codes.
     """
@@ -273,7 +284,7 @@ async def enroll_confirm_route(
     # A code was just presented, so the step-up window opens here too - enrolling
     # must not immediately ask for a second code to finish what the user was
     # doing.
-    await mark_recently_verified(user.id)
+    await mark_recently_verified(user.id, session_id)
 
     return {
         "message": "Two-factor authentication is on. Save your recovery codes.",
@@ -318,9 +329,9 @@ async def disable_route(
         raise InvalidMfaCodeException()
 
     await service.disable_mfa(user.id)
-    # The window is keyed on the account, not on the enrollment, so a marker
-    # left over from the code just presented would still be valid if the account
-    # re-enrolled within it.
+    # The markers are keyed on the account and its sessions, not on the
+    # enrollment, so one left over from a code of the old factor would still be
+    # valid if the account re-enrolled within its window.
     await clear_recent_verification(user.id)
     runtime.logger.info(f"MFA disabled by user {user.username}")
     return {"message": "Two-factor authentication is off.", "data": None}

@@ -589,7 +589,7 @@ Notes:
   with `MASCOPE_COOKIE_SCOPED=0`, keep the bare `socketio` channel and `mascope:` keys.
 - The other Redis keys are not scoped and are shared by every instance on the Redis: the rate
   limits (login attempts from one address or for one account count on every instance), the
-  second-factor re-check (`mascope:mfa:reauth:<user id>`), the calibration drift warning's
+  second-factor re-check (`mascope:mfa:reauth-sessions:<user id>`), the calibration drift warning's
   suppression window (per instrument), and the pairing codes. The keys that carry a random id -
   a half-finished second-factor login, a stored search result - cannot meet another instance's.
 - The same ports are exposed manually via `MASCOPE_API_PORT` / `MASCOPE_FRONTEND_PORT` (and the
