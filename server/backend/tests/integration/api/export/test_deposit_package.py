@@ -805,6 +805,49 @@ async def test_a_file_states_the_model_its_own_props_name(
 
 
 @pytest.mark.asyncio
+async def test_a_file_of_an_ionicon_instrument_says_so(dataset, out):
+    """Its model and its ion source, in the manifest and in the batch's
+    spreadsheet, which is the app's export of it."""
+    props = os.path.join(parse_path_from_item_filename(dataset.names.tof), ".props")
+    with open(props, "w") as f:
+        json.dump(
+            {
+                "vendor": "IONICON Analytik",
+                "instrument_model": "PTR-TOF 8000",
+                "acquisition_params": {
+                    "reagent": {"reagents": [{"index": 0, "reagent": "H3O+"}]}
+                },
+            },
+            f,
+        )
+
+    summary = await build_package(dataset.ids.dataset, str(out))
+    with zipfile.ZipFile(summary["archive"]) as archive:
+        manifest = json.loads(archive.read(f"{summary['package']}/manifest.json"))
+        path = manifest["batches"][0]["spreadsheet"]["path"]
+        spreadsheet = archive.read(f"{summary['package']}/{path}")
+    terms = {
+        entry["sample_file_id"]: entry["cv_terms"]
+        for entry in manifest["raw"]
+        if entry["sample_file_id"] in (dataset.ids.tof_file, dataset.ids.orbi_file)
+    }
+    tof, orbi = terms[dataset.ids.tof_file], terms[dataset.ids.orbi_file]
+    assert tof["instrument_model"] == {
+        "accession": "MS:1003550",
+        "name": "PTR-TOF 8000",
+    }
+    assert tof["ion_source"] == {
+        "accession": "MS:1003248",
+        "name": "proton transfer reaction",
+    }
+    assert orbi["ion_source"]["accession"] == "MS:1000071"
+    rows = pd.read_excel(io.BytesIO(spreadsheet), "Samples").set_index("Sample item ID")
+    assert rows.loc[dataset.ids.tof_item, "Instrument model accession"] == "MS:1003550"
+    assert rows.loc[dataset.ids.tof_item, "Ion source accession"] == "MS:1003248"
+    assert rows.loc[dataset.ids.orbi_item, "Ion source accession"] == "MS:1000071"
+
+
+@pytest.mark.asyncio
 async def test_the_acquisition_record_lies_beside_its_raw_file(package, dataset):
     """The record the control program sent is written back as the sidecar
     it was, ``<raw file>.mascope.json``, but for the computer it names, and

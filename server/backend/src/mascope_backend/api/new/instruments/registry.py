@@ -30,6 +30,7 @@ from mascope_backend import vocabulary
 from mascope_backend.db import Instrument
 from mascope_backend.db.id import gen_id
 from mascope_file.name import (
+    IONICON,
     THERMO_RAW,
     TOFWERK_H5,
     VENDOR_BY_SOURCE_FORMAT,
@@ -39,6 +40,9 @@ from mascope_file.name import (
 #: The source format of a file whose props record none, by instrument class:
 #: only Thermo's and TofDaq's files were converted before it was recorded.
 _UNRECORDED_FORMAT = {"orbi": THERMO_RAW, "tof": TOFWERK_H5}
+
+#: The reagent ion of proton transfer reaction, as the PSI-MS term defines it.
+_HYDRONIUM = "H3O+"
 
 
 def _named(name: str | None) -> bool:
@@ -85,6 +89,29 @@ def vendor_in_props(props: dict | None, instrument_type: str | None) -> str | No
         instrument_type or ""
     )
     return VENDOR_BY_SOURCE_FORMAT.get(source_format)
+
+
+def ionized_by_ptr(props: dict | None) -> bool:
+    """Whether a file's ions were made by proton transfer reaction, from H3O+.
+
+    An Ionicon instrument makes them so unless it is set to another reagent ion,
+    so this takes the summary of the file's acquisition to answer yes. It says no
+    to a file without one (a TofDaq file's reagent is not read), to one that names
+    another reagent, and to one that switched between two, named or not. A file
+    with a summary that does not name its one reagent is taken as H3O+'s.
+
+    :param props: The sample file's ``.props``, None when there are none.
+    :rtype: bool
+    """
+    if vendor_in_props(props, None) != IONICON:
+        return False
+    params = props.get("acquisition_params")
+    if not params:
+        return False
+    reagents = (params.get("reagent") or {}).get("reagents") or []
+    return len(reagents) < 2 and all(
+        entry.get("reagent") in (None, _HYDRONIUM) for entry in reagents
+    )
 
 
 async def instrument_id_for(session: AsyncSession, name: str | None) -> str | None:

@@ -152,17 +152,14 @@ async def collect_package(dataset_id: str) -> Package:
         provenance["generated_utc"], "%Y-%m-%dT%H:%M:%SZ"
     ).replace(tzinfo=timezone.utc)
 
-    models = await export.instrument_models_of(
-        {
-            sample_file.sample_file_id: (
-                sample_file.filename,
-                sample_file.instrument_type,
-            )
-            for sample_file in records.files
-        }
-    )
+    measured_files = {
+        sample_file.sample_file_id: (sample_file.filename, sample_file.instrument_type)
+        for sample_file in records.files
+    }
+    models = await export.instrument_models_of(measured_files)
+    ptr_files = await export.ptr_files_of(measured_files)
     raw_entries, raw_files = await asyncio.to_thread(
-        _raw_files, records.files, models, namespace
+        _raw_files, records.files, models, ptr_files, namespace
     )
 
     files: list[PackageFile] = list(raw_files)
@@ -450,7 +447,10 @@ def _dataset(dataset: Dataset, namespace: str | None) -> dict:
 
 
 def _raw_files(
-    files: list[SampleFile], models: dict[str, str | None], namespace: str | None
+    files: list[SampleFile],
+    models: dict[str, str | None],
+    ptr_files: set[str],
+    namespace: str | None,
 ) -> tuple[list[dict], list[PackageFile]]:
     """
     Each sample file's manifest entry, and the files the archive carries for
@@ -501,7 +501,10 @@ def _raw_files(
             "instrument_function_id": sample_file.instrument_function_id,
             "sha256_at_upload": sample_file.sha256,
             "cv_terms": _cv_terms(
-                model, sample_file.instrument_type, sample_file.polarity
+                model,
+                sample_file.instrument_type,
+                sample_file.polarity,
+                ptr=sample_file.sample_file_id in ptr_files,
             ),
             "acquisition": None,
         }
@@ -745,7 +748,11 @@ def _measurement(files: list[SampleFile], raw_entries: list[dict]) -> dict:
 
 
 def _cv_terms(
-    model: str | None, instrument_type: str | None, polarity: str | None
+    model: str | None,
+    instrument_type: str | None,
+    polarity: str | None,
+    *,
+    ptr: bool,
 ) -> dict:
     """A file's acquisition context as PSI-MS terms; null where there is none."""
 
@@ -754,7 +761,7 @@ def _cv_terms(
 
     return {
         "instrument_model": term(vocabulary.instrument_model_term(model)),
-        "ion_source": term(vocabulary.source_term(instrument_type)),
+        "ion_source": term(vocabulary.source_term(instrument_type, ptr=ptr)),
         "mass_analyser": term(vocabulary.analyser_term(instrument_type)),
         "detector": term(vocabulary.detector_term(instrument_type)),
         "polarity": [term(found) for found in vocabulary.polarity_terms(polarity)],
