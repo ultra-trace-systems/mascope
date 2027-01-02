@@ -23,6 +23,9 @@ import mascope_file.io as m_io
 import mascope_file.name as m_name
 import mascope_signal.compute as m_compute
 from mascope_backend.api.controllers.calibration.lib import acquisition_axis
+from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
+    SampleFileCreate,
+)
 from mascope_backend.file_converter.errors import (
     EMPTY_ACQUISITION_MESSAGE,
     SINGLE_SCAN_MESSAGE,
@@ -30,7 +33,7 @@ from mascope_backend.file_converter.errors import (
 )
 from mascope_ionicon import ionitof as reader
 from mascope_ionicon.metadata import get_acquisition_params
-from mascope_ionicon.processor import IoniconProcessor
+from mascope_ionicon.processor import MAX_MODEL_LENGTH, IoniconProcessor
 from mascope_signal.instrument_func.fit import r_tof
 from mascope_tofwerk.processor import H5Processor
 
@@ -115,6 +118,8 @@ def test_the_props_are_what_the_file_says(tmp_path, layout):
     assert props.method_file is None
     assert props.instrument_type == "tof"
     assert props.source_format == "ionicon_h5"
+    assert props.vendor == "IONICON Analytik"
+    assert props.instrument_model is None  # as the two real files at hand
     assert props.scan_streams == []
     with h5py.File(path, "r") as h5_file:
         assert props.acquisition_params == get_acquisition_params(h5_file)
@@ -279,6 +284,39 @@ def test_the_stored_name_carries_the_acquisition_time(tmp_path, name, stored):
     assert _processor(_write(tmp_path, name)).filename == stored
 
 
+def _named(path, subtype, instrument_type=b"IoniTof"):
+    with h5py.File(path, "r+") as h5_file:
+        h5_file.attrs["InstSubType"] = np.array([subtype], dtype="S256")
+        h5_file.attrs["InstrumentType"] = np.array([instrument_type], dtype="S256")
+    return path
+
+
+@pytest.mark.parametrize(
+    "subtype, model",
+    [
+        (b"PTR-TOF 8000", "PTR-TOF 8000"),
+        (b"  model Y ", "model Y"),
+        (b"", None),
+        (b"   ", None),
+        (b"IoniTof", None),  # the software again, not the instrument
+        (b"8000", None),
+        (b"model\x00Y", None),
+        (b"m" * 128, "m" * 128),
+        (b"m" * 129, None),
+    ],
+)
+def test_the_model_is_the_subtype_where_it_names_one(tmp_path, subtype, model):
+    path = _named(_write(tmp_path), subtype)
+
+    assert _processor(path)._get_sample_file_props().instrument_model == model
+
+
+def test_the_longest_model_is_the_longest_the_registration_takes():
+    field = SampleFileCreate.model_fields["instrument_model"]
+
+    assert [rule.max_length for rule in field.metadata] == [MAX_MODEL_LENGTH]
+
+
 # ---- What a converted file reads as -----------------------------------------
 
 
@@ -353,6 +391,8 @@ def test_a_table_that_cannot_be_read_costs_the_summary_alone(
 
     props = m_io.read_props(filename)
     assert props["acquisition_params"] == {}
+    assert props["vendor"] == "IONICON Analytik"
+    assert props["instrument_model"] is None
     assert props["mz_calibration"] == {"mode": 0, "par": list(AXIS["calibration"])}
     assert len(m_io.load_peak_data(filename).mz) >= len(PEAKS)
     (record,) = [r for r in caplog.records if r.name == "mascope_ionicon.processor"]
@@ -363,7 +403,8 @@ def test_a_table_that_cannot_be_read_costs_the_summary_alone(
 def test_what_the_server_is_sent_of_it(streams, server):
     """The instrument function's row names a method file, which an IoniTOF file
     has not, as the empty text; the sample file's may be null."""
-    _convert(_with_noise(_write(streams, peaks=PEAKS, **AXIS)), server)
+    path = _with_noise(_write(streams, peaks=PEAKS, **AXIS))
+    _convert(_named(path, b"PTR-TOF 8000"), server)
 
     (function_route, function), (file_route, file) = server.records
     assert function_route == "instrument_configs"
@@ -378,6 +419,8 @@ def test_what_the_server_is_sent_of_it(streams, server):
     assert file["datetime"] == "2026-01-01T14:00:00"
     assert file["datetime_utc"] == "2026-01-01T12:00:00+00:00"
     assert file["polarity"] == "+"
+    assert file["vendor"] == "IONICON Analytik"
+    assert file["instrument_model"] == "PTR-TOF 8000"
 
 
 def test_the_stored_calibration_is_the_axis_the_raw_file_gives(streams, server):

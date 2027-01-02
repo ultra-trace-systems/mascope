@@ -1,7 +1,8 @@
 """The instrument model a raw file names, as the converter records it.
 
 ``RawProcessor.instrument_model`` fills the props' ``instrument_model``, which
-the registration carries to the instrument's own row. Pinned on a committed
+the registration carries to the instrument's own row. An IoniTOF file's is in
+``test_ionicon_processor.py``. Pinned on a committed
 Orbitrap file under each reader backend, and for the two ways a file can fail
 to say: a model the reader does not recognise, and a reader that cannot
 answer. A TofDaq file records its digitizer and its acquisition software, not

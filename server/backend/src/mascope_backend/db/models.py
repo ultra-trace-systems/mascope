@@ -1004,11 +1004,11 @@ class Instrument(Base):
     them; the link is what a later change reads instead.
 
     What the file says about the instrument fills the rest, where its reader
-    reports it: the model from a Thermo file, nothing from a TofDaq one, which
-    names its digitizer and not the instrument. The serial number and the
-    software version come only from Thermo's own reader, and ``cv_term`` (the
-    PSI-MS term for the model) from the controlled-vocabulary mapping; all are
-    NULL until something fills them.
+    reports it: the vendor, and the model from a Thermo file and from an
+    IoniTOF one that names it. A TofDaq file names its digitizer and not the
+    instrument. The serial number and the software version come only from
+    Thermo's own reader, and ``cv_term`` (the PSI-MS term for the model) from
+    the controlled-vocabulary mapping; all are NULL until something fills them.
     """
 
     __tablename__ = "instrument"

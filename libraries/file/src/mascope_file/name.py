@@ -19,12 +19,26 @@ _INSTRUMENT_RE = re.compile(r"^[a-zA-Z0-9\-]{1,64}$")
 INSTRUMENT_TYPE_BY_EXTENSION = {".raw": "orbi", ".h5": "tof"}
 
 #: The source formats: which reader converted a file, as its processor records
-#: it in the props (``source_format``). It says nothing of the vendor.
+#: it in the props (``source_format``). It does not say who made the instrument:
+#: TofDaq also writes the files of some of Ionicon's (:data:`IONICON`).
 #: IoniTOF, the software of Ionicon's PTR-TOFs, writes ``.h5`` files of its
 #: own, so a ``.h5`` is not always TofDaq's.
 TOFWERK_H5 = "tofwerk_h5"
 IONICON_H5 = "ionicon_h5"
 THERMO_RAW = "thermo_raw"
+
+#: The makers of the instruments, as a file's processor records its own in the
+#: props (``vendor``).
+THERMO = "Thermo Fisher Scientific"
+TOFWERK = "TOFWERK"
+IONICON = "IONICON Analytik"
+
+#: The vendor a file's source format implies, for a file whose props name none.
+VENDOR_BY_SOURCE_FORMAT = {
+    THERMO_RAW: THERMO,
+    TOFWERK_H5: TOFWERK,
+    IONICON_H5: IONICON,
+}
 
 
 FILENAME_DATETIME_PATTERNS = [

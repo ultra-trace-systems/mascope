@@ -541,8 +541,8 @@ def _files_of(path: Path, *left_out: str) -> dict[str, bytes]:
 
 async def _misread(acquisition, stored, change_row) -> None:
     """Put a file in the state misread scan events left one in, by a
-    converter that did not record its instrument's class and model, or the
-    file's source format, yet."""
+    converter that did not record its instrument's class, vendor and model, or
+    the file's source format, yet."""
     await change_row(
         SampleFile,
         stored.file,
@@ -552,7 +552,7 @@ async def _misread(acquisition, stored, change_row) -> None:
         method_file="misread.meth",
     )
     props = m_io.read_props(acquisition.filename)
-    for name in ("instrument_type", "instrument_model", "source_format"):
+    for name in ("instrument_type", "vendor", "instrument_model", "source_format"):
         del props[name]
     m_io.write_props(
         acquisition.filename,

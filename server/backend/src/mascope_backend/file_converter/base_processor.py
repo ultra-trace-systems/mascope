@@ -876,7 +876,8 @@ class BaseFileProcessor(FileWorker, ABC, metaclass=FileProcessorMeta):
 
         None here, which is what a TofDaq file gives: it records its digitizer
         and its acquisition software, not the instrument. A processor whose
-        reader reports a model overrides this (``RawProcessor``).
+        reader reports a model overrides this (``RawProcessor``,
+        ``IoniconProcessor``).
         """
         return None
 

@@ -177,9 +177,21 @@ class SampleFileProps(BaseModel):
             "'ionicon_h5' for one IoniTOF wrote, 'thermo_raw' for a Thermo "
             "one. Two readers convert .h5 files, so the extension does not "
             "say which one a stored file is read with again "
-            "(mascope_file.name.get_sample_file_type). It says nothing of the "
-            "instrument's vendor. A file converted before the field existed "
-            "has none, and is 'tofwerk_h5' or 'thermo_raw' by its extension."
+            "(mascope_file.name.get_sample_file_type). Who made the "
+            "instrument is vendor's to say. A file converted before the field "
+            "existed has none, and is 'tofwerk_h5' or 'thermo_raw' by its "
+            "extension."
+        ),
+    )
+
+    vendor: Literal["Thermo Fisher Scientific", "TOFWERK", "IONICON Analytik"] = Field(
+        description=(
+            "Who made the instrument, by the file's content. A TofDaq file is "
+            "TOFWERK's unless it has the trace groups of Ionicon's PTR "
+            "instruments, some of which TofDaq runs. A file converted before "
+            "the field existed has none, and takes the one its source_format "
+            "implies (mascope_file.name.VENDOR_BY_SOURCE_FORMAT). Fills the "
+            "instrument's own row."
         ),
     )
 
@@ -188,9 +200,10 @@ class SampleFileProps(BaseModel):
         description=(
             "The instrument model the file names, as its reader reports it "
             "(a Thermo file's 'Model'). None where the file names none: a "
-            "TofDaq file records its digitizer, not its instrument. An IoniTOF "
-            "file's type and serial number are in acquisition_params alone. A "
-            "file converted before the field existed has no value. Fills the "
+            "TofDaq file records its digitizer, not its instrument, and an "
+            "IoniTOF file may name it in its InstSubType. An IoniTOF file's "
+            "type and serial number are in acquisition_params alone. A file "
+            "converted before the field existed has no value. Fills the "
             "instrument's own row, which outlives its files."
         ),
     )

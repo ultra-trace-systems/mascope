@@ -20,7 +20,7 @@ from mascope_backend.file_converter.errors import (
     UNFINISHED_ACQUISITION_MESSAGE,
     EmptyAcquisitionError,
 )
-from mascope_file.name import THERMO_RAW
+from mascope_file.name import THERMO, THERMO_RAW
 from mascope_signal.instrument_func.fit import ORBI_FIT_DMZ
 from mascope_signal.ms2_store import holds_fragmentation, write_ms2_store
 from mascope_thermo.axis_fingerprint import compute_axis_fingerprint
@@ -321,6 +321,15 @@ class RawFileReading:
             return None
         # OpenTFRaw answers "" for a model it does not recognise.
         return str(model).strip() or None if model is not None else None
+
+    @property
+    def vendor(self) -> str:
+        """The instrument's maker: only Thermo's write ``.raw`` files
+
+        :return: Vendor
+        :rtype: str
+        """
+        return THERMO
 
     @property
     def mz_calibration(self) -> None:

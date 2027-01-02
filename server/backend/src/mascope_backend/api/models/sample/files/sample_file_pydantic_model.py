@@ -111,6 +111,16 @@ class SampleFileCreate(SampleFileBase):
             "it under the instrument the agent reported"
         ),
     )
+    vendor: str | None = Field(
+        None,
+        max_length=64,
+        description=(
+            "Who made the instrument, by the file's content. Read from the "
+            "file's props when absent, for a converter that predates the "
+            "field. Not a column of the file: it fills the instrument's own "
+            "row."
+        ),
+    )
     instrument_model: str | None = Field(
         None,
         max_length=128,

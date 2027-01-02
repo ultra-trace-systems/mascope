@@ -63,6 +63,7 @@ from mascope_backend.api.new.instruments import get_instruments
 from mascope_backend.api.new.instruments.registry import (
     instrument_id_for,
     record_instrument_seen,
+    vendor_in_props,
 )
 from mascope_backend.api.new.ms2.inventory import write_ms2_inventory
 from mascope_backend.api.new.notifications.service import (
@@ -96,7 +97,7 @@ from mascope_backend.socket.records.service import (
     emit_record_updated,
 )
 from mascope_backend.socket.storage.services import is_service_connected
-from mascope_file.io import load_peak_data
+from mascope_file.io import load_peak_data, read_props
 from mascope_file.name import (
     filename_to_datafile_path,
     forget_instrument_type,
@@ -764,6 +765,22 @@ async def _record_to_keep(
     return document, ids
 
 
+def _vendor_of_stored_file(filename: str, instrument_type: str | None) -> str | None:
+    """Who made the instrument of a file whose registration does not say.
+
+    Blocking; run it in a thread.
+
+    :param filename: The sample file's stored name.
+    :param instrument_type: The class it is registered as.
+    :return: :func:`vendor_in_props` of its props, or of a file without any.
+    """
+    try:
+        props = read_props(filename)
+    except (OSError, ValueError):
+        props = None
+    return vendor_in_props(props, instrument_type)
+
+
 def _refuses_the_row(refused: DBAPIError) -> bool:
     """Whether the database refused a row for what the row holds.
 
@@ -892,12 +909,18 @@ async def create_sample_file(
             sample_file_create.source_filename,
         )
         streams_note = await read_pooled_streams_note(sample_file_create.filename)
+        vendor = sample_file_create.vendor or await asyncio.to_thread(
+            _vendor_of_stored_file,
+            sample_file_create.filename,
+            sample_file_create.instrument_type,
+        )
 
         async def seen() -> str | None:
             return await record_instrument_seen(
                 session,
                 sample_file_create.instrument,
                 instrument_type=sample_file_create.instrument_type,
+                vendor=vendor,
                 model=sample_file_create.instrument_model,
             )
 
@@ -911,6 +934,7 @@ async def create_sample_file(
                         "uploaded_by_device_id",
                         "mz_calibration",
                         "acquisition",
+                        "vendor",
                         "instrument_model",
                     }
                 ),

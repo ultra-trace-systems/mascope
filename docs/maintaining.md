@@ -3933,14 +3933,17 @@ Everything is set through the environment:
 ### Instruments without a model
 
 Each instrument is a row of its own, with its class, vendor, model and the
-model's PSI-MS term. Registering a file fills the model from what the file
-names. The upgrade that made the table knew no model, so an instrument whose
-files were all registered before it has none until a new file arrives, and
-the instrument list shows none for it. The batch export and a deposit package
-take each file's own model first (its props, then its kept raw file) and the
-row's only for a file that names none, so there the gap shows only for a
-file whose props name no model and whose raw file is no longer kept. Once,
-after that upgrade, fill them from the files already there:
+model's PSI-MS term. Registering a file fills the vendor and the model from
+what the file says. The vendor is the instrument maker's: a PTR-TOF of
+Ionicon's is recorded as Ionicon's also when Tofwerk's TofDaq wrote the file.
+An instrument keeps the vendor it was first given. The upgrade that made the
+table knew no model, so an instrument whose files were all registered before it
+has none until a new file arrives, and the instrument list shows none for it.
+The batch export and a deposit package take each file's own model first (its
+props, then its kept raw file) and the row's only for a file that names none,
+so there the gap shows only for a file whose props name no model and whose raw
+file is no longer kept. Once, after that upgrade, fill them from the files
+already there:
 
 ```sh
 DRY_RUN=1 mascope prod db script run backfill_instrument_model   # what it would fill
@@ -3956,7 +3959,8 @@ a registration does, the term left empty for a model the vocabulary has no
 term for. A row that already has a model is never touched, so a file
 registered during the run wins and running it again changes nothing. A TOF
 instrument has no model to find, since a TofDaq file names its digitizer and
-not the instrument, and is only counted.
+not the instrument, and is only counted. An Ionicon file gives the model at
+registration, where it names one.
 
 ### Sample TIC as the mean per scan
 
