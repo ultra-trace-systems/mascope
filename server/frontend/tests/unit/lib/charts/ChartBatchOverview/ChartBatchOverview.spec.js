@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { reactive, nextTick } from 'vue'
 
@@ -44,6 +45,10 @@ function xaxis() {
   })
   return () => wrapper.findComponent(PlotStub).props('layout').xaxis
 }
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
 
 describe('the x axis', () => {
   it('takes the axis a shared field names', async () => {

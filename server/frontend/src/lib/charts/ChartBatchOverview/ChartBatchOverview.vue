@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, toRaw, onUnmounted } from 'vue'
 
+import Button from 'primevue/button'
 import Select from 'primevue/select'
 import FloatLabel from 'primevue/floatlabel'
 import ProgressSpinner from 'primevue/progressspinner'
@@ -15,6 +16,7 @@ import { chartInk } from '../colors.js'
 import { useSelectedSamplePoints } from '../selection'
 import { useSumOffered } from '../sumMode.js'
 import { useSampleScroller } from '@/lib/panes/PaneBrowserSample/stores'
+import { useCollectionTable } from '@/lib/panes/PaneBrowserMatch/stores/collectionTable'
 import { useChartData } from './data'
 
 const app = useApp()
@@ -22,6 +24,7 @@ const app = useApp()
 const ink = computed(() => chartInk(app.ui.darkmode.active))
 const data = useChartData()
 const scroller = useSampleScroller()
+const collectionTable = useCollectionTable()
 
 const plot = ref({})
 const showSpinner = ref(false)
@@ -39,7 +42,9 @@ const drawMode = ref('markers')
 
 // The title says only what the top bar's breadcrumb does not: how many samples
 // the chart spans, and under it how many ions it draws. The batch and the
-// target collection are the breadcrumb's; the unit is the y axis's.
+// target collection are the breadcrumb's; the unit is the y axis's. Without a
+// collection the second line names what is drawn, so the title keeps its two
+// lines and the plot its place as one opens.
 const chartTitle = computed(() => {
   if (!app.data.batch?.focused) return ''
   const samples = app.data.sample?.list.length || 0
@@ -48,10 +53,29 @@ const chartTitle = computed(() => {
 
 const chartSubtitle = computed(() => {
   if (!app.data.batch?.focused) return null
-  if (!app.data.match.collection.focused) return 'Select a target collection to visualize matches'
+  if (!app.data.match.collection.focused) return '<i>TIC only</i>'
   const ions = app.data.match.ion.selected.length
   return `<i>${ions} selected ion${ions === 1 ? '' : 's'}</i>`
 })
+
+// Without a target collection the chart draws the TIC alone, and a line above
+// it says how to add the matches, with a button that goes to the collections.
+// A batch with no samples has nothing to match yet, so nothing to ask for.
+// Nor is there before the first load of the collections has ended: the page's
+// link may open one. Later loads keep the line, as each click on a sample is one.
+const collectionsLoaded = computed(
+  (loaded) =>
+    Boolean(loaded) ||
+    (Boolean(app.data.batch?.focused) &&
+      (!app.data.match.collection.pending || app.data.match.collection.list.length > 0))
+)
+const promptForCollection = computed(
+  () =>
+    collectionsLoaded.value &&
+    Boolean(app.data.batch?.focused) &&
+    !app.data.match.collection.focused &&
+    (app.data.sample?.list?.length ?? 0) > 0
+)
 
 // The PNG export's file name names what the title leaves to the breadcrumb:
 // the batch, and the target collection when one is open, so charts saved from
@@ -292,7 +316,19 @@ onUnmounted(() => {
       <ProgressSpinner strokeWidth="3px" />
     </div>
 
+    <div v-if="promptForCollection" class="collection-prompt" data-testid="collection-prompt">
+      <span>Select a target collection to add its matches to the chart.</span>
+      <Button
+        label="Go to target collections"
+        icon="pi ph ph-crosshair"
+        size="small"
+        severity="secondary"
+        @click="collectionTable.focusTable()"
+      />
+    </div>
+
     <BaseChartPlotly
+      class="chart"
       id="ChartBatchOverview"
       ref="plot"
       :title="chartTitle"
@@ -337,6 +373,26 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* The prompt takes its own height and the chart what is left. */
+figure {
+  display: flex;
+  flex-direction: column;
+}
+
+.chart {
+  flex: 1 1 0;
+}
+
+.collection-prompt {
+  flex: 0 0 auto;
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+}
+
 .loading-indicator {
   position: absolute;
   top: 10px;

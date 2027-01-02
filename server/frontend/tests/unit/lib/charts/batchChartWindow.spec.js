@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 
@@ -78,6 +79,10 @@ beforeEach(() => {
       help: { docUrl: (path = '') => `/docs/${path}` }
     }
   })
+})
+
+beforeEach(() => {
+  setActivePinia(createPinia())
 })
 
 describe.each([

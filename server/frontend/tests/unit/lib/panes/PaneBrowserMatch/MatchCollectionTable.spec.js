@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { reactive, provide, inject, h } from 'vue'
+import { nextTick, reactive, provide, inject, h } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import PrimeVue from 'primevue/config'
 import Tooltip from 'primevue/tooltip'
 
@@ -42,7 +43,12 @@ vi.mock('@/lib/panes/PaneBrowserMatch/MatchCollectionContextMenu.vue', () => ({
 }))
 
 import { keysReachingRow } from '../../menuKeys'
+import { useCollectionTable } from '@/lib/panes/PaneBrowserMatch/stores/collectionTable'
 import MatchCollectionTable from '@/lib/panes/PaneBrowserMatch/MatchCollectionTable.vue'
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
 
 const BATCH = { sample_batch_id: 'sb-1', sample_batch_name: 'Batch 1' }
 const COLLECTION = {
@@ -302,5 +308,74 @@ describe("a collection row's menu from the keyboard", () => {
     const [[opened]] = mocks.menu.onClick.mock.calls
     expect(opened.data).toEqual(COLLECTION)
     expect(opened.originalEvent.clientY).toBe(80)
+  })
+})
+
+// The batch chart's prompt asks for a collection, and its button brings the
+// user here (stores/collectionTable.js). The table is PrimeVue's own, whose
+// row attributes the pane looks its first row up by.
+describe('asked for from the batch chart', () => {
+  let wrapper
+  const mountReal = (collections) => {
+    mocks.app = makeApp({ batch: BATCH, collections })
+    wrapper = mount(MatchCollectionTable, {
+      attachTo: document.body,
+      global: {
+        plugins: [PrimeVue],
+        directives: { tooltip: Tooltip },
+        // The virtual scroller draws no row without a layout; its slot's
+        // props are what the table body needs to draw them all.
+        stubs: {
+          VirtualScroller: {
+            props: ['items'],
+            methods: { scrollToIndex: () => {} },
+            template: `<div><slot name="content" :items="items" :rows="items" :columns="$attrs.columns"
+              :getItemOptions="(index) => ({ index })" :styleClass="''" :contentRef="() => {}"
+              :spacerStyle="{}" :contentStyle="{}" /></div>`
+          }
+        }
+      }
+    })
+  }
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => {
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+
+  it('gives the focus to the first collection, and again when asked again', async () => {
+    mountReal([COLLECTION, { ...COLLECTION, target_collection_id: 'tc-2' }])
+    await nextTick()
+    const row = wrapper.get('tbody tr').element
+
+    useCollectionTable().focusTable()
+    await nextTick()
+    expect(document.activeElement).toBe(row)
+
+    row.blur()
+    useCollectionTable().focusTable()
+    await nextTick()
+    expect(document.activeElement).toBe(row)
+  })
+
+  it('gives the focus to the button that creates the first one where there is none', async () => {
+    mountReal([])
+    await nextTick()
+
+    useCollectionTable().focusTable()
+    await nextTick()
+    expect(document.activeElement).toBe(wrapper.get('.empty-state button').element)
+  })
+
+  it('flashes once', async () => {
+    mountReal([COLLECTION])
+    useCollectionTable().focusTable()
+    await nextTick()
+    expect(wrapper.get('.panel').classes()).toContain('tab-moved')
+
+    vi.advanceTimersByTime(1500)
+    await nextTick()
+    expect(wrapper.get('.panel').classes()).not.toContain('tab-moved')
   })
 })
