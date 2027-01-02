@@ -24,7 +24,7 @@ import pandas as pd
 import pytest
 from loguru import logger
 
-from mascope_sdk import MascopeClient, ServerError, _loaders
+from mascope_sdk import MascopeClient, OneByOneLimitError, ServerError, _loaders
 from mascope_sdk.exceptions import NotFoundError, ValidationError
 from mascope_sdk.resources import samples as samples_module
 from mascope_sdk.resources._base import _api_warnings
@@ -702,6 +702,9 @@ class TestComputePeakTimeseries:
             f"samples/{SAMPLE_ID}/peaks/timeseries/compute"
         ]
 
+    def test_the_one_by_one_limit_does_not_apply_to_chunks(self, samples, server):
+        assert samples.compute_peak_timeseries(SAMPLE_ID, max_one_by_one=1) == 2
+
     def test_a_ranged_read_made_afterwards_is_whole(self, samples, logged):
         assert _ranged(samples).attrs["warnings"]
         logged.clear()
@@ -732,6 +735,18 @@ class TestComputeOnAnOlderServer:
             f"samples/{SAMPLE_ID}/peaks/timeseries",
         ]
         assert server.requests[1:] == [["p2"], ["p3"]]
+
+    def test_over_the_one_by_one_limit_nothing_is_computed(self, samples, server):
+        with pytest.raises(OneByOneLimitError) as raised:
+            samples.compute_peak_timeseries(SAMPLE_ID, max_one_by_one=1)
+
+        assert (raised.value.count, raised.value.limit) == (2, 1)
+        assert server.computed == {"p1"}
+        assert [path for path, _ in server.posts] == [
+            f"samples/{SAMPLE_ID}/peaks/timeseries/compute"
+        ]
+        # The limit is on the peaks missing, and is one it may reach
+        assert samples.compute_peak_timeseries(SAMPLE_ID, max_one_by_one=2) == 2
 
     def test_the_route_is_not_asked_for_again_by_the_same_client(self, samples, server):
         samples.compute_peak_timeseries(SAMPLE_ID, ["p2"])
