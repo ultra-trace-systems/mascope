@@ -740,6 +740,137 @@ Then the peaks with no formula at all, as counted, with chance in brackets:
   on the mirror and raises it.
 - **So no analyte-hydrate channel is asked for.**
 
+### Limits set against the base peak
+
+Three of the reagent pass's limits are a share of the spectrum's brightest peak,
+its base peak: the probe that opens a secondary channel, a source ion's claim with
+its anchors, and the core of a solvent ladder (`reagents.py`). The reagent ion is
+usually that peak. A scan that starts above it asks less, so a fainter trace
+passes. And where a scan can show no probe of a channel, the profile decides
+whether the channel opens all the same. The science review of 2027-01-01 asked how
+often each happens and what rests on it (MAS-1980).
+
+**In one sentence:** on the bench's sets neither point matters in practice, one
+bromide file of 80 and no unseen channel, while on narrow uronium scans outside
+them the first decides a channel that carries thousands of rows, rightly but on
+the wrong peak.
+
+Read with `bench.py base-peak` on develop's baseline card of 2026-12-31
+(c58b11cbb). Sets A to G1 are from the agents' testbed, for reagents and windows
+the bench lacks. An older engine (0.5.0) made their runs, so their row counts are
+that engine's. Uw and Un, and Lw and Ln, are wide and narrow scans of one
+instrument each. No iodide file was there to read.
+
+**Where the scans start.** The sets where a file starts above its reagent ion:
+
+| set | reagent | files above | scans start at | brightest peak |
+|---|---|---|---|---|
+| Db | bromide | 80 of 80 | 83 to 87 | Br3- |
+| Du | uronium | 81 of 81 | 122 | an analyte, C10H17O2+ in 75 |
+| B | uronium | 4 of 6 | 123 | an analyte, C9H20NO+ |
+| Un | uronium | 55 of 55 | 125 | an analyte, C23H47N2O7+ in 51 |
+| C | 15N nitrate | 5 of 5 | 131 | an analyte, C11H14O4- |
+| Ln | 15N nitrate | 55 of 55 | 130 | an analyte, C11H19O7- in 45 |
+| D | bromide | 6 of 6 | 83 to 87 | Br3- |
+| P4 | charge transfer, positive | 6 of 6 | 210 to 212 | unexplained in 5 |
+
+The bench's nitrate sets (Nm, Nc, Na, Nq) all hold theirs, as do A, C2, E, F1, F2,
+Uw, Lw and P1. P2, P3, P5 and G1 end below it.
+
+**Full scans cut above each anchor, where the answer is known.** 172 files of 13
+sets, each cut 2.5 Da above its anchor and read again with the engine's own
+functions:
+
+- **The lower limit opens a channel that the whole scan leaves shut on two sets.**
+  Cut above Br-, F1 opens formate in 6 of 6 files and dibromide in 1. Cut above the
+  nitrate ion, C2 opens formate in 7 of 7, though no nitrate scan read here starts
+  there. On the other eleven sets it opens none.
+- **Those two sets differ.** C2's probes stand 2.0 to 2.8 times above the file's
+  faint peaks, their 5th percentile, which looks like noise. F1's stand 45 to 124
+  times above them. Its formate and dibromide may be there, only under 0.01 % of
+  Br-.
+- **A channel opened unseen is often one that the whole scan leaves shut.** Of the 91
+  nitrate files cut above the dimer, where the narrow scans start, 23 open such a
+  carbonate or formate: Nm 6, Nc 5, Na 4, C2 7, F2 1. Nq and Lw open only what
+  their whole scans show.
+- **Uronium loses its ammonium.** Cut above the dimer, all 65 files close the
+  channel that their whole scan shows.
+- **80 source ions are claimed on the cuts alone**, all gone again at the whole
+  scan's heights, against 662 that the whole scans claim above the same cuts. Lw has
+  50 of them, Uw 9 and F2 9. Six sit on a peak that the run reads as an analyte.
+  Both totals are per cut: an ion above two anchors of a file counts twice.
+- **The lower limit never moves the mass correction.** Losing the anchors does: by
+  up to 4.94 ppm in a window of 10 on Nm, and 2.48 ppm in a window of 3 on Nq.
+
+**What the files that start above would have been asked.** The full-scan limit is
+estimated from each set of the same reagent that holds the ion, as how much taller
+its base peak is than the brightest peak above the start. *Under* counts the files
+whose probe misses that limit:
+
+| set, channel | files that open it | probe, % of base peak | full-scan limit, % | under | committed rows in those, assigned + candidate |
+|---|---|---|---|---|---|
+| Db, dibromide | 80 of 80 | 1.44 | 0.018 to 0.093 | 0 | 0 |
+| D, dibromide | 6 of 6 | 1.45 | 0.018 to 0.093 | 0 | 0 |
+| Db, formate | 1 of 80 | 0.0165 | 0.018 to 0.093 | 1 | 23 + 77 of 504 |
+| Du, ammonium | 80 of 81 | 0.096 | 0.53 to 3.5 | 80 | none: its mode declares the channel |
+| B, ammonium | 4 of 4 | 0.16 to 0.17 | 0.53 to 3.5 | 4 | 822 + 789 |
+| Un, ammonium | 49 of 55 | 0.11 | 0.53 to 3.5 | 49 | 3,099 + 2,813 |
+
+- **How good the estimate is.** Files of one set agree within a factor of 2.5
+  from the 10th to the 90th percentile. Two sources of one reagent differ by 2 to
+  7 times. On one instrument the narrow scan is up to 3 times brighter or fainter
+  than the same part of the full one. For Db no full scan of its own source exists: E and F1
+  are other instruments, both TOF. Every count above is the same at each
+  estimate, so the spread changes none of them.
+- **Db's one formate is at the noise:** its probe is 0.7 times the file's faint
+  peaks. It misses the smaller estimate by 10 %.
+- **The uronium probe is not ammonium.** It is the peak at m/z 138.099, 6.3 to
+  6.9 ppm from urea's ammonium dimer on B and Un. The run reads it as another ion's
+  13C line in 75 of Du's 80 files, all 4 of B's and 40 of Un's 49.
+- **The channel is right all the same.** All 65 full uronium scans show ammonium,
+  on the monomer's ion at m/z 78.066 and within 1.3 ppm.
+- **Source ions:** 3 to 35 of Db's 243 claims and 48 to 55 of Un's 55 sit under a
+  full scan's limit, as do up to 3 of D's 18.
+
+**Channels opened unseen.** On the bench's card, none: Db's carbonate cannot be
+seen in any file, and bromide leaves it off. Outside it, leaving out the channels
+that a mode declares:
+
+| set, channel | files | committed rows through it, assigned + candidate | of | full scans that show it |
+|---|---|---|---|---|
+| C, formate | 5 of 5 | 12 + 56 | 1,001 | C2 0 of 7, Lw 55 of 55 |
+| Ln, carbonate | 55 of 55 | 1,593 + 4,570 | 39,240 | C2 7 of 7, Lw 55 of 55 |
+| Ln, formate | 55 of 55 | 176 + 57 | 39,240 | C2 0 of 7, Lw 55 of 55 |
+| P1, protonation | 7 of 7 | 38 + 56 | 409 | none could |
+| P2, P4, P5, protonation | 18 of 18 | 201 + 396 | 1,829 | none could |
+| P2 to P5, hydride loss | 24 of 24 | 147 + 408 | 3,570 | P1 7 of 7 |
+| P2 to P5, methyl loss | 24 of 24 | 57 + 413 | 3,570 | P1 7 of 7 |
+
+- **The same instrument answers for C and Ln.** C2 is C's and shows no formate. Lw
+  is Ln's and shows both channels in every file.
+- **No scan shows a probe of protonation** on a charge-transfer source, full or
+  not, so nothing read here says whether that channel is right.
+
+**A limit read off the noise would not settle it.** The command also reads every
+file with a probe asked for 10 times its faint peaks, in place of a share of the base
+peak. That is between the two groups above: Db's formate and the uronium 13C lines
+stand 7.2 times above them or less, and the probes that full scans open on 22 times
+or more.
+
+- **It shuts the probes at the noise, and right channels with them.** Db's one
+  formate goes. So does ammonium in all 53 narrow files of B and Un that open it,
+  where the channel is right. Du's 80 lose their probe too, but its mode declares the
+  channel.
+- **It opens channels that today's limit keeps shut, in scans that hold the reagent
+  ion:** F1's formate in 6 of 6 files and its dibromide in 2, F2's carbonate in 1, and
+  Nc's formate in 1, which is on the bench's card. Nothing read here says whether
+  these are right.
+- **It does not part the channels that the cut alone opens.** C2's formate stays shut
+  at 10 times. F1's probes stand as far above the noise as those of channels that full
+  scans open.
+
+No constant changes here. The choice is MAS-2001.
+
 ## The fact map
 
 Every input of peaky's level rules, against the fact Mascope records for it
@@ -1461,6 +1592,7 @@ review are kept here only so that older text can be followed.
 | | MS/MS levels: MAS-942; the same air on two instruments: MAS-944 | 5.8e, 5.8g |
 | | the mass scatter of committed rows against the width they were scored at, measured: MAS-1889, decision MAS-1985 | |
 | | Br-(HF) on a bromide source, and unexplained peaks a water above a committed ion, looked for and not found ("Br-(HF) and hydrates, looked for"): MAS-1896 | |
+| | channels and source ions let through by limits set against the base peak, where a scan starts above the reagent ion, measured ("Limits set against the base peak"): MAS-1980, decision MAS-2001 | |
 | | two batch peaks with one consensus reading counted, then each marked with its principal (`shared_reading`): MAS-1732 | 12.8, item 25 |
 | | the fit score measured three ways on real and decoy rows ("The fit score three ways"): MAS-1888; the score kept, decision 47: MAS-1956; the method page and `fit_score.md` say what it does not do: MAS-1965 | |
 
