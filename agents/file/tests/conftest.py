@@ -8,12 +8,16 @@ agent never runs in. The same call is made here so each test starts from the
 agent's real identity.
 """
 
+import contextlib
 import ctypes
 import functools
 import os
 import queue
 import signal
+import subprocess
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 import requests
@@ -139,3 +143,32 @@ def ctrl_c():
         yield functools.partial(getattr(libc, "raise"), int(signal.SIGINT))
     finally:
         signal.signal(signal.SIGINT, before)
+
+
+@pytest.fixture
+def growing():
+    """A file another process holds open and writes to, as a context.
+
+    Called with a path, how often to write and the share to open it with
+    (``growing_file.py``), it is entered once the file is open, and closes the
+    file when it is left.
+    """
+
+    @contextlib.contextmanager
+    def grow(path, every=0.1, share="write"):
+        script = Path(__file__).with_name("growing_file.py")
+        with subprocess.Popen(
+            [sys.executable, str(script), str(path), str(every), share],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as writer:
+            try:
+                assert writer.stdout.readline() == "open\n"
+                yield writer
+            finally:
+                writer.stdin.close()
+                writer.wait(30)
+        assert writer.returncode == 0
+
+    return grow

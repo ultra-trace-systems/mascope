@@ -212,6 +212,54 @@ def test_a_started_agent_uploads_a_file_that_appears(make_agent, uploads, tmp_pa
     )
 
 
+def _ionitof_agent(make_agent, **settings):
+    """An agent set up as for a folder IoniTOF writes to."""
+    return make_agent(mask="*.h5", recursive=True, instrument="PTR-Lab2", **settings)
+
+
+def test_a_file_in_a_folder_made_for_the_day_is_uploaded(make_agent, uploads, tmp_path):
+    """IoniTOF's layout: a folder a day, made while the agent runs."""
+    agent = _ionitof_agent(make_agent)
+    agent.start()
+
+    sample = tmp_path / "2026_12_09" / "Data_14_05_33.h5"
+    sample.parent.mkdir()
+    sample.write_bytes(b"data")
+
+    assert wait_for(lambda: uploads.calls)
+    assert uploads.calls[0]["filepath"] == str(sample)
+    assert uploads.calls[0]["instrument"] == "PTR-Lab2"
+
+
+@pytest.mark.parametrize(
+    "share", ["none", "read", "write", "delete"] if os.name == "nt" else ["posix"]
+)
+def test_a_file_that_still_grows_is_uploaded_once_it_is_closed(
+    make_agent, uploads, growing, tmp_path, share
+):
+    """Another program holds the file open and writes to it, as IoniTOF does.
+
+    Windows refuses the watcher's rename unless the file is shared for
+    deleting too. Then, and on any other system, the watcher takes the file
+    as complete between two writes, and only the time of the last one keeps
+    the upload back.
+    """
+    agent = _ionitof_agent(make_agent, timeout=1)
+    handed_on = []
+    agent.watcher.on_ready.append(handed_on.append)
+    agent.start()
+    sample = tmp_path / "2026_12_09" / "Data_14_05_33.h5"
+    sample.parent.mkdir()
+
+    with growing(sample, every=0.1, share=share):
+        # Well past the timeout, counted from when the file was made.
+        assert not wait_for(lambda: uploads.calls, timeout=3)
+        assert bool(handed_on) == (share in ("delete", "posix"))
+
+    assert wait_for(lambda: uploads.calls)
+    assert [call["filepath"] for call in uploads.calls] == [str(sample)]
+
+
 def test_start_does_not_wait_for_the_credential_check(
     make_agent, monkeypatch, uploads, sample
 ):
@@ -971,6 +1019,66 @@ def test_a_waiting_file_that_disappears_does_not_stop_the_agent(
     assert uploads.calls[0]["filepath"] == sample
 
 
+@pytest.mark.parametrize(
+    "read, written", [(100, 20), (20, 100)], ids=["written last", "read last"]
+)
+def test_a_file_was_last_touched_when_it_was_last_read_or_written(
+    make_agent, sample, read, written
+):
+    now = time.time()
+    os.utime(sample, (now - read, now - written))
+
+    since = make_agent().uploader.seconds_since_last_touched(sample)
+
+    assert since == pytest.approx(20, abs=10)
+
+
+@pytest.mark.parametrize("read_ahead", [0, 3600], ids=["written", "both"])
+def test_a_file_stamped_ahead_of_this_clock_is_uploaded(
+    make_agent, uploads, sample, read_ahead
+):
+    """A copy keeps the time of a computer whose clock is ahead of this one."""
+    now = time.time()
+    os.utime(sample, (now + read_ahead, now + 3600))
+    agent = make_agent(timeout=1)
+    agent.start()
+    agent.uploader.enqueue(sample)
+
+    assert wait_for(lambda: uploads.calls)
+    assert agent.uploader._looks == {}
+
+
+def test_nothing_is_kept_of_a_waiting_file_that_is_gone(make_agent, uploads, sample):
+    agent = make_agent(timeout=60)
+    agent.start()
+    agent.uploader.enqueue(sample)
+    assert wait_for(lambda: agent.uploader._looks)
+
+    os.remove(sample)
+
+    assert wait_for(lambda: not agent.uploader._looks)
+    assert uploads.calls == []
+
+
+@pytest.mark.parametrize("moved", ["read", "written"])
+def test_a_file_stamped_ahead_waits_again_once_it_is_touched(
+    make_agent, monkeypatch, sample, moved
+):
+    """A folder on a server whose clock is ahead, and a file that still grows."""
+    look = make_agent().uploader.seconds_since_last_touched
+    clock = [1000.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    ahead = time.time() + 3600
+    os.utime(sample, (ahead, ahead))
+    assert look(sample) == 0
+    clock[0] += 5
+    assert look(sample) == 5
+    os.utime(sample, (ahead + (moved == "read"), ahead + (moved == "written")))
+    assert look(sample) == 0
+    clock[0] += 2
+    assert look(sample) == 2
+
+
 def test_a_waiting_file_that_cannot_be_read_just_now_is_looked_at_again(
     make_agent, monkeypatch, uploads, sample
 ):
@@ -981,7 +1089,7 @@ def test_a_waiting_file_that_cannot_be_read_just_now_is_looked_at_again(
     says so once, not once a second for as long as it lasts.
     """
     agent = make_agent()
-    look = agent.uploader.seconds_since_last_access
+    look = agent.uploader.seconds_since_last_touched
     failures = [PermissionError("in use"), OSError("the network name is gone")]
 
     def unreadable_twice(fname):
@@ -989,7 +1097,7 @@ def test_a_waiting_file_that_cannot_be_read_just_now_is_looked_at_again(
             raise failures.pop(0)
         return look(fname)
 
-    monkeypatch.setattr(agent.uploader, "seconds_since_last_access", unreadable_twice)
+    monkeypatch.setattr(agent.uploader, "seconds_since_last_touched", unreadable_twice)
     agent.start()
 
     agent.uploader.enqueue(sample)

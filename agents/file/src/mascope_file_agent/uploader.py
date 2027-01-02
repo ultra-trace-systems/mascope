@@ -1,6 +1,6 @@
 """Uploading the files the watcher reports: when, how often, and what then.
 
-A complete file waits until nothing has touched it for the configured time,
+A complete file waits until nothing has read or written it for the configured time,
 is uploaded by one of a few workers, is tried again while the failure is one
 that can clear, and is set aside in ``failed_uploads`` when it cannot be
 uploaded. A server that cannot be reached at all is waited for as long as it
@@ -186,7 +186,7 @@ class FileUploader:
     """Upload the files handed over, each after it has been left alone a while.
 
     :meth:`enqueue` takes a complete file; :meth:`run_until_complete` hands it
-    to the upload workers once it has not been accessed for the configured
+    to the upload workers once it has not been read or written for the configured
     ``timeout``; a worker uploads it, retrying while that can help.
 
     :param settings: The agent's settings.
@@ -247,6 +247,9 @@ class FileUploader:
         # Files the loop could not look at when their turn came, so that the log
         # says so once for each and not once a second. The loop's own.
         self._unreadable: set[str] = set()
+        # For each waiting file, the times it had when last looked at and when
+        # a look first found it with those. The loop's own.
+        self._looks: dict[str, tuple[tuple[int, int], float]] = {}
         # Set once finish() has begun: no file is taken after that, so every
         # file is either handed to a worker ahead of the workers' release or
         # named in the log as not uploaded - never left in a queue nobody reads.
@@ -293,15 +296,36 @@ class FileUploader:
         if finishing:
             self.not_uploaded(fname)
 
-    def seconds_since_last_access(self, fname: str) -> float:
-        """Count the seconds since the file was last accessed
+    def seconds_since_last_touched(self, fname: str) -> float:
+        """Count the seconds since the file was last read or written.
+
+        Both times are looked at, because a write does not move the time of
+        the last access. A file that grows while its writer holds it open in
+        a way that lets it be renamed passes the watcher's test between two
+        writes, and the time of the last write is then all that says it is
+        not complete.
+
+        The clock that stamped the file need not be this machine's: a copy
+        keeps the time its original was written, and a file server stamps
+        with its own. A time ahead of this clock would hold the file until
+        the clock has passed it, which can be days, so a file whose times
+        have not moved since an earlier look has also been left alone for at
+        least as long as that.
 
         :param fname: Path of the file
         :type fname: str
-        :return: Seconds since last access
+        :return: Seconds since the later of the two, or since the first look
+            that found both as they are now, whichever is longer
         :rtype: float
         """
-        return time.time() - os.stat(fname).st_atime
+        stat = os.stat(fname)
+        times = (stat.st_atime_ns, stat.st_mtime_ns)
+        now = time.monotonic()
+        seen, since = self._looks.get(fname, (None, now))
+        if seen != times:
+            since = now
+        self._looks[fname] = (times, since)
+        return max(time.time() - max(stat.st_atime, stat.st_mtime), now - since)
 
     def run_until_complete(self):
         """
@@ -309,7 +333,7 @@ class FileUploader:
 
         This method runs in a loop until the `shutdown_event` is set. It periodically checks
         for new jobs from the `jobs` queue and processes them. If a job is found, it checks the
-        time since the last access and decides whether to requeue the job or upload the file.
+        time since it was last touched and decides whether to requeue the job or upload the file.
         The loop handles several exceptions to ensure smooth operation and logs critical errors.
 
         Exceptions Handled:
@@ -367,12 +391,13 @@ class FileUploader:
                 fname = self.jobs.get_nowait()
                 self.logger.debug(fname)
                 try:
-                    untouched = self.seconds_since_last_access(fname)
+                    untouched = self.seconds_since_last_touched(fname)
                 except FileNotFoundError as e:
                     # Deleted or renamed since it appeared, which acquisition
                     # software does as a matter of course. One file less to
                     # upload, not a reason to stop uploading the others.
                     self._unreadable.discard(fname)
+                    self._looks.pop(fname, None)
                     self.record.discard(fname)
                     self.logger.warning(
                         f"{os.path.basename(fname)}: not uploaded, as it was "
@@ -401,6 +426,7 @@ class FileUploader:
                     self.logger.debug(f"Put {fname} back to queue")
                     continue
                 # Hand the file to the upload workers
+                self._looks.pop(fname, None)
                 self._put(self._uploads, fname)
             except Empty:
                 continue
