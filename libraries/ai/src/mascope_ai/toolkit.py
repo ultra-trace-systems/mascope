@@ -1854,8 +1854,9 @@ class Toolkit:
         :param params: Match parameters (``mz_tolerance``,
             ``isotope_ratio_tolerance``, ``peak_min_intensity``,
             ``isotope_abundance_threshold``, ``possible_match_threshold``,
-            ``probable_match_threshold``), all of them; None for the
-            instrument's defaults, which the app's matches use.
+            ``probable_match_threshold``), all or some of them: a key left
+            out takes the instrument's default. None for the defaults alone,
+            which the app's matches use.
         :param suggested: The model's own candidates, by formula.
         :param mechanisms: The ionization mechanisms, by name or ID; None
             for the sample's own, as the app matches with.
@@ -2350,7 +2351,9 @@ class Toolkit:
             *kind* (a batch when None).
         :param targets: One target ion's ID to match alone; every target of
             the collections when None.
-        :param params: Match parameters; the instrument's defaults when None.
+        :param params: Match parameters, all or some of them; a key left out,
+            and every key when None, is the ion's stored one, else the
+            instrument's default.
         :param save: Plan a save instead of running a preview.
         :param kind: ``batch`` or ``sample``, for a *scope* given as a string.
         :param rebuild: Remove every saved level of a batch's matches before

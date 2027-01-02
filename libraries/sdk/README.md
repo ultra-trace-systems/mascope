@@ -1316,7 +1316,16 @@ if item and item["mode_id"]:
 
 The saves take `target_ion_id` and `match_params` as the runs do. The batch saves also take `match_ions=`, `match_compounds=`, `match_collections=`, `match_samples=`: False leaves that level's matches out. `save_sample` always saves every level; its route takes no such flags. A save answers with the server's `status` and `message`.
 
-`match_params` is a dict of the instrument's match parameters: `mz_tolerance` (ppm, a whole number), `isotope_ratio_tolerance`, `peak_min_intensity`, `isotope_abundance_threshold`, `possible_match_threshold` and `probable_match_threshold`. A key left out takes the instrument's default. A key the server does not know, a misspelt one included, is refused with a 422 that names it, and the SDK raises `ValidationError`: `{"mz_tolerence": 3}` is not taken as a tolerance of 3.
+`match_params` is a dict of the instrument's match parameters: `mz_tolerance` (ppm, a whole number), `isotope_ratio_tolerance`, `peak_min_intensity`, `isotope_abundance_threshold`, `possible_match_threshold` and `probable_match_threshold`. Send all of them or only some:
+
+- `match_compound` and `match_compounds` take a key left out from the defaults of the sample's instrument.
+- The runs and the saves take it from the ion's stored parameters, and from the defaults of the sample's instrument where the ion has none. In a batch of several instruments each sample gets its own.
+- An empty dict is the same as no `match_params`.
+- `isotope_abundance_threshold` is taken but has no effect on these methods.
+
+A server that predates this fills what is left out with the TOF defaults on any instrument, and ignores the ion's stored parameters: send it every key.
+
+A key the server does not know, a misspelt one included, is refused with a 422 that names it, and the SDK raises `ValidationError`: `{"mz_tolerence": 3}` is not taken as a tolerance of 3.
 
 #### `mascope.collections`
 

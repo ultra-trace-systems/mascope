@@ -54,17 +54,24 @@ class MatchingResource(BaseResource):
         :param name: Name of the compound for reference. Defaults to "Unknown Compound".
         :type name: str, optional
         :param match_params: Optional matching parameters to filter results.
-            The server takes these keys and no others:
+            Send any of these keys; the server takes no others:
             - ``mz_tolerance``: m/z tolerance in ppm, a whole number
             - ``isotope_ratio_tolerance``: Tolerance for isotope ratio matching
             - ``peak_min_intensity``: Minimum peak intensity threshold
-            - ``isotope_abundance_threshold``: Minimum relative abundance, as a
-              fraction, of a target isotope that is matched at all
+            - ``isotope_abundance_threshold``: Taken, but without effect on
+              the methods of this resource
             - ``probable_match_threshold``: Threshold for probable matches
             - ``possible_match_threshold``: Threshold for possible matches
-            A key left out takes the instrument's default. A key the server
-            does not know, a misspelt one included, is refused: the request
-            raises :class:`ValidationError` naming it, and nothing is matched.
+            A key left out takes the default of the sample's instrument, here
+            and in :meth:`match_compounds`. The methods that run or save the
+            matching of a sample or a batch take it from the ion's stored
+            parameters first, sample by sample, and from the default where the
+            ion has none. An empty dict is the same as None. A server that
+            predates this fills what is left out with the TOF defaults on any
+            instrument: send it every key.
+            A key the server does not know, a misspelt one included, is
+            refused: the request raises :class:`ValidationError` naming it,
+            and nothing is matched.
         :type match_params: dict[str, Any], optional
         :return: A dictionary containing match data with compound, ions, and isotopes.
                  Returns None if no matches are found.
@@ -81,6 +88,7 @@ class MatchingResource(BaseResource):
                 sample_id="sample-123",
                 formula="C6H12O6",
                 name="Glucose",
+                # The other keys keep the instrument's defaults
                 match_params={
                     "mz_tolerance": 50,
                     "isotope_ratio_tolerance": 0.2,
@@ -119,7 +127,9 @@ class MatchingResource(BaseResource):
         :param formulas: List of chemical formulas to match
                          (e.g., ["C6H12O6", "C12H22O11"]).
         :type formulas: list[str]
-        :param match_params: Optional matching parameters (see :meth:`match_compound`).
+        :param match_params: Optional matching parameters, all or some of the
+            keys :meth:`match_compound` lists; a key left out takes the default
+            of the sample's instrument.
         :type match_params: dict[str, Any], optional
         :param ionization_mechanism_ids: Optional list of mechanism IDs to use.
         :type ionization_mechanism_ids: list[str], optional
@@ -162,7 +172,9 @@ class MatchingResource(BaseResource):
         :type sample_id: str
         :param target_ion_id: Only this target ion.
         :type target_ion_id: str, optional
-        :param match_params: Filter parameters, as for :meth:`match_compound`.
+        :param match_params: Filter parameters, all or some of the keys
+            :meth:`match_compound` lists; a key left out is the ion's stored
+            one, else the instrument's default.
         :type match_params: dict[str, Any], optional
         :return: ``match_ions``, ``match_compounds``, ``match_collections`` and
             ``match_samples``, each a list of match records; an empty dict
@@ -193,7 +205,9 @@ class MatchingResource(BaseResource):
         :type batch_id: str
         :param target_ion_id: Only this target ion.
         :type target_ion_id: str, optional
-        :param match_params: Filter parameters, as for :meth:`match_compound`.
+        :param match_params: Filter parameters, all or some of the keys
+            :meth:`match_compound` lists; a key left out is the ion's stored
+            one, else the instrument's default.
         :type match_params: dict[str, Any], optional
         :return: ``match_ions``, ``match_compounds``, ``match_collections`` and
             ``match_samples``, each a list of match records; an empty dict
@@ -226,7 +240,9 @@ class MatchingResource(BaseResource):
         :type sample_id: str
         :param target_ion_id: Only this target ion.
         :type target_ion_id: str, optional
-        :param match_params: Filter parameters, as for :meth:`match_compound`.
+        :param match_params: Filter parameters, all or some of the keys
+            :meth:`match_compound` lists; a key left out is the ion's stored
+            one, else the instrument's default.
         :type match_params: dict[str, Any], optional
         :return: The server's ``status`` and ``message``.
         :rtype: dict[str, Any]
@@ -256,7 +272,9 @@ class MatchingResource(BaseResource):
         :type batch_id: str
         :param target_ion_id: Only this target ion.
         :type target_ion_id: str, optional
-        :param match_params: Filter parameters, as for :meth:`match_compound`.
+        :param match_params: Filter parameters, all or some of the keys
+            :meth:`match_compound` lists; a key left out is the ion's stored
+            one, else the instrument's default.
         :type match_params: dict[str, Any], optional
         :param match_ions: False to leave out the ion matches; the server
             saves every level unless told otherwise.
@@ -304,7 +322,9 @@ class MatchingResource(BaseResource):
         :type batch_id: str
         :param target_ion_id: Only this target ion.
         :type target_ion_id: str, optional
-        :param match_params: Filter parameters, as for :meth:`match_compound`.
+        :param match_params: Filter parameters, all or some of the keys
+            :meth:`match_compound` lists; a key left out is the ion's stored
+            one, else the instrument's default.
         :type match_params: dict[str, Any], optional
         :param match_ions: As for :meth:`save_batch`, and the other levels
             likewise: ``match_compounds``, ``match_collections``,
