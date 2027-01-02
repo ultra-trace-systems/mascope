@@ -1011,12 +1011,15 @@ success; a run that made no card fails the unit. The install steps are in
 
 It waits behind the runs queued before it, however long they take, so after
 a busy night its turn can come in the afternoon. It then reads develop's head
-as it is at that time, with the comparison tool of 01:30. A run that is not
-done at the next 01:30 is not started twice: the next one starts when it
-ends. `--turn-limit-min 660` stops a run that has held the bench for 11
-hours. That is twice the slowest of the 89 cards with the arms over all six
-sets that the bench had made by 2027-01-02 (322 minutes), rounded up to the
-hour.
+as it is at that time, with the comparison tool of 01:30. It leaves the bench
+database at that head's migrations, so a branch queued behind it that lacks
+one of them is refused until it is rebased.
+
+A run that is not done at the next 01:30 is not started twice: the next one
+starts when it ends. `--turn-limit-min 660` stops a run that has held the
+bench for 11 hours. That is twice the slowest of the 89 cards with the arms
+over all six sets that the bench had made by 2027-01-02 (322 minutes),
+rounded up to the hour.
 
 ## Verdicts from the engines' disagreements
 
