@@ -50,7 +50,7 @@ function color(type) {
   top: 0;
   left: 0;
   height: 100%;
-  outline: 3px solid var(--p-panel-background);
+  outline: 3px solid var(--p-content-background);
   border-radius: 2.5px;
   transition: width 500ms;
 }

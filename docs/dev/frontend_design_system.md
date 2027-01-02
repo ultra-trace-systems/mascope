@@ -266,8 +266,9 @@ tokens, so a spec reads the same in the app as in the package's
 defined nowhere and always fall through to their fallback; component tokens
 such as `--p-message-warn-color` exist only once a component of that kind has
 mounted. Use `--p-text-color`, `--p-text-muted-color`,
-`--p-content-border-color`, the `--state-*` tokens, and the `--p-panel-*` and
-`--p-dialog-*` remaps `style.css` already makes.
+`--p-content-background`, `--p-content-border-color`, `--p-content-color` and the
+`--state-*` tokens. Panel's tokens are the content ones under another name, so
+nothing reads `--p-panel-*` (`tests/unit/panel-tokens.spec.js`).
 
 ## 4. Spacing and shape
 

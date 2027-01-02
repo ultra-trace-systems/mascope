@@ -228,7 +228,7 @@ onUnmounted(() => {
   position: absolute;
   inset: 0;
   z-index: 101;
-  background: var(--p-panel-background, var(--p-content-background));
+  background: var(--p-content-background);
 }
 
 .status-button {

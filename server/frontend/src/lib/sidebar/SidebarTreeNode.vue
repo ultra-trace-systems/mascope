@@ -189,7 +189,7 @@ const menu = (event) => {
 
 /* 16px per level, and the row's own 4px. */
 .node-row {
-  --row-ground: var(--sidebar-ground, var(--p-panel-background));
+  --row-ground: var(--sidebar-ground, var(--p-content-background));
   display: flex;
   align-items: center;
   gap: 0.3rem;

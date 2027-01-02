@@ -133,7 +133,7 @@ const bridgeStyle = computed(
     })[side(resolvedPlacement.value)]
 )
 
-const border = '1px solid var(--p-panel-border-color)'
+const border = '1px solid var(--p-content-border-color)'
 
 // The edge the arrow sits on is the opposite of where the popover ended up: a
 // card placed above its target carries its arrow on its own bottom edge.
@@ -222,7 +222,7 @@ watchDebounced(
   padding: 1rem;
   z-index: 9999;
   border-radius: 0.5rem;
-  border: 1px solid var(--p-panel-border-color);
+  border: 1px solid var(--p-content-border-color);
   /* size() caps this box's height when a tall card would not otherwise fit.
      Laying it out as a column is what lets .help-content give up the excess and
      scroll while the padding and the "Learn more" link keep theirs. Overflow
