@@ -18,9 +18,11 @@ from mascope_backend.api.models.dataset.dataset_pydantic_model import (
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.instruments.registry import instrument_id_for
 from mascope_backend.api.new.instruments.service import get_instruments
+from mascope_backend.api.new.workspaces.service import workspace_member_ids
 from mascope_backend.db import (
     Dataset,
     SampleFile,
+    TargetCollection,
     User,
     Workspace,
     WorkspaceMember,
@@ -29,6 +31,7 @@ from mascope_backend.db import (
 from mascope_backend.db.devices import device_sponsor_id
 from mascope_backend.db.id import gen_id
 from mascope_backend.runtime import runtime
+from mascope_backend.socket.eviction import evict_lost_rooms
 from mascope_backend.socket.records.service import (
     emit_record_created,
     emit_record_deleted,
@@ -432,7 +435,8 @@ async def delete_acquisition_datasets() -> dict:
     - Retrieve all current instruments from sample files
     - Identify datasets for instruments that no longer exist
     - Delete orphaned acquisition datasets
-    - Delete instrument workspaces that no longer contain any datasets
+    - Delete instrument workspaces that hold neither a dataset nor a target
+      collection, and make their members' open sockets leave their rooms
 
     :return: Summary of deleted datasets
     :rtype: dict
@@ -480,9 +484,10 @@ async def delete_acquisition_datasets() -> dict:
         )
 
     # --- Clean up empty instrument workspaces ---
+    former_member_ids = set()
     async with async_session() as session:
         # Find system workspaces that start with the acquisitions prefix
-        # and have no remaining datasets
+        # and have no remaining datasets or target collections
         acq_workspaces = (
             (
                 await session.execute(
@@ -506,13 +511,24 @@ async def delete_acquisition_datasets() -> dict:
                     )
                 )
             ).scalar()
-            if ds_count == 0:
+            collection_count = await session.scalar(
+                select(func.count(TargetCollection.target_collection_id)).where(
+                    TargetCollection.workspace_id == ws.workspace_id
+                )
+            )
+            if ds_count == 0 and collection_count == 0:
+                # Read before the cascade takes the memberships
+                former_member_ids.update(
+                    await workspace_member_ids(session, ws.workspace_id)
+                )
                 await session.delete(ws)
                 runtime.logger.info(
                     f"Deleted empty instrument workspace '{ws.workspace_name}'"
                 )
 
         await session.commit()
+
+    await evict_lost_rooms(former_member_ids)
 
     message = (
         f"Deleted {len(deleted_datasets)} acquisition datasets for instruments: "

@@ -102,6 +102,8 @@ Each workspace has its own member list. A user's **workspace role** (guest, edit
 
 > An instrument's system workspace is the exception to the last row: only a **global owner** may delete it (see [Instrument workspaces](#instrument-workspaces)).
 
+> Deleting a workspace deletes its datasets and its target collections. The compounds stay, as shared reference data. The delete is refused with 409 while an ionization mode in use names one of the collections as its calibration or diagnostic collection.
+
 ### Role ceiling
 
 When adding or updating workspace members, the assigning user can only grant roles up to their own level:
@@ -128,7 +130,9 @@ When a file is uploaded for an instrument that does not yet have a workspace, wh
 
 ### Deleting an instrument workspace
 
-Only a **global owner** can delete an instrument workspace. Its workspace owners and admins cannot, and neither can a global admin: they get 403. Deleting it removes the acquisition datasets every member reads, and its workspace owner may be no more than the first user who uploaded a file for the instrument. Its name and description cannot be edited by anyone.
+Only a **global owner** can delete an instrument workspace. Its workspace owners and admins cannot, and neither can a global admin: they get 403. Deleting it removes the acquisition datasets every member reads and the target collections scoped to it, and its workspace owner may be no more than the first user who uploaded a file for the instrument. Its name and description cannot be edited by anyone.
+
+Mascope deletes an instrument workspace by itself when the instrument has no files left and the workspace holds neither a dataset nor a target collection.
 
 ### Target collections in an instrument workspace
 

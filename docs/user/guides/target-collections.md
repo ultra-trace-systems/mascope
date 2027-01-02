@@ -209,6 +209,21 @@ batches** to assign it across many batches at once. For a global collection
 the dialog lists only the batches in your own workspaces, unless you are a
 global admin. Batches elsewhere that use the collection keep it when you save.
 
+## What deleting a workspace does
+
+Deleting a workspace deletes its target collections along with its datasets.
+The confirmation says how many collections go. Their compounds stay in
+Mascope, and global collections are not touched. A batch in another workspace
+that used one of the collections loses it and is flagged for a rematch.
+
+A collection that an ionization mode calibrates on or uses for diagnostics
+cannot be deleted, and neither can its workspace. The message names the
+collection and the mode: choose another collection for that mode first, then
+delete the workspace.
+
+To keep a collection, edit it before you delete the workspace: detach it from
+the workspace's batches and save, then give it another workspace scope.
+
 ## Run matching
 
 Changing a batch's collections (or a collection's compounds) does not
