@@ -217,8 +217,10 @@ A session started in the second before an account-wide one of these may survive
 it: sessions are dated to the whole second.
 
 The server keeps its record of signed-out sessions in Redis, and refuses every
-web session while it cannot read it. The browser stays where it is and works
-again once Redis answers; access tokens are not affected.
+web session while it cannot read it. An open page stays where it is and works
+again once Redis answers. A page opened or reloaded meanwhile shows "Identifying
+user..." and goes on by itself within seconds of that. Access tokens are not
+affected.
 
 The same holds for the live updates an open tab receives. When a session ends,
 or its account is held at the password screen, that tab's live connection
