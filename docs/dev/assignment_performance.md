@@ -7,7 +7,8 @@
   MAS-1179 the first measurement, MAS-1199 the second, on
   develop after MAS-1172, and the third, after MAS-1346 (#3697); MAS-1363
   the grid's rivals in the batch steps, section 5.2; MAS-1929 what a pass
-  rewrites in the batch peaks' records, section 10; the
+  rewrites in the batch peaks' records, section 10; MAS-1931 a fillfactor
+  for the members' table, section 10.2; the
   fold-in design was the Decision
   MAS-1187, decided 2026-11-24, and is section 8, MAS-1224, with its steps
   MAS-1231 to MAS-1233 and the Decision MAS-1230 on its defaults; the
@@ -1668,3 +1669,92 @@ what each needs, are
 were folded without one, so the level stage states no
 `identification_level`, and such a batch has one more record per batch peak
 to write and stamp. Other batches, and TOF data. The bytes: #4271 has those.
+
+### 10.2 Room for the members' updates (MAS-1931)
+
+[#4272](https://github.com/ultra-trace-systems/mascope/issues/4272) found
+that only 10 to 19 % of a whole pass's updates of a member's row
+(`batch_peak_occurrence`) are made in place. The others write
+the row somewhere else, with a new entry in each of its indexes. An update is in
+place when it changes no indexed column and its page has room for the new
+version. A fillfactor below 100 leaves that room when a row is first
+written. The table sets none, which is 100; `batch_peak` has 70.
+
+**How it was measured.** The uronium batch on develop at `d1366eecb`, so
+with the short mark of MAS-1920. One copy per run, the fillfactor set while
+the table was empty, then a whole pass from nothing and a fold-in, with
+`storage.py` around each (`tooling/assignment_perf/README.md`, "What is on
+disk"). Each run had a Postgres 16 server of its own, with the dev stack's
+settings, so the log is the run's alone. `pg_waldump` split it by table.
+Every run of an N inserted and updated the same number of members.
+
+**What each fillfactor gives.** Two figures in a cell are two runs. *Its
+log* is the write-ahead log of the table and its indexes, without the full
+page images, whose number depends on when a checkpoint falls. *All log* is
+every table's, images included. MB are 2^20 bytes.
+
+| N | fillfactor | in place: whole | in place: fold-in | heap MB, whole | indexes MB, whole | both MB, after the fold-in | its log MB, whole | its log MB, fold-in | its page images MB, whole | all log MB, whole | all log MB, fold-in |
+| -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- | -- |
+| 4 | 100 | 36 % | 16 % | 2.4 | 0.8 | 4.0 | 7.1 | 1.9 | 0.0 | 34 | 40 |
+| 4 | 90 | 43 % | 29 % | 2.5 | 0.8 | 4.0 | 6.8 | 1.7 | 0.0 | 34 | 40 |
+| 4 | 80 | 49 % | 41 % | 2.5 | 0.8 | 4.2 | 6.5 | 1.7 | 0.0 | 33 | 39 |
+| 4 | 70 | 57 % | 49 % | 2.6 | 0.8 | 4.3 | 6.2 | 1.6 | 0.0 | 33 | 39 |
+| 4 | 60 | 64 % | 58 % | 2.8 | 0.8 | 4.5 | 5.9 | 1.5 | 0.0 | 32 | 39 |
+| 4 | 50 | 73 % | 65 % | 3.0 | 0.7 | 4.8 | 5.6 | 1.4 | 0.0 | 32 | 38 |
+| 20 | 100 | 13 %, 16 % | 16 %, 17 % | 10.7, 10.9 | 4.2, 3.8 | 15.0, 15.2 | 43.8, 42.9 | 1.9, 2.2 | 6.1, 7.3 | 97, 97 | 72, 75 |
+| 20 | 90 | 37 % | 45 % | 12.0 | 3.9 | 16.0 | 38.5 | 1.6 | 6.4 | 92 | 71 |
+| 20 | 80 | 45 %, 42 % | 73 %, 67 % | 12.8, 13.0 | 3.9, 3.7 | 16.8, 16.7 | 36.5, 37.0 | 1.4, 1.4 | 6.1, 8.1 | 89, 92 | 71, 72 |
+| 20 | 70 | 55 %, 56 % | 55 %, 53 % | 13.8, 14.0 | 3.6, 3.7 | 17.9, 18.7 | 34.0, 33.9 | 1.8, 2.0 | 5.8, 7.3 | 87, 88 | 74, 75 |
+| 20 | 60 | 65 % | 60 % | 14.5 | 3.5 | 19.0 | 31.8 | 1.6 | 7.1 | 85 | 72 |
+| 20 | 50 | 74 % | 68 % | 16.0 | 3.5 | 20.5 | 30.0 | 1.5 | 6.4 | 83 | 72 |
+| 80 | 100 | 3 % | 35 % | 38.5 | 14.5 | 53.0 | 178.4 | 1.6 | 82.9 | 332 | 129 |
+| 80 | 70 | 55 % | 76 % | 49.7 | 13.6 | 63.5 | 131.7 | 1.2 | 80.3 | 283 | 129 |
+
+- **Whole pass.** The share rises with every step down. At 100 it falls as
+  the batch grows, 36 to 13 to 3 % at N = 4, 20 and 80; at 70 it stays at
+  55 to 57 %.
+- **The table.** At N = 20 and fillfactor 50 the heap is 1.5 times its size
+  at 100, not twice, because the updates use the room. From 100 to 70 the
+  table and its indexes after a whole pass grow by 16 and 20 % in the two
+  pairs of runs at N = 20, and by 19 % at N = 80. The indexes alone shrink a
+  little.
+- **The log of a whole pass.** From 100 to 70 the table's own log, page
+  images left out, falls by about a fifth at N = 20 and a quarter at N = 80.
+  All of the whole pass's log, images included, falls by about 10 and 15 %.
+  At N = 20 most of the rest is the batch peaks' rows.
+- **The log of a fold-in.** No change beyond what two runs differ by. The
+  table and its indexes write 4 to 8 % of it, with the page images counted on
+  both sides. The table above has no column for a fold-in's page images: they
+  are 0.3 to 0.4 MB at N = 4, 1.7 to 4.0 at N = 20, and 8.0 and 8.5 at N = 80.
+- **Fold-in.** Its share is not in the order of the fillfactor at N = 20: 80
+  reads higher than 70 in both runs of each. In the runs at 80 a vacuum had
+  cleaned the table near the end of the whole pass, and the new members went
+  into pages it already had. At 70 the vacuum came during the fold-in, and
+  the table grew. So a fold-in's share depends on when the table was last
+  vacuumed as well as on the fillfactor.
+
+**Which updates can never be in place.** A trigger recorded the columns each
+update changed, in the second run at N = 20 and fillfactor 100:
+
+| what the update changes | whole | fold-in |
+| -- | -- | -- |
+| the reading and its mark (`batch_written`), not the level | 23,719 | 1,237 |
+| the stated level alone (`level`, `level_by`, its two lines) | 36,489 | 1,786 |
+| both | 452 | 18 |
+| neither: the tier alone | 471 | 7 |
+| **all** | **61,131** | **3,048** |
+| of these, changing an indexed column | 3,575 (5.8 %) | 177 (5.8 %) |
+| - `owner_batch_peak_id` | 3,497 | 173 |
+| - `target_compound_id` | 78 | 4 |
+| - `peak_assignment_id`, `sample_item_id`, `batch_peak_id` | 0 | 0 |
+
+So 94 % of the updates could be in place, and at 100 it is the room on the
+page that holds them back, not the indexes. Nearly all of those that change
+an indexed column set or clear the main peak of an isotope line.
+
+**Not measured.** Time. A table that already holds rows: a fillfactor acts
+on pages written after it is set, so an existing table keeps its full pages
+until it is rewritten. Reading the larger table. Fillfactors other than 100
+and 70 at N = 80. A batch whose samples have runs of their own, where
+`peak_assignment_id` is set and a deleted run clears it, which changes an
+indexed column. Other batches, and TOF data.
