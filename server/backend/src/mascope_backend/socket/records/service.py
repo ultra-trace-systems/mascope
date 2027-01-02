@@ -40,6 +40,7 @@ async def emit_record_updated(
     record: dict[str, Any],
     room: str | list[str] | None = None,
     changed_fields: list[str] | None = None,
+    skip_sid: str | None = None,
 ) -> None:
     """
     Emit record update event.
@@ -56,6 +57,7 @@ async def emit_record_updated(
     :param record: Full or partial record data
     :param room: Target room(s) or None for every signed-in socket
     :param changed_fields: List of field names that changed (enables partial merge)
+    :param skip_sid: A socket in the room(s) that is not to hear the event
     """
     event = RecordEvent(
         event_id=gen_id(record_sync_config.EVENT_ID_LENGTH),
@@ -65,7 +67,7 @@ async def emit_record_updated(
         record=record,
         changed_fields=changed_fields,
     )
-    await _emit(event, room)
+    await _emit(event, room, skip_sid)
 
 
 async def emit_record_deleted(
@@ -111,7 +113,9 @@ async def emit_record_reload(
     await _emit(event, room)
 
 
-async def _emit(event: RecordEvent, room: str | list[str] | None) -> None:
+async def _emit(
+    event: RecordEvent, room: str | list[str] | None, skip_sid: str | None = None
+) -> None:
     """
     Emit event to room(s), or to every signed-in socket if room is None.
 
@@ -122,13 +126,20 @@ async def _emit(event: RecordEvent, room: str | list[str] | None) -> None:
 
     :param event: Event to emit
     :param room: Target room(s), or None for every signed-in socket
+    :param skip_sid: A socket that is not to hear the event
     """
     event_name = event.event_name()
     payload = event.model_dump(mode="json")
 
     if room is None:
         try:
-            await sio.emit(event_name, payload, room=SIGNED_IN_ROOM, namespace="/")
+            await sio.emit(
+                event_name,
+                payload,
+                room=SIGNED_IN_ROOM,
+                skip_sid=skip_sid,
+                namespace="/",
+            )
             runtime.logger.debug(f"Broadcast {event_name} to signed-in clients")
         except Exception:
             runtime.logger.exception(f"Failed to broadcast {event_name}")
@@ -138,7 +149,9 @@ async def _emit(event: RecordEvent, room: str | list[str] | None) -> None:
     rooms = [room] if isinstance(room, str) else room
     for room_id in rooms:
         try:
-            await sio.emit(event_name, payload, room=room_id, namespace="/")
+            await sio.emit(
+                event_name, payload, room=room_id, skip_sid=skip_sid, namespace="/"
+            )
             runtime.logger.debug(f"Emitted {event_name} to {room_id}")
         except Exception:
             runtime.logger.exception(f"Failed to emit {event_name} to {room_id}")

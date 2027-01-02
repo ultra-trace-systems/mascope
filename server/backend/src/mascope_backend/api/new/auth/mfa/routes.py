@@ -43,6 +43,7 @@ from mascope_backend.api.new.users.user_manager.service import UserManager
 from mascope_backend.db import User
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.eviction import evict_ended_sessions
+from mascope_backend.socket.records.service import emit_record_updated
 
 
 mfa_router = APIRouter(prefix="/mfa")
@@ -228,6 +229,7 @@ async def enroll_route(user: User = Depends(mfa_gate_exempt_guest_user)):
 @mfa_router.post("/enroll/confirm", name="auth:mfa.enroll-confirm")
 @api_route()
 async def enroll_confirm_route(
+    request: Request,
     body: MfaCodeRequest = Body(...),
     user: User = Depends(mfa_gate_exempt_guest_user),
 ):
@@ -237,6 +239,7 @@ async def enroll_confirm_route(
     The recovery codes are shown exactly once; nothing can recover them
     afterwards, only replace them by enrolling again.
 
+    :param request: The incoming request; its ``X-SID`` names the tab's socket.
     :param body: The code from the authenticator app.
     :param user: The current authenticated user.
     :raises InvalidMfaCodeException: If the code does not verify.
@@ -256,6 +259,16 @@ async def enroll_confirm_route(
     # that may read now hear the room-less broadcasts again. The tab asks for
     # its other rooms itself.
     await evict_ended_sessions(user.id)
+    # The account's other tabs may be on the setup screen too, and read the
+    # profile again to leave it. Not the tab that enrolled: it would leave the
+    # screen before its recovery codes are saved.
+    await emit_record_updated(
+        record_type="user_me",
+        record_id=str(user.id),
+        record={"id": user.id},
+        room=f"user-{user.id}",
+        skip_sid=request.headers.get("x-sid"),
+    )
 
     # A code was just presented, so the step-up window opens here too - enrolling
     # must not immediately ask for a second code to finish what the user was
