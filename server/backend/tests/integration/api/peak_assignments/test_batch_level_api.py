@@ -13,6 +13,8 @@ its reading stands, and the ledger, the members' export rows and a sample's
 detail serving it. See ``batch_level.py``.
 """
 
+import weakref
+
 import pytest
 from sqlalchemy import select, update
 from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
@@ -24,6 +26,7 @@ from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
     noisy,
 )
 
+from mascope_backend.api.new.peak_assignments import batch_level
 from mascope_backend.api.new.peak_assignments.batch_checks import run_batch_checks
 from mascope_backend.api.new.peak_assignments.batch_isotopologues import (
     run_batch_isotopologues,
@@ -305,6 +308,76 @@ async def test_the_level_records_the_pairs_facts_beside_it(
     cluster = _level(anchors["x"])["pair_facts"]
     assert "fluorine" not in cluster
     assert cluster["lowconf"]["without_evidence"] == [sample]
+
+
+async def test_the_members_are_read_and_dropped_a_read_at_a_time(
+    async_session_factory, checks_batch, monkeypatch
+):
+    batch_id = checks_batch["batch_id"]
+    await run_batch_checks(batch_id, batch_peak_run_id="run-checks")
+    # The run sample's rows carry their splits too: the bromide's run read in
+    # one channel, and another batch peak's in a second.
+    splits = {
+        key: {
+            "ion": ion,
+            "channel": channel,
+            "grid": [channel],
+            "space": {
+                "profile": "BR",
+                "context": "ambient-air",
+                "element_ranges": "C0-40 H0-80 O0-18",
+                "nox_skeleton": False,
+            },
+        }
+        for key, ion, channel in (
+            ("p", "C2H4BrO2-", "[M+Br]-"),
+            ("x", "C10H16O4^NO3-", "[M-H]-"),
+        )
+    }
+    await _state_levels(async_session_factory, checks_batch)
+    async with async_session_factory() as session:
+        for key, split in splits.items():
+            await session.execute(
+                update(PeakAssignment)
+                .where(
+                    PeakAssignment.peak_assignment_id == checks_batch["run_rows"][key]
+                )
+                .values(
+                    provenance={
+                        "identification_level": STATED[key],
+                        "peak_facts": {"split": split},
+                    }
+                )
+            )
+        await session.commit()
+
+    at_once = await run_batch_levels(batch_id, batch_peak_run_id="run-level")
+    anchors = await _anchors(async_session_factory, batch_id)
+    expected = {key: _level(anchor) for key, anchor in anchors.items()}
+
+    read_members, seen, still_held = batch_level._members, [], []
+
+    async def watched(session, anchors):
+        still_held.append(sum(member() is not None for member in seen))
+        members = await read_members(session, anchors)
+        seen.extend(weakref.ref(one) for held in members.values() for one in held)
+        return members
+
+    monkeypatch.setattr(batch_level, "_members", watched)
+    monkeypatch.setattr(batch_level, "_READ_MEMBERS", 1)
+    one_by_one = await run_batch_levels(batch_id, batch_peak_run_id="run-level")
+    anchors = await _anchors(async_session_factory, batch_id)
+
+    assert one_by_one == at_once
+    assert {key: _level(anchor) for key, anchor in anchors.items()} == expected
+    # A batch peak's split is read over the batch's grid, the channels only
+    # another read's members name among them.
+    assert set(expected["p"]["split_facts"]["grid"]) == {"[M+Br]-", "[M-H]-"}
+    # One member stated a level in each of four reads, and none was still held
+    # when the next read was asked for.
+    assert len(seen) == 4
+    assert len(still_held) > 4
+    assert not any(still_held)
 
 
 async def test_a_new_reading_replaces_the_last(async_session_factory, checks_batch):
