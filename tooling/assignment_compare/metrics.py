@@ -1005,7 +1005,7 @@ LEVEL_5B_HOLDS = ("veto", "chemistry_rule", "own_lines", "untestable", "other")
 #: chemistry rule, the own lines' tests), nothing to enumerate or test, the 5a
 #: competitors, a record-made row's competitors no run enumerated
 #: (``identification_level.HAND_UNENUMERATED``), and each 5a ceiling
-#: (``level_rules.CEILING_TEXT``; the lowconf one's head stops before its bar,
+#: (``level_scale.CEILING_TEXT``; the lowconf one's head stops before its bar,
 #: which the line names and a decision can move).
 LEVEL_LINE_HEADS = (
     ("5b: rejected: the batch's ", "veto"),

@@ -71,7 +71,6 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from mascope_backend.api.new.peak_assignments import level_scale as scale
-from mascope_backend.api.new.peak_assignments.fluorine_facts import LOWCONF_EVIDENCE
 from mascope_tools.composition import decompositions, formula_shape
 from mascope_tools.composition.decompositions import VALENCE_TESTS, same_channel
 from mascope_tools.composition.heuristic_filter import (
@@ -595,32 +594,6 @@ VETO_TOKEN = {
     "K": "contradicted_label_twin",
 }
 
-#: The ceilings' tokens and texts (§4, §1.3).
-CEILING_LOWCONF = "low_confidence"
-CEILING_FLUORINE = "fluorine_ladder_incomplete"
-CEILING_OFF_WINDOW = "off_axis_window"
-CEILING_SILICON = "silicon_unresolved"
-CEILING_TEXT = {
-    CEILING_LOWCONF: (
-        f"the evidence is under {LOWCONF_EVIDENCE:.2f} in every sample: not "
-        f"established (5a ceiling; a sample at {LOWCONF_EVIDENCE:.2f} or above "
-        "lifts it), not refuted"
-    ),
-    CEILING_FLUORINE: (
-        "the fluorine count is unconfirmable in MS1 (19F has no isotope line): "
-        "not established (5a ceiling), not refuted"
-    ),
-    CEILING_OFF_WINDOW: (
-        "the committed reading's own mass lies outside its calibrated window on "
-        "the TOF axis: not established (5a ceiling)"
-    ),
-    CEILING_SILICON: (
-        "the silicon count is unconfirmable on a TOF, where 29Si and 30Si sit "
-        "inside the 13C and 18O lines, and no siloxane chain evidences the "
-        "family: not established (5a ceiling)"
-    ),
-}
-
 
 def _rejections(facts: PairFacts) -> tuple[list[str], list[str], list[str]]:
     """What rejects the pair (5b): its tokens, their notes and the reasons in
@@ -654,13 +627,13 @@ def _ceilings(facts: PairFacts) -> list[str]:
     given."""
     found = []
     if facts.fluorine_unconfirmed or facts.f_ladder_lift:
-        found.append(CEILING_FLUORINE)
+        found.append(scale.CEILING_FLUORINE)
     if facts.tof and facts.tof_off_window:
-        found.append(CEILING_OFF_WINDOW)
+        found.append(scale.CEILING_OFF_WINDOW)
     if facts.tof and facts.tof_silicon:
-        found.append(CEILING_SILICON)
+        found.append(scale.CEILING_SILICON)
     if facts.lowconf:
-        found.append(CEILING_LOWCONF)
+        found.append(scale.CEILING_LOWCONF)
     return found
 
 
@@ -1182,9 +1155,9 @@ def _ion_and_split(
     if ceilings:
         return Level(
             scale.LEVEL_5A,
-            f"5a: {CEILING_TEXT[ceilings[0]]}; ion: {ion_text}; split: "
+            f"5a: {scale.CEILING_TEXT[ceilings[0]]}; ion: {ion_text}; split: "
             f"{'pinned' if split.pinned else 'open'} -- {split.how}",
-            CEILING_TEXT[ceilings[0]],
+            scale.CEILING_TEXT[ceilings[0]],
             scale.CLAIM_TENTATIVE,
             not_counted=tuple(shadow),
             ceilings=tuple(ceilings),

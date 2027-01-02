@@ -39,6 +39,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from mascope_backend.api.new.peak_assignments.fluorine_facts import LOWCONF_EVIDENCE
+
 
 #: The release of peaky's scale these codes and rules follow.
 SCALE_RELEASE = "0.13.0"
@@ -227,13 +229,39 @@ UNTESTED = (
     "no_counts",
     "outside_enumerable_space",
 )
+CEILING_LOWCONF = "low_confidence"
+CEILING_FLUORINE = "fluorine_ladder_incomplete"
+CEILING_OFF_WINDOW = "off_axis_window"
+CEILING_SILICON = "silicon_unresolved"
 CEILINGS = (
-    "low_confidence",
-    "fluorine_ladder_incomplete",
+    CEILING_LOWCONF,
+    CEILING_FLUORINE,
     "axis_extrapolated",
-    "silicon_unresolved",
-    "off_axis_window",
+    CEILING_SILICON,
+    CEILING_OFF_WINDOW,
 )
+
+#: What each ceiling the rules give says of its row (§4, §1.3).
+CEILING_TEXT = {
+    CEILING_LOWCONF: (
+        f"the evidence is under {LOWCONF_EVIDENCE:.2f} in every sample: not "
+        f"established (5a ceiling; a sample at {LOWCONF_EVIDENCE:.2f} or above "
+        "lifts it), not refuted"
+    ),
+    CEILING_FLUORINE: (
+        "the fluorine count is unconfirmable in MS1 (19F has no isotope line): "
+        "not established (5a ceiling), not refuted"
+    ),
+    CEILING_OFF_WINDOW: (
+        "the committed reading's own mass lies outside its calibrated window on "
+        "the TOF axis: not established (5a ceiling)"
+    ),
+    CEILING_SILICON: (
+        "the silicon count is unconfirmable on a TOF, where 29Si and 30Si sit "
+        "inside the 13C and 18O lines, and no siloxane chain evidences the "
+        "family: not established (5a ceiling)"
+    ),
+}
 
 
 def is_level(value: Any) -> bool:
@@ -330,6 +358,7 @@ def fact_kinds_of(cell: Any) -> set[str]:
 __all__ = [
     "BUCKETS",
     "CEILINGS",
+    "CEILING_TEXT",
     "CLAIMS",
     "CLAIM_KEYS",
     "CLAIM_OF",

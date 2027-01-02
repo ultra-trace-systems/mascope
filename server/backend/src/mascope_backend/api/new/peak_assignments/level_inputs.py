@@ -30,13 +30,13 @@ from typing import Any, Optional
 
 from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_backend.api.new.peak_assignments.amine_facts import PROTECTED_HAND
+from mascope_backend.api.new.peak_assignments.fluorine_facts import LOWCONF_EVIDENCE
 from mascope_backend.api.new.peak_assignments.level_competitors import (
     batch_spaces,
     opened_space,
     space_of_row,
 )
 from mascope_backend.api.new.peak_assignments.level_rules import (
-    LOWCONF_EVIDENCE,
     AmineCall,
     Competitor,
     PairFacts,
