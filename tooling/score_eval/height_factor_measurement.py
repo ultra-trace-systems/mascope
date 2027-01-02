@@ -17,6 +17,12 @@ The ladder's rise limit (``DEFAULT_LADDER_MAX_RISE``) and the fragment limit
 (``DEFAULT_FRAGMENT_MAX_EXCESS``, ``FragmentIon.max_ratio``) reuse the 3.0 and
 are reported apart.
 
+Those are the factors as measured. The decision on this measurement (MAS-1901)
+gave the three readers one factor, ``line_model.LINE_EXPLAINS_AT_MOST`` = 2.0,
+and the ladder and the fragment limits a 3.0 of their own, so a run of a later
+build reads the reagent claim at 2.0. The tables' headings keep the names and
+the numbers of the measured build.
+
 This script changes nothing the engine runs. It has three steps.
 
 ``collect`` runs develop's engine on every sample of a bench env, in process,

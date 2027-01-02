@@ -16,6 +16,7 @@ from mascope_tools.composition.heuristic_filter import (
     predict_isotopes,
     predict_resolved_isotopes,
 )
+from mascope_tools.composition.line_model import LINE_EXPLAINS_AT_MOST
 from mascope_tools.composition.reagents import (
     DEFAULT_ANCHOR_PPM,
     DEFAULT_FRAGMENT_MAX_EXCESS,
@@ -30,9 +31,11 @@ from mascope_tools.composition.reagents import (
     REAGENT_CLUSTERS,
     SOURCE_ION_REFERENCES,
     WATER_RUNG_REFERENCES,
+    ReagentCalibration,
     ReagentCluster,
     fragment_ladders,
     ion_mz,
+    match_batch_species,
     match_reagent_clusters,
     reagent_library,
     secondary_channels,
@@ -581,6 +584,31 @@ class TestClaimingPeaks:
         assert [hit.index for hit in claimed] == [0]
         assert len(claim(reagent_library("BR"), mz, intensity)[0]) == 2
 
+    @pytest.mark.parametrize("matcher", ["library", "batch species"])
+    @pytest.mark.parametrize(
+        "excess, lines",
+        [(1.95, 1), (LINE_EXPLAINS_AT_MOST * 1.05, 0), (2.5, 0)],
+    )
+    def test_an_isotopologue_is_claimed_up_to_twice_its_prediction(
+        self, matcher, excess, lines
+    ):
+        """The line explains a peak it is at least half of; a taller one is
+        mostly something else, and is left for the stages."""
+        mz, intensity = _spectrum(("Br", -1, 1e6))
+        intensity[1] *= excess
+        if matcher == "library":
+            hits, _ = claim(reagent_library("BR"), mz, intensity)
+        else:
+            hits = match_batch_species(
+                [c for c in reagent_library("BR") if c.formula == "Br"],
+                mz,
+                intensity,
+                calibration=ReagentCalibration(0.0, ORBI_PPM),
+                claim_ppm=ORBI_PPM,
+            )
+
+        assert [hit.index for hit in hits] == [0, 1][: 1 + lines]
+
     def test_an_isotopologue_needs_the_parent_it_is_an_isotopologue_of(self):
         """The evidence for an isotopologue is the cluster it belongs to, so an
         envelope whose monoisotopic peak is absent claims nothing."""
@@ -917,6 +945,8 @@ class TestTheFragmentLadders:
         ratios = {fragment.label: fragment for fragment in ladder.fragments}
         assert ratios["[C7H9]+"].literature_ratio == pytest.approx(13.51, abs=0.01)
         assert ratios["[C6H8]+."].literature_ratio == pytest.approx(1.35, abs=0.01)
+        # A limit of its own, which an isotope line's factor does not move.
+        assert DEFAULT_FRAGMENT_MAX_EXCESS == 3.0
         assert ratios["[C7H9]+"].max_ratio == pytest.approx(
             13.51 * DEFAULT_FRAGMENT_MAX_EXCESS, abs=0.05
         )

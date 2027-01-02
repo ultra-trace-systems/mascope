@@ -621,8 +621,8 @@ made it. An ion's isotope lines are claimed with it and are its family, as an an
 isotopologues are the analyte's. A line is one peak your instrument resolves: on a TOF,
 the peak one mass unit above the ion is its 13C, 15N, 2H and 17O lines together, claimed
 as one line at their combined height. A line takes the peak nearest to where the ion's
-own error puts it, as every check reads a line, when that peak is at most three times its
-predicted height. The lines fold under the ion's monoisotopic row,
+own error puts it, as every check reads a line, when that peak is at most twice its
+predicted height: the line is then at least half the peak. The lines fold under the ion's monoisotopic row,
 counted beside its caret, and the inspector lists them in the ion's isotopologue
 table against the abundances its isotope pattern predicts. A fragment's lines fold under
 the fragment the same way. The *reagent* count above the ledger still counts every peak

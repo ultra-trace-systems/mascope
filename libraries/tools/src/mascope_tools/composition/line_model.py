@@ -69,6 +69,7 @@ __all__ = [
     "DETECT_SNR_K",
     "HeightResolution",
     "LABELLED_REAGENT_PURITY",
+    "LINE_EXPLAINS_AT_MOST",
     "LineCheck",
     "REL_DETECT_NO_SNR",
     "SHARE_WIDTH_FLOOR",
@@ -1256,6 +1257,17 @@ def line_detectable(
     with np.errstate(invalid="ignore"):
         answer = np.where(known, shares * snr >= threshold, shares >= rel_detect_no_snr)
     return bool(answer) if answer.ndim == 0 else answer
+
+
+#: How many times its predicted height a peak may stand and still be explained
+#: by an isotope line: the line is then at least half the peak, and above it most
+#: of the peak is something else. One number for every reader that asks whether a
+#: line could account for a peak outright: the envelope-neighbour rule, the
+#: envelope claims and the reagent pass's isotope lines. It is a principle, not a
+#: fit: the measured heights do not single out 2.0 ("The three fixed height
+#: factors, measured beside the fitted band", MAS-1052, in
+#: ``docs/dev/assignment_quality_plan_log.md``).
+LINE_EXPLAINS_AT_MOST = 2.0
 
 
 def height_within(

@@ -28,6 +28,7 @@ from mascope_backend.api.new.peak_assignments.row_evidence import (
     provenance_of as _provenance,
 )
 from mascope_backend.api.new.peak_assignments.tiers import TIER_ASSIGNED, TIER_CANDIDATE
+from mascope_tools.composition.line_model import LINE_EXPLAINS_AT_MOST
 
 
 #: The row's evidence is under the band its tier would need. Not a rule of
@@ -191,11 +192,12 @@ _EARLIER_RULES = frozenset(
 
 
 #: How much taller than a neighbour's predicted line a peak may be and still
-#: be read as that line. A predicted isotope line and the peak it lands on rarely
-#: agree closely - the matcher's own intensity tolerance is 40% - so the test is
-#: deliberately one that only fires when the line could account for the peak
-#: OUTRIGHT, not when it merely contributes to it.
-ENVELOPE_HEIGHT_TOLERANCE = 2.0
+#: be read as that line: the line model's one factor, which the reagent pass's
+#: isotope lines read too. A predicted isotope line and the peak it lands on
+#: rarely agree closely - the matcher's own intensity tolerance is 40% - so the
+#: test is deliberately one that only fires when the line could account for the
+#: peak OUTRIGHT, not when it merely contributes to it.
+ENVELOPE_HEIGHT_TOLERANCE = LINE_EXPLAINS_AT_MOST
 
 
 #: The row's ion is another committed ion less a small neutral the source can
