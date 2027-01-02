@@ -6,9 +6,11 @@ here: the one scan it builds per table, how its answer is read back, what two
 snapshots differ in, and the tables. No database.
 """
 
+import asyncio
 import importlib.util
 import sys
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -519,6 +521,77 @@ def test_a_batch_of_updates_counts_every_row_it_was_given():
         run("UPDATE batch_peak SET mz=2 WHERE batch_peak_id = :i", rows)
         run("UPDATE batch_peak SET mz=3 WHERE mz = 2")
     assert [(t["statements"], t["rows"]) for t in counted.listed()] == [(2, 6)]
+
+
+def test_a_batch_of_updates_is_counted_where_the_driver_says_minus_one(monkeypatch):
+    sqlalchemy = pytest.importorskip("sqlalchemy")
+    heard = []
+    monkeypatch.setattr(sqlalchemy.event, "listen", lambda *a: heard.append(a[2]))
+    counted = storage.Touches(["batch_peak_id"], lambda: "fold")
+    counted.attach()
+    sql = "UPDATE batch_peak SET mz=$1 WHERE batch_peak.batch_peak_id = $2"
+    # asyncpg's cursor after a batch of updates, which SQLite's does not show.
+    cursor = SimpleNamespace(rowcount=-1)
+    heard[0](None, cursor, sql, [(2.0, "a"), (2.0, "b"), (2.0, "c")], None, True)
+    assert [(t["statements"], t["rows"]) for t in counted.listed()] == [(1, 3)]
+
+
+@pytest.mark.parametrize(
+    "use, reasons, refused",
+    [
+        ("again", ["engine_changed"], True),
+        ("foldin", ["library_changed"], True),
+        ("again", [], False),
+        ("foldin", [], False),
+        # A whole pass folds every sample: nothing to refuse.
+        ("whole", ["no_batch_peaks"], False),
+    ],
+)
+def test_a_pass_that_would_fold_first_is_refused_before_it_runs(
+    use, reasons, refused, monkeypatch, tmp_path
+):
+    ran = []
+
+    class Ran(Exception):
+        """The run got past the check."""
+
+    async def nothing():
+        pass
+
+    async def needs_fold(batch):
+        assert batch == "b1"
+        return reasons
+
+    async def batch_size(batch):
+        ran.append(batch)
+        raise Ran
+
+    stages = [SimpleNamespace(stage=SimpleNamespace(value="series"))]
+    table = SimpleNamespace(columns=[])
+    package = "mascope_backend.api.new.peak_assignments"
+    for name, attributes in {
+        "perf": {"_start": nothing, "_batch_size": batch_size},
+        "mascope_backend": {},
+        "mascope_backend.api": {},
+        "mascope_backend.api.new": {},
+        package: {},
+        f"{package}.batch_stages": {"STAGES": stages, "needs_fold": needs_fold},
+        "mascope_backend.db": {},
+        "mascope_backend.db.models": {"BatchPeak": SimpleNamespace(__table__=table)},
+    }.items():
+        module = ModuleType(name)
+        vars(module).update(attributes)
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(storage.Touches, "attach", lambda self: None)
+
+    out = tmp_path / "run.json"
+    with pytest.raises(SystemExit if refused else Ran) as stopped:
+        asyncio.run(storage.touches(use, "b1", str(out)))
+    if refused:
+        assert reasons[0] in str(stopped.value)
+    assert ran == ([] if refused else ["b1"])
+    assert not out.exists()
 
 
 def test_a_span_is_the_stage_and_whether_it_judges():

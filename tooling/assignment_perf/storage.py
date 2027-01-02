@@ -836,6 +836,9 @@ class Touches:
         from sqlalchemy.engine import Engine
 
         def after(conn, cursor, statement, parameters, context, executemany):
+            # asyncpg leaves `rowcount` at -1 for a batch of updates, which
+            # `count` takes as no rows. Each is by primary key, so the rows
+            # given are the rows written.
             self.count(statement, len(parameters) if executemany else cursor.rowcount)
 
         event.listen(Engine, "after_cursor_execute", after)
@@ -866,14 +869,27 @@ def span_of(stack: list) -> str:
 async def touches(use: str, sample_batch_id: str, out: str) -> None:
     """One pass with the batch peak table's updates and whole-row selects
     counted: **Assign batch** from nothing (``whole``), every stage again on a
-    consistent batch (``again``), or one arrival and its pass (``foldin``)."""
+    consistent batch (``again``), or one arrival and its pass (``foldin``).
+
+    The last two start from the ledger as it stands. Where the pass would fold
+    every sample first they are refused before anything runs: that is
+    ``whole``'s measurement under another name."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import perf
 
-    from mascope_backend.api.new.peak_assignments.batch_stages import STAGES
+    from mascope_backend.api.new.peak_assignments.batch_stages import (
+        STAGES,
+        needs_fold,
+    )
     from mascope_backend.db.models import BatchPeak
 
     await perf._start()
+    if use != "whole" and (reasons := await needs_fold(sample_batch_id)):
+        raise SystemExit(
+            f"Not a measurement: the pass would fold every sample first "
+            f"({', '.join(reasons)}). Run `touches whole` on the batch, then "
+            f"`{use}`."
+        )
     counted = Touches(
         [c.name for c in BatchPeak.__table__.columns],
         lambda: span_of(perf.METER.stack),
