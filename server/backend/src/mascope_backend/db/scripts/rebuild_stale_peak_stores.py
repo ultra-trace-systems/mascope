@@ -126,6 +126,7 @@ import mascope_signal.compute as m_compute
 import mascope_thermo.thermo as m_thermo
 from mascope_backend.db import async_session, configure_database_engine
 from mascope_backend.runtime import runtime
+from mascope_backend.socket.notifications import without_audience
 from mascope_signal.peak import N_SCANS
 
 
@@ -1021,7 +1022,10 @@ async def run() -> None:
 def main() -> None:
     """Entry point for ``mascope dev|prod db script run``."""
     try:
-        asyncio.run(run())
+        # Nobody asked for this run in the app, so nobody is told: the match
+        # removals have no user to report to, and say so at DEBUG
+        with without_audience():
+            asyncio.run(run())
     except KeyboardInterrupt:
         runtime.logger.info("Cancelled by user (Ctrl+C)")
     except Exception as e:

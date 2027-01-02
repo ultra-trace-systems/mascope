@@ -155,6 +155,7 @@ from mascope_backend.db.scripts.recalibrate_tof import (
     pause,
 )
 from mascope_backend.runtime import runtime
+from mascope_backend.socket.notifications import without_audience
 from mascope_file.runtime import runtime as file_runtime
 
 
@@ -889,7 +890,10 @@ async def _main() -> None:
 def main() -> None:
     """Entry point for ``mascope dev|prod db script run``."""
     try:
-        asyncio.run(_main())
+        # Nobody asked for this run in the app, so nobody is told: the match
+        # removals have no user to report to, and say so at DEBUG
+        with without_audience():
+            asyncio.run(_main())
     except KeyboardInterrupt:
         runtime.logger.info("Cancelled by user (Ctrl+C)")
     except Exception as e:

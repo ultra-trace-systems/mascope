@@ -100,6 +100,7 @@ import mascope_tools.alignment.utils as m_floor
 from mascope_backend.db import configure_database_engine
 from mascope_backend.db.scripts import _reflag_weak_peaks as m_reflag
 from mascope_backend.runtime import runtime
+from mascope_backend.socket.notifications import without_audience
 from mascope_thermo.scan_filter import parse_stream_key
 
 
@@ -453,7 +454,10 @@ async def run() -> None:
 def main() -> None:
     """Entry point for ``mascope dev|prod db script run``."""
     try:
-        asyncio.run(run())
+        # Nobody asked for this run in the app, so nobody is told: the match
+        # removals have no user to report to, and say so at DEBUG
+        with without_audience():
+            asyncio.run(run())
     except KeyboardInterrupt:
         runtime.logger.info("Cancelled by user (Ctrl+C)")
     except Exception as e:
