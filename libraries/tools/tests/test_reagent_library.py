@@ -139,6 +139,21 @@ class TestTheHalogenMolecule:
         assert rung.references == references
         assert rung.observed == ""
 
+    def test_exactly_these_four_say_they_may_come_from_the_sample(self):
+        marked = {
+            (profile, cluster.label): cluster.shows_molecule
+            for profile, library in REAGENT_CLUSTERS.items()
+            for cluster in library
+            if cluster.shows_molecule
+        }
+
+        assert marked == {
+            ("BR", "[Br2]-"): "molecular bromine",
+            ("BR", "[Br3]-"): "molecular bromine",
+            ("IODIDE", "[I2]-"): "molecular iodine",
+            ("IODIDE", "[I3]-"): "molecular iodine",
+        }
+
 
 class TestWhatTheLibraryRefusesToClaim:
     """The exclusions. Each one is an ion that is really an analyte."""

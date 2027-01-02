@@ -430,6 +430,7 @@ def library_species(row: Row, claims: dict[str, dict]) -> Optional[Species]:
             ion_kind=record.get("kind"),
             references=tuple(record.get("references") or ()),
             observed=record.get("observed") or None,
+            shows_molecule=record.get("shows_molecule") or None,
             exact_mz=float(mz) if isinstance(mz, (int, float)) else None,
             grew_from=grew_from.get("ion") if isinstance(grew_from, dict) else None,
         )
@@ -444,6 +445,7 @@ def library_species(row: Row, claims: dict[str, dict]) -> Optional[Species]:
         ion_kind=cluster.kind if cluster else None,
         references=tuple(cluster.references) if cluster else (),
         observed=(cluster.observed or None) if cluster else None,
+        shows_molecule=(cluster.shows_molecule or None) if cluster else None,
         exact_mz=(
             cluster.mz
             if cluster

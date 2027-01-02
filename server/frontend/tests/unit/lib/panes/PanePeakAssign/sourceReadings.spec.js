@@ -63,6 +63,33 @@ describe('sourceStatement', () => {
     expect(sourceStatement(LINE, LIBRARY).lead).toMatch(/^The \[81Br\] line of Br- is an ion/)
   })
 
+  it('names the molecule of an ion that may come from the sample too', () => {
+    const record = {
+      ion: '[Br2]-',
+      family: 'reagent',
+      references: ['a'],
+      shows_molecule: 'molecular bromine'
+    }
+    const row = { ...REAGENT, ion_formula: 'Br2-' }
+    const why = sourceStatement(row, { reagent: record })
+    expect(why.title).toBe('Why reagent')
+    expect(why.lead).toBe(
+      '[Br2]- is molecular bromine on the source, from the reagent supply or from the sample.'
+    )
+    expect(why.claim).toBe("Recognised as one of the source ions of the run's chemistry.")
+    expect(why.notes).toEqual(['Named in 1 published work.'])
+    expect(sourceStatement({ ...row, isotope_label: '81Br' }, { reagent: record }).lead).toMatch(
+      /^The \[81Br\] line of \[Br2\]- is molecular bromine on the source/
+    )
+  })
+
+  it('keeps the old lead on a row assigned before the molecule was recorded', () => {
+    const record = { ion: '[Br2]-', family: 'reagent', references: ['a'] }
+    expect(sourceStatement({ ...REAGENT, ion_formula: 'Br2-' }, { reagent: record }).lead).toBe(
+      "[Br2]- is an ion of the run's chemistry, from the reagent ion and its clusters: the source made it, not the sample."
+    )
+  })
+
   it("falls back to the row's ion before its detail lands", () => {
     const why = sourceStatement(REAGENT, null)
     expect(why.lead).toBe(
@@ -303,6 +330,13 @@ describe('sourceAbsences', () => {
     )
     expect(lines[1].text).toBe(
       'No formula competes with it: the peak comes from the source, not from a compound.'
+    )
+  })
+
+  it('does not say an ion that may come from the sample is the source alone', () => {
+    const provenance = { reagent: { ion: '[Br2]-', shows_molecule: 'molecular bromine' } }
+    expect(sourceAbsences(REAGENT, { provenance })[1].text).toBe(
+      "No formula competes with it: the peak is claimed as an ion of the run's chemistry."
     )
   })
 

@@ -244,6 +244,8 @@ class Species:
     :ivar ion_formula: The ion, with its charge.
     :ivar label: A library ion's label; None for a listed compound.
     :ivar exact_mz: A library ion's m/z, as its claims recorded it.
+    :ivar shows_molecule: The molecule a library ion shows, where it may come
+        from the sample as well as from the reagent's supply.
     :ivar grew_from: A ladder rung's root ion, by label.
     :ivar formula: A listed compound's neutral formula.
     :ivar listing: What the list calls it.
@@ -256,6 +258,7 @@ class Species:
     ion_kind: Optional[str] = None
     references: tuple[str, ...] = ()
     observed: Optional[str] = None
+    shows_molecule: Optional[str] = None
     exact_mz: Optional[float] = None
     grew_from: Optional[str] = None
     formula: Optional[str] = None
@@ -272,6 +275,7 @@ class Species:
                 "ion_kind": self.ion_kind,
                 "references": list(self.references),
                 "observed": self.observed,
+                "shows_molecule": self.shows_molecule,
                 "mz": None if self.exact_mz is None else round(self.exact_mz, 6),
                 "grew_from": self.grew_from,
             }
@@ -399,6 +403,7 @@ class Species:
                 family=self.family or FAMILY_REAGENT,
                 references=self.references,
                 observed=self.observed or "",
+                shows_molecule=self.shows_molecule or "",
             ),
             record,
         )
