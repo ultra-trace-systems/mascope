@@ -6,8 +6,9 @@ which gets the instrument's data into Mascope.
 ## The File Agent
 
 The File Agent is a small Windows program that runs on the instrument PC. It
-watches a folder for new data files (for example Orbitrap `.raw` files) and
-uploads them to your Mascope server automatically.
+watches a folder for new data files (an Orbitrap's `.raw` files, or the `.h5`
+files of a Tofwerk TOF or an Ionicon PTR-TOF) and uploads them to your Mascope
+server automatically.
 
 ### Installing
 
@@ -34,7 +35,11 @@ uploads them to your Mascope server automatically.
    certificate (answer *no* only for a self-signed test server), then for
    the **folder to watch** for new data files (any folder on the PC — where
    the agent is installed does not matter), whether to **also watch its
-   subfolders**, and the **file pattern** to upload (default `*.raw`).
+   subfolders**, and the **file pattern** to upload: `*.raw` for an
+   Orbitrap, `*.h5` for a TOF. Setup offers `*.h5` when it finds `.h5` files
+   and no `.raw` files in the folder and its subfolders. An Ionicon PTR-TOF
+   needs its subfolders watched, see
+   [An Ionicon PTR-TOF](#an-ionicon-ptr-tof).
    The Windows account the agent runs as needs the **Modify** right in the
    folder, not only the right to read it.
 
@@ -129,12 +134,12 @@ All settings live in one file on the instrument PC:
 | `access_token`    | Device token (filled by pairing, renewed automatically)            |
 | `paired_as`       | The service the token was paired as, e.g. `file-agent` (written with the token; do not edit it, the token is accepted under that name only) |
 | `source`          | Full path of the folder watched for new data files                 |
-| `recursive`       | `true` to also watch subfolders of `source` (default `false`)      |
+| `recursive`       | `true` to also watch subfolders of `source` (default `false`), as an Ionicon PTR-TOF needs |
 | `verify_tls`      | `true` to verify the server's TLS certificate (default `true`)     |
 | `timezone`        | IANA timezone of this machine, e.g. `Europe/Helsinki` (auto-detected when empty) |
 | `instrument`      | Name of the instrument this machine watches, e.g. `Orbi-Lab2` (letters, digits and hyphens); reported when pairing and with each upload. The agent refuses to start on a name the server would not accept |
-| `mask`            | Pattern of the files to upload, e.g. `*.raw`                       |
-| `timeout`         | Seconds a file must be idle before it is uploaded                  |
+| `mask`            | Pattern of the files to upload: `*.raw` for an Orbitrap (the default), `*.h5` for a Tofwerk TOF or an Ionicon PTR-TOF |
+| `timeout`         | Seconds a file must have been left alone, neither written to nor read, before it is uploaded (default `3`) |
 | `filename_prefix` | Optional prefix added to the filename on upload                    |
 | `filename_suffix` | Optional suffix added to the filename on upload (before extension) |
 | `catch_up_days`   | At start, upload the files that arrived while the agent was stopped if they are at most this many days old (default `7`; `0` turns this off) |
@@ -165,6 +170,38 @@ values as defaults — by starting the agent with the `--setup` flag:
 
     The agent logs the zone it reports at startup, so the console shows which
     one is in use.
+
+### An Ionicon PTR-TOF
+
+IoniTOF, Ionicon's acquisition software, writes its files into a subfolder for
+each day, for example `2026_12_09\Data_14_05_33.h5`. Point the agent at the
+folder that holds the day folders. In the guided setup, answer:
+
+| Question | Answer |
+| --- | --- |
+| **Folder to watch for new data files** | The folder that holds the day folders, not one of them |
+| **Also watch subfolders of that folder?** | Yes |
+| **Pattern of files to upload** | `*.h5` |
+| **Instrument name** | Any name of letters, digits and hyphens, for example `PTR-Lab2` |
+
+If the folder already holds files, setup offers the second and third answers
+itself. An agent that is already set up needs `recursive = true` and
+`mask = '*.h5'` in `config.toml`.
+
+- **The instrument name matters here.** IoniTOF's file names do not say which
+  instrument they came from. The server files the uploads under the name you
+  give.
+- **The file names carry no ionization token.** Each file therefore waits in
+  Raw files as *Needs a chemistry* until someone
+  [chooses its chemistry](../guides/import-files.md#choose-the-chemistry-of-a-file-that-needs-one).
+  If the instrument always runs one reagent ion, set `filename_suffix` to an
+  underscore and the token of its
+  [ionization mode](../guides/import-files.md#set-up-ionization-modes). Files
+  are then processed on arrival.
+- **A file is uploaded once its acquisition is over.** The agent waits while
+  IoniTOF holds the file open, or keeps writing to it. If one cycle of your
+  method takes 3 seconds or longer, set `timeout` to more seconds than a cycle
+  takes, so that the pause between two cycles is never taken for the end.
 
 ### Stopping or disabling the agent
 

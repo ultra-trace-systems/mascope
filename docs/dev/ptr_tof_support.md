@@ -562,7 +562,12 @@ Out of scope here, possible follow-ups:
   about once a cycle, and the check holds it while cycles are shorter than the poll. HDF5 refuses
   to open a file that another process has open for writing, unless it is asked to take no lock. The
   content check asks for that, so such a file is still told as IoniTOF's (MAS-1603). The File
-  Agent is where a half-written file could be sent (MAS-1605).
+  Agent uploads a file once it can be renamed and has been left alone for `timeout` seconds
+  (MAS-1605). Windows refuses the rename while another program holds the file open, unless that
+  program shares it for deleting. How IoniTOF opens its files has not been seen; HDF5's own way
+  does not share that. For a file that is shared so, the time of its last write holds the upload,
+  as long as a cycle is shorter than `timeout` (3 s by default). To check on a real instrument:
+  MAS-1618.
 * **Size.** A 1.1 GB file must stream. A file that was recalibrated is read once more to measure
   how its cycles moved (section 2.7), up to ten cycles of each period. `TofPeakDetector` has not met 580k-bin spectra (MAS-1609).
 * **Resolution.** PTR-TOFs run from about R 1,000 to above 10,000. The peak assignment
