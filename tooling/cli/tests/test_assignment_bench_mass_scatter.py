@@ -46,7 +46,7 @@ SAMPLE = "Zephyrine_neg_0815.raw"
 
 def _model(**changes) -> dict:
     """A run's recorded model: v1, centred at 0.2 ppm, 1.2 ppm fitted, so
-    1.3 ppm wide once the prediction's 0.5 is added."""
+    1.3 ppm wide once the 0.5 ppm tolerance is added."""
     return {
         "version": 1,
         "mu_ppm": 0.2,

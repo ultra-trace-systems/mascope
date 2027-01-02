@@ -1237,7 +1237,7 @@ instrument class:
 |---|---|
 | Runs | the width each run fitted and scored at, the runs that took their class's width instead, and those whose width was fitted on under 20 anchors or on exactly the minimum; the same for the model the search ranked at |
 | Spread | the mass errors less the run's centre, in widths: the median, the robust and the plain spread. Over all committed rows, the isotope lines, the monoisotopic rows, and the confirmed ones |
-| Cost of the bands | the confirmed rows so far out that one line's mass term falls under the 0.75 or the 0.45 band, and how many would with the prediction's 0.5 ppm taken off that width. A refit held at its floor keeps the floor |
+| Cost of the bands | the confirmed rows so far out that one line's mass term falls under the 0.75 or the 0.45 band, and how many would with the 0.5 ppm tolerance taken off that width. A refit held at its floor keeps the floor |
 | Scatter by S/N | the errors' spread in ppm per bin, beside the score's S/N law and the mass gate's |
 
 - **A monoisotopic row is read at two widths:** its run's, and the one its fit

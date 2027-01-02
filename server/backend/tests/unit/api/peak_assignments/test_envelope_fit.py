@@ -304,7 +304,7 @@ class TestTheEnvelopesRead:
 
     def test_not_one_beyond_the_mass_gate_s_cap(self):
         # The monoisotopic line 1.0 ppm out, at a width of 0.3 widened by the
-        # prediction term to 0.58: under the gate's three widths. At 2 ppm
+        # fixed tolerance to 0.58: under the gate's three widths. At 2 ppm
         # out it is past them.
         near = [("C10H15O4-", 1.0, 1.0, 1.0), ("C9[13C]H15O4-", 0.11, 0.85, 1.0)]
         far = [("C10H15O4-", 1.0, 1.0, 2.0), ("C9[13C]H15O4-", 0.11, 0.85, 2.0)]

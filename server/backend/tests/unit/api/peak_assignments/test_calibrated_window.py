@@ -149,7 +149,7 @@ def test_a_rows_position_reads_against_the_unwidened_sigma():
     assert recorded["anchors"] == CAL_MIN_N + 1
     fact = inside["provenance"][CALIBRATED_WINDOW]
     # Against the window's own sigma, not the model's width, which adds the
-    # prediction's 0.5 ppm in quadrature and would put both rows inside.
+    # score's 0.5 ppm tolerance in quadrature and would put both rows inside.
     width = math.hypot(recorded["sigma_ppm"], PRED_SIGMA_PPM)
     assert abs(3.2 * sigma) / width < 3
     assert fact == {

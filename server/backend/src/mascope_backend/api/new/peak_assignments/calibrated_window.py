@@ -22,7 +22,7 @@ of the errors within :data:`CORE_TRIM_PPM` of their median, all of them where
 fewer than the minimum are; sigma is at least :data:`CAL_SIGMA_FLOOR_PPM`
 (:func:`robust_centre`). The window is mu +- :data:`K_SIGMA` sigma, constant
 over the mass range, and sigma is not widened: the measurement model's
-``width_ppm`` adds the prediction's 0.5 ppm in quadrature and may follow a
+``width_ppm`` adds the score's 0.5 ppm tolerance in quadrature and may follow a
 mass trend, and this does neither.
 
 **The batch** (:func:`batch_windows`), read by the batch's level stage over

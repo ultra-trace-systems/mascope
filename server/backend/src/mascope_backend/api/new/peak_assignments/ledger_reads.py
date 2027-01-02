@@ -105,7 +105,7 @@ def scoring_width(run: PeakAssignmentRun) -> dict:
     An imported run answers with what its engine disclosed. An in-app run
     answers from the measurement model it recorded (``measurement_model``):
     the width it judged a mass error in, which is the fitted width widened by
-    the prediction's own spread, and its constant centre; a run from before
+    the score's fixed tolerance, and its constant centre; a run from before
     the one record from its ``pattern_scoring`` snapshot. An import's config
     is opaque, so the same keys there are the engine's own business and are
     not read.

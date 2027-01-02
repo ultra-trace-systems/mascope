@@ -665,8 +665,63 @@ Read with them:
 - **The rows repeat.** The same ions come back in every sample of a set: the
   97,112 confirmed Orbitrap rows hold 2,676 different ions, the TOF ones 1,181.
   An ion that two sets share counts once.
-- **No constant changes here.** The width is the level's window, so a change
-  waits for MAS-1634. The choice is MAS-1985.
+- **No constant changes.** The choice is made (MAS-1985, decision 48): the 0.5 ppm
+  and the S/N term stay. The scoring width is not the level's window: the
+  calibrated window takes the fitted width, without the 0.5
+  (`calibrated_window.py`). The scoring width reaches the level through the 0.80
+  bar, and through the rule that rejects a formula more than 6 widths off.
+
+**Narrower widths, read for the decision.** The stored rows of "The fit score
+three ways" (develop's card of 2027-01-01, eb9a8d99a, with its decoy arms) were
+scored again with the 0.5 ppm at other values, on the same lines and by the
+engine's own scorer. These readings were taken once, on a sample of 43,183 rows:
+at most 3,000 per set and group, and all 1,183 confirmed rows of Nq. They do not
+come from `bench.py mass-scatter`. At today's width every score equalled the
+stored one.
+
+Decoy rows that pass, in %, at a bar that keeps as many confirmed rows as 0.80
+does today:
+
+| set | arm | 0.5 ppm, today | 0.35 | 0.25 | none |
+|---|---|---|---|---|---|
+| Db | +9 ppm | 30.6 | 29.9 | 29.7 | 30.2 |
+| Db | -9 ppm | 26.6 | 26.0 | 25.8 | 26.0 |
+| Db | swapped adducts | 36.1 | 34.3 | 36.0 | 36.3 |
+| Du | +9 ppm | 26.0 | 25.9 | 25.9 | 27.3 |
+| Du | -9 ppm | 25.3 | 25.4 | 25.6 | 26.7 |
+| Du | swapped adducts | 16.6 | 17.2 | 18.1 | 19.3 |
+| Nq | +9 ppm | 32.9 | 32.8 | 32.6 | 32.7 |
+| Nq | -9 ppm | 47.1 | 48.0 | 48.3 | 48.5 |
+| Nq | swapped adducts | 20.9 | 20.9 | 20.9 | 20.8 |
+
+Confirmed rows under 0.80, in %, if the bar stays:
+
+| set | 0.5 ppm, today | 0.35 | 0.25 | none |
+|---|---|---|---|---|
+| Db | 31.4 | 39.6 | 45.4 | 53.6 |
+| Du | 11.7 | 20.7 | 29.8 | 44.0 |
+| Nq | 34.6 | 37.8 | 39.6 | 41.7 |
+
+AUC of confirmed rows against decoy rows (+9 ppm / -9 ppm / swapped adducts):
+
+| set | 0.5 ppm, today | 0.35 | 0.25 | none |
+|---|---|---|---|---|
+| Db | 0.754 / 0.786 / 0.703 | 0.762 / 0.793 / 0.710 | 0.765 / 0.794 / 0.712 | 0.763 / 0.792 / 0.712 |
+| Du | 0.859 / 0.854 / 0.900 | 0.860 / 0.855 / 0.899 | 0.858 / 0.854 / 0.897 | 0.850 / 0.847 / 0.888 |
+| Nq | 0.725 / 0.616 / 0.821 | 0.728 / 0.617 / 0.822 | 0.729 / 0.617 / 0.822 | 0.731 / 0.617 / 0.822 |
+
+- **The 0.5 sets the scale of the score, not how well it separates.** Once the
+  bar moves with the width, the decoy rows that pass change by less than 3
+  points. With all control rows in place of the confirmed ones, no AUC moves by
+  more than 0.02 either.
+- **With the bar where it is, a narrower width costs right formulas.**
+- **If the bands are ever redone** (MAS-1828): without the 0.5, and with the S/N
+  term at 1.0 / S/N, the AUC rises by 0.02 to 0.03 on Db and by at most 0.01 on
+  Du and Nq. At the 0.80 bar's share of confirmed rows that changes little. At
+  the 0.45 bar's share, 4 to 10 points fewer decoy rows pass.
+- **Not measured:** whether a narrower width would choose another formula, since
+  the rows were chosen at today's width, in the control and in the decoy arms.
+  The TOF sets were not scored again; the 0.5 changes almost nothing there.
 
 ### Br-(HF) and hydrates, looked for
 
@@ -1590,7 +1645,7 @@ review are kept here only so that older text can be followed.
 | | a peak without a formula says why: MAS-1656 | |
 | **6 · What the card still shows** | TOF, the assignment reads its calibration's span: MAS-1638 | 10.9 |
 | | MS/MS levels: MAS-942; the same air on two instruments: MAS-944 | 5.8e, 5.8g |
-| | the mass scatter of committed rows against the width they were scored at, measured: MAS-1889, decision MAS-1985 | |
+| | the mass scatter of committed rows against the width they were scored at, measured: MAS-1889; the 0.5 ppm and the S/N term kept, decision 48: MAS-1985; the texts say what the 0.5 is for: MAS-2009 | |
 | | Br-(HF) on a bromide source, and unexplained peaks a water above a committed ion, looked for and not found ("Br-(HF) and hydrates, looked for"): MAS-1896 | |
 | | channels and source ions let through by limits set against the base peak, where a scan starts above the reagent ion, measured ("Limits set against the base peak"): MAS-1980, decision MAS-2001 | |
 | | two batch peaks with one consensus reading counted, then each marked with its principal (`shared_reading`): MAS-1732 | 12.8, item 25 |
@@ -1683,3 +1738,17 @@ The numbering goes on from the quality plan, where 1 to 40 stay.
     the 12 of 15 does not rest on the reference. It is looked at again if MAS-1949
     traces wrong winners at level 4 to how it weighs the isotope lines, or if
     MAS-832 builds a softer charge for an absent line.
+48. **The scoring width stays as it is** (taken 2027-01-02 by the plan owner,
+    MAS-1985). The 0.5 ppm (`PRED_SIGMA_PPM`) and the S/N term (`MASS_SNR_K`)
+    keep their values, and the texts say what the 0.5 is for (MAS-2009): a
+    tolerance that keeps ordinary mass scatter from marking a right formula
+    down, not the scatter of right matches. The reasons:
+    - It sets the scale of the score, not how well it separates. Once the bar
+      moves with the width, a narrower one lets the same share of decoy rows
+      pass ("The mass scatter against the scoring width, measured").
+    - The reference scores with the same library function, and the level's 0.80
+      bar is its grade on that score. A change on one side breaks the comparison.
+    - With it, a row read on one bright line reaches 0.80 at about 0.38 ppm on Db
+      and 0.36 on Du, 1.5 and 1.7 times the scatter of the confirmed rows.
+
+    It is looked at again only with the form of the bands (MAS-1828, finding 3).

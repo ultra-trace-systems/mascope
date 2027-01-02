@@ -174,7 +174,7 @@ class Rows:
 
     :ivar error: The mass error less the run's centre at the row's m/z, in ppm.
     :ivar width: The run's width at the row's m/z, in ppm.
-    :ivar bare: That width with the prediction's 0.5 ppm taken back off and
+    :ivar bare: That width with the 0.5 ppm tolerance taken back off and
         nothing else: a refit's width keeps the floor it was held at. In ppm.
     :ivar precision: The instrument class's width, in ppm.
     :ivar snr: The line's own signal-to-noise; NaN where not recorded.
@@ -219,7 +219,7 @@ class Rows:
 
     @property
     def bare_line_width(self) -> np.ndarray:
-        """:attr:`line_width` without the prediction's 0.5 ppm."""
+        """:attr:`line_width` without the 0.5 ppm tolerance."""
         return np.hypot(self.bare, self._noise)
 
     @property
@@ -312,7 +312,7 @@ class SnrBin:
     :ivar robust: The errors' robust spread about their median, in ppm.
     :ivar plain: Their standard deviation, in ppm.
     :ivar score: The width the fit score judged them in, the median over them.
-    :ivar score_bare: The same without the prediction's 0.5 ppm.
+    :ivar score_bare: The same without the 0.5 ppm tolerance.
     :ivar gate: The gate's law at their signal-to-noise, 1.15 / sqrt(S/N).
     :ivar gate_class: The width the gate allows a line of the class there.
     """

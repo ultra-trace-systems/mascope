@@ -295,8 +295,8 @@ class TestTheReagentLinesOffset:
 
     def test_the_guard_is_the_width_the_sample_is_scored_at(self):
         # A sample that reaches this offset fitted no width either, so it is
-        # scored at the class's precision widened for the prediction's error,
-        # and 0.45 ppm lies between the two.
+        # scored at the class's precision widened by the fixed 0.5 ppm
+        # tolerance, and 0.45 ppm lies between the two.
         widened = math.hypot(ORBI_ACCURACY, PRED_SIGMA_PPM)
         assert ORBI_ACCURACY < 0.45 < widened < 0.7
 
