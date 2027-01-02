@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
-import { locationCrumbs } from '@/lib/location/crumbs'
+import { foldCrumbs, locationCrumbs } from '@/lib/location/crumbs'
 
 // The top bar's breadcrumb, from the records at the levels the location
 // serialises (MAS-155): the one spelling of where the app is.
@@ -273,5 +273,63 @@ describe('locationCrumbs', () => {
 
     expect(levels(crumbs)).toEqual(['workspace', 'dataset', 'batch'])
     expect(crumbs[2].current).toBe(true)
+  })
+})
+
+// Which crumbs fold in the room the breadcrumb has (MAS-2021). The chain below
+// takes 620px with every cut name at its floor of 50: workspace 70, dataset
+// 80, batch 160, sample 120, ion 130 (its name whole), and 60 beside them.
+describe('foldCrumbs', () => {
+  const SIZES = {
+    fixed: 60,
+    floor: 50,
+    button: 20,
+    separator: 10,
+    levels: [
+      { level: 'workspace', name: 120, beside: 0 },
+      { level: 'dataset', name: 90, beside: 10 },
+      { level: 'batch', name: 260, beside: 90 },
+      { level: 'samples', name: 30, beside: 70 },
+      { level: 'ions', name: 100, beside: 10 }
+    ]
+  }
+  const fold = (room, sizes = {}) => foldCrumbs({ ...SIZES, room, ...sizes })
+
+  it.each([
+    [620, false, []],
+    [619, true, []],
+    [570, true, []],
+    [569, true, ['dataset']],
+    // The crumb that opens the menu takes 30 of the dataset's 80.
+    [520, true, ['dataset']],
+    [519, true, ['dataset', 'batch']],
+    [360, true, ['dataset', 'batch']],
+    [359, true, ['dataset', 'batch', 'samples']],
+    [100, true, ['dataset', 'batch', 'samples']]
+  ])('in %ipx: the icon %s, folded %j', (room, icon, folded) => {
+    expect(fold(room)).toMatchObject({ icon, folded })
+  })
+
+  it('cuts no name under the floor, a shorter one not at all, and the deepest never', () => {
+    expect(fold(620).names).toEqual({
+      workspace: 50,
+      dataset: 50,
+      batch: 50,
+      samples: 30,
+      ions: 100
+    })
+  })
+
+  it('lets the deepest name be cut too where it need not be whole', () => {
+    expect(fold(570, { whole: false })).toMatchObject({ icon: false, names: { ions: 50 } })
+    expect(fold(569, { whole: false }).icon).toBe(true)
+  })
+
+  it('never folds the workspace when it is the deepest level', () => {
+    expect(fold(10, { levels: SIZES.levels.slice(0, 1) })).toEqual({
+      icon: false,
+      folded: [],
+      names: { workspace: 120 }
+    })
   })
 })

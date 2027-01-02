@@ -32,7 +32,9 @@ const chipsShown = computed(() => filtering.value && !app.ui.destination.active)
           On the left, the breadcrumb of where you are: workspace, dataset,
           batch and sample, then the target collection and the open ion, or the
           ledger row you picked. Click a crumb to go back up to it, right click
-          it for its menu; the … after the batch opens the batch's. The arrows
+          it for its menu; the … after the batch opens the batch's. Where the
+          names do not fit, the workspace shrinks to its icon and the levels
+          after it fold into a … that lists them. The arrows
           beside the batch and the sample step to the previous or next one.
           While Raw files, Find samples or Recent is open, its name comes first,
           and the batch behind it is dimmed: click it to go back. Notifications,
@@ -49,10 +51,9 @@ const chipsShown = computed(() => filtering.value && !app.ui.destination.active)
     "
   >
     <template #start>
-      <div class="row">
-        <SidebarMenu />
+      <SidebarMenu>
         <LocationShareButton />
-      </div>
+      </SidebarMenu>
     </template>
     <template #center>
       <BaseBrandLogo v-show="!app.data.batch.focused" />
@@ -75,17 +76,13 @@ const chipsShown = computed(() => filtering.value && !app.ui.destination.active)
 }
 
 /* One line, whatever the window's width: the chips keep their size, and the
-   breadcrumb takes what they leave, its names cut with an ellipsis (the whole
-   of each in its crumb's tooltip). Wrapped, the chips fell over the panes. */
+   breadcrumb takes what they leave, its names cut with an ellipsis and its
+   levels folded (SidebarMenu/crumbFold.js). Wrapped, the chips fell over the panes. */
 .filters {
   flex-wrap: nowrap;
 }
 .filters :deep(.p-toolbar-start) {
   flex: 1 1 0;
-  min-width: 0;
-}
-.filters :deep(.p-toolbar-start) > .row {
-  flex-wrap: nowrap;
   min-width: 0;
 }
 .filters :deep(.p-toolbar-center),

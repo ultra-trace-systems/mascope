@@ -99,6 +99,13 @@ such as **Edit batch targets** on the batch or a collection's edit and delete
 entries on the collection. The **...** after the batch opens the batch's menu
 too, so its actions stay in reach while the sidebar is folded.
 
+Where the names do not fit, they are cut short, but never to less than about
+eight characters; point at a crumb for its whole name. When that is still too
+wide, the workspace shrinks to its icon, and then the levels after it, the
+dataset first, fold into a **...** right after the workspace. Click it for a
+list of the folded levels: click one to go to it, or right-click it for its
+menu. The deepest level stays in the breadcrumb.
+
 The arrows on either side of the batch step to the previous or next batch in
 the order the sidebar lists them. The arrows on either side of the sample step
 through the batch's samples in the order the *Samples* pane shows them, sorted
