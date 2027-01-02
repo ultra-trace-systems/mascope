@@ -70,13 +70,14 @@ Four RPC-style POSTs are queries, not mutations
 [peaks/timeseries](../../libraries/sdk/src/mascope_sdk/resources/samples.py),
 [cheminfo/mz/query](../../libraries/sdk/src/mascope_sdk/resources/cheminfo.py)),
 though `peaks/timeseries` computes and stores a peak's time series the first
-time it is asked for one, which `compute_peak_timeseries` drives on purpose
-([samples.py:671-778](../../libraries/sdk/src/mascope_sdk/resources/samples.py)).
+time it is asked for one. `compute_peak_timeseries` fills that cache on purpose,
+through `peaks/timeseries/compute`, or one peak at a time where a server lacks it
+([samples.py:787-904](../../libraries/sdk/src/mascope_sdk/resources/samples.py)).
 The toolkit treats filling that cache as a read (MAS-531): it is derived from
 the sample's data, under the same guest ACL `load_timeseries` already fills it
-with, and changes no object of the user's. `compute_timeseries` is bounded by
-its cap of peaks per call (500, a ceiling the toolkit is built with), not by
-plan/apply.
+with, and changes no object of the user's. So `compute_timeseries` needs no
+plan/apply. It has no cap of its own by default; section 3.2 says when one
+applies.
 The high-level loaders stamp the server's provenance block (deployment id,
 `mascope_version`, `match_score_version`, `peak_assignment_engine_version`) on
 every frame they return as `df.attrs["provenance"]`: the five loaders stamp
@@ -1017,7 +1018,8 @@ carries its user's rights, no more.
 | `load_peaks`, `load_peaks_by_stage` | `GET /api/samples/{id}/peaks` | sample guest | yes |
 | `load_timeseries` | `POST /api/samples/{id}/peaks/timeseries` | sample guest | yes |
 | `compute_timeseries`: the peaks, and those with a series | `GET /api/samples/{id}/peaks` | sample guest | yes |
-| `compute_timeseries`: a time-series cache fill, treated as a read | `POST /api/samples/{id}/peaks/timeseries` | sample guest | yes |
+| `compute_timeseries`: a time-series cache fill, treated as a read | `POST /api/samples/{id}/peaks/timeseries/compute` | sample guest | yes |
+| `compute_timeseries` on a server without that route: the same fill, one peak per request | `POST /api/samples/{id}/peaks/timeseries` | sample guest | yes |
 | `load_spectrum` | `GET /api/samples/{id}/spectrum` | sample guest | yes |
 | provenance of every Frame | `GET /api/provenance` | global guest | yes |
 | `match_compounds` | `POST /api/match/aggregate/sample/{id}/compounds` | sample guest | yes |
