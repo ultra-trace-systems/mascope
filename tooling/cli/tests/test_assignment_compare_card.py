@@ -2875,6 +2875,22 @@ def test_the_card_says_what_each_set_s_swap_arm_searched_its_channels_through(
     assert "swap_channels" not in (out / "card.json").read_text()
 
 
+def test_every_word_of_the_swap_section_is_one_the_card_scrub_knows():
+    # Both the heading's words and the lines' own: a workspace named with one
+    # the scrub does not know would have the whole card refused.
+    line = compare_runs.swap_line(
+        {
+            "not_recorded": 1,
+            "pairings": [
+                {"samples": 1, "channels": {"A": "B"}},
+                {"samples": 1, "channels": {"A": None}},
+            ],
+        }
+    )
+    for text in (compare_runs.SWAP_HEAD, compare_runs.SWAP_NOTE, line):
+        assert not compare_runs._words(text), text
+
+
 def test_with_decoy_each_arm_s_rows_per_tier_join_the_card_as_counts(served, tmp_path):
     # MAS-1516: the arm's committed rows per tier, main peaks and with their
     # isotope lines, per set and pooled; they add up to its committed rows.
