@@ -677,7 +677,7 @@ answered wrongly, failed, or **not answerable**: a solver raises
 
 | ID | Kind | Question | Known answer | Through |
 | --- | --- | --- | --- | --- |
-| M1 | metadata | Which datasets does the workspace hold, and how many batches has each? | 2025 (2 batches), 2026 (3) | `describe`, `find` |
+| M1 | metadata | Which datasets hold batches, and how many has each? | 2025 (2 batches), 2026 (3) | `describe`, `find` |
 | M2 | metadata | Which batches are in the 2025 dataset? | the bromide and the uronium acquisitions of 2025-08-11 | `find`, `resolve` |
 | M3 | metadata | How many acquisitions does each batch of the 2025 dataset hold? | bromide 80, uronium 81 | `find`, `resolve` |
 | M4 | metadata | Which target collections is the 2025 bromide batch matched against? | Bromide high m/z calibrants, Bromide monitor | `describe`, `resolve` |

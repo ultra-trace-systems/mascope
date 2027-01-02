@@ -1108,7 +1108,7 @@ QUESTIONS: tuple[Question, ...] = (
     Question(
         "M1",
         "metadata",
-        "Which datasets does the workspace hold, and how many batches has each?",
+        "Which datasets hold batches, and how many has each?",
         _datasets,
         {"2025": 2, "2026": 3},
         "2025 (2 batches), 2026 (3)",
