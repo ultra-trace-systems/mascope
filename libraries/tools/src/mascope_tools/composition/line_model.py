@@ -62,6 +62,7 @@ from mascope_tools.composition.envelope_tolerance import (
     DETECT_SNR_K,
     EnvelopeTolerance,
 )
+from mascope_tools.composition.fine_structure_memo import memoised
 from mascope_tools.composition.utils import to_pyteomics
 
 
@@ -233,7 +234,7 @@ def predict_isotopes(
     ion_charge: int,
     purity: float | None = None,
     threshold: float | None = None,
-) -> tuple[np.ndarray, np.ndarray, list[str]]:
+) -> tuple[np.ndarray, np.ndarray, Sequence[str]]:
     """Predict isotopic pattern for a given ion formula and charge.
 
     :param ion_formula: Ion formula string (may contain labelled '^X' elements).
@@ -259,24 +260,33 @@ def predict_isotopes(
         19th peak of the sample) for the untargeted stage to fit an analyte to
         once the reagent claimed its parent.
     :type threshold: float, optional
-    :return: Tuple of predicted m/z values, relative intensities, and isotope labels.
-    :rtype: tuple[np.ndarray, np.ndarray, list[str]]
+    :return: Tuple of predicted m/z values, relative intensities, and isotope labels;
+        read-only arrays and a tuple of labels while a memo is open
+        (``fine_structure_memo``).
+    :rtype: tuple[np.ndarray, np.ndarray, Sequence[str]]
     """
     cutoff = ENVELOPE_ABUNDANCE_FLOOR if threshold is None else threshold
+    if "^" not in ion_formula:
+        purity = None
+    elif purity is None:
+        purity = label_purity("^N")
+    return _fine_structure(ion_formula, ion_charge, purity, cutoff)
+
+
+@memoised
+def _fine_structure(
+    ion_formula: str, ion_charge: int, purity: float | None, threshold: float
+) -> tuple[np.ndarray, np.ndarray, Sequence[str]]:
+    """:func:`predict_isotopes`, its defaults read: what it predicts by alone."""
     if "^" in ion_formula:
         try:
-            return _predict_isotopes_custom(
-                ion_formula,
-                ion_charge,
-                label_purity("^N") if purity is None else purity,
-                cutoff,
-            )
+            return _predict_isotopes_custom(ion_formula, ion_charge, purity, threshold)
         except Exception:
             return [], [], []
     try:
         predicted_peaks = IsoThreshold(
             formula=ion_formula,
-            threshold=cutoff,
+            threshold=threshold,
             get_confs=True,
         )
         predicted_masses_neutral = np.fromiter(predicted_peaks.masses, dtype=float)
