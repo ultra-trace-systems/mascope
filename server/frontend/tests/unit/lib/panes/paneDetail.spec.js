@@ -63,12 +63,17 @@ const STUBS = {
   Button: { emits: ['click'], template: '<button @click="$emit(\'click\')" />' }
 }
 
-function makeApp({ tab = 'sample', selected = [], sample = { sample_item_id: 's-1' } } = {}) {
+function makeApp({
+  tab = 'sample',
+  selected = [],
+  list = [],
+  sample = { sample_item_id: 's-1' }
+} = {}) {
   return reactive({
     data: {
       batch: { focusedId: 'b-1' },
       sample: { focusedId: sample?.sample_item_id ?? null, focused: sample },
-      batchPeak: { list: [], selected },
+      batchPeak: { list, selected },
       match: {
         collection: { list: [], focusedId: null, pending: false },
         visualized: {
@@ -215,6 +220,28 @@ describe('PaneDetail on Whole batch', () => {
     expect(rows()[2]).toBe('timeseries')
     app.data.batchPeak.selected = [{ batch_peak_id: 'bp-1' }]
     await wrapper.vm.$nextTick()
+    expect(rows()[2]).toBe('batch-chart')
+  })
+
+  // MAS-2016: the open batch peak is plotted whether or not its row is ticked.
+  it('draws the batch chart for an open card with nothing ticked, until it closes', async () => {
+    mountDetail({ tab: 'batch', list: [{ batch_peak_id: 'bp-1' }] })
+    const card = useBatchPeakCard()
+    card.open('bp-1')
+    await flushPromises()
+    expect(rows()).toEqual(['batch-card', 'spectrum', 'batch-chart'])
+    expect(app.data.batchPeak.selected).toEqual([])
+
+    card.close()
+    await flushPromises()
+    expect(rows()[2]).toBe('timeseries')
+
+    // Ticked as well, its row keeps the chart.
+    app.data.batchPeak.selected = [{ batch_peak_id: 'bp-1' }]
+    card.open('bp-1')
+    await flushPromises()
+    card.close()
+    await flushPromises()
     expect(rows()[2]).toBe('batch-chart')
   })
 

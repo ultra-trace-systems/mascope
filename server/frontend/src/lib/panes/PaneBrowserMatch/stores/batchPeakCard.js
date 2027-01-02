@@ -29,6 +29,21 @@ export const useBatchPeakCard = defineStore('browser.match.batchPeakCard', () =>
       : null
   )
 
+  /**
+   * The open batch peak as the batch chart draws it, beside the ticked ones,
+   * or null where it cannot: the ledger on screen does not hold it (still
+   * loading, or gone from it), or the rows ticked are of the batch's other
+   * instrument type, whose intensities its own cannot share an axis with.
+   */
+  const plottedId = computed(() => {
+    if (openId.value == null) return null
+    const ledger = app.data.batchPeak
+    const record = ledger?.list?.find((bp) => bp.batch_peak_id === openId.value)
+    if (!record) return null
+    const shown = (bp) => ledger.inPartition?.(bp) ?? true
+    return shown(record) || !ledger.selected?.some(shown) ? openId.value : null
+  })
+
   /** The card, just opened, takes the focus on its heading; it clears this. */
   const focusHeading = ref(false)
 
@@ -138,6 +153,7 @@ export const useBatchPeakCard = defineStore('browser.match.batchPeakCard', () =>
 
   return {
     openId,
+    plottedId,
     focusHeading,
     registerLedger,
     open,

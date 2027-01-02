@@ -44,6 +44,8 @@ const data = reactive({
   error: null,
   truncated: false,
   selectedCount: 1,
+  drawnSelectedCount: 1,
+  openDrawnUnticked: false,
   resetChart: 0,
   xField: { field: 'datetime', label: 'Datetime' },
   xFields: [],
@@ -59,7 +61,7 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
   useSampleScroller: () => ({ scrollToSamples: vi.fn() })
 }))
 vi.mock('@/lib/toolbars', () => ({
-  ToolbarDrawMode: { template: '<div />' },
+  ToolbarDrawMode: { name: 'ToolbarDrawMode', emits: ['update:modelValue'], template: '<div />' },
   ToolbarIntensityScale: { template: '<div />' }
 }))
 // Plotly's figure, reduced to what it is handed and the click it gives back.
@@ -69,7 +71,7 @@ vi.mock('@/lib/charts/BaseChartPlotly.vue', () => ({
     props: ['id', 'title', 'subtitle', 'data', 'layout', 'selectedPoints'],
     emits: ['click', 'select', 'zoom', 'dragmode'],
     methods: { resetZoom() {} },
-    template: '<div class="plot" />'
+    template: '<div class="plot"><slot name="settings" /></div>'
   }
 }))
 
@@ -147,5 +149,54 @@ describe('ChartBatchAssignments: a click on a point', () => {
 
     expect(focusSamplePeak).not.toHaveBeenCalled()
     expect(app.data.sample.unfocus).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ChartBatchAssignments: the open batch peak (MAS-2016)', () => {
+  it.each([
+    [{ ticked: 0, open: true }, 'the open batch peak'],
+    [{ ticked: 1, open: false }, '1 selected batch peak'],
+    [{ ticked: 2, open: true }, '2 selected batch peaks and the open one'],
+    [{ ticked: 300, open: true, of: 350 }, '300 of 350 selected batch peaks and the open one'],
+    [{ ticked: 0, open: false, pending: true }, 'loading']
+  ])('says what it draws: %o', ({ ticked, open, of, pending = false }, text) => {
+    Object.assign(data, {
+      drawnSelectedCount: ticked,
+      openDrawnUnticked: open,
+      truncated: of != null,
+      selectedCount: of ?? ticked,
+      pending
+    })
+    const subtitle = plot(mountChart()).props('subtitle')
+    Object.assign(data, {
+      drawnSelectedCount: 1,
+      openDrawnUnticked: false,
+      truncated: false,
+      selectedCount: 1,
+      pending: false
+    })
+    expect(subtitle.split('\t').at(-1).trim()).toBe(text)
+  })
+
+  it('asks for batch peaks with none ticked and none open', () => {
+    data.drawnSelectedCount = 0
+    const subtitle = plot(mountChart()).props('subtitle')
+    data.drawnSelectedCount = 1
+    expect(subtitle).toMatch(/^Select batch peaks/)
+  })
+
+  it('draws its line heavier than the others', async () => {
+    state.traces = [
+      { ...trace('C6H6O'), assignmentData: { open: false } },
+      { ...trace('C7H8O'), assignmentData: { open: true } },
+      trace('TIC')
+    ]
+    const wrapper = mountChart()
+    wrapper.findComponent({ name: 'ToolbarDrawMode' }).vm.$emit('update:modelValue', 'lines')
+    await flushPromises()
+    const widths = plot(wrapper)
+      .props('data')
+      .map(({ line }) => line.width)
+    expect(widths).toEqual([1, 3, 1])
   })
 })

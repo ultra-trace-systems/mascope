@@ -29,8 +29,9 @@ import { useApp } from '@/stores'
 //   envelope, or what brings one in while no sample is focused (Whole batch,
 //   a batch just opened);
 // - the time series: the focused peak's isotopologue family over the
-//   acquisition, or on Whole batch with batch peaks plotted, the batch chart,
-//   one trace per plotted species over the samples, the focused sample marked.
+//   acquisition, or on Whole batch with batch peaks ticked or one open, the
+//   batch chart, one trace per plotted species over the samples, the open one
+//   standing out, the focused sample marked.
 //   The composition search takes its place on This sample while the card or
 //   the ledger's Curate asks for it.
 //
@@ -60,9 +61,11 @@ const peakCard = useBatchPeakCard()
 const cardOpen = computed(() => batchScope.value && peakCard.openId != null)
 
 // The batch chart in place of the family's time series: on Whole batch, once
-// the ledger plots a batch peak.
+// the ledger plots a batch peak or the card's own can be drawn.
 const batchChart = computed(
-  () => batchScope.value && (app.data.batchPeak?.selected?.length ?? 0) > 0
+  () =>
+    batchScope.value &&
+    ((app.data.batchPeak?.selected?.length ?? 0) > 0 || peakCard.plottedId != null)
 )
 
 // "Re-search" in the inspector, or Curate on a row of the sample ledger, flips
@@ -102,10 +105,10 @@ function closeMatch() {
           <b>This sample</b> the focused peak's assignment, on
           <b>Whole batch</b> the batch peak whose m/z you clicked. Under it,
           the focused sample's spectrum, zoomed to the peak, and the peak's
-          time series. On <b>Whole batch</b>, once rows are plotted, the batch
-          chart takes the time series' place: one trace per species, one point
-          per sample, a dotted line at the focused sample. Click a point to
-          focus its sample. <b>Open match</b>, on a target row's menu or its
+          time series. On <b>Whole batch</b>, once a card is open or rows are
+          ticked, the batch chart takes the time series' place: one trace per
+          species, the open one larger, one point per sample, a dotted line
+          at the focused sample. Click a point to focus its sample. <b>Open match</b>, on a target row's menu or its
           card, shows the target's match here instead. <b>Back to the
           assignment</b>, or a click on an m/z in the ledger, returns to the
           card.

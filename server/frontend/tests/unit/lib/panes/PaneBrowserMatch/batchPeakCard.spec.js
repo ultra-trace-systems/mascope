@@ -30,6 +30,44 @@ beforeEach(() => {
   card = useBatchPeakCard()
 })
 
+// What the batch chart draws of it (MAS-2016).
+describe('useBatchPeakCard: the batch peak the chart draws', () => {
+  const ORBI = { batch_peak_id: 'bp-1', instrument_type: 'orbi' }
+  const TOF = { batch_peak_id: 'bp-2', instrument_type: 'tof' }
+  const ledger = (extra = {}) => ({ list: [ORBI, TOF], selected: [], ...extra })
+
+  it('is the open one once the ledger holds it, a restored card included', () => {
+    app.data.batchPeak = ledger({ list: [] })
+    card.restore('bp-1')
+    expect(card.plottedId).toBeNull()
+    app.data.batchPeak.list = [ORBI]
+    expect(card.plottedId).toBe('bp-1')
+    card.close()
+    expect(card.plottedId).toBeNull()
+  })
+
+  it('leaves out one the ledger does not hold', () => {
+    app.data.batchPeak = ledger()
+    card.open('bp-gone')
+    expect(card.plottedId).toBeNull()
+  })
+
+  // Heights and areas cannot share an axis.
+  it("gives way to ticked rows of the batch's other instrument type alone", () => {
+    app.data.batchPeak = ledger({ inPartition: (bp) => bp.instrument_type === 'orbi' })
+    card.open('bp-2')
+    expect(card.plottedId).toBe('bp-2')
+    app.data.batchPeak.selected = [ORBI]
+    expect(card.plottedId).toBeNull()
+    // Ticked rows of its own type are not on the chart either.
+    app.data.batchPeak.selected = [TOF]
+    expect(card.plottedId).toBe('bp-2')
+    app.data.batchPeak.selected = [ORBI]
+    card.open('bp-1')
+    expect(card.plottedId).toBe('bp-1')
+  })
+})
+
 describe('useBatchPeakCard', () => {
   // The card is drawn on Whole batch, the scope the tab store's `active`
   // holds (lib/ledger/scope.js).
