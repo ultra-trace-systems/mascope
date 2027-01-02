@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { reactive, nextTick } from 'vue'
 import { createPinia, setActivePinia, disposePinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
+import PrimeVue from 'primevue/config'
 
 // The top bar's breadcrumb below the batch (MAS-155): the sample with its
 // arrows, then the collection and the ion in the Targets view or the ledger's
@@ -168,13 +169,23 @@ const mountMenu = async ({
     )
   }
   wrapper = mount(SidebarMenu, {
+    attachTo: document.body,
+    slots: { default: '<button class="share">Share</button>' },
     global: {
-      directives: { tooltip: (el, { value }) => (el.dataset.tip = value ?? '') },
+      plugins: [PrimeVue],
+      directives: {
+        tooltip: (el, { value }) => {
+          const tip = typeof value === 'object' ? value : { value }
+          el.dataset.tip = (!tip?.disabled && tip?.value) || ''
+        }
+      },
       stubs: {
         Button: {
           props: ['icon', 'label', 'disabled'],
-          template: '<button :disabled="disabled" :data-icon="icon">{{ label }}</button>'
+          template:
+            '<button :disabled="disabled" :data-icon="icon"><span class="p-button-label">{{ label }}</span></button>'
         },
+        transition: false,
         Drawer: true,
         Tabs: true,
         // The workspace's menu, the one the top bar holds itself.
@@ -486,5 +497,241 @@ describe('a right-click on a crumb', () => {
 
     expect(event.defaultPrevented).toBe(true)
     for (const menu of Object.values(mocks.menus)) expect(menu.onClick).not.toHaveBeenCalled()
+  })
+})
+
+// Where the names do not fit (MAS-2021): the workspace shrinks to its icon,
+// then the levels after it fold into the menu of a "..." crumb. The test DOM lays
+// nothing out, so the widths are given here: 10px a letter at a 10px font
+// (the floor is 55), 20 for whatever is a button or an icon, 5 between two.
+describe('folding in the room the breadcrumb has', () => {
+  let room
+  let letter
+  let observers
+  const label = (el) => Math.min(el.textContent.length * letter, 320)
+  const width = (el) => {
+    if (el.matches('.p-button-label')) return label(el)
+    if (el.matches('.crumb')) return 20 + label(el)
+    if (el.matches('.destination-crumb')) return 40 + el.textContent.trim().length * 10
+    return el.matches('.separator, .behind-separator') ? 10 : 20
+  }
+
+  beforeEach(() => {
+    room = 2000
+    letter = 10
+    observers = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback) {
+          observers.push(() => callback([]))
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    const computed = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      if (el.matches('menu.breadcrum')) return { columnGap: '5px' }
+      if (el.matches('.p-button-label')) return { fontSize: '10px', maxWidth: '320px' }
+      return computed(el, pseudo)
+    })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      return { width: width(this), height: 20, left: 0, top: 0 }
+    })
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => room)
+    // Rounded down, as a browser may: the pixel crumbFold.js adds.
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function () {
+      return this.textContent.length * letter - 1
+    })
+  })
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    delete document.fonts
+  })
+
+  const mountIn = async (px, options = {}) => {
+    room = px
+    await mountMenu({ mode: 'assignments', peak: PEAK, ...options })
+  }
+  const resize = async (px) => {
+    room = px
+    observers.forEach((run) => run())
+    await nextTick()
+  }
+  const more = () => wrapper.find('[data-testid="folded-crumbs"]')
+  const entries = () => [...document.querySelectorAll('.p-menu [role="menuitem"]')]
+  const openMore = async () => {
+    await more().trigger('click')
+    await flushPromises()
+    expect(more().attributes('aria-expanded')).toBe('true')
+    // Out of the way of the first entry.
+    expect(more().element.dataset.tip).toBe('')
+  }
+  const shape = () => ({
+    icon: crumb('workspace').classes('icon-alone'),
+    folded: wrapper.findAll('.level.folded .crumb').map((el) => el.attributes('data-level'))
+  })
+
+  it.each([
+    [775, false, []],
+    [774, true, []],
+    [720, true, []],
+    [719, true, ['dataset']],
+    [665, true, ['dataset']],
+    [664, true, ['dataset', 'batch']],
+    [495, true, ['dataset', 'batch']],
+    [494, true, ['dataset', 'batch', 'samples']]
+  ])('at %ipx: the workspace an icon %s, folded %j', async (px, icon, folded) => {
+    await mountIn(px)
+
+    expect(shape()).toEqual({ icon, folded })
+    expect(more().exists()).toBe(folded.length > 0)
+  })
+
+  it('gives each crumb the least width its name may be cut to', async () => {
+    await mountIn(775)
+
+    const least = (level) => crumb(level).element.style.getPropertyValue('--crumb-min')
+    expect(least('batch')).toBe('75px')
+    expect(least('samples')).toBe('70px')
+    expect(least('peak')).toBe('250px')
+  })
+
+  it('keeps the deepest name whole up to the cap', async () => {
+    await mountIn(775, { peak: null, samples: [sample('s9', 'Long '.repeat(10))] })
+
+    expect(crumb('samples').element.style.getPropertyValue('--crumb-min')).toBe('340px')
+  })
+
+  it('holds what stands after the chain, and leaves it its room', async () => {
+    await mountIn(775)
+
+    expect(wrapper.find('menu.breadcrum .beside .share').exists()).toBe(true)
+  })
+
+  it('lets the batch behind a destination be cut too', async () => {
+    await mountIn(435, { destination: 'recent' })
+    expect(shape()).toEqual({ icon: false, folded: [] })
+
+    await resize(434)
+    expect(shape()).toEqual({ icon: true, folded: [] })
+  })
+
+  it("folds for another destination's longer name", async () => {
+    await mountIn(435, { destination: 'recent' })
+    mocks.app.ui.destination.active = 'raw-files'
+    await flushPromises()
+
+    expect(said()).toEqual(['Workspace 1', 'Dataset 1', 'Batch 1'])
+    expect(shape().icon).toBe(true)
+  })
+
+  it('folds and unfolds with its own width, and with the names', async () => {
+    await mountIn(775)
+    await resize(600)
+    expect(shape().folded).toEqual(['dataset', 'batch'])
+    await resize(775)
+    expect(shape()).toEqual({ icon: false, folded: [] })
+
+    mocks.app.data.sample.selected = [sample('s9', 'A longer name')]
+    await nextTick()
+    await nextTick()
+    expect(shape().icon).toBe(true)
+  })
+
+  it('measures again once the fonts are in', async () => {
+    let loaded
+    document.fonts = { ready: new Promise((resolve) => (loaded = resolve)) }
+    await mountIn(775)
+    expect(shape().icon).toBe(false)
+
+    letter = 12
+    loaded()
+    await flushPromises()
+    expect(shape().icon).toBe(true)
+  })
+
+  it("keeps the workspace's name, tooltip, click and menu on its icon", async () => {
+    workspaceMenu.mockClear()
+    await mountIn(775)
+    const tooltip = crumb('workspace').element.dataset.tip
+    await resize(719)
+
+    expect(crumb('workspace').text()).toBe('Workspace 1')
+    expect(crumb('workspace').element.dataset.tip).toBe(tooltip)
+    await crumb('workspace').trigger('contextmenu')
+    expect(workspaceMenu).toHaveBeenCalledOnce()
+    await crumb('workspace').trigger('click')
+    expect(closed.at(-1)).toBe('dataset')
+  })
+
+  it('lists what it folded in the menu of the ... crumb', async () => {
+    await mountIn(600)
+    expect(more().attributes('aria-label')).toBe('Open Dataset 1 › Batch 1')
+    expect(more().element.dataset.tip).toBe('Dataset 1 › Batch 1')
+    expect(more().attributes('aria-expanded')).toBe('false')
+    // Between the workspace and the sample, after a separator of its own.
+    expect(more().element.previousElementSibling.className).toContain('separator')
+
+    await openMore()
+
+    expect(entries().map((el) => el.textContent.trim())).toEqual(['Dataset 1', 'Batch 1'])
+    expect(entries()[0].querySelector('.ph-folder-open')).not.toBeNull()
+  })
+
+  it('does in an entry what a click on its crumb does, and focuses the crumb', async () => {
+    await mountIn(600)
+    await openMore()
+
+    entries()[1].querySelector('.p-menu-item-content').click()
+    await flushPromises()
+
+    expect(closed).toEqual(['peak', 'samples'])
+    expect(document.activeElement).toBe(crumb('batch').element)
+  })
+
+  it("opens a level's own menu on a right-click of its entry", async () => {
+    await mountIn(600)
+    await openMore()
+
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    entries()[0].querySelector('.p-menu-item-content').dispatchEvent(event)
+    await flushPromises()
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(mocks.menus.dataset.onClick).toHaveBeenCalledWith({
+      data: DATASET,
+      originalEvent: event
+    })
+    expect(more().attributes('aria-expanded')).toBe('false')
+  })
+
+  it("opens the focused entry's menu with the menu key", async () => {
+    await mountIn(600)
+    await openMore()
+    const list = document.querySelector('.p-menu [role="menu"]')
+    list.dispatchEvent(new FocusEvent('focus'))
+    list.dispatchEvent(new KeyboardEvent('keydown', { code: 'End', bubbles: true }))
+    await nextTick()
+
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    list.dispatchEvent(event)
+
+    expect(mocks.menus.batch.onClick).toHaveBeenCalledWith(event)
+    expect(mocks.menus.dataset.onClick).not.toHaveBeenCalled()
+  })
+
+  it('closes the menu once nothing is folded', async () => {
+    await mountIn(600)
+    await openMore()
+    await resize(775)
+    await resize(600)
+
+    expect(more().attributes('aria-expanded')).toBe('false')
   })
 })

@@ -184,3 +184,51 @@ const finish = (crumbs) => {
   if (crumbs.length) crumbs[crumbs.length - 1].current = true
   return crumbs
 }
+
+/**
+ * Which crumbs give up their place, and how narrow the others may get, in the
+ * room the breadcrumb has.
+ *
+ * A name is cut down to `floor` and no further: a shorter one names nothing.
+ * When the chain does not fit with every name at its floor, it folds from the
+ * left: the workspace to its icon, then the levels after it, one by one, into
+ * one crumb that opens a menu of them. The deepest level never folds, and with
+ * `whole` it keeps its name whole, so a room too small even for that overflows.
+ *
+ * All widths in px, each with the gap after it.
+ *
+ * @param {Object} sizes
+ * @param {number} sizes.room what the breadcrumb may take
+ * @param {number} sizes.fixed what stands in it beside the chain
+ * @param {number} sizes.floor the narrowest a cut name may be
+ * @param {number} sizes.button a crumb without its name
+ * @param {number} sizes.separator a separator
+ * @param {{level: string, name: number, beside: number}[]} sizes.levels the
+ *   chain, shallowest first: the width of its name up to the cap, and of what
+ *   stands beside its crumb (its separator, arrows and menu button)
+ * @param {boolean} [sizes.whole] the deepest level keeps its name whole
+ * @returns {{icon: boolean, folded: string[], names: Object<string, number>}}
+ *   `icon`, the workspace is its icon alone; `folded`, the levels in the menu;
+ *   `names`, the least width of each level's name
+ */
+export function foldCrumbs({ room, fixed, floor, button, separator, levels, whole = true }) {
+  const last = levels.length - 1
+  const names = {}
+  let needed = fixed
+  levels.forEach(({ level, name, beside }, index) => {
+    names[level] = index === last && whole ? name : Math.min(name, floor)
+    needed += beside + button + names[level]
+  })
+
+  const folded = []
+  if (needed <= room || last < 1) return { icon: false, folded, names }
+  needed -= names[levels[0].level]
+  for (const { level, beside } of levels.slice(1, last)) {
+    if (needed <= room) break
+    // The first one leaves its place to the crumb that opens the menu.
+    if (!folded.length) needed += separator + button
+    needed -= beside + button + names[level]
+    folded.push(level)
+  }
+  return { icon: true, folded, names }
+}
