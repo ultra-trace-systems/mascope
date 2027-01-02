@@ -64,7 +64,7 @@ class EmptyAcquisitionError(Exception):
     single scan. Nothing downstream can be derived from such a file, so it
     still fails and lands in ``failed_files``; the distinct type marks it as a
     property of the data rather than a fault in Mascope, so
-    ``BaseFileProcessor.run`` logs it at INFO without a traceback and error
+    ``BaseFileProcessor.convert`` logs it at INFO without a traceback and error
     monitoring stays quiet.
 
     An acquisition of fragmentation scans alone is not one of these. It has no
@@ -97,13 +97,13 @@ class UnregisteredFileError(RuntimeError):
     Every record of a converted file is written with the uploader's
     credential, which only the upload's ``file_context`` event carries. With
     none registered the file cannot be stored whatever it holds, so
-    ``BaseFileProcessor.run`` checks for it before reading the file and fails
-    it there, rather than after the instrument-function fit. Only a file
+    ``BaseFileProcessor.convert`` checks for it before reading the file and
+    fails it there, rather than after the instrument-function fit. Only a file
     written moments ago first gets a few seconds for a late context
     (``BaseFileProcessor._await_file_context``).
 
     It is not routine: an upload is lost, and the uploader cannot be told
-    either, since the notification needs the same credential. The run loop
+    either, since the notification needs the same credential. The converter
     names the file to the deployment's admins instead (the ``upload_lost``
     event), and it is still reported, as one line pinned to one monitoring
     issue: its stack is always the same, and what tells a restart from a
@@ -122,7 +122,7 @@ def is_routine_file_failure(e: BaseException) -> bool:
     reporting them as faults buries the failures that are ours to fix.
 
     :param e: The exception that failed the file.
-    :return: True when the run loop should log a bare INFO line instead of an
+    :return: True when the converter should log a bare INFO line instead of an
         exception with its traceback.
     :rtype: bool
     """

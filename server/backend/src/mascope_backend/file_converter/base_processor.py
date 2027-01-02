@@ -223,6 +223,75 @@ class FileFunctions(NamedTuple):
     borrowed_from: dict | None = None
 
 
+class FileWorker(Thread):
+    """A thread that takes files off a queue and converts them, one at a time.
+
+    :param file_queue: The paths of the files to convert.
+    :param shutdown_event: Set when the service stops: the file in hand is
+        finished, and no other is taken.
+    """
+
+    def __init__(self, file_queue: Queue, shutdown_event: Event):
+        super().__init__()
+        self.file_queue = file_queue
+        self.shutdown_event = shutdown_event
+        self.file_to_process = None  # Path to the file being converted
+
+    def convert(self, file_path: str) -> None:
+        """Convert one file, and clear ``file_to_process`` once it is dealt
+        with."""
+        raise NotImplementedError
+
+    def run(self):
+        """Main processing loop."""
+        runtime.logger.info(f"Running {self.__class__.__name__} ({self.name})")
+
+        while not self.shutdown_event.is_set():
+            try:
+                self.file_to_process = self.file_queue.get(timeout=0.1)
+            except Empty:
+                # No file to process, continue
+                continue
+            self.convert(self.file_to_process)
+
+        runtime.logger.info(f"Exiting {self.__class__.__name__} ({self.name})")
+
+    def requeue_inflight(self) -> str | None:
+        """Offer the file this thread was converting back to the queue.
+
+        Called by the service's supervisor once this thread has died, so the
+        replacement picks the file up. It is the only way back for a file that
+        was already dequeued: the watcher computes new work as a difference
+        against its previous walk, so a file still sitting in the streams
+        folder is never offered again.
+
+        The marker is cleared as the file is handed over, so a slot whose
+        replacement could not be built does not offer the same path again on
+        its next attempt. A file that is no longer in the streams folder was
+        already converted or moved aside, and re-queueing it would fail a
+        second time and report that failure to the user for an upload that
+        actually succeeded.
+
+        :return: The path handed back, or None if there was nothing to hand back
+        :rtype: str | None
+        """
+        path = self.file_to_process
+        if path is None:
+            return None
+        self.file_to_process = None
+        if not os.path.exists(path):
+            # The marker outlived the work: nothing left to retry. Say so, so
+            # that a file which is missing for some other reason - an unmounted
+            # streams share, say - is not dropped without a word.
+            runtime.logger.warning(
+                f"{self.__class__.__name__} ({self.name}) died holding {path}, "
+                f"which is no longer in the streams folder; not re-queued"
+            )
+            return None
+        self.file_queue.put(path)
+        return path
+
+
 class FileProcessorMeta(ABCMeta):
     """Metaclass that automatically creates abstract properties based on SampleFileProps fields."""
 
@@ -265,7 +334,7 @@ class FileProcessorMeta(ABCMeta):
         return super().__new__(mcs, name, bases, namespace, **kwargs)
 
 
-class BaseFileProcessor(Thread, ABC, metaclass=FileProcessorMeta):
+class BaseFileProcessor(FileWorker, ABC, metaclass=FileProcessorMeta):
     """Base class for file processors with shared functionality.
 
     Abstract properties are automatically generated from SampleFileProps schema fields
@@ -280,17 +349,14 @@ class BaseFileProcessor(Thread, ABC, metaclass=FileProcessorMeta):
         shutdown_event=Event(),
         peak_guard: PeakDetectionGuard | None = None,
     ):
-        Thread.__init__(self)
+        super().__init__(file_queue, shutdown_event)
         runtime.logger.info(f"{self.__class__.__name__} initialized")
 
         self.socket_client = socket_client
-        self.file_queue = file_queue
-        self.shutdown_event = shutdown_event
         self.cancel_event = Event()
         self.active = Event()
         self.peak_guard = peak_guard
 
-        self.file_to_process = None  # Path to the file to process
         # Values derived from the file currently being processed, cached so a
         # property read twice (utc_offset and utc_offset_source are separate
         # schema fields) costs one resolution. Cleared as each file is picked
@@ -1031,202 +1097,161 @@ class BaseFileProcessor(Thread, ABC, metaclass=FileProcessorMeta):
         """Strip path and file extension"""
         return os.path.splitext(os.path.basename(filepath))[0]
 
-    def requeue_inflight(self) -> str | None:
-        """Offer the file this thread was converting back to the queue.
+    def convert(self, file_path: str) -> None:
+        """Convert one file and report how it went. Never raises an ``Exception``:
+        what fails is reported, and the thread goes on to the next file.
 
-        Called by the service's supervisor once this thread has died, so the
-        replacement picks the file up. It is the only way back for a file that
-        was already dequeued: the watcher computes new work as a difference
-        against its previous walk, so a file still sitting in the streams
-        folder is never offered again.
-
-        The marker is cleared as the file is handed over, so a slot whose
-        replacement could not be built does not offer the same path again on
-        its next attempt. A file that is no longer in the streams folder was
-        already converted or moved aside, and re-queueing it would fail a
-        second time and report that failure to the user for an upload that
-        actually succeeded.
-
-        :return: The path handed back, or None if there was nothing to hand back
-        :rtype: str | None
+        :param file_path: The file, in the streams folder.
         """
-        path = self.file_to_process
-        if path is None:
-            return None
-        self.file_to_process = None
-        if not os.path.exists(path):
-            # The marker outlived the work: nothing left to retry. Say so, so
-            # that a file which is missing for some other reason - an unmounted
-            # streams share, say - is not dropped without a word.
-            runtime.logger.warning(
-                f"{self.__class__.__name__} ({self.name}) died holding {path}, "
-                f"which is no longer in the streams folder; not re-queued"
-            )
-            return None
-        self.file_queue.put(path)
-        return path
+        file_basename = None
+        instrument = None
+        try:
+            self.file_to_process = file_path
+            self._per_file_cache = {}
+            file_basename = os.path.basename(self.file_to_process)
+            instrument = get_instrument_name(file_basename)
 
-    def run(self):
-        """Main processing loop."""
-        runtime.logger.info(f"Running {self.__class__.__name__} ({self.name})")
-
-        # Main loop
-        while not self.shutdown_event.is_set():
+            # Main processing block
             try:
-                file_basename = None
-                instrument = None
-                self.file_to_process = self.file_queue.get(timeout=0.1)
-                self._per_file_cache = {}
-                file_basename = os.path.basename(self.file_to_process)
-                instrument = get_instrument_name(file_basename)
+                # Set active flag
+                runtime.logger.info(
+                    f"Processing file: {Path(self.file_to_process).name}"
+                )
+                self.active.set()
 
-                # Main processing block
-                try:
-                    # Set active flag
+                # Every record of the file is written with its uploader's
+                # credential: without one nothing can store it, so fail it
+                # before the file is read and the instruments are fitted
+                self._await_file_context()
+
+                # Get sample file properties using subclass implementation
+                sample_file_props = self._get_sample_file_props()
+
+                # Process file (raises exceptions on failure)
+                self._process_file(sample_file_props, self.file_to_process)
+
+                runtime.logger.info(
+                    f"Finished processing file: {Path(self.file_to_process).name}"
+                )
+
+                # CRITICAL: Finalize BEFORE cleanup to release file locks
+                self._finalize()
+
+                self.socket_client.emit(
+                    "file_processing_success",
+                    {
+                        "filename": file_basename,
+                        "instrument": instrument,
+                    },
+                )
+
+                # Success: delete file and clear context
+                self._cleanup_successful_file(self.file_to_process, file_basename)
+
+            except Exception as e:
+                error_msg = describe_exception(e)
+                if is_routine_file_failure(e):
+                    # Routine data-side outcomes - a duplicate upload, or
+                    # an acquisition that recorded no scans. The file
+                    # still fails and the user is still notified over the
+                    # socket, but neither is a fault in Mascope.
+                    #
+                    # INFO, not WARNING: the error-monitoring sink
+                    # subscribes at WARNING (see mascope_runtime.logging),
+                    # so a warning here would still mint an event - one
+                    # per routine failure, for nothing that is wrong.
                     runtime.logger.info(
-                        f"Processing file: {Path(self.file_to_process).name}"
+                        f"Failed to process file {Path(self.file_to_process).name}: {e}"
                     )
-                    self.active.set()
-
-                    # Every record of the file is written with its uploader's
-                    # credential: without one nothing can store it, so fail it
-                    # before the file is read and the instruments are fitted
-                    self._await_file_context()
-
-                    # Get sample file properties using subclass implementation
-                    sample_file_props = self._get_sample_file_props()
-
-                    # Process file (raises exceptions on failure)
-                    self._process_file(sample_file_props, self.file_to_process)
-
-                    runtime.logger.info(
-                        f"Finished processing file: {Path(self.file_to_process).name}"
+                elif isinstance(e, UnregisteredFileError):
+                    # One issue for every such file, and no traceback: the
+                    # stack is always this check's, and the file's age is
+                    # what tells a restart from a context that came late
+                    runtime.logger.bind(
+                        **{SENTRY_FINGERPRINT: ["file-converter-unregistered-file"]}
+                    ).error(
+                        f"Failed to process file {Path(self.file_to_process).name} "
+                        f"({describe_file_state(self.file_to_process)}): {e}"
+                    )
+                else:
+                    runtime.logger.exception(
+                        f"Failed to process file {Path(self.file_to_process).name} "
+                        f"({describe_file_state(self.file_to_process)})"
                     )
 
-                    # CRITICAL: Finalize BEFORE cleanup to release file locks
-                    self._finalize()
+                # CRITICAL: Finalize BEFORE error emission to ensure file is closed
+                self._finalize()
 
+                if isinstance(e, UnregisteredFileError):
+                    # The uploader cannot be told: the backend takes a
+                    # processing error only with the uploader's credential,
+                    # the very thing missing. The admins are told instead.
                     self.socket_client.emit(
-                        "file_processing_success",
+                        "upload_lost",
+                        {"filename": file_basename, "instrument": instrument},
+                    )
+                else:
+                    # Emit clean error message
+                    self.socket_client.emit(
+                        "file_processing_error",
                         {
                             "filename": file_basename,
                             "instrument": instrument,
+                            "error": error_msg,
                         },
                     )
 
-                    # Success: delete file and clear context
-                    self._cleanup_successful_file(self.file_to_process, file_basename)
+                # Clear context after error emission
+                self.socket_client.context_manager.clear_context(file_basename)
+                self._handle_failed_file(self.file_to_process)
 
-                except Exception as e:
-                    error_msg = describe_exception(e)
-                    if is_routine_file_failure(e):
-                        # Routine data-side outcomes - a duplicate upload, or
-                        # an acquisition that recorded no scans. The file
-                        # still fails and the user is still notified over the
-                        # socket, but neither is a fault in Mascope.
-                        #
-                        # INFO, not WARNING: the error-monitoring sink
-                        # subscribes at WARNING (see mascope_runtime.logging),
-                        # so a warning here would still mint an event - one
-                        # per routine failure, for nothing that is wrong.
-                        runtime.logger.info(
-                            f"Failed to process file {Path(self.file_to_process).name}: {e}"
-                        )
-                    elif isinstance(e, UnregisteredFileError):
-                        # One issue for every such file, and no traceback: the
-                        # stack is always this check's, and the file's age is
-                        # what tells a restart from a context that came late
-                        runtime.logger.bind(
-                            **{SENTRY_FINGERPRINT: ["file-converter-unregistered-file"]}
-                        ).error(
-                            f"Failed to process file {Path(self.file_to_process).name} "
-                            f"({describe_file_state(self.file_to_process)}): {e}"
-                        )
-                    else:
-                        runtime.logger.exception(
-                            f"Failed to process file {Path(self.file_to_process).name} "
-                            f"({describe_file_state(self.file_to_process)})"
-                        )
+            # Handled either way: the file has been deleted or moved
+            # aside, so it is no longer in flight. Clearing the marker
+            # is what stops a later death from offering an already
+            # converted file back to the queue.
+            self.file_to_process = None
 
-                    # CRITICAL: Finalize BEFORE error emission to ensure file is closed
+        except Exception as e:
+            # The recovery itself talks to the socket and the filesystem, so it
+            # can fail too - and an exception raised HERE escapes this method
+            # and kills the thread for good, which is how the converter used to
+            # stop processing every subsequent upload until restart (#1350).
+            # Recovery is best-effort by definition: log and keep serving. The
+            # reporting call is inside the guard as well, so that reporting the
+            # failure can never itself become the failure.
+            try:
+                # Catch any unexpected errors
+                runtime.logger.exception(
+                    f"Unexpected error in {self.__class__.__name__}"
+                )
+                if self.file_to_process is not None and file_basename is not None:
+                    # Ensure finalize is called before emission
                     self._finalize()
 
-                    if isinstance(e, UnregisteredFileError):
-                        # The uploader cannot be told: the backend takes a
-                        # processing error only with the uploader's credential,
-                        # the very thing missing. The admins are told instead.
-                        self.socket_client.emit(
-                            "upload_lost",
-                            {"filename": file_basename, "instrument": instrument},
-                        )
-                    else:
-                        # Emit clean error message
-                        self.socket_client.emit(
-                            "file_processing_error",
-                            {
-                                "filename": file_basename,
-                                "instrument": instrument,
-                                "error": error_msg,
-                            },
-                        )
+                    self.socket_client.emit(
+                        "file_processing_error",
+                        {
+                            "filename": file_basename,
+                            "instrument": instrument or "unknown",
+                            "error": describe_exception(e),
+                        },
+                    )
 
-                    # Clear context after error emission
+                    # Clear context after emission
                     self.socket_client.context_manager.clear_context(file_basename)
+
+                    # Move the file aside exactly as the inner handler does.
+                    # Surviving the error is only half the job: without this
+                    # the file stays in the streams folder, where the
+                    # watcher's previous-walk baseline never offers it again
+                    # and nobody goes looking for it.
                     self._handle_failed_file(self.file_to_process)
-
-                # Handled either way: the file has been deleted or moved
-                # aside, so it is no longer in flight. Clearing the marker
-                # is what stops a later death from offering an already
-                # converted file back to the queue.
-                self.file_to_process = None
-
-            except Empty:
-                # No file to process, continue
-                continue
-            except Exception as e:
-                # The recovery itself talks to the socket and the filesystem, so it
-                # can fail too - and an exception raised HERE escapes the while loop
-                # and kills the thread for good, which is how the converter used to
-                # stop processing every subsequent upload until restart (#1350).
-                # Recovery is best-effort by definition: log and keep serving. The
-                # reporting call is inside the guard as well, so that reporting the
-                # failure can never itself become the failure.
-                try:
-                    # Catch any unexpected errors
-                    runtime.logger.exception(
-                        f"Unexpected error in {self.__class__.__name__}"
-                    )
-                    if self.file_to_process is not None and file_basename is not None:
-                        # Ensure finalize is called before emission
-                        self._finalize()
-
-                        self.socket_client.emit(
-                            "file_processing_error",
-                            {
-                                "filename": file_basename,
-                                "instrument": instrument or "unknown",
-                                "error": describe_exception(e),
-                            },
-                        )
-
-                        # Clear context after emission
-                        self.socket_client.context_manager.clear_context(file_basename)
-
-                        # Move the file aside exactly as the inner handler does.
-                        # Surviving the error is only half the job: without this
-                        # the file stays in the streams folder, where the
-                        # watcher's previous-walk baseline never offers it again
-                        # and nobody goes looking for it.
-                        self._handle_failed_file(self.file_to_process)
-                        self.file_to_process = None
-                except Exception:
-                    # Leave the in-flight marker set: the file is still wherever
-                    # it was, so if this thread does die later the supervisor
-                    # should still offer it back to the queue.
-                    runtime.logger.exception(
-                        f"{self.__class__.__name__} ({self.name}) could not report a "
-                        f"failed file; continuing so later files still process"
-                    )
-
-        # Out of main loop
-        runtime.logger.info(f"Exiting {self.__class__.__name__} ({self.name})")
+                    self.file_to_process = None
+            except Exception:
+                # Leave the in-flight marker set: the file is still wherever
+                # it was, so if this thread does die later the supervisor
+                # should still offer it back to the queue.
+                runtime.logger.exception(
+                    f"{self.__class__.__name__} ({self.name}) could not report a "
+                    f"failed file; continuing so later files still process"
+                )
