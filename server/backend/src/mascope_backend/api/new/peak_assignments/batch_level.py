@@ -64,12 +64,13 @@ Nothing moves: no tier, role, member or per-sample run.
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import JSON, Float, Select, Text, cast, column, func, select, true
 
 from mascope_backend.api.lib.api_features import api_controller_background_task
 from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
@@ -851,105 +852,175 @@ def reads_a_formula(anchor: Any) -> bool:
     )
 
 
-#: Anchors per member read: one row per (anchor, sample), each with its level
-#: record, so the read is bounded however large the batch.
-_CHUNK = 500
+#: The members one read brings, at most. Each holds its level record and its
+#: facts, so this bounds what the stage holds, whatever the batch's size.
+#: Measured over 81 samples: reads of up to this many leave the worker's longest
+#: garbage collection where its own heap puts it, larger ones lengthen it, and
+#: smaller ones only take more statements.
+_READ_MEMBERS = 4000
 
 
-async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLevel]]:
-    """Each anchor's members whose run committed its consensus formula, with
-    the level record their row carries: one statement per chunk of anchors,
-    the record read out of the provenance alone."""
+def _reads(anchors: Iterable[Any]) -> Iterator[list[Any]]:
+    """The anchors in reads of at most :data:`_READ_MEMBERS` members; one with
+    more is a read of its own."""
+    read: list[Any] = []
+    members = 0
+    for anchor in sorted(anchors, key=lambda anchor: anchor.batch_peak_id):
+        if read and members + anchor.n_present > _READ_MEMBERS:
+            yield read
+            read, members = [], 0
+        read.append(anchor)
+        members += anchor.n_present
+    if read:
+        yield read
+
+
+def _select_members(*columns: Any) -> Select:
+    """These columns of the members whose run committed their batch peak's
+    consensus formula and stated its level."""
+    return (
+        select(*columns)
+        .select_from(BatchPeakOccurrence)
+        .join(BatchPeak, BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id)
+        .join(
+            PeakAssignment,
+            PeakAssignment.peak_assignment_id == BatchPeakOccurrence.peak_assignment_id,
+        )
+        .where(
+            PeakAssignment.level.is_not(None),
+            PeakAssignment.assigned_formula == BatchPeak.consensus_formula,
+        )
+    )
+
+
+async def _channels(session, sample_batch_id: str, anchors: Iterable[Any]) -> list[str]:
+    """The batch's grid (``split_facts.batch_grid``) over these anchors'
+    members, which every batch peak's own split is read over.
+
+    A member's split follows from its ion and its run's settings, so most of a
+    batch peak's are the same one: each is read once, not once a member.
+    """
+    splits = (
+        _select_members(
+            BatchPeakOccurrence.batch_peak_id,
+            BatchPeakOccurrence.sample_item_id,
+            cast(PeakAssignment.provenance[(PEAK_FACTS, SPLIT_FACT)], Text).label(
+                "split"
+            ),
+        )
+        .where(BatchPeak.sample_batch_id == sample_batch_id)
+        .subquery()
+    )
+    rows = await session.execute(
+        select(splits.c.batch_peak_id, splits.c.split)
+        .group_by(splits.c.batch_peak_id, splits.c.split)
+        # In the members' order: a channel stands where it is first seen.
+        .order_by(splits.c.batch_peak_id, func.min(splits.c.sample_item_id))
+    )
+    read = {anchor.batch_peak_id for anchor in anchors}
+    return batch_grid(
+        json.loads(row.split) for row in rows if row.split and row.batch_peak_id in read
+    )
+
+
+async def _members(session, anchors: Iterable[Any]) -> dict[str, list[MemberLevel]]:
+    """Each anchor's members whose run committed its consensus formula, by
+    sample, with the level record and the facts their row carries."""
+    # Parses the provenance once a row, where an operator for each key parses
+    # it again each time. It fails on a JSON null, which no row that states a
+    # level holds: the level is written from the record in its provenance.
+    stated = (
+        func.json_to_record(PeakAssignment.provenance)
+        .table_valued(
+            column(IDENTIFICATION_LEVEL, JSON),
+            column(PEAK_FACTS, JSON),
+            column("evidence", Float),
+        )
+        .render_derived(name="stated", with_types=True)
+    )
+    rows = await session.execute(
+        _select_members(
+            BatchPeakOccurrence.batch_peak_id,
+            BatchPeakOccurrence.sample_item_id,
+            BatchPeakOccurrence.intensity,
+            PeakAssignment.level,
+            PeakAssignment.ion_formula,
+            stated.c[IDENTIFICATION_LEVEL].label("record"),
+            stated.c[PEAK_FACTS].label("facts"),
+            stated.c.evidence,
+        )
+        .join(stated, true())
+        .where(BatchPeak.batch_peak_id.in_([a.batch_peak_id for a in anchors]))
+        .order_by(BatchPeakOccurrence.batch_peak_id, BatchPeakOccurrence.sample_item_id)
+    )
     found: dict[str, list[MemberLevel]] = defaultdict(list)
-    ids = sorted(anchor.batch_peak_id for anchor in anchors)
-    for start in range(0, len(ids), _CHUNK):
-        rows = (
-            await session.execute(
-                select(
-                    BatchPeakOccurrence.batch_peak_id,
-                    BatchPeakOccurrence.sample_item_id,
-                    BatchPeakOccurrence.intensity,
-                    PeakAssignment.level,
-                    PeakAssignment.ion_formula,
-                    PeakAssignment.provenance[IDENTIFICATION_LEVEL].label("record"),
-                    PeakAssignment.provenance[PEAK_FACTS][SPLIT_FACT].label("split"),
-                    PeakAssignment.provenance[PEAK_FACTS].label("facts"),
-                    PeakAssignment.provenance["evidence"].as_float().label("evidence"),
-                )
-                .join(
-                    BatchPeak,
-                    BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id,
-                )
-                .join(
-                    PeakAssignment,
-                    PeakAssignment.peak_assignment_id
-                    == BatchPeakOccurrence.peak_assignment_id,
-                )
-                .where(
-                    BatchPeak.batch_peak_id.in_(ids[start : start + _CHUNK]),
-                    PeakAssignment.level.is_not(None),
-                    PeakAssignment.assigned_formula == BatchPeak.consensus_formula,
-                )
+    for row in rows:
+        facts = row.facts if isinstance(row.facts, dict) else None
+        split = (facts or {}).get(SPLIT_FACT)
+        found[row.batch_peak_id].append(
+            MemberLevel(
+                sample_item_id=row.sample_item_id,
+                level=row.level,
+                record=row.record if isinstance(row.record, dict) else None,
+                ion_formula=row.ion_formula,
+                intensity=row.intensity,
+                split=split if isinstance(split, dict) else None,
+                facts=facts,
+                evidence=row.evidence,
             )
-        ).all()
-        for row in rows:
-            found[row.batch_peak_id].append(
-                MemberLevel(
-                    sample_item_id=row.sample_item_id,
-                    level=row.level,
-                    record=row.record if isinstance(row.record, dict) else None,
-                    ion_formula=row.ion_formula,
-                    intensity=row.intensity,
-                    split=row.split if isinstance(row.split, dict) else None,
-                    facts=row.facts if isinstance(row.facts, dict) else None,
-                    evidence=row.evidence,
-                )
-            )
+        )
     return found
 
 
 def read_levels(
     anchors: Sequence[Any],
-    members: dict[str, list[MemberLevel]],
+    members: Mapping[str, Sequence[MemberLevel]],
+    by_id: Mapping[str, Any],
+    channels: Sequence[str] = (),
     *,
     batch_peak_run_id: Optional[str] = None,
-) -> tuple[dict[str, dict], dict]:
-    """Every batch peak's level, and the run's counts.
+) -> dict[str, dict]:
+    """These batch peaks' levels, each from its own members.
 
-    :param anchors: The batch's anchors.
+    :param anchors: The batch peaks to read.
     :param members: Anchor id -> its members (:func:`_members`).
+    :param by_id: Every anchor of the batch, where a stamp's parent is.
+    :param channels: The batch's grid (:func:`_channels`).
     :param batch_peak_run_id: The run doing it, for the records.
-    :return: Anchor id -> its record, and the counts.
+    :return: Anchor id -> its record.
     """
-    by_id = {anchor.batch_peak_id: anchor for anchor in anchors}
-    channels = batch_grid(member.split for held in members.values() for member in held)
     records: dict[str, dict] = {}
-    counts: Counter = Counter()
-    levels: Counter = Counter()
     for anchor in anchors:
         if not reads_a_formula(anchor):
             continue
-        facts = read_facts(anchor, by_id)
+        held = members.get(anchor.batch_peak_id, [])
         record = batch_level(
             anchor,
-            members.get(anchor.batch_peak_id, []),
-            facts,
+            held,
+            read_facts(anchor, by_id),
             batch_peak_run_id=batch_peak_run_id,
             channels=channels,
         )
         if record is None:
             continue
-        record[PAIR_FACTS] = pooled_facts(members.get(anchor.batch_peak_id, []))
+        record[PAIR_FACTS] = pooled_facts(held)
         records[anchor.batch_peak_id] = record
+    return records
+
+
+def summarise(records: Mapping[str, dict]) -> dict:
+    """The run's counts, off the records it read (:func:`read_levels`)."""
+    counts: Counter = Counter()
+    levels: Counter = Counter()
+    for record in records.values():
         levels[record["level"]] += 1
         counts["members_moved"] += record["members_moved"]
-        before = members_level(record["members"])
-        if record["level"] == before:
+        if record["level"] == members_level(record["members"]):
             continue
         counts["refuted" if record["level"] == LEVEL_5B else "lifted"] += 1
         for by in record.get("moved_by") or []:
             counts[f"by_{by}"] += 1
-    summary = {
+    return {
         "anchors_read": len(records),
         "levels": {key: levels[key] for key in LEVELS if levels[key]},
         **{
@@ -965,7 +1036,6 @@ def read_levels(
             )
         },
     }
-    return records, summary
 
 
 def pooled_facts(members: Sequence[MemberLevel]) -> Optional[dict]:
@@ -1039,13 +1109,13 @@ async def _write_records(sample_batch_id: str, records: dict[str, dict]) -> int:
     return len(records) - len(kept)
 
 
-async def run_batch_levels(
-    sample_batch_id: str, batch_peak_run_id: Optional[str] = None
-) -> dict:
-    """State every batch peak's level and record it on the anchors.
-
-    :return: The run's summary (:func:`read_levels`).
-    """
+async def _read_batch(
+    sample_batch_id: str, batch_peak_run_id: Optional[str]
+) -> dict[str, dict]:
+    """Every batch peak's level record (:func:`read_levels`), its members read,
+    judged and dropped a read at a time. All of the batch's are far more than
+    the records they leave, and a garbage collection stops the worker for as
+    long as it takes to go through what is held."""
     async with async_session() as session:
         anchors = (
             (
@@ -1058,12 +1128,33 @@ async def run_batch_levels(
             .scalars()
             .all()
         )
-        members = await _members(
-            session, [anchor for anchor in anchors if reads_a_formula(anchor)]
-        )
-    records, summary = read_levels(
-        anchors, members, batch_peak_run_id=batch_peak_run_id
-    )
+        by_id = {anchor.batch_peak_id: anchor for anchor in anchors}
+        reading = [anchor for anchor in anchors if reads_a_formula(anchor)]
+        channels = await _channels(session, sample_batch_id, reading)
+        records: dict[str, dict] = {}
+        for read in _reads(reading):
+            # The members get no name: it would hold them through the next read.
+            records.update(
+                read_levels(
+                    read,
+                    await _members(session, read),
+                    by_id,
+                    channels,
+                    batch_peak_run_id=batch_peak_run_id,
+                )
+            )
+    return records
+
+
+async def run_batch_levels(
+    sample_batch_id: str, batch_peak_run_id: Optional[str] = None
+) -> dict:
+    """State every batch peak's level and record it on the anchors.
+
+    :return: The run's summary (:func:`summarise`).
+    """
+    records = await _read_batch(sample_batch_id, batch_peak_run_id)
+    summary = summarise(records)
     summary["anchors_moved"] = await _write_records(sample_batch_id, records)
     return summary
 

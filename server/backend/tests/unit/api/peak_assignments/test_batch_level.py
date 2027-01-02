@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mascope_backend.api.new.peak_assignments import batch_level as level_stage
 from mascope_backend.api.new.peak_assignments.batch_level import (
     BY_LINE,
     BY_LOCK,
@@ -31,6 +32,7 @@ from mascope_backend.api.new.peak_assignments.batch_level import (
     row_batch_level,
     standing_batch_level_record,
     still_read,
+    summarise,
 )
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     BATCH_LEVEL_KEY,
@@ -822,13 +824,20 @@ class TestTheBatchPeaksLevel:
         assert batch_level(anchor(), [], LOCK) is None
 
 
+def stage(anchors: list, members: dict, **kwargs) -> tuple[dict, dict]:
+    """The records the stage reads of a batch's anchors, and their counts."""
+    by_id = {anchor.batch_peak_id: anchor for anchor in anchors}
+    records = read_levels(anchors, members, by_id, **kwargs)
+    return records, summarise(records)
+
+
 class TestTheStage:
     def test_it_reads_every_anchor_that_commits_a_formula(self):
         locked = locked_anchor()
         role = anchor("bp-reagent", formula=None, ion="NO3-")
         members = {"bp-1": [member("s-1", "5a", five_a(open_rival(*NO_BR)))]}
 
-        records, summary = read_levels([locked, role], members, batch_peak_run_id="r")
+        records, summary = stage([locked, role], members, batch_peak_run_id="r")
 
         assert set(records) == {"bp-1"}
         assert records["bp-1"]["level"] == "4a"
@@ -848,7 +857,7 @@ class TestTheStage:
         reagent.consensus_role = "reagent"
         members = {"bp-1": [member("s-1", "5a", five_a(open_rival(*NO_BR)))]}
 
-        records, summary = read_levels([reagent], members)
+        records, summary = stage([reagent], members)
 
         assert records == {}
         assert summary["anchors_read"] == 0
@@ -858,7 +867,7 @@ class TestTheStage:
         line.isotopologue_of = "bp-1"
         members = {"bp-13c": [member("s-1", "4a", {"level": "4a", "evidence": "x"})]}
 
-        records, summary = read_levels([line], members)
+        records, summary = stage([line], members)
 
         assert records == {}
         assert summary["anchors_read"] == 0
@@ -871,11 +880,47 @@ class TestTheStage:
             ]
         }
 
-        records, summary = read_levels([parent, the_line], members)
+        records, summary = stage([parent, the_line], members)
 
         assert records["bp-line"]["level"] == "5b"
         assert summary["refuted"] == 1
         assert summary["by_stamped_halogen_line"] == 1
+
+    def test_a_batch_peak_is_read_with_its_stamps_parent_in_another_read(self):
+        parent, the_line = stamped_line()
+        members = {
+            "bp-line": [
+                member("s-1", "4a", {"level": "4a", "evidence": "x"}, ion="C7H7NO4-")
+            ]
+        }
+        by_id = {anchor.batch_peak_id: anchor for anchor in (parent, the_line)}
+
+        records = read_levels([the_line], members, by_id)
+
+        assert records["bp-line"]["level"] == "5b"
+
+    def test_a_read_holds_at_most_its_members_and_every_anchor_is_in_one(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(level_stage, "_READ_MEMBERS", 10)
+        anchors = [
+            SimpleNamespace(batch_peak_id=f"bp-{i}", n_present=n)
+            for i, n in enumerate([4, 6, 1, 25, 3, 3, 3, 3])
+        ]
+
+        reads = list(level_stage._reads(reversed(anchors)))
+
+        # In the order of their ids, each read filled as far as it goes; the
+        # anchor with more members than a read holds is one of its own.
+        assert [[anchor.n_present for anchor in read] for read in reads] == [
+            [4, 6],
+            [1],
+            [25],
+            [3, 3, 3],
+            [3],
+        ]
+        assert [anchor for read in reads for anchor in read] == anchors
+        assert list(level_stage._reads([])) == []
 
     def test_the_write_keeps_only_records_whose_reading_stands(self):
         moved = anchor()

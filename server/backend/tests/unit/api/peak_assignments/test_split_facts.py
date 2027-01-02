@@ -282,7 +282,7 @@ class TestTheBatchPeaksFact:
         assert batch_split("C5H8NO9-", "C5H8O6", [None], ["[M+NO3]-"]) is None
         assert batch_split("C5H8NO9-", "C5H8O6", [{"channel": "[M+NO3]-"}], []) is None
 
-    def test_the_level_record_holds_it_and_the_stage_hands_the_batchs_grid(self):
+    def test_the_level_record_holds_it_over_the_grid_it_is_handed(self):
         anchor = SimpleNamespace(
             batch_peak_id="bp-1",
             consensus_formula="C5H8O6",
@@ -327,7 +327,12 @@ class TestTheBatchPeaksFact:
             ],
         }
 
-        records, _ = read_levels([anchor, other], members)
+        records = read_levels(
+            [anchor],
+            members,
+            {"bp-1": anchor, "bp-2": other},
+            batch_grid(member.split for held in members.values() for member in held),
+        )
 
         split = records["bp-1"][BATCH_SPLIT]
         assert split["grid"] == ["[M+NO3]-", "[M-H]-"]
