@@ -810,11 +810,11 @@ TOOLS: tuple[Tool, ...] = (
             },
             "params": {
                 "type": "object",
-                "description": "Every match parameter (mz_tolerance, "
+                "description": "Match parameters, all or some (mz_tolerance, "
                 "isotope_ratio_tolerance, peak_min_intensity, "
                 "isotope_abundance_threshold, possible_match_threshold, "
-                "probable_match_threshold); the instrument's defaults when "
-                "left out, as the app's matches use.",
+                "probable_match_threshold); a key left out takes the "
+                "instrument's default, which the app's matches use.",
             },
         },
         "_match_compounds",
