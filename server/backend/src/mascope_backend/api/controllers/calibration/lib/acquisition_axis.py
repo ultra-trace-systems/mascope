@@ -53,6 +53,7 @@ import numpy as np
 import mascope_file.name as m_name
 import mascope_signal.compute as m_compute
 from mascope_backend.runtime import runtime
+from mascope_ionicon.ionitof import read_acquisition
 from mascope_tofwerk.tofwerk import open_h5_file, read_mz_calibration
 
 
@@ -361,20 +362,27 @@ def read_raw_axis(filename: str) -> dict | None:
     """The acquisition axis of a TOF file, read again from its raw ``.h5``.
 
     The converter's coefficients (``mascope_tofwerk.tofwerk.
-    read_mz_calibration``) and the samples the stored axis starts after: the
-    raw axis's length less the stored sum signal's, as
-    ``tof_calibration_transfer.raw_index_offset`` counts them. Synchronous:
-    it reads the filestore.
+    read_mz_calibration``, and for an Ionicon file the calibration
+    ``mascope_ionicon.ionitof.read_acquisition`` puts its cycles on) and the
+    samples the stored axis starts after: the raw axis's length less the
+    stored sum signal's, as ``tof_calibration_transfer.raw_index_offset``
+    counts them. Synchronous: it reads the filestore.
 
     :return: ``{mode, par, raw_index_offset}``; None for a file without its
         ``.h5``, a mode :func:`mz_at` does not read, or a stored axis longer
         than the raw one.
     """
-    if m_name.get_sample_file_type(filename) != "tof_h5":
+    sample_type = m_name.get_sample_file_type(filename)
+    if sample_type not in ("tof_h5", "ionicon_h5"):
         return None
     with open_h5_file(m_name.filename_to_datafile_path(filename)) as h5_file:
-        calibration = read_mz_calibration(h5_file)
-        raw = int(h5_file["FullSpectra"]["MassAxis"].shape[0])
+        if sample_type == "ionicon_h5":
+            acquisition = read_acquisition(h5_file)
+            calibration = acquisition.calibration.mz_calibration
+            raw = acquisition.n_bins
+        else:
+            calibration = read_mz_calibration(h5_file)
+            raw = int(h5_file["FullSpectra"]["MassAxis"].shape[0])
     if _parameters(calibration["mode"], calibration["par"], MZ_MODES) is None:
         return None
     offset = raw - int(m_compute.get_sum_signal(filename).size)

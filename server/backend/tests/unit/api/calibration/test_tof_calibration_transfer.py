@@ -16,6 +16,8 @@ import h5py
 import numpy as np
 import pytest
 import xarray as xr
+from ionitof_acquisition import CUT as IONITOF_CUT  # the tests root, on sys.path
+from ionitof_acquisition import write_ionitof_sample
 
 import mascope_file.name as m_name
 from mascope_backend.api.controllers.calibration.lib import (
@@ -594,7 +596,12 @@ def test_the_cut_is_the_raw_samples_below_10_th(filestore):
     assert transfer.raw_index_offset(filename) == expected
 
 
-def test_no_cut_without_the_tofwerk_file(filestore):
+def test_the_cut_of_an_ionicon_file_is_its_time_bins_below_10_th(filestore):
+    filename = write_ionitof_sample(FILENAME)
+    assert transfer.raw_index_offset(filename) == IONITOF_CUT
+
+
+def test_no_cut_without_the_h5_file(filestore):
     raw = np.asarray(tof_to_mass(np.arange(60000.0), 0, [2830.0, -4200.0]))
     filename = write_tof(filestore, raw, h5=False)
     assert transfer.raw_index_offset(filename) is None

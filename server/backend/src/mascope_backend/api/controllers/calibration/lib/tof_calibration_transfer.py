@@ -58,6 +58,7 @@ from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import i
 from mascope_backend.api.models.calibration.config import calibration_config
 from mascope_backend.db import SampleFile, async_session
 from mascope_backend.runtime import runtime
+from mascope_ionicon.ionitof import read_acquisition
 from mascope_tofwerk.calibration import FITTED_MODES
 from mascope_tofwerk.tofwerk import open_h5_file
 
@@ -164,21 +165,25 @@ def raw_index_offset(filename: str) -> int | None:
     """How many samples of the raw TOF axis the file's stored axis starts after.
 
     The converter keeps the raw axis's samples from ``DEFAULT_NONSENSE_MZ`` up
-    (``mascope_tofwerk.tofwerk.compute_sum_signal``), so the stored axis is the
+    (``mascope_tofwerk.tofwerk.compute_sum_signal``, and
+    ``mascope_ionicon.ionitof``'s for an Ionicon file), so the stored axis is the
     raw one less that many samples at its start: the raw axis's length less
     the stored sum signal's, which is also what an apply rewrites
     (``TofCalibrationHandler._apply_sync``).
 
     Synchronous: it reads the filestore.
 
-    :return: The offset, or None for a file without its Tofwerk ``.h5`` (a
-        converted ``signal.zarr``), or whose stored axis is longer than the
-        raw one.
+    :return: The offset, or None for a file without its ``.h5`` (a converted
+        ``signal.zarr``), or whose stored axis is longer than the raw one.
     """
-    if m_name.get_sample_file_type(filename) != "tof_h5":
+    sample_type = m_name.get_sample_file_type(filename)
+    if sample_type not in ("tof_h5", "ionicon_h5"):
         return None
     with open_h5_file(m_name.filename_to_datafile_path(filename)) as h5_file:
-        raw = int(h5_file["FullSpectra"]["MassAxis"].shape[0])
+        if sample_type == "ionicon_h5":
+            raw = read_acquisition(h5_file).n_bins
+        else:
+            raw = int(h5_file["FullSpectra"]["MassAxis"].shape[0])
     stored = int(m_compute.get_sum_signal(filename).size)
     offset = raw - stored
     return offset if offset >= 0 else None
