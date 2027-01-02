@@ -71,7 +71,7 @@ here is the File Agent library (`agents/file`) and the SDK calls it makes
 | Behaviour | Where | What it means here |
 |---|---|---|
 | Every request goes through the module-level `requests` functions, which open a default `Session`: `trust_env` is on and no call passes `proxies=`. `HTTPS_PROXY` and `NO_PROXY` are read, and on Windows, when no variable is set, the proxy in the Internet Settings of the account the process runs as. | `mascope_sdk/_agents.py`, `mascope_sdk/_http.py`, `mascope_file_agent/capabilities.py`, `status.py`, `wizard.py` | A static proxy works with no agent change. A proxy set only by an auto-configuration script (PAC, WPAD) does not: `requests` does not evaluate those. |
-| TLS is verified against the `certifi` bundle that `requests` ships. Verification is a boolean (`VERIFY_TLS` in `mascope_sdk/_agents.py`, `verify_tls` in the agent's configuration); the Windows certificate store is not read. `REQUESTS_CA_BUNDLE` in the process environment replaces the bundle. | `requests.adapters.HTTPAdapter.cert_verify`, `requests.sessions.Session.merge_environment_settings` | Anything that terminates TLS in front of the agent - a TLS-inspecting corporate proxy, the connector's reverse form (4.3) - needs a publicly trusted certificate, or `REQUESTS_CA_BUNDLE` set for the agent's process. An internal CA installed in Windows is not enough. |
+| TLS is verified against the PEM file that `ca_bundle` in the agent's configuration names, and nothing else; with none set, against the `certifi` bundle that `requests` ships, or the one `REQUESTS_CA_BUNDLE` in the process environment puts in its place. `verify_tls = false` turns verification off, and the agent's log says so at every start. The Windows certificate store is not read. | `ca_bundle` and `request_verify` in `mascope_file_agent/config.py`, `VERIFY_TLS` in `mascope_sdk/_agents.py`; `requests.adapters.HTTPAdapter.cert_verify`, `requests.sessions.Session.merge_environment_settings` | Anything that terminates TLS in front of the agent - a TLS-inspecting corporate proxy, the connector's reverse form (4.3) - needs a publicly trusted certificate, or its CA's file named in `ca_bundle`. An internal CA installed in Windows is not enough. An agent from before the setting, and a control program that does not pass it on (OrbionICS reads `verify_tls` only), need `REQUESTS_CA_BUNDLE` set for the process. |
 | The resumable upload takes only the upload id from the creation response's `Location` and addresses the chunks through its own configured host. | `api_post_file_tus` in `mascope_sdk/_agents.py` | A reverse proxy does not have to rewrite `Location`. |
 | Pairing is a device-code flow: `POST /api/auth/pairing/start` returns a code, the agent polls `/api/auth/pairing/poll`, and a person approves the code in the web app from any browser. | `start_pairing`, `run_pairing`, `_await_approval` in `mascope_file_agent/wizard.py`; `api/new/auth/pairing/routes.py` | No URL comes back to rewrite, and pairing needs no browser on the instrument PC. People who use the web UI there are another client with needs of its own (4.6). |
 | The origin guard on state-changing requests acts only on a request that carries `Origin` or `Referer`. | the origin middleware in `app/fast.py`, `origins.py` | `requests` sends neither, so agent writes pass whatever `Host` a proxy forwards. |
@@ -112,8 +112,8 @@ Many sites already run an outbound proxy. Set it for the agent - `HTTPS_PROXY`
 as a machine-wide variable, or the Windows proxy setting of the account the
 agent runs as - and allow the instance's name on it. Section 3 has the
 conditions: a static setting, not a PAC script, and a proxy that does not
-inspect TLS for that name (or `REQUESTS_CA_BUNDLE` naming a bundle with the
-proxy's CA). The instrument PC then needs no internet DNS either: with a proxy,
+inspect TLS for that name (or `ca_bundle` naming a file with the proxy's CA).
+The instrument PC then needs no internet DNS either: with a proxy,
 the proxy resolves the target name. TLS stays end to end and the agent
 verifies the instance's real certificate. A browser on the PC takes the same
 Windows proxy setting (4.6).
@@ -149,8 +149,9 @@ routes and nothing else: `GET /api/version`, `GET /api/sample/files`,
 (`POST`, `HEAD`, `PATCH`, `DELETE`), plus whatever route the self-update offer
 uses once it is built. From section 3, it must:
 
-- present a publicly trusted certificate, because the agent reads only
-  `certifi`'s bundle. ACME DNS-01 for a name under a domain Ultra Trace
+- present a publicly trusted certificate, or one whose CA's file is named in
+  `ca_bundle` on every instrument PC behind it: the agent does not read the
+  Windows store (section 3). For the first, ACME DNS-01 for a name under a domain Ultra Trace
   controls works, renewed from the connector, which has egress; the DNS
   credential is then a secret on a customer-site host and should be scoped to
   that one record;
@@ -718,7 +719,7 @@ prospect: a section in `docs/hosting.md`, "Keeping the instrument PC offline",
 and a paragraph in the instrument guide (`docs/user/instruments/index.md`) on
 proxies - a static setting through `HTTPS_PROXY` or the account's Windows
 proxy, no PAC, and TLS inspection exempted for the instance's name or
-`REQUESTS_CA_BUNDLE` set. The same pages say what a browser on the PC needs
+the proxy's CA named in `ca_bundle`. The same pages say what a browser on the PC needs
 (4.6) and what TeamViewer needs (4.7). Test the agent through a `CONNECT`
 proxy on the LAN test host with the PC's own route closed, and on Windows a
 browser and TeamViewer through the same proxy. Ask the OrbionICS questions of
@@ -742,8 +743,8 @@ MAS-1123.)
 the instrument guide. Needs phase C and the OrbionICS write mode. (MAS-966,
 MAS-967, MAS-972.)
 
-**Phase E - the reverse form**, only when a site asks for it. (MAS-971; the
-decision MAS-969 bears on it.)
+**Phase E - the reverse form**, only when a site asks for it. (MAS-971, on the
+`ca_bundle` setting of MAS-969.)
 
 **Phase F - the gateway role for isolated sites** (section 7), filed with the
 isolated plan's phases. (MAS-973.)
@@ -787,11 +788,17 @@ isolated plan's phases. (MAS-973.)
   `uploaded/` move was set aside as the way of knowing: it fits the drop
   folder but not the instrument PC, whose acquisition folder belongs to the
   instrument software. It stays an option for the drop folder (MAS-966).
-- **The agent's trust store** (the decision MAS-969). A CA-bundle setting, or
-  reading the operating system's store, would make the reverse form and
-  TLS-inspecting proxies work without an environment variable. It also bears
-  on the internal-CA option in `docs/hosting.md`, whose "install the CA on
-  client machines once" reaches browsers but not the agent (GitHub #3286).
+- **The agent's trust store.** *Decided on 2026-11-22 (MAS-969): a CA-bundle
+  setting, `ca_bundle`, in the agent's configuration and its setup.* When it
+  is set, the agent trusts exactly the certificates in that file, which makes
+  the reverse form, TLS-inspecting proxies and the internal-CA option of
+  `docs/hosting.md` (GitHub #3286) work without an environment variable. Set
+  aside: documenting `REQUESTS_CA_BUNDLE` alone, which leaves sites switching
+  verification off; and reading the operating system's store, which widens
+  what every agent trusts to whatever the PC's store holds, with nothing in
+  the agent's configuration to show it, and adds a dependency to the frozen
+  build. OrbionICS passing the setting on from its own configuration is work
+  in its repository.
 - **Remote support on the instrument PC** (4.7): whether a site's IT accepts
   TeamViewer through the connector, opened per session; whether supporting
   OrbionICS needs unattended access rather than a session someone at the PC
