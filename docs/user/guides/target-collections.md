@@ -297,6 +297,8 @@ The star button (top-right of the Match tab, *Rate Match*) records your expert
 verdict on the visualized match: **Detection**, **Ambiguous**, or **No
 Detection**. If your rating disagrees with the algorithm, a short
 questionnaire asks what you saw, so the disagreement is captured with context.
+The rating is saved for the sample in focus, so the button is off until that
+sample's match is shown.
 
 ## Take the results further
 
