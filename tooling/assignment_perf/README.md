@@ -235,9 +235,9 @@ Read it this way:
   would save of that function, at most.
 - **Of them worked out again** are the repeats that took about as long as
   the question's first call. For a function with no memo that is all of
-  them. For one that has a memo (`line_facts.predicted_envelope`, which
-  asks through the pass's own) they are the calls the memo missed, and the
-  rest of the repeats are its hits.
+  them. For one that has a memo (`line_facts.predicted_envelope` and
+  `predict_isotopes`, which ask through the pass's own) they are the calls
+  the memo missed, and the rest of the repeats are its hits.
 - **Calls for an ion answered at another file** are what the samples of a
   batch could share. **Of them one answer at all** says whether they can:
   the ions asked at several files whose answer was the same at every one.
