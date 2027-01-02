@@ -506,7 +506,7 @@ async def test_a_level_one_claim_on_an_anchor_reaches_its_members(
     assert datetime.fromisoformat(record["window_start_utc"]) == start
     assert datetime.fromisoformat(record["window_end_utc"]) == end
     # The mapping's version and the statement beside what the human saw.
-    assert record["context"]["level_mapping_version"] == 2
+    assert record["context"]["level_mapping_version"] == 3
     assert record["context"]["claim"]["independent_line"] == "msms"
     assert record["context"]["consensus_formula"] == "C6H12O6"
 
@@ -604,8 +604,9 @@ async def test_a_level_one_batch_claim_reads_one_inside_its_window_only(
 async def test_a_batch_claim_reaches_its_members_with_its_letter(
     editor_client, guest_client, anchors, assignment_enabled
 ):
-    """A standard with no independent line on the anchor: 2b, no window, and
-    every member reads it, letter and all."""
+    """A standard with no independent line on the anchor: 3c (the claims'
+    mapping, version 3), no window, and every member reads it, letter and
+    all."""
     response = await _verify(
         editor_client,
         anchors["batch_id"],
@@ -617,16 +618,16 @@ async def test_a_batch_claim_reaches_its_members_with_its_letter(
     )
     assert response.status_code == 201, response.text
     record = response.json()["data"][0]
-    assert (record["level"], record["level_letter"]) == (2, "b")
+    assert (record["level"], record["level_letter"]) == (3, "c")
     assert (record["window_start_utc"], record["window_end_utc"]) == (None, None)
     assert record["context"]["claim"]["lift"] == "an independent line"
     for sample in ("s1", "s2"):
         (reaching,) = await _context(guest_client, anchors[sample])
-        assert (reaching["level"], reaching["level_letter"]) == (2, "b")
+        assert (reaching["level"], reaching["level_letter"]) == (3, "c")
     for row in await _batch_verifications(guest_client, anchors["batch_id"]):
         assert (row["level"], row["level_letter"], row["outside_window"]) == (
-            2,
-            "b",
+            3,
+            "c",
             False,
         )
 

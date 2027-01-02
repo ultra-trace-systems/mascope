@@ -129,7 +129,11 @@ def test_an_arm_counts_its_committed_rows_at_level_4_or_above():
     # states a formula; a row with none, and an isotopologue, count nowhere.
     decoy = pd.DataFrame(
         [
-            {**_row("p1", 181.0716, 4000.0), "level": "4a"},
+            {
+                **_row("p1", 181.0716, 4000.0),
+                "level": "4c",
+                "assigned_formula": "C10H17O5",
+            },
             {**_row("p2", 203.0518, 3000.0, tier="candidate"), "level": "5a"},
             {**_row("p3", 250.1023, 2000.0, tier="candidate"), "level": "5b"},
             {**_row("p4", 401.2036, 1000.0), "level": None},
@@ -144,6 +148,8 @@ def test_an_arm_counts_its_committed_rows_at_level_4_or_above():
 
     arm = result["per_sample"]["s1"]["mz_shift_ppm=+9"]
     assert (arm["decoy"]["levelled"], arm["decoy"]["at_4_or_above"]) == (3, 1)
+    # The one at 4 or above commits a radical (MAS-1634).
+    assert arm["decoy"]["radicals_at_4"] == 1
     assert arm["at_4_or_above_pct"] == pytest.approx(33.3)
     assert result["pooled"]["mz_shift_ppm=+9"]["at_4_or_above_pct"] == pytest.approx(
         33.3

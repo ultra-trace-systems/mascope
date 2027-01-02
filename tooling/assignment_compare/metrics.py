@@ -39,13 +39,24 @@ the card prints as such rather than as a zero.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 
 import numpy as np
 import pandas as pd
 
+from mascope_tools.composition.formula_shape import (
+    PLAUSIBILITY_FLOOR,
+    perfluoro_acid,
+)
+from mascope_tools.composition.heuristic_filter import oxygen_free_cluster
+from mascope_tools.composition.implausibility import (
+    CARBON_FREE,
+    OXYGEN_LATTICE,
+    implausible_signatures,
+)
 from mascope_tools.composition.reagents import reagent_library
+from mascope_tools.composition.utils import parse_composition
 
 
 ROLE_MAIN = "M0"
@@ -173,15 +184,17 @@ def _b_engine_assigned(frame: pd.DataFrame) -> pd.Series:
 # --- On the level (decision 39, MAS-1631) ------------------------------------------
 
 
-#: The reference's codes Mascope's scale lacks, read on the card as the
-#: Mascope level that claims the same: its 4c (the ion's formula only) as
-#: Mascope's 4b, its 4b (the neutral by exclusion) and 4a as Mascope's 4a, its
-#: 2c (one structure the formula permits) as Mascope's 2b. On the card only,
-#: never in the store, until Mascope states the reference's scale (MAS-1634).
-REFERENCE_LEVEL_ON_MASCOPE = {"4c": "4b", "4b": "4a", "2c": "2b"}
+#: The reference's codes read on Mascope's scale. Since MAS-1634 Mascope
+#: states the reference's own scale (peaky's, scale 0.13), so every code reads
+#: as it is; up to it the card read the reference's 4c as Mascope's 4b, its 4b
+#: as 4a and its 2c as 2b.
+REFERENCE_LEVEL_ON_MASCOPE: dict[str, str] = {}
 #: The reference's bucket for a row not assessed on its instrument class: no
 #: level, as on every per-file row of a TOF.
 NOT_ASSESSED = "NA"
+#: The scale's two buckets, which both engines state where they level
+#: nothing: no level, so no share's rows (MAS-1634).
+BUCKETS = ("reagent", NOT_ASSESSED)
 #: The highest level number the readings on the level count: a formula, at
 #: 4 or above (a smaller number).
 LEVEL_FORMULA = 4
@@ -344,6 +357,40 @@ def g2_recovered(frame: pd.DataFrame, *, on_level: bool = False) -> dict[str, di
             else _share(same & at_4_or_above(_column(theirs, "a_level")))
         )
     return out
+
+
+def g2_held_below_4(frame: pd.DataFrame) -> dict[str, dict]:
+    """The reference's rows at 4 or above that engine A holds below 4, and
+    the rule that holds each (MAS-1634).
+
+    Of G2 on the level's rows (the peaks the reference commits an M0 on at
+    its own level 4 or above), ``held`` counts those engine A commits the same
+    formula on, through the same adduct, at no level of 4 or above: 5a, 5b, a
+    bucket or no level, the rows ``formula`` holds and ``formula_at_4`` does
+    not. Each ``held_<hold>`` counts those of them held by that rule
+    (:func:`level_hold`, :data:`LEVEL_HOLDS`), so they add up to ``held``.
+    Not read where either engine states no level.
+    """
+    keys = ("held", *(f"held_{hold}" for hold in LEVEL_HOLDS))
+    ref = with_reference(frame)
+    if (
+        ref.empty
+        or _unread_on_level(ref, True, side="b")
+        or _unread_on_level(ref, True)
+    ):
+        return {key: reading() for key in keys}
+    theirs = ref[_b_held(ref, True)]
+    held = theirs[
+        (theirs["verdict"] == SAME_FORMULA) & ~at_4_or_above(_column(theirs, "a_level"))
+    ]
+    holds = _holds(held)
+    return {
+        "held": reading(len(held), len(theirs)),
+        **{
+            f"held_{hold}": reading(int((holds == hold).sum()), len(held))
+            for hold in LEVEL_HOLDS
+        },
+    }
 
 
 def g3_nitrogen_rich(frame: pd.DataFrame) -> dict:
@@ -837,20 +884,70 @@ def g14_unseparated(frame: pd.DataFrame, *, on_level: bool = False) -> dict:
     return _recorded_count(frame, "a_unseparated", _true, on_level)
 
 
+def _shape_setters(formula, adduct, listed) -> bool:
+    """Whether a 5b setter of the formula's shape names a reading (decision
+    MAS-1710): the oxygen lattice and a carbon-free formula, which a list
+    naming it is spared, and the oxygen-free cluster, which none is. Read on
+    every organonitrate skeleton (``nox_skeleton``), so a row a run spares by
+    its skeleton is never counted: the check can miss, it cannot cry wolf."""
+    if not isinstance(formula, str) or not formula:
+        return False
+    named = bool(listed) and not _missing(listed)
+    signatures = set(implausible_signatures(formula, nox_skeleton=True))
+    if not named and signatures & {OXYGEN_LATTICE, CARBON_FREE}:
+        return True
+    return isinstance(adduct, str) and oxygen_free_cluster(formula, adduct)
+
+
+def g15_level_5b_rules(frame: pd.DataFrame) -> dict:
+    """G15 on the level: engine A's M0 rows at 4 or above that a 5b rule of
+    the level names (MAS-1634, in G13's and G14's place on the level): a fact
+    its record names (its own lines contradicting it, a refuted CF2 ladder, a
+    neutral outside the enumerable space, the mass gate's z past 6, a
+    plausibility under the floor; the server's ``level_5b_facts``), or a
+    setter of its formula's shape. The rules put such a row at 5b, so any
+    count is a break. None where the run states no level or records no facts.
+    """
+    if _unread_on_level(frame, True):
+        return reading()
+    mine = _a_held_main(frame, True)
+    if "a_level_5b_facts" not in mine.columns:
+        return reading()
+    recorded = mine[
+        mine["a_level_5b_facts"].map(lambda one: one is not None and not _missing(one))
+    ]
+    if recorded.empty:
+        return reading(None, 0)
+    named = recorded["a_level_5b_facts"].map(lambda facts: bool(len(facts)))
+    shapes = [
+        _shape_setters(formula, adduct, listing)
+        for formula, adduct, listing in zip(
+            _column(recorded, "a_formula"),
+            _column(recorded, "a_adduct"),
+            _column(recorded, "a_listing"),
+        )
+    ]
+    return reading(
+        int((named | pd.Series(shapes, index=recorded.index)).sum()), len(recorded)
+    )
+
+
 # --- The identification level (step 5.8) -------------------------------------------
 
 
 #: The levels a sample's run states (step 5.8), each read as a share on the card.
-CARD_LEVELS = ("4a", "4b", "5a", "5b")
+CARD_LEVELS = ("2c", "3c", "4a", "4b", "4c", "5a", "5b")
 
 
 def _a_levelled_main(frame: pd.DataFrame) -> pd.DataFrame:
     """Engine A's committed monoisotopic rows that state a level: none on a
-    run from before the level, or a ledger of an engine that states none."""
+    run from before the level, or a ledger of an engine that states none. A
+    bucket (``reagent``, ``NA``) is no level, so a TOF set, whose samples
+    alone read NA, is read on none (MAS-1634)."""
     if "a_level" not in frame.columns:
         return frame.iloc[:0]
     main = _a_main(frame)
-    return main[main["a_level"].notna()]
+    return main[main["a_level"].notna() & ~main["a_level"].isin(BUCKETS)]
 
 
 def level_share(frame: pd.DataFrame, level: str) -> dict:
@@ -865,34 +962,116 @@ def level_share(frame: pd.DataFrame, level: str) -> dict:
     return _share(rows["a_level"] == level)
 
 
-#: What puts a row at 5b, each read off the records G13 and G14 read
-#: (``identification_level._refuted`` reads the facts the run recorded from
-#: them, ``provenance.peak_facts``, and the tier reasons only on a row from
-#: before that record): an absent line (3.4e), an unseparated peak (3.4f), or
-#: neither of them, which leaves the plausibility floor.
-LEVEL_5B_FACTS = ("absent", "unseparated", "neither")
+#: The rule that holds a row below 4 (MAS-1634), as the head of its level
+#: line names it (``level_evidence``, the contract's evidence string): the
+#: level's rules write the rule that decided first, in peaky's order
+#: (``level_rules.decide``). ``other`` is a line below 4 the card does not
+#: know, so a line the rules write anew shows there, under no rule it is not.
+LEVEL_HOLDS = (
+    "competitors",
+    "lowconf",
+    "fluorine",
+    "tof_ceiling",
+    "radical",
+    "not_enumerated",
+    "veto",
+    "chemistry_rule",
+    "own_lines",
+    "untestable",
+    "reagent",
+    "not_assessed",
+    "no_level",
+    "other",
+)
+
+#: What each hold says on the card.
+LEVEL_HOLD_WORDS = {
+    "competitors": "a competitor left in the window (5a)",
+    "lowconf": "the lowconf ceiling (5a)",
+    "fluorine": "the fluorine ceiling (5a)",
+    "tof_ceiling": "a TOF ceiling (5a)",
+    "radical": "the ceiling on a radical only the search names (5a)",
+    "not_enumerated": "competitors no run enumerated (5a)",
+    "veto": "a veto of the batch (5b)",
+    "chemistry_rule": "a rule of implausible chemistry (5b)",
+    "own_lines": "its own isotope lines (5b)",
+    "untestable": "nothing testable (5b)",
+    "reagent": "the reagent bucket",
+    "not_assessed": "the NA bucket, not assessed",
+    "no_level": "no calibrated window (no level)",
+    "other": "a line the card does not know",
+}
+
+#: The holds a 5b row's line can name: the rows of the 5b split, which cover
+#: every 5b row.
+LEVEL_5B_HOLDS = ("veto", "chemistry_rule", "own_lines", "untestable", "other")
+
+#: The heads of a line below 4 and the hold each names: a 5b rejection by its
+#: first token in peaky's order (``why_codes_of``: the batch's vetoes, the
+#: chemistry rule, the own lines' tests), nothing to enumerate or test, the 5a
+#: competitors, a record-made row's competitors no run enumerated
+#: (``identification_level.HAND_UNENUMERATED``), and each 5a ceiling
+#: (``level_scale.CEILING_TEXT``; the lowconf one's head stops before its bar,
+#: which the line names and a decision can move).
+LEVEL_LINE_HEADS = (
+    ("5b: rejected: the batch's ", "veto"),
+    ("5b: rejected: implausible chemistry", "chemistry_rule"),
+    ("5b: rejected: its own lines", "own_lines"),
+    ("5b: untestable", "untestable"),
+    ("5a: competitors left", "competitors"),
+    ("5a: competitors not enumerated", "not_enumerated"),
+    ("5a: the evidence is under ", "lowconf"),
+    ("5a: the fluorine count", "fluorine"),
+    ("5a: the committed reading's own mass", "tof_ceiling"),
+    ("5a: the silicon count", "tof_ceiling"),
+    ("5a: a radical only the formula search names", "radical"),
+)
 
 
-def level_5b_fact(frame: pd.DataFrame, fact: str) -> dict:
-    """The share of the committed monoisotopic rows at 5b that carry ``fact``.
+def level_hold(level, line) -> str:
+    """The rule that holds a row at ``level`` below 4 (:data:`LEVEL_HOLDS`):
+    a bucket or no level off the level itself, a 5a or a 5b off the head of
+    its level line (:data:`LEVEL_LINE_HEADS`), and ``other`` where the head
+    is none of them."""
+    if _missing(level) or level == "":
+        return "no_level"
+    if level == "reagent":
+        return "reagent"
+    if level == NOT_ASSESSED:
+        return "not_assessed"
+    text = line if isinstance(line, str) else ""
+    for head, hold in LEVEL_LINE_HEADS:
+        if text.startswith(head):
+            return hold
+    return "other"
 
-    A row can carry an absent line and an unseparated peak both, so the first
-    two shares can sum past 100; ``neither`` holds the rows that carry
-    neither, so it and the other two cover every 5b row.
 
-    :param fact: One of :data:`LEVEL_5B_FACTS`.
+def _holds(rows: pd.DataFrame) -> pd.Series:
+    """Each row's hold (:func:`level_hold`), off engine A's level and line."""
+    return pd.Series(
+        [
+            level_hold(level, line)
+            for level, line in zip(
+                _column(rows, "a_level"), _column(rows, "a_level_evidence")
+            )
+        ],
+        index=rows.index,
+        dtype=object,
+    )
+
+
+def level_5b_hold(frame: pd.DataFrame, hold: str) -> dict:
+    """The share of the committed monoisotopic rows at 5b that ``hold`` puts
+    there (:data:`LEVEL_5B_HOLDS`): the first rule the row's line names, so
+    the shares cover every 5b row.
+
+    :param hold: One of :data:`LEVEL_5B_HOLDS`.
     """
     rows = _a_levelled_main(frame)
     if rows.empty:
         return reading()
     rows = rows[rows["a_level"] == "5b"]
-    absent = _column(rows, "a_absent_lines").map(lambda n: not _missing(n) and n > 0)
-    unseparated = _column(rows, "a_unseparated").map(_true)
-    if fact == "absent":
-        return _share(absent)
-    if fact == "unseparated":
-        return _share(unseparated)
-    return _share(~(absent | unseparated))
+    return _share(_holds(rows) == hold)
 
 
 def _number(level) -> int | None:
@@ -921,15 +1100,28 @@ def level_crossing(frame: pd.DataFrame, *, assigned: bool) -> dict:
     return _share(numbers[under] <= 4)
 
 
-def level_counts(ledger: pd.DataFrame) -> dict:
+def level_counts(
+    ledger: pd.DataFrame, radical: Callable[[str], bool | None] | None = None
+) -> dict:
     """What a decoy arm's count reads of a ledger's levels: its committed
-    monoisotopic rows that state a level, and those at 4 or above."""
+    monoisotopic rows that state a level, those at 4 or above, and of these
+    the ones whose neutral is a radical (``radicals_at_4``, where ``radical``
+    says which is). A bucket is no level: a TOF sample alone reads NA, and
+    counts in none."""
+    counts = {"levelled": 0, "at_4_or_above": 0}
+    if radical is not None:
+        counts["radicals_at_4"] = 0
     if "level" not in ledger.columns:
-        return {"levelled": 0, "at_4_or_above": 0}
+        return counts
     role = ledger["role"].fillna("unassigned")
-    rows = ledger[(role == ROLE_MAIN) & ledger["level"].notna()]
-    numbers = rows["level"].map(_number)
-    return {"levelled": int(len(rows)), "at_4_or_above": int((numbers <= 4).sum())}
+    level = ledger["level"]
+    rows = ledger[(role == ROLE_MAIN) & level.notna() & ~level.isin(BUCKETS)]
+    held = rows[rows["level"].map(_number) <= 4]
+    counts.update(levelled=int(len(rows)), at_4_or_above=int(len(held)))
+    if radical is not None:
+        named = held["assigned_formula"].map(radical)
+        counts["radicals_at_4"] = int(named.eq(True).sum())
+    return counts
 
 
 # --- The level against the reference's (decision 39, MAS-1631) --------------------
@@ -951,10 +1143,24 @@ def level_at_4_share(frame: pd.DataFrame, *, reference: bool = False) -> dict:
     return _share(at_4_or_above(levels))
 
 
+def radicals_at_4(frame: pd.DataFrame) -> dict:
+    """Engine A's monoisotopic rows at level 4 or above whose neutral is a
+    radical (``compare_runs.odd_electron_neutral``), of its rows there. The
+    level's rules read one 4c at most, and the reference's search commits none,
+    so it cannot confirm them (MAS-1634). Not read where no row states a
+    level."""
+    main = _a_main(frame)
+    levels = _column(main, "a_level")
+    if not _levelled(levels).any():
+        return reading()
+    held = main[at_4_or_above(levels)]
+    return reading(int(_column(held, "a_odd_electron").eq(True).sum()), len(held))
+
+
 #: The reference's levels the card reads as shares, on Mascope's scale: those
 #: engine A's shares read (:data:`CARD_LEVELS`), and above them 2 or 3, a
 #: named compound or a class.
-REFERENCE_CARD_LEVELS = ("above_4",) + ("4a", "4b", "5a", "5b")
+REFERENCE_CARD_LEVELS = ("above_4",) + ("4a", "4b", "4c", "5a", "5b")
 
 
 def reference_level_share(frame: pd.DataFrame, level: str) -> dict:
@@ -1079,10 +1285,11 @@ def detail_failed(frame: pd.DataFrame) -> dict:
     return reading(int(committed["a_detail_failed"].map(_true).sum()), len(committed))
 
 
-def provenance_columns(provenance: Mapping | None) -> dict:
+def provenance_columns(provenance: Mapping | None, formula: str | None = None) -> dict:
     """The card's columns from one committed row's provenance.
 
     :param provenance: The row's ``provenance`` (the detail read), or None.
+    :param formula: The row's neutral, which the 5b rules ask of its fluorine.
     :return: ``a_reasons`` (whether it carries a tier reason),
         ``a_mass_gate_corroborated`` (whether the mass gate names a
         corroboration), ``a_absent_lines`` (how many asked lines of its
@@ -1098,6 +1305,7 @@ def provenance_columns(provenance: Mapping | None) -> dict:
             "a_absent_lines": None,
             "a_unseparated": None,
             "a_series_anchor": None,
+            "a_level_5b_facts": None,
         }
     reasons = provenance.get("tier_reasons")
     gate = provenance.get("mass_gate") or {}
@@ -1126,7 +1334,55 @@ def provenance_columns(provenance: Mapping | None) -> dict:
             isinstance(reason, Mapping) and reason.get("rule") == SERIES_ANCHOR
             for reason in reasons
         ),
+        "a_level_5b_facts": level_5b_facts_of(provenance, formula),
     }
+
+
+#: The level's 5b rules a row's recorded facts name, as the server reads them
+#: (``ledger_reads.level_5b_facts``, served as ``level_5b_facts``).
+LEVEL_5B_RULES = (
+    "contradicted_own_lines",
+    "refuted_cf2_ladder",
+    "outside_enumerable_space",
+    "off_calibration",
+    "plausibility_floor",
+)
+
+
+def _refuted_fluorine(facts: Mapping, formula: str | None) -> bool:
+    """Whether a line refutes the CF2 ladder of a fluorine count in doubt: one
+    the row's fluorine fact calls unconfirmed, of no perfluorocarboxylic acid.
+    On any other row a refuted ladder is no rule of the level's (the server's
+    ``fluorine_facts.read_fluorine``)."""
+    return bool(
+        (facts.get("fluorine") or {}).get("unconfirmed")
+        and (facts.get("cf2_ladder") or {}).get("refuted_by")
+        and not perfluoro_acid(parse_composition(str(formula or "")))
+    )
+
+
+def level_5b_facts_of(
+    provenance: Mapping, formula: str | None = None
+) -> list[str] | None:
+    """The 5b rules a row's provenance names (:data:`LEVEL_5B_RULES`), as the
+    server reads them off its facts; None on a row with no facts record."""
+    facts = provenance.get("peak_facts")
+    if not isinstance(facts, Mapping):
+        return None
+    lines = ((facts.get("isotope_lines") or {}).get("source")) or {}
+    widened = (facts.get("competitors") or {}).get("widened") or {}
+    z = provenance.get("mass_z")
+    plausibility = provenance.get("plausibility")
+    found = {
+        "contradicted_own_lines": bool(lines.get("contradicted")),
+        "refuted_cf2_ladder": _refuted_fluorine(facts, formula),
+        "outside_enumerable_space": isinstance(widened, Mapping)
+        and widened.get("admitted") is False,
+        "off_calibration": isinstance(z, (int, float)) and abs(z) > 6.0,
+        "plausibility_floor": isinstance(plausibility, (int, float))
+        and plausibility < PLAUSIBILITY_FLOOR,
+    }
+    return [name for name in LEVEL_5B_RULES if found[name]]
 
 
 #: The ledger's columns :func:`ledger_columns` reads: what the server flattens
@@ -1161,6 +1417,7 @@ def ledger_columns(row: Mapping) -> dict:
     corroborated = row.get("mass_gate_corroborated")
     absent = row.get("envelope_absent_lines")
     unseparated = row.get("peak_unseparated")
+    named = row.get("level_5b_facts")
     return {
         "a_reasons": isinstance(rules, (list, tuple, np.ndarray)) and len(rules) > 0,
         "a_mass_gate_corroborated": _true(corroborated),
@@ -1168,6 +1425,9 @@ def ledger_columns(row: Mapping) -> dict:
         "a_unseparated": None if _missing(unseparated) else _true(unseparated),
         "a_series_anchor": isinstance(rules, (list, tuple, np.ndarray))
         and SERIES_ANCHOR in list(rules),
+        "a_level_5b_facts": list(named)
+        if isinstance(named, (list, tuple, np.ndarray))
+        else None,
     }
 
 
@@ -1244,6 +1504,10 @@ def decoy_arm_readings(arm_total: Mapping) -> dict[str, dict]:
     if "at_4_or_above_pct" in arm_total:
         out["at_4_or_above"] = reading(
             arm_total["at_4_or_above_pct"], decoy.get("levelled")
+        )
+    if "radicals_at_4" in decoy:
+        out["radicals_at_4"] = reading(
+            decoy["radicals_at_4"], decoy.get("at_4_or_above")
         )
     if "by_model" in arm_total:
         by_model = arm_total["by_model"]
@@ -1426,6 +1690,15 @@ METRICS = (
         "  G2 on the level: the same formula, and at 4 or above",
         "%",
     ),
+    ("G2_level_held", "  G2 on the level: the same formula, held below 4", "count"),
+    *(
+        (
+            f"G2_level_held_{hold}",
+            f"    on the level, held by {LEVEL_HOLD_WORDS[hold]}",
+            "count",
+        )
+        for hold in LEVEL_HOLDS
+    ),
     ("G2_level_ion", "G2 on the level: reference peaks at 4 or above, same ion", "%"),
     ("G3_N5", "G3 committed formulas with N >= 5", "%"),
     ("G3_carbon_free", "G3 carbon-free formulas", "count"),
@@ -1459,23 +1732,32 @@ METRICS = (
     ("G12", "G12 on the tier: lone peaks", "count"),
     ("G12_level", "G12 on the level: lone peaks at 4 or above", "count"),
     ("G13", "G13 on the tier: absent lines", "count"),
-    ("G13_level", "G13 on the level: absent lines at 4 or above", "count"),
     ("G14", "G14 on the tier: unseparated peaks", "count"),
-    ("G14_level", "G14 on the level: unseparated peaks at 4 or above", "count"),
-    ("level_4a", "level 4a: committed readings, the neutral formula", "%"),
-    ("level_4b", "level 4b: committed readings, the ion's formula", "%"),
-    ("level_5a", "level 5a: committed readings, rivals remain", "%"),
-    ("level_5b", "level 5b: committed readings, refuted or untestable", "%"),
-    ("level_5b_absent", "  5b: of them, an absent line", "%"),
-    ("level_5b_unseparated", "  5b: of them, an unseparated peak", "%"),
-    ("level_5b_neither", "  5b: of them, neither: under the plausibility floor", "%"),
+    ("G15_level", "G15 on the level: rows at 4 or above a 5b rule names", "count"),
+    ("level_2c", "level 2c: committed readings, one structure", "%"),
+    ("level_3c", "level 3c: committed readings, one named compound", "%"),
+    ("level_4a", "level 4a: committed readings, the split pinned and a fact", "%"),
+    ("level_4b", "level 4b: committed readings, the neutral by exclusion", "%"),
+    ("level_4c", "level 4c: committed readings, the ion's formula only", "%"),
+    ("level_5a", "level 5a: committed readings, a competitor or a ceiling", "%"),
+    ("level_5b", "level 5b: committed readings, rejected or untestable", "%"),
+    *(
+        (
+            f"level_5b_{hold}",
+            f"  5b: of them, {LEVEL_HOLD_WORDS[hold].removesuffix(' (5b)')}",
+            "%",
+        )
+        for hold in LEVEL_5B_HOLDS
+    ),
     ("level_assigned_at_5", "assigned readings at level 5", "%"),
     ("level_under_assigned_at_4", "readings under assigned at level 4 or above", "%"),
     ("level_at_4", "readings at level 4 or above", "%"),
+    ("level_radicals_at_4", "  of those rows, radicals", "count"),
     ("ref_level_at_4", "reference readings at level 4 or above", "%"),
     ("ref_level_above_4", "  reference: level 2 or 3, a name or a class", "%"),
-    ("ref_level_4a", "  reference: level 4a on this scale, the neutral formula", "%"),
-    ("ref_level_4b", "  reference: level 4b on this scale, the ion's formula", "%"),
+    ("ref_level_4a", "  reference: level 4a, the split pinned and a fact", "%"),
+    ("ref_level_4b", "  reference: level 4b, the neutral by exclusion", "%"),
+    ("ref_level_4c", "  reference: level 4c, the ion's formula only", "%"),
     ("ref_level_5a", "  reference: level 5a, rivals remain", "%"),
     ("ref_level_5b", "  reference: level 5b, refuted or untestable", "%"),
     ("ref_level_not_assessed", "  reference: not assessed on the instrument", "%"),
@@ -1553,6 +1835,8 @@ REFERENCE_METRICS = frozenset(
         "G1_level_conditioned",
         "G2_level_formula",
         "G2_level_formula_at_4",
+        "G2_level_held",
+        *(f"G2_level_held_{hold}" for hold in LEVEL_HOLDS),
         "G2_level_ion",
         "G6_level",
         "ref_level_at_4",
@@ -1565,7 +1849,7 @@ REFERENCE_METRICS = frozenset(
 #: The readings that leave out a row whose detail read failed, so that a failed
 #: read can hide a miss on them. G7 is not one: it counts such a row against
 #: itself.
-DETAIL_METRICS = frozenset({"reasons", "G13", "G14", "G13_level", "G14_level"})
+DETAIL_METRICS = frozenset({"reasons", "G13", "G14", "G15_level"})
 
 #: The labels of an arm's readings, after the arm's name.
 DECOY_LABELS = {
@@ -1576,6 +1860,7 @@ DECOY_LABELS = {
     "new_ion": "new ions",
     "on_control_reagent": "rows on the control's reagent peaks",
     "at_4_or_above": "committed rows at level 4 or above",
+    "radicals_at_4": "of those rows, radicals",
     "model_differs": "decoys at another model version than their control",
     **{
         f"{tier}_{part}": (
@@ -1588,7 +1873,9 @@ DECOY_LABELS = {
 }
 
 #: The decoy readings that are counts; every other one is a share.
-DECOY_COUNTS = frozenset({"on_control_reagent", "model_differs", *tier_count_names()})
+DECOY_COUNTS = frozenset(
+    {"on_control_reagent", "model_differs", "radicals_at_4", *tier_count_names()}
+)
 
 
 def decoy_label(name: str) -> str:
@@ -1681,6 +1968,7 @@ def card_readings(
         "G2_ion": recovered["ion"],
         "G2_level_formula": level_recovered["formula"],
         "G2_level_formula_at_4": level_recovered["formula_at_4"],
+        **{f"G2_level_{key}": one for key, one in g2_held_below_4(frame).items()},
         "G2_level_ion": level_recovered["ion"],
         "G3_N5": g3_nitrogen_rich(frame),
         "G3_carbon_free": g3_carbon_free(frame),
@@ -1707,14 +1995,14 @@ def card_readings(
         **series_lifted(frame),
         "G12_level": g12_lone_peaks(frame, on_level=True),
         "G13": g13_absent_lines(frame),
-        "G13_level": g13_absent_lines(frame, on_level=True),
         "G14": g14_unseparated(frame),
-        "G14_level": g14_unseparated(frame, on_level=True),
+        "G15_level": g15_level_5b_rules(frame),
         **{f"level_{level}": level_share(frame, level) for level in CARD_LEVELS},
-        **{f"level_5b_{fact}": level_5b_fact(frame, fact) for fact in LEVEL_5B_FACTS},
+        **{f"level_5b_{hold}": level_5b_hold(frame, hold) for hold in LEVEL_5B_HOLDS},
         "level_assigned_at_5": level_crossing(frame, assigned=True),
         "level_under_assigned_at_4": level_crossing(frame, assigned=False),
         "level_at_4": level_at_4_share(frame),
+        "level_radicals_at_4": radicals_at_4(frame),
         "ref_level_at_4": level_at_4_share(frame, reference=True),
         **{
             f"ref_level_{level}": reference_level_share(frame, level)

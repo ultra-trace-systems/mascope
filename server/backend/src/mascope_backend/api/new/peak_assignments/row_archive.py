@@ -13,7 +13,10 @@ Nothing here reads or writes the database.
 
 from mascope_backend.api.new.peak_assignments import unexplained
 from mascope_backend.api.new.peak_assignments.config import MAX_ALTERNATIVES_CEILING
-from mascope_backend.api.new.peak_assignments.identification_level import is_level
+from mascope_backend.api.new.peak_assignments.identification_level import (
+    is_stated,
+    keep_older_scale_apart,
+)
 from mascope_backend.api.new.peak_assignments.row_terms import (
     ACTION_DEMOTE_ISOTOPOLOGUE,
     ROLE_UNASSIGNED,
@@ -106,7 +109,7 @@ def engine_verdict(entry: dict) -> tuple[str | None, str | None]:
     """
     tier = normalize_tier(entry.get("engine_tier"))
     level = entry.get("engine_level")
-    return (tier if tier in TIERS else None, level if is_level(level) else None)
+    return (tier if tier in TIERS else None, level if is_stated(level) else None)
 
 
 def previous_winner(assignment: PeakAssignment) -> dict | None:
@@ -323,9 +326,12 @@ def row_state(row: PeakAssignment) -> dict:
 
 def put_back(row: PeakAssignment, state: dict) -> None:
     """Write a state onto its row: every column it names, and null for the rest.
+    A level of an older scale than this build's is kept apart
+    (``identification_level.keep_older_scale_apart``).
 
     :param row: The row the state was taken of.
     :param state: A :func:`row_state`, its values checked by the caller.
     """
     for column in (*STATE_COLUMNS, "alternatives", "provenance"):
         setattr(row, column, state.get(column))
+    keep_older_scale_apart(row)

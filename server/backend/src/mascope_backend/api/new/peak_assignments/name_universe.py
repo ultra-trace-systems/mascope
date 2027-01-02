@@ -14,8 +14,8 @@ in (``row_terms.NAME_UNIVERSE_KEY``): the digest of the roles, the reference
 data's version and each source's, and the required sources that were not
 loaded. It is read apart from the 25 identities Stage A copies onto a row
 (``reference_identities``), which the lists' reasons and the inspector keep
-reading. Nothing reads the verdict yet; the level on peaky's rules (MAS-1634)
-will.
+reading. The identification level reads the verdict for 3c
+(``level_inputs.universe_of``).
 """
 
 from __future__ import annotations

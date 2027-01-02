@@ -3096,14 +3096,18 @@ class PeakAssignment(Base):
     # in-app row. Sixteen characters: a bucket is a word (revision
     # 9b3e5f1a7c20).
     engine_level: Mapped[Optional[str]] = mapped_column(String(16))
-    # The row's identification level in the shared scale (``4a``, ``5a``, ...;
-    # ``identification_level.LEVELS``), as the in-app engine stated it: a
-    # column beside the tier so the ledger filters on it and the batch ledger
-    # counts its members' levels without reading provenance, where the level's
-    # evidence, lift, facts and rivals are (``provenance.identification_level``).
-    # NULL on a row that commits no formula, on an imported row and on a row
-    # from before the level. Moves no tier and is read by no roll-up.
-    level: Mapped[Optional[str]] = mapped_column(String(4))
+    # The row's identification level on peaky's scale (``4a``, ``4c``, ...;
+    # ``level_scale.LEVEL_ORDER``) or one of its buckets (``reagent``, ``NA``),
+    # as the in-app engine stated it by peaky's rules (MAS-1634): a column
+    # beside the tier so the ledger filters on it and the batch ledger counts
+    # its members' levels without reading provenance, where the level's
+    # evidence, lift, facts and competitors are
+    # (``provenance.identification_level``). NULL on a row that commits no
+    # formula, on an imported row, on a row of a sample with no calibrated
+    # window, and on a row from before the level. Moves no tier and is read by
+    # no roll-up. Sixteen characters: a bucket is a word (revision
+    # 6a1d3e9b5c72).
+    level: Mapped[Optional[str]] = mapped_column(String(16))
     # The three below are indexed only where set - see __table_args__.
     target_compound_id: Mapped[Optional[str]] = mapped_column(
         String(16),
@@ -4231,9 +4235,9 @@ def _claim_checks() -> tuple:
         CheckConstraint("level IS NULL OR level BETWEEN 1 AND 5", name="level_valid"),
         CheckConstraint(
             "level_letter IS NULL "
-            "OR (level = 2 AND level_letter IN ('a', 'b')) "
-            "OR (level = 3 AND level_letter IN ('a', 'b', 'c', 'd')) "
-            "OR (level IN (4, 5) AND level_letter IN ('a', 'b'))",
+            "OR (level IN (2, 3, 4) AND level_letter IN ('a', 'b', 'c')) "
+            "OR (level = 3 AND level_letter = 'd') "
+            "OR (level = 5 AND level_letter IN ('a', 'b'))",
             name="level_letter_valid",
         ),
         CheckConstraint(

@@ -1,3 +1,4 @@
+import { levelMeta } from '@/lib/levels'
 import { FOLD_STAGE } from '@/stores/data/modules/batchPeak/run.js'
 
 import { PHASES, stageLabel, stagePhase } from './stores/batchAssign.js'
@@ -167,10 +168,18 @@ const RESULTS = {
   blends: (d) =>
     isCount(d.anchors) ? `consensus recomputed for ${plural(d.anchors, 'batch peak')}` : null,
   level: (d) =>
-    isCount(d.anchors_read) && isCount(d.lifted) && isCount(d.refuted)
-      ? `${plural(d.anchors_read, 'batch peak')} given a level, ${d.lifted} lifted ` +
-        `and ${d.refuted} refuted by the batch's isotope checks`
+    isCount(d.anchors_read) && d.levels && typeof d.levels === 'object'
+      ? `${atLevelFourOrAbove(d.levels)} of ${plural(d.anchors_read, 'batch peak')} ` +
+        'at level 4 or above'
       : null
+}
+
+/** How many of a level stage's counts (`{'4a': 30, ...}`) are at level 4 or
+ *  above: a formula stated. A bucket has no number, and is no level. */
+function atLevelFourOrAbove(levels) {
+  return Object.entries(levels)
+    .filter(([level]) => (levelMeta(level)?.number ?? 5) <= 4)
+    .reduce((sum, [, count]) => sum + count, 0)
 }
 
 // The stages whose last step speaks for them. The level stage records the

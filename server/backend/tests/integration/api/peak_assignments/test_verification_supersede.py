@@ -578,17 +578,19 @@ async def test_a_level_one_claim_reads_back_with_its_structure(
     assert record["claimed_inchikey"] == _GLUCOSE_INCHIKEY
     assert record["claimed_name"] == "D-glucose"
     assert (record["level"], record["level_letter"]) == (1, None)
-    assert record["context"]["level_mapping_version"] == 2
+    assert record["context"]["level_mapping_version"] == 3
     claim = record["context"]["claim"]
     assert (claim["independent_line"], claim["lift"]) == ("separation", None)
     assert "a separation" in claim["evidence"]
 
 
 @pytest.mark.asyncio
-async def test_a_reference_standard_with_no_independent_line_reads_2b(
+async def test_a_reference_standard_with_no_independent_line_reads_3c(
     editor_client, supersede_data, feature_enabled
 ):
-    """Decided 2026-11-17: 2b, its lift the independent line."""
+    """A standard alone covers no evidence set of level 1 or 2 on peaky's
+    level map (the claims' mapping, version 3): 3c, its lift the independent
+    line."""
     response = await _verify_body(
         editor_client,
         supersede_data["sample_item_id"],
@@ -599,7 +601,7 @@ async def test_a_reference_standard_with_no_independent_line_reads_2b(
     )
     assert response.status_code == 201, response.text
     record = response.json()["data"][0]
-    assert (record["level"], record["level_letter"]) == (2, "b")
+    assert (record["level"], record["level_letter"]) == (3, "c")
     assert record["context"]["claim"]["lift"] == "an independent line"
     assert record["context"]["claim"]["independent_line"] is None
 
@@ -649,8 +651,8 @@ async def test_a_level_two_claim_naming_no_structure_is_still_refused(
 @pytest.mark.parametrize(
     ("evidence_level", "detail", "level", "letter"),
     [
-        ("pattern", None, 4, "b"),
-        ("pattern", "split_open", 4, "b"),
+        ("pattern", None, 4, "c"),
+        ("pattern", "split_open", 4, "c"),
         ("pattern", "split_pinned", 4, "a"),
         ("visual", None, None, None),
     ],
@@ -666,7 +668,7 @@ async def test_a_confirmation_naming_no_structure_states_the_formulas_level(
     level,
     letter,
 ):
-    """4a or 4b on a pattern, as the person says the split is pinned or not; a
+    """4a or 4c on a pattern, as the person says the split is pinned or not; a
     visual confirmation states none of its own, and the row reads the
     engine's level."""
     body = {

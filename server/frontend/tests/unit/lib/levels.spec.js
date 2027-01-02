@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 
 import {
+  BUCKETS,
   LEVELS,
   LEVEL_FILTER_OPTIONS,
   LEVEL_META,
@@ -8,12 +9,15 @@ import {
   RIVAL_TESTS,
   batchLevelOf,
   batchLevelTooltip,
+  batchShownLevelTooltip,
   borrowedLevelOf,
   claimLevelOf,
   heldByNote,
+  isBucket,
   isLevel,
   isOpenRival,
   isShownLevel,
+  isStated,
   isVersionOneLevel,
   levelFilterOptions,
   levelMeta,
@@ -43,12 +47,28 @@ import { BATCH_CLAIM, BATCH_PEAK_LEVEL, LEVEL_ROW_CASES, MEMBER_LEVEL } from './
 // rather than the number, and a row with no level drawn as though it had one.
 
 describe('LEVELS', () => {
-  it("lists the shared scale's vocabulary in its order", () => {
-    expect(LEVELS).toEqual(['1', '2a', '2b', '3a', '3b', '3c', '3d', '4a', '4b', '5a', '5b'])
+  it("lists peaky's scale in its order, and its two buckets apart", () => {
+    expect(LEVELS).toEqual([
+      '1',
+      '2a',
+      '2b',
+      '2c',
+      '3a',
+      '3b',
+      '3c',
+      '3d',
+      '4a',
+      '4b',
+      '4c',
+      '5a',
+      '5b'
+    ])
+    expect(BUCKETS).toEqual(['reagent', 'NA'])
   })
 
-  it('ranks every level by its position, most identified first', () => {
+  it('ranks every level by its position, most identified first, a bucket last', () => {
     expect(LEVELS.map((level) => LEVEL_RANK[level])).toEqual(LEVELS.map((_, index) => index))
+    expect(BUCKETS.map((level) => LEVEL_RANK[level])).toEqual([LEVELS.length, LEVELS.length + 1])
   })
 
   it('describes every level it names, by its own label and number', () => {
@@ -63,20 +83,31 @@ describe('LEVELS', () => {
     }
   })
 
-  // Colour follows the number, never the letter: 4a and 4b are two kinds of
-  // evidence for a formula, not two ranks, and must not wear two colours.
+  // 5a has two causes: another ion is left, or a ceiling holds the row. A name
+  // that gives one of them would contradict the why of a row the other holds.
+  it('names no single cause for 5a, and both in its hover', () => {
+    expect(LEVEL_META['5a'].name).toBe('mass, formula open')
+    expect(LEVEL_META['5a'].description).toBe(
+      'Level 5a: a measured mass; another ion fits it too, or the evidence falls short'
+    )
+  })
+
+  // Colour follows the number, never the letter: two letters of one number say
+  // different things of one kind of claim, and the chip writes the letter.
   it('bands by the number: a mass, a formula, a claim about structure', () => {
     const bands = Object.fromEntries(LEVELS.map((level) => [level, LEVEL_META[level].band]))
     expect(bands).toEqual({
       1: 'structure',
       '2a': 'structure',
       '2b': 'structure',
+      '2c': 'structure',
       '3a': 'structure',
       '3b': 'structure',
       '3c': 'structure',
       '3d': 'structure',
       '4a': 'formula',
       '4b': 'formula',
+      '4c': 'formula',
       '5a': 'mass',
       '5b': 'mass'
     })
@@ -84,10 +115,13 @@ describe('LEVELS', () => {
     expect(LEVEL_META['4a'].token).toBe('--level-formula')
     expect(LEVEL_META['5b'].token).toBe('--level-mass')
     expect(LEVEL_META['1'].token).toBe('--level-structure')
+    // A bucket is no level: its own token, no number.
+    expect(LEVEL_META.reagent).toMatchObject({ band: 'bucket', number: null })
+    expect(LEVEL_META.NA.token).toBe('--level-bucket')
   })
 
-  it('offers every level to a filter, in order, by its label and with its name', () => {
-    expect(LEVEL_FILTER_OPTIONS.map((option) => option.value)).toEqual(LEVELS)
+  it('offers every level and bucket to a filter, in order, by its label and with its name', () => {
+    expect(LEVEL_FILTER_OPTIONS.map((option) => option.value)).toEqual([...LEVELS, ...BUCKETS])
     for (const option of LEVEL_FILTER_OPTIONS) {
       expect(option.label).toBe(LEVEL_META[option.value].label)
       expect(option.name).toBe(LEVEL_META[option.value].name)
@@ -98,9 +132,16 @@ describe('LEVELS', () => {
 describe('isLevel and levelMeta', () => {
   it('accepts the scale and nothing else', () => {
     for (const level of LEVELS) expect(isLevel(level)).toBe(true)
-    for (const value of [null, undefined, '', '6', '4c', '4A', 4, 'assigned']) {
+    for (const value of [null, undefined, '', '6', '4d', '4A', 4, 'assigned', 'NA']) {
       expect(isLevel(value), String(value)).toBe(false)
     }
+  })
+
+  it('states a bucket as no level, with a chip of its own', () => {
+    expect(isBucket('reagent') && isBucket('NA')).toBe(true)
+    expect(isStated('NA') && isStated('4c')).toBe(true)
+    expect(isStated('4d')).toBe(false)
+    expect(levelMeta('NA')).toBe(LEVEL_META.NA)
   })
 
   it('does not accept an inherited property name', () => {
@@ -120,15 +161,16 @@ describe('isLevel and levelMeta', () => {
 
 describe('levelRank', () => {
   it('sorts a shuffled list into the scale', () => {
-    const shuffled = ['5b', '4a', '1', '3c', '5a', '2b', '4b', '3a', '2a', '3d', '3b']
+    const shuffled = ['5b', '4a', '1', '3c', '4c', '5a', '2b', '4b', '3a', '2c', '2a', '3d', '3b']
     expect([...shuffled].sort((a, b) => levelRank(a) - levelRank(b))).toEqual(LEVELS)
   })
 
-  it('ranks no level, and an unknown one, after every level', () => {
+  it('ranks no level, and an unknown one, after every level and bucket', () => {
     for (const value of [null, undefined, '6', 'constructor']) {
-      expect(levelRank(value), String(value)).toBe(LEVELS.length)
+      expect(levelRank(value), String(value)).toBe(LEVELS.length + BUCKETS.length)
     }
-    expect(levelRank('5b')).toBeLessThan(levelRank(null))
+    expect(levelRank('5b')).toBeLessThan(levelRank('reagent'))
+    expect(levelRank('NA')).toBeLessThan(levelRank(null))
   })
 })
 
@@ -184,8 +226,15 @@ describe('the rivals a level was read against', () => {
     expect(rivalTestLabel('mass')).toBe('out by mass')
     expect(rivalTestLabel('isotopes')).toBe('out by isotopes')
     expect(rivalTestLabel('second_channel')).toBe('out by a second channel')
+    expect(rivalTestLabel('series')).toBe('out by a series')
     expect(rivalTestLabel('open')).toBe('open')
-    expect(Object.keys(RIVAL_TESTS)).toEqual(['mass', 'isotopes', 'second_channel', 'open'])
+    expect(Object.keys(RIVAL_TESTS)).toEqual([
+      'mass',
+      'isotopes',
+      'second_channel',
+      'series',
+      'open'
+    ])
   })
 
   // A newer server's test is still an exclusion; reading it as open would
@@ -329,6 +378,19 @@ describe('readerLevel and claimLevelOf', () => {
     expect(readerLevel()).toBeNull()
   })
 
+  it('reads a bucket the engine or the batch states, as a level (MAS-1634)', () => {
+    expect(readerLevel({ level: 'NA', evidence: 'NA: a TOF file' })).toMatchObject({
+      level: 'NA',
+      source: 'engine',
+      engineLevel: 'NA'
+    })
+    expect(readerLevel({ batchLevel: { level: 'reagent', evidence: 'reagent' } })).toMatchObject({
+      level: 'reagent',
+      source: 'batch',
+      fromBatch: true
+    })
+  })
+
   it("marks a batch-level verdict's claim as the batch's", () => {
     expect(readerLevel({ verdict: claim(), verdictFromBatch: true, ...ENGINE })).toMatchObject({
       level: '2b',
@@ -415,6 +477,9 @@ describe("a version-1 claim's level", () => {
     }
     expect(isShownLevel('3')).toBe(true)
     expect(isShownLevel('3a')).toBe(true)
+    // A bucket is shown as a level is, no level of the scale (MAS-1634).
+    expect(isShownLevel('NA')).toBe(true)
+    expect(isShownLevel('reagent')).toBe(true)
     expect(isLevel('3')).toBe(false)
   })
 
@@ -433,7 +498,7 @@ describe("a version-1 claim's level", () => {
   it('is offered to a filter only where a row shows one, in its place', () => {
     expect(levelFilterOptions(['4a', null])).toBe(LEVEL_FILTER_OPTIONS)
     const values = levelFilterOptions(['3', '3', '4a']).map((option) => option.value)
-    expect(values).toEqual([...LEVELS.slice(0, 3), '3', ...LEVELS.slice(3)])
+    expect(values).toEqual([...LEVELS.slice(0, 4), '3', ...LEVELS.slice(4), ...BUCKETS])
   })
 })
 
@@ -471,8 +536,10 @@ describe('levelTooltip source line', () => {
     expect(levelTooltip({ level: '4a', source: 'batch', fromBatch: true })).toContain(
       BATCH_SOURCE_LINE
     )
-    expect(BATCH_SOURCE_LINE).toContain(
-      "this row is the batch ledger's reading, not a run of this sample's"
+    expect(BATCH_SOURCE_LINE).toBe(
+      "Source: the batch - its batch peak's own level, its samples read together, with the " +
+        "facts only the batch has; this row is the batch ledger's reading, not a run of this " +
+        "sample's"
     )
   })
 })
@@ -532,10 +599,10 @@ describe("where a batch peak's level comes from", () => {
   })
 })
 
-describe("a batch peak's own level (step 5.8c)", () => {
+describe("a batch peak's own level", () => {
   const row = {
     level: '4a',
-    level_evidence: "two rivals out: one by the batch's isotope checks",
+    level_evidence: 'the split is pinned; its own 13C count agrees over 12 files',
     level_lift: 'MS/MS',
     member_level: '5a',
     member_levels: { '4a': 1, '5a': 3 }
@@ -544,7 +611,7 @@ describe("a batch peak's own level (step 5.8c)", () => {
   it('is the ledger row level with its two lines', () => {
     expect(batchLevelOf(row)).toEqual({
       level: '4a',
-      evidence: "two rivals out: one by the batch's isotope checks",
+      evidence: 'the split is pinned; its own 13C count agrees over 12 files',
       lift: 'MS/MS'
     })
   })
@@ -557,33 +624,65 @@ describe("a batch peak's own level (step 5.8c)", () => {
 
   it("names the batch as its source and keeps the members' split in its hover", () => {
     const text = batchLevelTooltip(row)
-    expect(text).toContain("Source: the batch - read off its members' runs")
-    expect(text).toContain("Why: two rivals out: one by the batch's isotope checks")
+    expect(text.split('\n')).toContain(
+      'Source: the batch - its samples read together, with the facts only the batch has'
+    )
+    expect(text).toContain('Why: the split is pinned; its own 13C count agrees over 12 files')
     expect(text).toContain('Would lift it: MS/MS')
     expect(text).toContain('Stated of the members: 1 member at 4a, 3 at 5a')
+  })
+})
+
+describe('a bucket on the batch ledger (MAS-1634)', () => {
+  it("is the batch peak's own level, as a level is", () => {
+    const row = { level: 'NA', level_evidence: 'NA: no fitted mass axis', level_lift: null }
+    expect(batchLevelOf(row)).toEqual({
+      level: 'NA',
+      evidence: 'NA: no fitted mass axis',
+      lift: null
+    })
+  })
+
+  it("names the members' bucket under a claim's level", () => {
+    const shown = { level: '4a', evidence: 'a confirmed pattern', lift: null, source: 'claim' }
+    expect(batchShownLevelTooltip({ member_level: 'reagent' }, shown)).toContain(
+      'Stated of the members: reagent'
+    )
+    expect(batchShownLevelTooltip({ member_level: '9z' }, shown)).toContain(
+      'No level is stated of the members for it'
+    )
   })
 })
 
 describe("the batch's level on a sample's row", () => {
   const record = {
     level: '4a',
-    evidence: 'the lock puts out C4H9N2O3P',
+    evidence: 'the split is pinned; its own 13C count agrees over 12 files',
     lift: 'MS/MS',
-    stated: '5a',
     borrowed: true,
+    batch_peak_id: 'bp-1',
     batch_level: '4a'
   }
 
-  it("is marked as the batch's, with what the row's run stated", () => {
+  it("is marked as the batch's, and says the row's own reads its sample alone", () => {
     const shown = borrowedLevelOf(record)
-    expect(shown).toMatchObject({ level: '4a', stated: '5a', lift: 'MS/MS' })
-    expect(shown.name).toBe(levelMeta('4a').name)
-    expect(shown.tooltip).toContain("Source: the batch - its isotope checks read this row's")
-    expect(shown.tooltip).toContain("the row's run stated 5a")
-    expect(shown.tooltip).toContain('Why: the lock puts out C4H9N2O3P')
+    expect(shown).toEqual({
+      level: '4a',
+      name: levelMeta('4a').name,
+      evidence: record.evidence,
+      lift: 'MS/MS',
+      tooltip: shown.tooltip
+    })
+    expect(shown.tooltip.split('\n')).toContain(
+      'Source: the batch - its samples read together, with the facts only the batch has; ' +
+        "the row's own level reads this sample alone"
+    )
+    expect(shown.tooltip).toContain(
+      'Why: the split is pinned; its own 13C count agrees over 12 files'
+    )
   })
 
-  it('is none where the batch moves nothing or the record is no borrowed level', () => {
+  it('is none where the two agree or the record is no borrowed level', () => {
     expect(borrowedLevelOf(null)).toBeNull()
     expect(borrowedLevelOf({ ...record, borrowed: false })).toBeNull()
     expect(borrowedLevelOf({ ...record, level: 'x' })).toBeNull()

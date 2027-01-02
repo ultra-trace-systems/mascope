@@ -92,6 +92,10 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     hand_level,
     inherited_level,
 )
+from mascope_backend.api.new.peak_assignments.level_inputs import (
+    RunFacts,
+    recorded_facts,
+)
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 from mascope_backend.api.new.peak_assignments.peak_facts import (
     record_formula_structures,
@@ -329,17 +333,20 @@ async def cap(ctx: RunContext) -> None:
     if anchored:
         ctx.batch_applied["series"] = anchored
     ctx.tiering = {**ctx.judged.tiering, "series_anchored": anchored}
-    # The calibrated window the level will read, a fact of the settled
-    # ledger: on the anchors the last round's refit took, at the contract's
-    # minimum (``calibrated_window``). Nothing reads it yet.
+    # The calibrated window the level reads, a fact of the settled ledger: on
+    # the anchors the last round's refit took, at the contract's minimum
+    # (``calibrated_window``). A decoy arm's rows are placed in its control's,
+    # never in one fitted on its own wrong formulas (``decoy``).
+    plan = ctx.decoy_plan
     ctx.window = record_sample_window(
         ctx.judged.rows,
         ctx.reagent_rows,
         ctx.source_line_cap,
         ctx.instrument_type,
+        inherited=None if plan is None else plan.calibrated_window,
     )
     # And the instrument class the level reads the file by: R(200) of its
-    # width model (``tof_facts``). Nothing reads it yet.
+    # width model (``tof_facts``).
     ctx.instrument_class = run_instrument_class(ctx.resolution, ctx.instrument_type)
     _report_judging(ctx)
 
@@ -519,23 +526,25 @@ def _report_judging(ctx: RunContext) -> None:
 
 
 async def level(ctx: RunContext) -> None:
-    """What a reader may state of each committed row: its identification level
-    (step 5.8), beside the tier and moving none.
+    """What a reader may state of each committed row: its identification level,
+    on peaky's scale and rules (``identification_level``, ``level_rules``),
+    beside the tier and moving none.
 
-    It reads the rival set each row carries, measured at the model the rows
-    were capped at (``rival_set.measure_rival_sets``), the winners' 4.15
-    shortlists among it where the run measured them (:func:`elect`). The run
-    records what that pass did.
-
-    Before it, every committed formula records the name universe's verdict,
-    which the level does not read yet (``name_universe``), a person's choice
-    included.
+    First the facts the level reads are recorded on each committed row: the
+    name universe's verdict (``name_universe``, a person's choice included),
+    the split's decompositions, the amine facts on a uronium run, the level
+    space with each row's competitors in its calibrated window, and its
+    isotope lines with the tests over them. Then each row is levelled from
+    them, one file alone. The winners' 4.15 shortlists are recorded in the
+    search's scope where the run measured them (:func:`elect`).
     """
     sample = ctx.sample
     rows = ctx.judged.rows
     ctx.name_universe = await name_universe.record_name_universe(rows)
     if ctx.path.rules is Rules.SPECTRUM:
-        _level_persons_choice(rows)
+        _level_persons_choice(
+            rows, recorded_facts(rows, ctx.recorded, ctx.notation_by_id)
+        )
         return
     search = ctx.search
     if ctx.shortlist is not None and search is not None:
@@ -556,8 +565,8 @@ async def level(ctx: RunContext) -> None:
             f"tied ({winner_confidence['seconds']:.1f} s)"
         )
     notation_by_id = sample_mechanisms._notation_by_id(ctx.searched_mechanisms)
-    # The split's decompositions, a fact of each committed row that nothing
-    # reads yet (MAS-1634 will); off the loop, a dense sample's are seconds.
+    # The split's decompositions, a fact of each committed row the level
+    # reads; off the loop, a dense sample's are seconds.
     await asyncio.to_thread(
         record_splits,
         rows,
@@ -574,32 +583,32 @@ async def level(ctx: RunContext) -> None:
         peaks=ctx.peaks_df,
     )
     # The level space, each committed row's competitors in its calibrated
-    # window, and each row's isotope lines with peaky's tests over them:
-    # facts nothing reads yet (MAS-1634 will).
+    # window, and each row's isotope lines with peaky's tests over them: the
+    # facts the level reads.
     await _record_level_space(ctx, rows, notation_by_id)
-    # Recorded beside the tiering record, whose absent-line gate the rivals'
-    # lines are asked at, and not in it: the level reads no tier.
-    # Off the event loop, as the tiering pass that asks a row's own lines.
+    # The level, by peaky's rules from the facts just recorded: each committed
+    # row one file alone. Recorded beside the tiering record, not in it: the
+    # level reads no tier. Off the event loop, as the facts above.
     ctx.levels = await asyncio.to_thread(
         apply_levels,
         rows,
         notation_by_id=notation_by_id,
-        instrument_type=ctx.instrument_type,
-        context=ctx.resolved_profile.context,
-        lines=ctx.lines,
-        tiering=ctx.tiering,
-        resolution=ctx.resolution,
-        profile=ctx.resolved_profile.profile,
+        measurement_model={
+            "instrument_class": ctx.instrument_class,
+            "calibrated_window": ctx.window,
+        },
+        profile_name=getattr(ctx.resolved_profile.profile, "name", None),
+        level_space=ctx.level_space,
     )
     levels = ctx.levels
     runtime.logger.info(
         f"Sample '{sample.sample_item_name}' identification levels on rule set "
-        f"{levels['level_rules_version']}: "
+        f"{levels.get('level_rules_version')} ({levels.get('scale')}): "
         + (
             ", ".join(f"{count} at {lvl}" for lvl, count in levels["levels"].items())
             or "no committed reading"
         )
-        + f" ({levels['rivals_not_measured']} with no measured shortlist)"
+        + f" ({levels.get('unlevelled', 0)} with no level)"
     )
     if ctx.name_universe is not None:
         runtime.logger.info(
@@ -653,16 +662,22 @@ async def _record_level_space(
     )
 
 
-def _level_persons_choice(rows: list[dict]) -> None:
-    """What the mapping can state of a person's formula
-    (``identification_level.hand_level``): refuted where a line it predicts is
-    absent, else its rivals not measured, since no shortlist of a run was
-    competed against it. Its isotopologue rows show its level."""
+def _level_persons_choice(rows: list[dict], run: RunFacts) -> None:
+    """What the rules can state of a person's formula
+    (``identification_level.hand_level``) in the run it is given to: ``NA``
+    or the reagent's bucket where the run's own rows read one, 5b where a
+    setter of implausible chemistry rejects it, else 5a, its competitors not
+    enumerated, since no run listed them for it. Its isotopologue rows show
+    its level.
+
+    :param rows: The person's row and the rows it owns, written into.
+    :param run: What the run recorded, as a re-level reads it.
+    """
     by_id: dict[str, dict] = {}
     for row in rows:
         if row.get("role") != ROLE_M0 or not row.get("assigned_formula"):
             continue
-        level = hand_level(row)
+        level = hand_level(row, run)
         row.setdefault("provenance", {})[IDENTIFICATION_LEVEL] = level
         row["level"] = level["level"]
         by_id[str(row.get("peak_assignment_id"))] = level

@@ -10,10 +10,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from mascope_backend.api.new.peak_assignments.batch_level import (
-    BatchFacts,
     MemberLevel,
-    batch_level,
-    read_levels,
+    fact_records,
 )
 from mascope_backend.api.new.peak_assignments.peak_facts import PEAK_FACTS, SPLIT
 from mascope_backend.api.new.peak_assignments.split_facts import (
@@ -327,13 +325,11 @@ class TestTheBatchPeaksFact:
             ],
         }
 
-        records, _ = read_levels([anchor, other], members)
+        records = fact_records([anchor, other], members)
 
         split = records["bp-1"][BATCH_SPLIT]
         assert split["grid"] == ["[M+NO3]-", "[M-H]-"]
         assert readings(split)["[M-H]-"]["window"] == "window_isobar"
-        # Nothing reads it: the level is the members'.
-        assert records["bp-1"]["level"] == "4a"
 
     def test_members_from_before_record_no_batch_split(self):
         anchor = SimpleNamespace(
@@ -345,9 +341,8 @@ class TestTheBatchPeaksFact:
             isotopologue_of=None,
             provenance={},
         )
-        record = batch_level(
-            anchor,
-            [MemberLevel("s-1", "4a", {"level": "4a"}, "C5H8NO9-", 1.0)],
-            BatchFacts(),
+        records = fact_records(
+            [anchor],
+            {"bp-1": [MemberLevel("s-1", "4a", {"level": "4a"}, "C5H8NO9-", 1.0)]},
         )
-        assert BATCH_SPLIT not in record
+        assert BATCH_SPLIT not in records["bp-1"]

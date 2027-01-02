@@ -29,6 +29,7 @@ from mascope_backend.api.new.peak_assignments.hand_undo import (
     MAX_UNDONE,
     archived_lines,
 )
+from mascope_backend.api.new.peak_assignments.relevel import relevel_run
 from mascope_backend.api.new.peak_assignments.row_archive import (
     MAX_UNDO_DEPTH,
     engine_verdict,
@@ -489,9 +490,9 @@ async def test_isotopologues_of_the_replaced_formula_are_demoted(
 async def test_a_curated_row_states_the_level_a_hand_assignment_can(
     editor_client, curated_run, async_session_factory
 ):
-    """Step 5.8: no shortlist of the run was competed against a formula a
-    person chose, so the curated row reads 5a with its rivals not measured,
-    and an isotopologue it strips states no level any more."""
+    """No run enumerated the competitors of a formula a person chose, so the
+    curated row reads 5a (MAS-1634), and an isotopologue it strips states no
+    level any more."""
     async with async_session_factory() as session:
         child = await session.get(PeakAssignment, curated_run["child_id"])
         child.level = "4a"
@@ -504,13 +505,90 @@ async def test_a_curated_row_states_the_level_a_hand_assignment_can(
 
     m0 = await _row(async_session_factory, curated_run["m0_id"])
     assert m0.level == "5a"
-    assert m0.provenance["identification_level"]["evidence"] == "rivals not measured"
-    assert (
-        m0.provenance["identification_level"]["lift"]
-        == "its rivals measured: this run did not measure them"
+    assert m0.provenance["identification_level"]["evidence"].startswith(
+        "5a: competitors not enumerated"
+    )
+    assert m0.provenance["identification_level"]["lift"].startswith(
+        "its competitors enumerated"
     )
     child = await _row(async_session_factory, curated_run["child_id"])
     assert child.level is None
+
+
+async def _levelled_again(async_session_factory, data: dict, row_id: str) -> dict:
+    """The level record a re-level of the run gives one of its rows; nothing
+    of it is stored."""
+    async with async_session_factory() as session:
+        await relevel_run(session, data["run_id"])
+        row = await session.get(PeakAssignment, row_id)
+        return dict(row.provenance["identification_level"])
+
+
+@pytest.mark.asyncio
+async def test_a_curated_row_of_a_tof_run_is_not_assessed(
+    editor_client, curated_run, async_session_factory
+):
+    """A TOF sample alone is not assessed, and the run recorded its
+    instrument's class: a person's row in it reads NA, as the run's own rows
+    do and as a re-level of the run states it (MAS-1634)."""
+    await _set_run(
+        async_session_factory,
+        curated_run["run_id"],
+        config={
+            "run_untargeted": True,
+            "measurement_model": {"instrument_class": {"class": "tof", "r200": 9e3}},
+        },
+    )
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]),
+        json={"action": "promote_alternative", "alternative_index": 0},
+    )
+    assert response.status_code == 200, response.text
+
+    m0 = await _row(async_session_factory, curated_run["m0_id"])
+    assert m0.level == "NA"
+    assert m0.provenance["identification_level"] == await _levelled_again(
+        async_session_factory, curated_run, curated_run["m0_id"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_reagent_molecule_assigned_by_hand_reads_reagent(
+    editor_client, curated_run, async_session_factory
+):
+    """The channel tells the reagent's own molecule from an analyte, and the
+    edit reads its notation: urea on the urea cluster (MAS-1634)."""
+    notation = "[M+CH4N2O+H]+"
+    async with async_session_factory() as session:
+        # The notations are unique, and another suite may have stored this one.
+        mechanism_id = (
+            await session.execute(
+                select(IonizationMechanism.ionization_mechanism_id).where(
+                    IonizationMechanism.ionization_mechanism == notation
+                )
+            )
+        ).scalar_one_or_none() or curated_run["mechanism_id"]
+        mechanism = await session.get(IonizationMechanism, mechanism_id)
+        mechanism.ionization_mechanism = notation
+        await session.commit()
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["blank_id"]),
+        json={
+            "action": "set_assignment",
+            "assigned_formula": "CH4N2O",
+            "ion_formula": "C2H9N4O2+",
+            "ionization_mechanism_id": mechanism_id,
+            "isotope_label": "M0",
+            "fit_score": 0.9,
+        },
+    )
+    assert response.status_code == 200, response.text
+
+    row = await _row(async_session_factory, curated_run["blank_id"])
+    assert row.level == "reagent"
+    assert row.provenance["identification_level"] == await _levelled_again(
+        async_session_factory, curated_run, curated_run["blank_id"]
+    )
 
 
 @pytest.mark.asyncio
@@ -3431,7 +3509,8 @@ async def test_a_hand_line_with_no_m0_of_its_compound_stands_on_its_own(
 
     row = await _row(async_session_factory, curated_run["blank_id"])
     assert row.owner_peak_assignment_id is None
-    assert row.level == "5a"
+    # A line with no monoisotopic row states no level (MAS-1634).
+    assert row.level is None
     assert "No M0 of C12H22O11 in this run" in response.json()["message"]
 
 
@@ -3535,7 +3614,7 @@ async def test_overriding_the_m0_detaches_a_hand_line_and_the_undo_links_it_agai
     assert line.role == "iso_child"
     assert line.assigned_formula == "C6H12O6"
     assert line.owner_peak_assignment_id is None
-    assert line.level == "5a"
+    assert line.level is None
     assert line.provenance["manual"]["action"] == "set_assignment"
     assert line.provenance["manual"]["detached_from"] == curated_run["m0_id"]
     child = await _row(async_session_factory, curated_run["child_id"])
@@ -4633,9 +4712,13 @@ async def _undo(client, data: dict, row_id: str, formula: str):
     return response
 
 
-async def _give_run_levels(async_session_factory, data: dict) -> None:
+#: The rules' version a level of this scale names, as every run's does.
+THIS_SCALE = {"rules_version": 10}
+
+
+async def _give_run_levels(async_session_factory, data: dict, scale=THIS_SCALE) -> None:
     """The run states its rows' levels, the child's its M0's, and a reason."""
-    record = {"level": "4a", "evidence": "listed", "lift": "a standard"}
+    record = {"level": "4a", "evidence": "listed", "lift": "a standard", **scale}
     async with async_session_factory() as session:
         m0 = await session.get(PeakAssignment, data["m0_id"])
         m0.level = "4a"
@@ -4690,6 +4773,41 @@ async def test_an_undo_leaves_the_rows_equal_to_the_runs(
         row for row in listing.json()["data"] if row["peak_assignment_id"] == ids[0]
     ]
     assert (slim["source"], slim["manual_action"]) == ("database", None)
+
+
+@pytest.mark.asyncio
+async def test_an_undo_brings_no_level_of_an_older_scale_back(
+    editor_client, curated_run, async_session_factory
+):
+    """The edit was made before peaky's scale, and the undo comes after it: the
+    row's old level is kept apart, as a re-level keeps one, and its isotope
+    line shows that the row states none (MAS-1634)."""
+    await _give_run_levels(async_session_factory, curated_run, scale={})
+    ids = (curated_run["m0_id"], curated_run["child_id"])
+    body = {"action": "promote_alternative", "alternative_index": 0}
+    edit = await editor_client.patch(_url(curated_run, ids[0]), json=body)
+    assert edit.status_code == 200, edit.text
+
+    await _undo(editor_client, curated_run, ids[0], "C6H12O6")
+
+    m0, child = [await _row(async_session_factory, row_id) for row_id in ids]
+    assert (m0.source, m0.assigned_formula, m0.tier) == (
+        "database",
+        "C6H12O6",
+        "assigned",
+    )
+    assert m0.level is None and child.level is None
+    assert m0.provenance["identification_level_before"] == {
+        "level": "4a",
+        "evidence": "listed",
+        "lift": "a standard",
+    }
+    for row in (m0, child):
+        record = row.provenance["identification_level"]
+        assert (
+            record["evidence"] == "no level: put back with a level of an earlier scale"
+        )
+        assert record["lift"] == "assign the sample again"
 
 
 def _archived_readings(record: dict) -> dict:
@@ -4838,7 +4956,10 @@ async def test_undoing_a_second_hand_edit_restores_the_first_and_then_the_run(
         row.assigned_formula, row.ion_formula = "C9H9N", "C9H10N+"
         row.ionization_mechanism_id = curated_run["mechanism_id"]
         row.isotope_label, row.fit_score, row.level = "M0", 0.6, "5b"
-        row.provenance = {"evidence": 0.5, "identification_level": {"level": "5b"}}
+        row.provenance = {
+            "evidence": 0.5,
+            "identification_level": {"level": "5b", **THIS_SCALE},
+        }
         await session.commit()
     c13 = await _line_row(
         async_session_factory,
@@ -5457,10 +5578,12 @@ async def test_a_runs_m0_assigned_as_its_own_isotope_releases_its_family(
         None,
     )
     line = await _row(async_session_factory, hand)
+    # A line with no M0 in the run states no level of its own (peaky's
+    # isotope children carry none, MAS-1634).
     assert (line.role, line.assigned_formula, line.level) == (
         "iso_child",
         "C6H12O6",
-        "5a",
+        None,
     )
     assert line.provenance["manual"]["detached_from"] == m0_id
     assert line.provenance["identification_level"]["inherited_from"] is None

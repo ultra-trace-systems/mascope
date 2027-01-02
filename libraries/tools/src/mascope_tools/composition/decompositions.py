@@ -79,6 +79,7 @@ __all__ = [
     "TEST_ODD_ELECTRON",
     "TEST_OXYGEN_CAP",
     "TEST_SENIOR_CAP",
+    "VALENCE_TESTS",
     "WINDOW_ISOBAR",
     "WINDOW_ONLY",
     "SplitSpace",
@@ -111,6 +112,9 @@ TEST_DBE_NEGATIVE = "dbe_negative"
 TEST_ODD_ELECTRON = "odd_electron"
 #: DBE over Senior's cap, C + Si + N/2 + 1.
 TEST_SENIOR_CAP = "senior_cap"
+#: The tests only a neutral that is no closed-shell molecule fails
+#: (:func:`valence_test`).
+VALENCE_TESTS = frozenset({TEST_DBE_NEGATIVE, TEST_ODD_ELECTRON, TEST_SENIOR_CAP})
 #: More oxygens than the skeleton bonds: O over 2 (C + N + S + P) + 4.
 TEST_OXYGEN_CAP = "oxygen_cap"
 #: An element outside the run's element space, or a count outside its range.
@@ -330,17 +334,19 @@ def same_channel(notation: str | None, other: str | None) -> bool:
     return channel is not None and wanted is not None and channel.key == wanted.key
 
 
-def valence_test(counts: Mapping[str, int]) -> str | None:
+def valence_test(counts: Mapping[str, int], *, radicals: bool = False) -> str | None:
     """The first valence test a neutral fails, of the three a plausible
     decomposition opens with after its counts (§6.2): DBE below zero, a
     half-integer DBE, DBE over Senior's cap; None where it passes them.
 
     :param counts: Plain elements' counts, each at least 0.
+    :param radicals: Whether a half-integer DBE passes, the other two asked
+        still: a reading's own neutral is not refused for being a radical.
     """
     _carbon, _hydrogen, dbe = effective_counts(dict(counts))
     if dbe < -1e-9:
         return TEST_DBE_NEGATIVE
-    if abs(dbe - round(dbe)) > 1e-9:
+    if not radicals and abs(dbe - round(dbe)) > 1e-9:
         return TEST_ODD_ELECTRON
     cap = counts.get("C", 0) + counts.get("Si", 0) + counts.get("N", 0) / 2.0 + 1.0
     if dbe > cap + 1e-9:
@@ -348,12 +354,15 @@ def valence_test(counts: Mapping[str, int]) -> str | None:
     return None
 
 
-def failed_test(counts: Mapping[str, int], element_ranges: str) -> str | None:
+def failed_test(
+    counts: Mapping[str, int], element_ranges: str, *, radicals: bool = False
+) -> str | None:
     """The first test of a plausible decomposition a neutral fails (§6.2).
 
     :param counts: The neutral's element counts, a count below zero kept.
     :param element_ranges: The run's element space, in the
         ``element_count_ranges`` grammar.
+    :param radicals: Whether a half-integer DBE passes (:func:`valence_test`).
     :return: The test's name (``TEST_*``), or None where it passes them all.
     """
     if any(count < 0 for count in counts.values()):
@@ -364,7 +373,7 @@ def failed_test(counts: Mapping[str, int], element_ranges: str) -> str | None:
     if any(element in CUSTOM_ELEMENTS for element in held):
         return TEST_LABELLED_ATOM
     # A labelled atom has failed above, so the counts are plain elements.
-    test = valence_test(held)
+    test = valence_test(held, radicals=radicals)
     if test is not None:
         return test
     nitrogen = held.get("N", 0)

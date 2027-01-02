@@ -282,6 +282,24 @@ def listed_in(listed: Iterable[str]) -> Iterator[None]:
 GRID_CARBON_FLOOR = 0
 
 
+# --- Perfluorocarboxylic acids -----------------------------------------------
+
+
+def perfluoro_acid(counts: Mapping[str, int]) -> bool:
+    """Whether a neutral is a perfluorocarboxylic acid, ``CnHF(2n-1)O2``.
+
+    A known series, trifluoroacetic acid up, and the one class the
+    identification level asks no confirmation of its fluorine count of (the
+    reference engine's ``cleanup._is_pfca``). A formula with any other element
+    is not of the series.
+
+    :param counts: The neutral's element counts.
+    """
+    carbons = counts.get("C", 0)
+    series = {"C": carbons, "H": 1, "F": 2 * carbons - 1, "O": 2}
+    return carbons >= 2 and {el: n for el, n in counts.items() if n} == series
+
+
 # --- The exemption rule ------------------------------------------------------
 
 #: A cap on the compound's composition: a reference list's name for the

@@ -148,11 +148,20 @@ as having one plausible structure (TFA, HSO4-) reads 2b, that structure named
 (5.8b). Otherwise levels 1 and 2 name a structure on a standard, MS/MS or a
 separation (5.8e, 5.8f).
 
+Since the step on peaky's scale (decision 40, MAS-1634) the engine's level
+follows that scale's rules instead ([`assignment_levels.md`](assignment_levels.md)),
+and some letters moved: an open split is 4c, and 4b is the neutral formula by
+exclusion. The engine reaches 3c where the reference lists hold one compound for
+a pinned formula, and 2c where the formula of a 4a permits one structure. It
+reads no class, no context tag and no cited one-structure mark. The sections
+below say "4b" and "2b" in the scale of 2026-11-17 where they tell what an
+earlier step built.
+
 ## 3. The three layers
 
 | Layer | What it is | Who writes it | What it carries | Level it can reach |
 |---|---|---|---|---|
-| **1 Composition** | a neutral formula and an ionization mechanism, with the isotopologue role | the engine (peak-centric), the matcher (targeted) | formula, ion formula, mechanism, tier, fit score, plausibility, P(correct), tie flag | 5 or 4 (5a, 5b, 4a, 4b); 3 with the run's own context (3a to 3d); 2b on a formula a cited list marks as having one plausible structure |
+| **1 Composition** | a neutral formula and an ionization mechanism, with the isotopologue role | the engine (peak-centric), the matcher (targeted) | formula, ion formula, mechanism, tier, fit score, plausibility, P(correct), tie flag | 5 or 4 (5b, 5a, 4c, 4b, 4a); 3c where the reference lists hold one compound for the formula; 2c where the formula permits one structure |
 | **2 Candidates** | the compounds that share the formula | reference lists at ingest; the user, on a target compound | InChIKey, InChI, SMILES, CAS, name, source, licence, list tags | none: a candidate is not a claim |
 | **3 Claim** | one candidate stated for one peak or anchor, with evidence | a person, through a verdict; later an MS/MS library match | the claimed InChIKey and name, the level, the evidence level, a note, who, when | 1 to 3 with a structure; 4, or 3b for a class, without |
 
@@ -161,21 +170,18 @@ Four rules hold the layers apart:
 1. **An identifier is never a claim.** On a target compound it says what the
    target stands for; on a reference row, what a list calls the formula. Both
    are layer 2, and both are shown as candidates, never as the answer.
-2. **Layer 1 names a structure tentatively from the run's own context, or
-   from a cited one-structure mark, and from nothing else.** A target match
-   raises nothing. A reference listing raises nothing, unless it is a
-   context list whose tags match the run's resolved context: then an
-   established neutral formula (4a) reads 3c, "consistent with" the
-   compounds the list names. A cited list's mark that a formula has only one
-   plausible structure (TFA, HSO4-) is chemistry data rather than a listing
-   (step 5.8b): on a 4a row it names that structure at 2b. Suspect screening
-   against a structure
-   database on exact mass and isotope pattern stays 4 or 5, whatever the list
-   calls the hit. Narrowed on 2026-11-17 (decision 38) from "layer 1 alone
-   never exceeds 4", which was written against the database hit and holds for
-   it.
+2. **Layer 1 names a structure tentatively by the scale's own rules, and from
+   nothing else.** A target match raises nothing. A reference listing raises
+   a formula whose split is pinned to 3c only where the lists together hold
+   exactly one compound for it and a list that may name it does. A 4a whose
+   formula permits a single structure reads 2c, by enumeration. Suspect
+   screening against a structure database on exact mass and isotope pattern
+   stays 4 or 5 wherever the formula has more than one compound. Before
+   MAS-1634 a context list whose tags matched the run's gave 3c, and a cited
+   one-structure mark 2b (decision 38 of 2026-11-17, which narrowed "layer 1
+   alone never exceeds 4").
 3. **A claim names a structure or it does not.** Without one it confirms the
-   formula reading (4a or 4b) or a class (3b, one MS/MS loss). With one it is
+   formula reading (4a or 4c) or a class (3b, one MS/MS loss). With one it is
    1 to 3 by its evidence.
 4. **The level a reader states** is the live claim's where there is one, else
    the engine's (MAS-73), else the formula floor.
@@ -270,13 +276,12 @@ in `context`, as an imported run names its engine today.
 
 ### 5.3 The engine's level and the floor
 
-The engine's level is the quality plan's step 5.8 and its sub-steps: 5b, 5a,
-4b or 4a from the shortlist's rivals and the molecule-reagent split, 3 from
-the run's context and channel (5.8b) and the batch (5.8c, 5.8d), 2b where a
-cited list marks the formula as having one plausible structure (5.8b), never
-1. It is read from evidence and not from the tier, so an assigned row can read 5a
-where a rival is left open. The classic matcher has no tier and no tie flag;
-its rows have no level today.
+The engine's level is derived by peaky's rules since MAS-1634
+([`assignment_levels.md`](assignment_levels.md)), which replaced the quality
+plan's step 5.8 and its sub-steps: 5b to 4a, 3c and 2c, never a code only a
+person's evidence covers (1, 2a, 2b, 3a, 3d). It is read from evidence and not
+from the tier, so an assigned row can read 5a where a competitor is left. The
+classic matcher has no tier and no tie flag; its rows have no level today.
 
 **Call for the plan owner:** whether the classic path derives a level of its
 own (5, or 4 where the isotope pattern matched) for the *Match compounds*
@@ -327,11 +332,25 @@ in the verdict's `evidence_detail` (a reference standard's line in
 | `pattern` | `split_pinned`, `split_open`; none sent reads open |
 | `reference_standard` | none; `independent_line` is `msms`, `separation` or `instrument` |
 
+**Version 3 (built: the level on peaky's scale, decision 40, MAS-1634).** The
+statements stay as version 2 asks them, and each is read against the level map
+of peaky's scale ([`assignment_levels.md`](assignment_levels.md)). A code no
+automatic rule gives (1, 2a, 2b, 3a, 3d) is stated only where the evidence
+covers one of the evidence sets the map names for it, and the claim records the
+set it cites (`context.claim.evidence_set`). Four statements move:
+
+| what the person states | version 2 | version 3 |
+|---|---|---|
+| a reference standard with no independent line | 2b | 3c |
+| `separation` | 2b | 3c |
+| `data_and_list` | 3a | 3c |
+| `split_open`, and a pattern that says nothing | 4b | 4c, the ion formula only |
+
 A reference standard is an authentic standard on this instrument with the
-same reagent chemistry: that is what the evidence level means under version 2,
+same reagent chemistry: that is what the evidence level means from version 2 on,
 so the form says it where the level is picked and the request carries no
 separate field for it. An MS/MS or orthogonal confirmation must say what it
-showed; a pattern one that says nothing states 4b, the split open, since the
+showed; a pattern one that says nothing states the split open, since the
 level assumes no split nobody said was pinned, and a client that predates the
 field still records the formula it confirmed. Each claim records, in
 `context.claim`, what was said (`evidence_detail`, `independent_line`), its
@@ -368,7 +387,8 @@ checked as they are written (`identification_level.engine_stated`), and the
 batch import refuses an `engine_level` of 1.
 
 A claim made under version 1 keeps its level, its version and no letter: the
-migration (`2989ee6e6bde`) backfills nothing.
+migration (`2989ee6e6bde`) backfills nothing. One made under version 2 keeps
+its level, its version and its letter.
 
 ### 5.5 MS/MS as evidence
 

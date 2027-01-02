@@ -367,18 +367,25 @@ def test_the_plausibility_floor_is_a_setter(monkeypatch):
 
 
 def test_a_refuted_cf2_ladder_is_a_setter():
-    # MAS-1708's fact on a fluorine row: a ladder a line refuted names the row,
-    # a list-named one too; a ladder nothing refuted, or none, does not.
-    def ladder(refuted_by, **more):
-        facts = {"peak_facts": {"cf2_ladder": {"refuted_by": refuted_by}}}
-        return _row("C5H9F3OSi", **facts, **more)
+    # MAS-1708's facts on a fluorine row: a ladder a line refuted names the row
+    # whose count is in doubt, a list-named one too; a ladder nothing refuted,
+    # or none, does not.
+    def ladder(refuted_by, formula="C6H10F4OSi", *, unconfirmed=True, **more):
+        facts = {
+            "fluorine": {"f": 4, "confirmed_by": [], "unconfirmed": unconfirmed},
+            "cf2_ladder": {"refuted_by": {"by": refuted_by} if refuted_by else None},
+        }
+        return _row(formula, peak_facts=facts, **more)
 
-    refuted = ladder("13C")
+    refuted = ladder("13c_line")
     assert tof_facts.setters_of(refuted, None) == ["refuted_fluorine_ladder"]
     listed = ladder("alias_twin", reference_identities=[{"name": "x"}])
     assert tof_facts.setters_of(listed, None) == ["refuted_fluorine_ladder"]
     assert tof_facts.setters_of(ladder(None), None) == []
-    assert tof_facts.setters_of(_row("C5H9F3OSi", peak_facts={}), None) == []
+    assert tof_facts.setters_of(_row("C6H10F4OSi", peak_facts={}), None) == []
+    # A count nothing doubts: a line confirms it, or it is an acid's.
+    assert tof_facts.setters_of(ladder("13c_line", unconfirmed=False), None) == []
+    assert tof_facts.setters_of(ladder("13c_line", "C4HF7O2"), None) == []
     reading = tof_facts.assigned_reading([refuted], None)
     assert (reading["assigned"], reading["setters"]) == (
         False,

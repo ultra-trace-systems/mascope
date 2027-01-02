@@ -206,7 +206,10 @@ from mascope_backend.api.new.peak_assignments.batch_untargeted import (
 from mascope_backend.api.new.peak_assignments.batch_water_ladder import (
     measure_batch_water_ladders,
 )
-from mascope_backend.api.new.peak_assignments.batch_window import record_batch_windows
+from mascope_backend.api.new.peak_assignments.batch_window import (
+    BATCH_WINDOWS,
+    record_batch_windows,
+)
 from mascope_backend.api.new.peak_assignments.config import (
     PEAK_ASSIGNMENT_ENGINE_VERSION,
     PeakAssignmentConfig,
@@ -217,6 +220,7 @@ from mascope_backend.api.new.peak_assignments.continuity import (
     recompute_batch_continuity,
 )
 from mascope_backend.api.new.peak_assignments.kept_measurement import KeptMeasurement
+from mascope_backend.api.new.peak_assignments.row_terms import LEVEL_SPACE_KEY
 from mascope_backend.api.new.peak_assignments.tof_facts import record_tof_test_set
 from mascope_backend.db import (
     BatchPeak,
@@ -408,18 +412,34 @@ async def _run_blends(call: StageCall) -> list[dict]:
 
 
 async def _run_level(call: StageCall) -> list[dict]:
-    """The identification level of every batch peak (``batch_level.py``), read
-    off the members' runs and the batch's isotope checks as the ledger serves
-    them: last, so every record it reads is the pass's. The batch's calibrated
-    windows and its instrument class with the TOF test set, facts the level
-    will read, are recorded first (``batch_window.py``, ``tof_facts.py``)."""
+    """The identification level of every batch peak (``batch_level.py``): each
+    reading one pooled pair, by peaky's rules from the batch's facts as the
+    ledger serves them; last, so every record it reads is the pass's. The
+    batch's calibrated windows with each peak's competitors and chains, and
+    its instrument class with the TOF test set, are recorded first
+    (``batch_window.py``, ``tof_facts.py``)."""
     windows = await record_batch_windows(
         call.sample_batch_id, batch_peak_run_id=call.batch_peak_run_id
     )
     tof = await record_tof_test_set(
         call.sample_batch_id, batch_peak_run_id=call.batch_peak_run_id
     )
-    return [windows, tof, await read_batch_levels(**_dependent(call))]
+    # The level reads the batch's instrument class, the ionization modes with
+    # no run window and each mode's level space, which the two records just
+    # written say: windows and spaces are stated per mode, one set each
+    # (MAS-1736).
+    recorded = (windows or {}).get("data") or {}
+    levels = await read_batch_levels(
+        **_dependent(call),
+        instrument=((tof or {}).get("data") or {}).get("instrument"),
+        no_window_modes=[
+            found.get("ionization_mode_id")
+            for found in recorded.get(BATCH_WINDOWS) or []
+            if found.get("no_window")
+        ],
+        level_spaces=recorded.get(LEVEL_SPACE_KEY),
+    )
+    return [windows, tof, levels]
 
 
 #: The stages, in order.

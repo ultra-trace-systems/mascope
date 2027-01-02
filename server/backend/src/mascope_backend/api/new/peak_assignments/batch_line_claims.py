@@ -14,7 +14,7 @@ and :func:`with_row_before`.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Collection, Iterable
 
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     ROLE_REAGENT,
@@ -55,7 +55,7 @@ def claim_lines(
     lines: Iterable[tuple[Any, Any]],
     own_row: Any,
     rows: dict[str, Any],
-    in_app_runs: set[str],
+    in_app_runs: Collection[str],
     *,
     stage: str,
     ion_formula: str,

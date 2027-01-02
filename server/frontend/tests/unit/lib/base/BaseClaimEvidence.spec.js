@@ -20,7 +20,7 @@ const choose = (wrapper, value) =>
   wrapper.findAll('input[type="radio"]').find((radio) => radio.attributes('value') === value)
 
 describe('BaseClaimEvidence', () => {
-  it('asks a standard for its independent line, none at first: 2b', () => {
+  it('asks a standard for its independent line, none at first: 3c', () => {
     const wrapper = mountPicker({ evidence: 'reference_standard' })
     expect(wrapper.text()).toContain('An authentic standard on this instrument')
     expect(said(wrapper)).toEqual({
@@ -29,7 +29,7 @@ describe('BaseClaimEvidence', () => {
       ready: true,
       problem: null
     })
-    expect(wrapper.text()).toContain('Level 2b. Would lift it: an independent line.')
+    expect(wrapper.text()).toContain('Level 3c. Would lift it: an independent line.')
   })
 
   it('takes a standard to level 1 with its line', async () => {
@@ -62,7 +62,7 @@ describe('BaseClaimEvidence', () => {
   it('starts a pattern at the split open, the server reading of none', async () => {
     const wrapper = mountPicker({ evidence: 'pattern' })
     expect(said(wrapper)).toMatchObject({ evidence_detail: 'split_open', ready: true })
-    expect(wrapper.text()).toContain('Level 4b')
+    expect(wrapper.text()).toContain('Level 4c')
     await choose(wrapper, 'split_pinned').trigger('change')
     expect(said(wrapper).evidence_detail).toBe('split_pinned')
     expect(wrapper.text()).toContain('Level 4a')

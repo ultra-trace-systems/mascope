@@ -285,7 +285,7 @@ from which records:
   "produced_with": {
     "mascope_version": "v1.13.0",
     "match_score_version": 1,
-    "peak_assignment_engine_version": "0.5.0"
+    "peak_assignment_engine_version": "0.6.0"
   },
   "inputs": {
     "dataset_id": "...",

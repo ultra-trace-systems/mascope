@@ -84,11 +84,10 @@ What a list declares:
   ([What the shipped chemistries calibrate on](import-files.md#what-the-shipped-chemistries-calibrate-on)).
 - **A one-structure mark** says a formula has one plausible structure in the
   chemistry the list covers, as the formulas of trifluoroacetic acid and
-  sulfuric acid have, and cites the work that says so. A row assigned a
-  marked formula at
+  sulfuric acid have, and cites the work that says so. No
   [identification level](../how-it-works/peak-assignment.md#identification-level)
-  4a states the structure at 2b, naming the list and the work. No shipped
-  list marks a formula today.
+  reads the mark: level 2c counts the structures a formula permits. No
+  shipped list marks a formula today.
 
 The lists are files in
 [`libraries/reference/src/mascope_reference/lists/`](https://github.com/ultra-trace-systems/mascope/tree/master/libraries/reference/src/mascope_reference/lists),
@@ -453,7 +452,7 @@ belongs to the whole list, and its species are neutral formulas:
     A marked species needs a `name`, and its formula is listed once in its
     list: an isomer beside it would say the formula has two. Mascope's own
     lists are checked for all three. A list you load yourself keeps a mark
-    that cites no DOI or ISBN, but no row states 2b from it.
+    that cites no DOI or ISBN.
 
 - **`tags`** come from a fixed vocabulary, whose one tag is `background`
   ([above](#the-lists-that-ship-with-mascope)). A tag is loaded with every

@@ -400,8 +400,10 @@ def prepare(ledger: pd.DataFrame, prefix: str, notation_by_id: dict) -> pd.DataF
             f"{prefix}_channels": ledger.get("corroboration_channels"),
             f"{prefix}_listing": ledger.get("reference_listing"),
             # The identification level the run stated (step 5.8); absent from
-            # a server or a run from before it.
+            # a server or a run from before it. Its line names the rule that
+            # holds a row below 4 first (MAS-1634, ``metrics.level_hold``).
             f"{prefix}_level": ledger.get("level"),
+            f"{prefix}_level_evidence": ledger.get("level_evidence"),
             # The level an importing engine stated itself, on its own scale
             # (MAS-1631): the reference's, which the card reads on the level,
             # and whether reading it from the row's provenance failed
@@ -1061,7 +1063,7 @@ def decoy_report(
             decoy_rows = assigned_rows(decoy_ledger)
             decoy = assigned_counts(decoy_rows)
             decoy.update(on_control_reagent(decoy_rows, control_ledger))
-            decoy.update(metrics.level_counts(decoy_ledger))
+            decoy.update(metrics.level_counts(decoy_ledger, odd_electron_neutral))
             decoy.update(metrics.tier_counts(decoy_ledger))
             if arm == "swap_adducts":
                 decoy.update(ion_split(decoy_rows, control_ledger))
@@ -1776,6 +1778,23 @@ def describe_target(target: dict | None) -> str:
     return f"{bound}, a reading" if target.get("reading") else bound
 
 
+def overview_target(card: dict, names: list[str], thresholds: dict, key: str) -> str:
+    """What the overview's target column states of a metric: its own target, or,
+    where it has none, each shown set's own. The marks say which sets a metric's
+    own target holds for, and where a set is held to one of its own."""
+    target = target_for(thresholds, key, None, None)
+    if target is None:
+        columns = card["columns"]
+        held = {
+            name: target_for(thresholds, key, name, columns[name].get("instrument"))
+            for name in names
+        }
+        named = [f"{name} {describe_target(one)}" for name, one in held.items() if one]
+        if named:
+            return ", ".join(named)
+    return describe_target(target)
+
+
 def unit_of(key: str) -> str:
     """A reading's unit: ``%``, ``count`` or ``ppm``."""
     if key.startswith("decoy "):
@@ -2149,9 +2168,7 @@ def card_markdown(card: dict, names: list[str] | None = None) -> str:
                 cells.append(cell)
             row = f"| {label_of(key)} | " + " | ".join(cells) + " |"
             if gate:
-                # The column states the metric's own target; the marks say which
-                # sets it holds for, and where a set is held to one of its own.
-                row += f" {describe_target(target_for(thresholds, key, None, None))} |"
+                row += f" {overview_target(card, names, thresholds, key)} |"
         lines.append(row)
     if metrics.SERIES_LIFTED_METRICS[0][0] in keys:
         lines += ["", SERIES_NOTE]
@@ -2334,6 +2351,7 @@ RULE_RECORD_COLUMNS = [
     "a_absent_lines",
     "a_unseparated",
     "a_series_anchor",
+    "a_level_5b_facts",
     "a_detail_failed",
 ]
 
@@ -2366,10 +2384,13 @@ def read_rule_records(
         ]
         return pd.DataFrame(records, columns=RULE_RECORD_COLUMNS), True
     provenance = read_provenance(client, sample_id, ids)
+    formulas = dict(
+        zip(ledger["peak_assignment_id"].astype(str), ledger["assigned_formula"])
+    )
     records = [
         {
             "a_assignment_id": row_id,
-            **metrics.provenance_columns(record),
+            **metrics.provenance_columns(record, formulas.get(row_id)),
             "a_detail_failed": record is None,
         }
         for row_id, record in provenance.items()

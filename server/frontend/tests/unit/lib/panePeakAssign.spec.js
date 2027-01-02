@@ -528,7 +528,7 @@ describe('PanePeakAssign batch checks', () => {
       /^Halogen lock: its 81Br line is at the exact spacing, and at the height expected for 1 bromine atom/
     )
     expect(line(wrapper).attributes('data-tooltip')).toMatch(
-      /These checks change no tier, but .* a stronger identification level\.$/
+      /These checks change no tier, but a missing 14N twin puts the batch peak at identification level 5b\.$/
     )
   })
 
@@ -2188,7 +2188,7 @@ describe('PanePeakAssign identification level', () => {
     const wrapper = await mountPane()
 
     expect(section(wrapper).find('.level-tag').attributes('data-level')).toBe('4a')
-    expect(section(wrapper).text()).toContain('neutral formula')
+    expect(section(wrapper).text()).toContain("molecule's formula, supported")
     const evidence = wrapper.find('[data-testid="level-evidence"]')
     expect(evidence.find('.level-key').text()).toBe('why')
     expect(evidence.find('.level-value').text()).toBe(M0.level_evidence)
@@ -2200,16 +2200,16 @@ describe('PanePeakAssign identification level', () => {
     expect(section(wrapper).find('.rivals-label').exists()).toBe(false)
   })
 
-  it("shows the batch's level beside the row's own where the batch moves it", async () => {
+  it("shows the batch's level beside the row's own where the two differ", async () => {
     focusedAssignment = { ...M0, level: '5a', level_evidence: 'one rival open' }
     detailRecord = {
       provenance: { identification_level: levelRecord({ level: '5a' }) },
       batch_level: {
         level: '4a',
-        evidence: "two rivals out: one by the batch's isotope checks",
+        evidence: 'the split is pinned; its own 13C count agrees over 12 files',
         lift: 'MS/MS',
-        stated: '5a',
         borrowed: true,
+        batch_peak_id: 'bp-1',
         batch_level: '4a'
       }
     }
@@ -2220,12 +2220,14 @@ describe('PanePeakAssign identification level', () => {
     expect(batch.find('.level-tag').attributes('data-level')).toBe('4a')
     expect(batch.text()).toContain("the batch's")
     expect(batch.find('[data-testid="level-batch-evidence"]').text()).toContain(
-      "two rivals out: one by the batch's isotope checks"
+      'the split is pinned; its own 13C count agrees over 12 files'
     )
-    expect(batch.find('.level-tag').attributes('data-tooltip')).toContain("the row's run stated 5a")
+    expect(batch.find('.level-tag').attributes('data-tooltip')).toContain(
+      "the row's own level reads this sample alone"
+    )
   })
 
-  it('shows no batch level where the batch moves nothing', async () => {
+  it('shows no batch level where the two agree', async () => {
     focusedAssignment = M0
     detailRecord = { provenance: { identification_level: levelRecord() }, batch_level: null }
     const wrapper = await mountPane()

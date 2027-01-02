@@ -300,7 +300,7 @@ class TestTheRowsFacts:
 
 
 class TestTheReadings:
-    def test_only_plausible_nh4_readings_and_the_committed_one_are_read(self):
+    def test_the_nh4_readings_a_level_may_hold_and_the_committed_one_are_read(self):
         split = {
             "readings": [
                 {"mechanism": "[M+NH4]+", "formula": "A", "plausible": True},
@@ -313,9 +313,24 @@ class TestTheReadings:
                 },
                 {"mechanism": "[M+H]+", "formula": "D", "plausible": True},
                 {"mechanism": "[M+NH4]+", "formula": None, "plausible": True},
+                # Refused by the search grid's elements alone: the level's
+                # space may hold them, so the gate reads it. A valence test's
+                # failure is no reading in any space.
+                {
+                    "mechanism": "[M+NH4]+",
+                    "formula": "E",
+                    "plausible": False,
+                    "fails": "element_space",
+                },
+                {
+                    "mechanism": "[M+NH4]+",
+                    "formula": "F",
+                    "plausible": False,
+                    "fails": "senior_cap",
+                },
             ]
         }
-        assert nh4_readings(split) == [("A", False), ("C", True)]
+        assert nh4_readings(split) == [("A", False), ("C", True), ("E", False)]
         assert nh4_readings(None) == []
 
     def test_protection_names_each_kind_and_its_channel(self):
@@ -494,6 +509,7 @@ async def test_the_level_stage_records_the_amine_facts_after_the_split():
         shortlist=None,
         searched_mechanisms=[],
         instrument_type="orbi",
+        instrument_class=None,
         resolved_profile=resolved(),
         lines=None,
         tiering={},

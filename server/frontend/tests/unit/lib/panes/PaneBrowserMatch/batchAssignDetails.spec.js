@@ -102,8 +102,22 @@ const OUTCOMES = {
     },
     {
       status: 'success',
-      message: 'Read the identification level of 90 batch peaks: ...',
-      data: { anchors_read: 90, lifted: 6, refuted: 1 }
+      message: "Read the identification level of 90 batch peaks on peaky's rules: ...",
+      // Nothing at 5 counts, and neither does a bucket, which is no level.
+      data: {
+        anchors_read: 90,
+        levels: {
+          '2c': 1,
+          '3c': 2,
+          '4a': 20,
+          '4b': 9,
+          '4c': 8,
+          '5a': 40,
+          '5b': 4,
+          reagent: 5,
+          NA: 1
+        }
+      }
     }
   ]
 }
@@ -442,9 +456,7 @@ describe('BatchAssignDetails checklist', () => {
     expect(result('continuity')).toBe('12 pairs graded, 2 unstable')
     expect(result('batch_checks')).toBe('Nothing was checked')
     expect(result('blends')).toBe('consensus recomputed for 120 batch peaks')
-    expect(result('level')).toBe(
-      "90 batch peaks given a level, 6 lifted and 1 refuted by the batch's isotope checks"
-    )
+    expect(result('level')).toBe('40 of 90 batch peaks at level 4 or above')
   })
 })
 
@@ -962,13 +974,16 @@ describe('batchPass helpers', () => {
 
   it('reads the level line off the level stage’s last step', () => {
     const level = (outcomes) => stageResult({ stage: 'level', outcomes })
-    expect(level(OUTCOMES.level)).toBe(
-      "90 batch peaks given a level, 6 lifted and 1 refuted by the batch's isotope checks"
-    )
+    expect(level(OUTCOMES.level)).toBe('40 of 90 batch peaks at level 4 or above')
     // Without the counts, the levels' own message stands in, not the windows'.
     expect(
       level([OUTCOMES.level[0], OUTCOMES.level[1], { message: 'Nothing was read: ...', data: {} }])
     ).toBe('Nothing was read')
+    // A pass from before the levels were counted says what it read.
+    const older = { anchors_read: 90, lifted: 3, refuted: 2 }
+    expect(level([{ message: 'Read the level of 90 batch peaks: ...', data: older }])).toBe(
+      'Read the level of 90 batch peaks'
+    )
   })
 
   it('counts tiers without isotope lines, and signs the change', () => {

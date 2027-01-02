@@ -2,8 +2,8 @@
 
 The facts behind two 5a ceilings of the identification level on peaky's
 scale (``docs/dev/assignment_levels.md``, "The fact map"; peaky's contract
-§4 and §2.7 at ``v0.11.0b1``). Recorded with no verdict: nothing reads them
-yet, and the level that will (MAS-1634) applies the rules.
+§4 and §2.7 at ``v0.11.0b1``). Recorded with no verdict: what the level and
+the setters read of them is the one rule of :func:`read_fluorine`.
 
 **Fluorine** (:data:`FLUORINE`, on every committed monoisotopic row whose
 neutral carries fluorine). 19F has no isotope line, so no line confirms a
@@ -15,8 +15,8 @@ adduct does not bring), and whether the count is *unconfirmed*: at least
 definition (peaky's ``cleanup.demote_unconfirmed_fluorine``). A line counts
 where the run committed it as the row's own and it follows its owner
 (``peak_facts.follows_its_owner``). Peaky spares a perfluorocarboxylic acid
-the flag; that is a rule of the level, and the fact records the formula's
-count as it is.
+the flag; the fact records the formula's count as it is, and the rule below
+spares it.
 
 **The CF2 ladder** (:data:`CF2_LADDER`, on a row whose ion carries fluorine,
 where the run read the sample's peaks). What a spectrum can show for
@@ -36,14 +36,26 @@ one spectrum, so the file's calibration offset cancels. Peaky's
   its own 13C line (:func:`c13_test`);
 - it *lifts* the refusal where nothing refutes it, and is *full* where
   :data:`LADDER_MIN_COMMITTED` members (the row included) are committed and no
-  15N alias is left untested. A ladder that lifts and is not full is the
-  contract's pair fact ``f_ladder_lift``.
+  15N alias is left untested.
+
+**What the level reads of the two** (:func:`read_fluorine`, peaky's
+``cleanup.demote_unconfirmed_fluorine`` and the fluorine rule of its tiers).
+A count is *refused* where it is unconfirmed and the neutral is no
+perfluorocarboxylic acid (``formula_shape.perfluoro_acid``):
+
+- a refused count no ladder lifts is *unconfirmed*, 5a at most;
+- a ladder that lifts and is not full holds the reading at 5a, the contract's
+  pair fact ``f_ladder_lift``: a refused count's, and a partly fluorinated
+  neutral's (two hydrogens or more) with no isotope line of its own;
+- a refused count whose ladder a line refutes is rejected, 5b. On any other
+  reading a refuted ladder says nothing: its fluorine was not in doubt.
 
 **The lowconf pair fact** (:func:`lowconf_fact`). Peaky's ceiling reads its
 own engine confidence, Low or Suspect in every file. Decision MAS-1710 (2A)
 reads Mascope's evidence (fit x plausibility) in its place: a pair whose
 evidence is under :data:`LOWCONF_EVIDENCE` in every sample. The constant is
-the level's own copy of today's candidate band, not read from the tier.
+the score at which peaky's grade turns from Low to Good (decision MAS-1937),
+not Mascope's candidate band, and nothing of the tier's is read.
 
 :func:`pair_facts` pools the members' facts of one batch peak, as the
 contract pools a pair's rows over its files: the batch level stage records it
@@ -54,6 +66,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from mascope_backend.api.new.peak_assignments.line_reading import (
@@ -69,6 +82,7 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
 )
 from mascope_backend.api.new.peak_assignments.row_terms import ROLE_M0
 from mascope_tools.composition.custom_elements import label_purity
+from mascope_tools.composition.formula_shape import perfluoro_acid
 from mascope_tools.composition.utils import parse_composition
 
 
@@ -79,6 +93,12 @@ CF2_LADDER = "cf2_ladder"
 #: The fewest fluorines an unconfirmed count is flagged at (peaky's
 #: ``cleanup.F_DEMOTE_MIN``).
 UNCONFIRMED_F_MIN = 4
+
+#: The fewest hydrogens of a partly fluorinated neutral. Peaky's rule
+#: (``tiers.F_H_COHERENCE``) also asks for under two fluorines a hydrogen, which
+#: decides nothing here: a neutral with more holds four or more, so its count
+#: is refused or a line of its own confirms it.
+PARTLY_H_MIN = 2
 
 #: The heavy line that confirms each element, by the element.
 CONFIRMING_LINES = {"S": "34S", "Cl": "37Cl", "Br": "81Br"}
@@ -119,9 +139,13 @@ ALIAS_NAME = "C2F3 -> H2^NO4"
 D_15N = 15.00010889888 - 14.00307400443
 ALIAS_TWIN_BAND = (0.5, 5.0)
 
-#: The level's own copy of today's candidate band: a pair whose evidence is
-#: under it in every sample is the lowconf pair fact (MAS-1710, 2A).
-LOWCONF_EVIDENCE = 0.45
+#: The low-confidence bar: a pair whose evidence is under it in every sample
+#: is the lowconf pair fact (MAS-1710, 2A). It is the score at which peaky's
+#: grade turns from Low to Good (``PassConfig.tau_good`` at ``v0.11.0b1``,
+#: decision MAS-1937), not Mascope's candidate band (0.45): the contract's
+#: ceiling holds a pair graded Low or Suspect in every file, and a file at
+#: Good lifts it. The one place the bar is stated; the level's rules import it.
+LOWCONF_EVIDENCE = 0.80
 
 #: What refuted a ladder, as its fact names it.
 REFUTED_BY_ALIAS = "alias_twin"
@@ -129,6 +153,10 @@ REFUTED_BY_13C = "13c_line"
 
 #: The key of the pooled record on a batch peak's level record.
 PAIR_FACTS = "pair_facts"
+
+#: The fact a row's own isotope lines are read off: ``isotope_line_facts.
+#: ISOTOPE_LINES``, whose module reads this one's through the competitors.
+_ISOTOPE_LINES = "isotope_lines"
 
 
 # --- compositions ------------------------------------------------------------
@@ -493,6 +521,85 @@ def record_fluorine_facts(
         record_fact(row, CF2_LADDER, ladder)
 
 
+# --- what the level reads of them --------------------------------------------
+
+
+@dataclass(frozen=True)
+class FluorineReading:
+    """What a reading's recorded fluorine says of its level (module docstring).
+
+    :ivar unconfirmed: A refused count no ladder lifts: 5a at most.
+    :ivar held: A ladder that lifts the reading and is not full: 5a at most.
+    :ivar refuted_by: What refutes a refused count's ladder, 5b, or empty.
+    """
+
+    unconfirmed: bool = False
+    held: bool = False
+    refuted_by: str = ""
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _own_line(facts: Mapping[str, Any]) -> bool:
+    """Whether an isotope line of the row's own stands, the adduct's included:
+    a line that confirms the count, or any in band in its file's line tests."""
+    source = _mapping(_mapping(facts.get(_ISOTOPE_LINES)).get("source"))
+    return bool(
+        _mapping(facts.get(FLUORINE)).get("confirmed_by")
+        or _mapping(source.get("matched")).get("lines")
+    )
+
+
+def read_fluorine(formula: Any, facts: Mapping[str, Any] | None) -> FluorineReading:
+    """What a committed row's recorded fluorine says of its level: the one
+    place the facts turn into the rule (module docstring).
+
+    :param formula: The row's neutral.
+    :param facts: Its facts record (``provenance.peak_facts``).
+    """
+    facts = _mapping(facts)
+    counts = _counts(formula)
+    ladder = _mapping(facts.get(CF2_LADDER))
+    refused = bool(
+        _mapping(facts.get(FLUORINE)).get("unconfirmed")
+    ) and not perfluoro_acid(counts)
+    partly = bool(counts.get("F")) and counts.get("H", 0) >= PARTLY_H_MIN
+    lifts = bool(ladder.get("lifts"))
+    return FluorineReading(
+        unconfirmed=refused and not lifts,
+        held=lifts
+        and not ladder.get("full")
+        and (refused or (partly and not _own_line(facts))),
+        refuted_by=str(_mapping(ladder.get("refuted_by")).get("by") or "")
+        if refused
+        else "",
+    )
+
+
+def read_pooled_fluorine(formula: Any, pooled: Any) -> FluorineReading:
+    """What a batch peak's pooled fluorine says of its level: each of
+    :func:`read_fluorine`'s three where a sample's row says it, as the contract
+    pools a pair's rows over its files.
+
+    :param formula: The batch peak's neutral.
+    :param pooled: The fluorine of its pooled facts (:func:`pair_facts`).
+    """
+    pooled = _mapping(pooled)
+    refused = (
+        set()
+        if perfluoro_acid(_counts(formula))
+        else set(pooled.get("unconfirmed_in") or [])
+    )
+    refuted = refused & set(pooled.get("ladder_refuted_in") or [])
+    return FluorineReading(
+        unconfirmed=bool(refused - set(pooled.get("ladder_lifts_in") or [])),
+        held=bool(pooled.get("f_ladder_lift")),
+        refuted_by="refuted" if refuted else "",
+    )
+
+
 # --- a pair over its samples -------------------------------------------------
 
 
@@ -521,17 +628,21 @@ def lowconf_fact(evidence_by_sample: Mapping[str, float | None]) -> dict | None:
     }
 
 
-def pair_facts(members: Mapping[str, Mapping[str, Any] | None]) -> dict | None:
+def pair_facts(
+    members: Mapping[str, Mapping[str, Any] | None], formula: Any
+) -> dict | None:
     """A batch peak's reading pooled over the members that commit it.
 
     :param members: Each member's sample, and the row's facts record
         (``provenance.peak_facts``) and evidence, as ``{"facts": ...,
         "evidence": ...}``; None or a missing facts record where its run
         recorded none.
+    :param formula: The neutral they commit.
     :return: The lowconf fact, and where any member carries one, the
         fluorine facts by sample: where the count is unconfirmed, where a
         ladder lifts, is full, or is refuted, and ``f_ladder_lift`` where one
-        lifts and is not full; None for no member.
+        that is not full holds a sample's row (:func:`read_fluorine`, which
+        reads the row's own lines too); None for no member.
     """
     if not members:
         return None
@@ -548,6 +659,7 @@ def pair_facts(members: Mapping[str, Mapping[str, Any] | None]) -> dict | None:
         "not_recorded_in": [],
     }
     count = None
+    held = False
     for sample in sorted(members):
         facts = (members[sample] or {}).get("facts")
         if not isinstance(facts, dict):
@@ -555,6 +667,7 @@ def pair_facts(members: Mapping[str, Mapping[str, Any] | None]) -> dict | None:
             continue
         fact = facts.get(FLUORINE)
         ladder = facts.get(CF2_LADDER)
+        held = held or read_fluorine(formula, facts).held
         if isinstance(fact, dict):
             count = fact.get("f", count)
             if fact.get("unconfirmed"):
@@ -567,13 +680,7 @@ def pair_facts(members: Mapping[str, Mapping[str, Any] | None]) -> dict | None:
             if ladder.get("refuted_by"):
                 fluorine["ladder_refuted_in"].append(sample)
     if count is not None:
-        pooled[FLUORINE] = {
-            "f": count,
-            **fluorine,
-            "f_ladder_lift": bool(
-                set(fluorine["ladder_lifts_in"]) - set(fluorine["ladder_full_in"])
-            ),
-        }
+        pooled[FLUORINE] = {"f": count, **fluorine, "f_ladder_lift": held}
     return pooled
 
 
@@ -584,12 +691,15 @@ __all__ = [
     "PAIR_FACTS",
     "PEAK_FACTS",
     "UNCONFIRMED_F_MIN",
+    "FluorineReading",
     "alias_twin",
     "c13_test",
     "fluorine_fact",
     "ladder_fact",
     "lowconf_fact",
     "pair_facts",
+    "read_fluorine",
+    "read_pooled_fluorine",
     "record_fluorine_facts",
     "window_ppm",
 ]

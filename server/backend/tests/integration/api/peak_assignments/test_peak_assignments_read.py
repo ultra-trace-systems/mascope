@@ -458,12 +458,13 @@ async def test_the_rows_rule_records_are_served_on_the_ledger(
     guest_client, pa_test_data, async_session_factory
 ):
     """What the gate card reads of every committed row - the tier reasons'
-    rules, the mass gate's corroboration, the absent envelope lines and the
-    unseparated peak - comes off the paged ledger, not one detail read a row
-    (#3134); the detail row carries the same values beside its provenance."""
+    rules, the mass gate's corroboration, the absent envelope lines, the
+    unseparated peak and the 5b rules its facts name - comes off the paged
+    ledger, not one detail read a row (#3134); the detail row carries the same
+    values beside its provenance."""
     run_id = pa_test_data["completed_run_id"]
     sample_id = pa_test_data["sample_item_id"]
-    row_id = gen_id(32)
+    row_id, acid_id = gen_id(32), gen_id(32)
     provenance = {
         "evidence": 0.6,
         "tier_reasons": [
@@ -479,22 +480,32 @@ async def test_the_rows_rule_records_are_served_on_the_ledger(
         },
         "peak_separation": {"separated": False},
         "cross_channel": {"channels": ["dep"], "separated_through": []},
+        "peak_facts": {
+            "fluorine": {"f": 7, "confirmed_by": [], "unconfirmed": True},
+            "cf2_ladder": {"refuted_by": {"by": "13c_line"}},
+        },
     }
     async with async_session_factory() as session:
-        session.add(
+        # The same records on an acid of the perfluoro series, whose fluorine
+        # no rule doubts: what the facts name reads the row's formula.
+        session.add_all(
             PeakAssignment(
-                peak_assignment_id=row_id,
+                peak_assignment_id=one,
                 peak_assignment_run_id=run_id,
                 sample_item_id=sample_id,
-                sample_peak_id="peak-rules",
+                sample_peak_id=peak,
                 sample_peak_mz=444.4,
                 sample_peak_intensity=10.0,
                 role="M0",
-                assigned_formula="C9H8O4",
+                assigned_formula=formula,
                 source="untargeted",
                 fit_score=0.6,
                 tier="candidate",
                 provenance=provenance,
+            )
+            for one, peak, formula in (
+                (row_id, "peak-rules", "C6H8F7NO2"),
+                (acid_id, "peak-acid", "C4HF7O2"),
             )
         )
         await session.commit()
@@ -503,6 +514,7 @@ async def test_the_rows_rule_records_are_served_on_the_ledger(
         "mass_gate_corroborated": False,
         "envelope_absent_lines": 1,
         "peak_unseparated": True,
+        "level_5b_facts": ["refuted_cf2_ladder"],
     }
     try:
         listing = await guest_client.get(f"/api/peak-assignments/sample/{sample_id}")
@@ -513,17 +525,23 @@ async def test_the_rows_rule_records_are_served_on_the_ledger(
         assert {key: by_peak["peak-3"][key] for key in expected} == dict.fromkeys(
             expected
         )
+        assert by_peak["peak-acid"]["level_5b_facts"] == []
 
-        detail = await guest_client.get(
-            f"/api/peak-assignments/sample/{sample_id}/assignment/{row_id}"
-        )
-        (record,) = detail.json()["data"]
-        assert {key: record[key] for key in expected} == expected
+        for one, named in ((row_id, expected["level_5b_facts"]), (acid_id, [])):
+            detail = await guest_client.get(
+                f"/api/peak-assignments/sample/{sample_id}/assignment/{one}"
+            )
+            (record,) = detail.json()["data"]
+            assert {key: record[key] for key in expected} == {
+                **expected,
+                "level_5b_facts": named,
+            }
     finally:
         async with async_session_factory() as session:
-            row = await session.get(PeakAssignment, row_id)
-            if row is not None:
-                await session.delete(row)
+            for one in (row_id, acid_id):
+                row = await session.get(PeakAssignment, one)
+                if row is not None:
+                    await session.delete(row)
             await session.commit()
 
 
@@ -586,9 +604,14 @@ async def test_the_rows_identification_level_is_served_and_filtered(
         assert [row["sample_peak_id"] for row in filtered.json()["data"]] == [
             "peak-level"
         ]
+        # A bucket filters as a level does (MAS-1634): no row here reads NA.
+        bucket = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}", params={"level": "NA"}
+        )
+        assert (bucket.status_code, bucket.json()["data"]) == (200, [])
         # A level outside the scale is a 422 naming the accepted ones.
         refused = await guest_client.get(
-            f"/api/peak-assignments/sample/{sample_id}", params={"level": "4c"}
+            f"/api/peak-assignments/sample/{sample_id}", params={"level": "4d"}
         )
         assert refused.status_code == 422
 

@@ -45,21 +45,33 @@ AssignmentRole = Literal["M0", "iso_child", "reagent", "artifact", "unassigned"]
 # ...or the artifact pre-pass, which says the same about the instrument: the
 # peak is ringing around a very intense neighbour rather than a species.
 AssignmentSource = Literal["database", "untargeted", "manual", "reagent", "artifact"]
-# The identification level's scale, shared with the reference engine (decision
-# 38 of the assignment quality plan; ``identification_level.LEVELS``):
-# Schymanski's numbers with a letter for the kind of evidence. Typed so a level
-# outside the scale - on the ledger's filter or on an import - is a 422 naming
-# the accepted values.
+# The identification level's scale, peaky's (decision 40, MAS-1634;
+# ``level_scale.LEVEL_ORDER``): Schymanski's numbers with a letter, and the
+# scale's two buckets a row's level column may hold. Typed so a level outside
+# the scale - on the ledger's filter - is a 422 naming the accepted values.
 IdentificationLevel = Literal[
-    "1", "2a", "2b", "3a", "3b", "3c", "3d", "4a", "4b", "5a", "5b"
+    "1",
+    "2a",
+    "2b",
+    "2c",
+    "3a",
+    "3b",
+    "3c",
+    "3d",
+    "4a",
+    "4b",
+    "4c",
+    "5a",
+    "5b",
+    "reagent",
+    "NA",
 ]
 # The scale an importing engine states its own level on: the reference
 # engine's, scale 0.13 (peaky's `docs/EVIDENCE_LEVELS.md` at its hand-over tag
-# v0.11.0b1). Its codes are Mascope's and two it lacks, 2c (the formula permits
-# one structure) and 4c (the ion's formula only), and its two buckets, which
-# are no level: `reagent`, a reagent ion, and `NA`, not assessed on the
-# instrument class. Taken verbatim, never translated onto Mascope's scale
-# (MAS-1631): the store keeps what the engine said.
+# v0.11.0b1), Mascope's own since MAS-1634: its codes and its two buckets,
+# which are no level: `reagent`, a reagent ion, and `NA`, not assessed on the
+# instrument class. Taken verbatim (MAS-1631): the store keeps what the engine
+# said.
 SharedScaleLevel = Literal[
     "1",
     "2a",

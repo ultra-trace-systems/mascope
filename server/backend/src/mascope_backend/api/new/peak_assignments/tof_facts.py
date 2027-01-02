@@ -21,8 +21,9 @@ at ``v0.11.0b1``, sections 1.2 and 1.3; ``docs/dev/assignment_levels.md``,
   members, its window and its mono ion's z in it, ``tof_off_window``,
   ``tof_below_span``, ``tof_above_span`` and ``tof_extrapolated``; its
   nominal lines as a TOF reads them; for an Si reading, the chain it sits
-  on; the HNO3 twins among its decompositions; and whether it was read
-  through an acid-cluster channel (ion-only). The consensus keeps the record
+  on; the HNO3 twins among its decompositions, which its split holds beside
+  the members' own; and whether it was read through an acid-cluster channel
+  (ion-only). The consensus keeps the record
   while it names that reading (``batch_peaks.compute_consensus``).
 
 "Assigned" on the silicon chain is decision MAS-1710's 1C: a member
@@ -32,12 +33,12 @@ evidence and the plausibility are the ones the member's run stored, graded in
 its windows, as the lowconf fact reads them. The setters are asked here as the decision lists them: the plausibility floor,
 ``oxygen_lattice``, ``carbon_free`` and ``oxygen_free_cluster`` (each spared
 as ``formula_shape.exempt`` spares it), the mass gate's z past
-``mass_gate.BELOW_ASSIGNABILITY_Z``, and a CF2 ladder MAS-1708's fact records
-as refuted on a fluorine row (``fluorine_facts``). The z and the ladder are
-facts of the spectrum, asked of a list-named row too.
+``mass_gate.BELOW_ASSIGNABILITY_Z``, and a refused fluorine count whose CF2
+ladder a line refutes (``fluorine_facts.read_fluorine``). The z and the ladder
+are facts of the spectrum, asked of a list-named row too.
 
-Nothing reads any of it yet (MAS-1634 will), and it moves no member, tier or
-level.
+The identification level reads it (``level_inputs``, ``batch_level``), and it
+moves no member or tier.
 """
 
 from __future__ import annotations
@@ -58,7 +59,11 @@ from mascope_backend.api.new.peak_assignments.batch_stage_records import (
 )
 from mascope_backend.api.new.peak_assignments.batch_window import reads_a_formula
 from mascope_backend.api.new.peak_assignments.calibrated_window import _exact_mz
-from mascope_backend.api.new.peak_assignments.fluorine_facts import CF2_LADDER
+from mascope_backend.api.new.peak_assignments.fluorine_facts import (
+    CF2_LADDER,
+    FLUORINE,
+    read_fluorine,
+)
 from mascope_backend.api.new.peak_assignments.mass_gate import (
     BELOW_ASSIGNABILITY_Z,
     is_committed,
@@ -357,9 +362,7 @@ def setters_of(row: Mapping[str, Any], notation: Optional[str]) -> list[str]:
             named.append(SETTER_MASS_Z)
     except (TypeError, ValueError):
         pass
-    facts = provenance.get(PEAK_FACTS)
-    ladder = (facts if isinstance(facts, dict) else {}).get(CF2_LADDER)
-    if isinstance(ladder, dict) and ladder.get("refuted_by"):
+    if read_fluorine(formula, provenance.get(PEAK_FACTS)).refuted_by:
         named.append(SETTER_REFUTED_LADDER)
     return named
 
@@ -591,9 +594,9 @@ async def _load(sample_batch_id: str):
 async def _member_rows(ids: Iterable[str]) -> dict[str, dict]:
     """The member rows by id, with the parts of their provenance the
     evidence, the setters and the split read (the evidence and the
-    plausibility its run stored, its split record, what refuted its CF2
-    ladder, the mass gate's z and the row's, the lists that name it), not the
-    whole of it."""
+    plausibility its run stored, its split record, its fluorine count and what
+    refuted its CF2 ladder, the mass gate's z and the row's, the lists that
+    name it), not the whole of it."""
     wanted = sorted({i for i in ids if i})
     provenance = PeakAssignment.provenance
     rows: dict[str, dict] = {}
@@ -608,6 +611,7 @@ async def _member_rows(ids: Iterable[str]) -> dict[str, dict]:
                     PeakAssignment.ionization_mechanism_id,
                     PeakAssignment.fit_score,
                     provenance[PEAK_FACTS][SPLIT].label("split"),
+                    provenance[PEAK_FACTS][FLUORINE].label("fluorine"),
                     provenance[PEAK_FACTS][CF2_LADDER]["refuted_by"].label("refuted"),
                     provenance["mass_gate"]["mass_z"].label("gate_z"),
                     provenance["mass_z"].label("mass_z"),
@@ -620,7 +624,7 @@ async def _member_rows(ids: Iterable[str]) -> dict[str, dict]:
             )
             for row in found.mappings():
                 row = dict(row)
-                refuted = row.pop("refuted")
+                fluorine, refuted = row.pop("fluorine"), row.pop("refuted")
                 kept: dict = {
                     PEAK_FACTS: {SPLIT: row.pop("split")},
                     "mass_z": row.pop("mass_z"),
@@ -631,6 +635,8 @@ async def _member_rows(ids: Iterable[str]) -> dict[str, dict]:
                 gate_z = row.pop("gate_z")
                 if gate_z is not None:
                     kept["mass_gate"] = {"mass_z": gate_z}
+                if fluorine is not None:
+                    kept[PEAK_FACTS][FLUORINE] = fluorine
                 if refuted is not None:
                     kept[PEAK_FACTS][CF2_LADDER] = {"refuted_by": refuted}
                 rows[row["peak_assignment_id"]] = {**row, "provenance": kept}

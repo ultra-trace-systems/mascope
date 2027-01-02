@@ -193,8 +193,87 @@ class TestTheSpaces:
         )
         assert level.verdict(counts_of("C8HF15O2"), "C8HF15O2") == (IN, None)
         assert level.verdict(counts_of("C8HF15O2")) == (OUT, "element_space")
-        # Its count tests still hold.
-        assert level.verdict(counts_of("C8H2F15O2"), "C8H2F15O2")[0] == OUT
+
+    @pytest.mark.parametrize(
+        ("formula", "test"),
+        [
+            ("C2H10O", "dbe_negative"),
+            ("C2O2P2", "senior_cap"),
+            ("CH4O7", "oxygen_cap"),
+        ],
+    )
+    def test_a_curated_formula_passes_the_valence_tests_and_the_oxygen_cap(
+        self, formula, test
+    ):
+        # A list names what no rule of a molecule's shape refuses.
+        listed, _ = build_spaces(
+            BASE, WINDOWS_OF_AIR, families=[], opened=[], curated=[formula]
+        )
+        assert listed.verdict(counts_of(formula), formula) == (IN, None)
+        plain, _ = build_spaces(BASE, WINDOWS_OF_AIR, families=[], opened=[])
+        assert plain.verdict(counts_of(formula), formula) == (OUT, test)
+        # Of counts that are not a molecule's nothing is a name.
+        assert listed.verdict({}, formula) == (OUT, "empty")
+        assert listed.verdict({"^N": 1, "H": 3}, formula) == (OUT, "labelled_atom")
+
+    def test_a_list_makes_no_radical_another_ions_neutral(self):
+        # No radical is a rival to a molecule, named by a list or not
+        # (MAS-1465): a listed one is in the space as the reading levelled.
+        listed, _ = build_spaces(
+            BASE, WINDOWS_OF_AIR, families=[], opened=[], curated=["HO2", "C6H4ClO"]
+        )
+        for radical in ("HO2", "C6H4ClO"):
+            asked = counts_of(radical)
+            assert listed.verdict(asked, radical) == (OUT, "odd_electron")
+            assert listed.verdict(asked, radical, committed=True) == (IN, None)
+
+    def test_a_committed_radical_is_refused_for_no_odd_electron(self):
+        # One no list names, which the formula search chose (MAS-1710, 3A).
+        level, _ = build_spaces(BASE, WINDOWS_OF_AIR, families=[], opened=[])
+        for radical in ("C10H17O5", "HO2", "NO3"):
+            asked = counts_of(radical)
+            assert level.verdict(asked, radical, committed=True) == (IN, None)
+            assert level.admits(asked, radical, committed=True)
+            # As another ion's or a split's neutral it is no molecule.
+            assert level.verdict(asked, radical) == (OUT, "odd_electron")
+
+    @pytest.mark.parametrize(
+        ("formula", "test"),
+        [
+            ("C2H9O", "dbe_negative"),
+            ("C2HO2P2", "senior_cap"),
+            ("CH3O7", "oxygen_cap"),
+            ("C6H4ClO", "element_space"),
+        ],
+    )
+    def test_a_committed_radical_is_asked_every_other_test(self, formula, test):
+        level, _ = build_spaces(BASE, WINDOWS_OF_AIR, families=[], opened=[])
+        verdict = level.verdict(counts_of(formula), formula, committed=True)
+        assert verdict == (OUT, test)
+        windows = level.verdict(counts_of("C4H7O7"), "C4H7O7", committed=True)
+        assert windows == (WINDOWS, ["O/C"])
+
+    def test_an_ion_another_channel_reads_a_plausible_neutral_off_is_reached(self):
+        base = P.resolve_element_ranges(P.BR, AIR)
+        level, _ = build_spaces(
+            base, WINDOWS_OF_AIR, families=["Br"], opened=["Br"], curated=["HO2"]
+        )
+        # Bromoacetate's bromide cluster, committed as a radical through Br2-.
+        channels = ["[M+Br]-", "[M-H]-"]
+        assert level.reaches("C2H3Br2O2-", channels)
+        assert not level.reaches("C2H3Br2O2-", ["[M+Br2]-"])
+        # A neutral outside the windows is none the space proposes (H/C 0.2),
+        # but for a listed one ...
+        assert not level.reaches("C10HO2-", ["[M-H]-"])
+        listed, _ = build_spaces(
+            base, WINDOWS_OF_AIR, families=[], opened=[], curated=["C10H2O2"]
+        )
+        assert listed.reaches("C10HO2-", ["[M-H]-"])
+        # ... and a listed radical is still no closed-shell neutral (§6.2).
+        assert not level.reaches("HBrO2-", ["[M+Br]-"])
+        # The ion-only channels, one nobody can read, and no ion read nothing.
+        assert not level.reaches("C6H6O2-", ["[M]-.", "", None, "nonsense"])
+        assert not level.reaches(None, channels)
 
     def test_the_space_widens_to_admit_a_committed_neutral_outside_a_window(self):
         level, _ = build_spaces(BASE, WINDOWS_OF_AIR, families=[], opened=[])
@@ -213,7 +292,16 @@ class TestTheSpaces:
         widened, record = level.widened(counts_of("C6H5ClO"))
         assert record["raised"] == {"Cl": [0, 1]}
         assert widened.admits(counts_of("C7H7ClO"))
-        assert level.widened(counts_of("C10H17O5")) is None
+        # No widening gives a neutral back the hydrogens it cannot bond.
+        assert level.widened(counts_of("C2H10O")) is None
+
+    def test_the_space_widens_to_a_committed_radical_and_admits_no_other(self):
+        level, _ = build_spaces(BASE, WINDOWS_OF_AIR, families=[], opened=[])
+        widened, record = level.widened(counts_of("C6H4ClO"))
+        assert record["raised"] == {"Cl": [0, 1]}
+        assert widened.admits(counts_of("C6H5ClO"))
+        assert not widened.admits(counts_of("C6H4ClO"))
+        assert level.widened(counts_of("C2H9O")) is None
 
     def test_the_boxes_are_each_profile_no_other_holds(self):
         level, shadow = build_spaces(BASE, WINDOWS_OF_AIR, families=["F"], opened=["F"])

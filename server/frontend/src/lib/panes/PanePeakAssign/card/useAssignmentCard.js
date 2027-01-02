@@ -1540,11 +1540,11 @@ export function useAssignmentCard({ showSearch }) {
       unlisted: engine ? unlistedRivalsLine(record?.rivals_unlisted, rivals.length) : null
     }
   })
-  // The batch's level beside the row's own, where the batch's isotope checks
-  // move it (step 5.8c): the row's own rivals read under its batch peak's halogen
-  // lock, stamped lines and label twin, marked as the batch's, as a batch-level
-  // verdict that reaches a sample is. Only beside the engine's level: a claim
-  // states the level a reader is shown in place of both.
+  // The batch's level beside the row's own, where the two differ: the row's own
+  // reads this sample alone, its batch peak's every sample together. Marked as
+  // the batch's, as a batch-level verdict that reaches a sample is. Only beside
+  // the engine's level: a claim states the level a reader is shown in place of
+  // both.
   const batchLevel = computed(() => {
     if (!identificationLevel.value || identificationLevel.value.source !== 'engine') return null
     return borrowedLevelOf(focusedDetail.value?.batch_level ?? null)

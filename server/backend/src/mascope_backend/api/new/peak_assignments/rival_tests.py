@@ -518,8 +518,7 @@ def judge_rivals(
     out, recorded as the row's fact (:data:`peak_facts.RIVALS`).
 
     A reading of another ion's isotope line is asked by mass and channel
-    alone, here and by the batch's isotope checks (``batch_level``), and says
-    so (``monoisotopic``). Recorded only on a row that carries its facts
+    alone, and says so (``monoisotopic``). Recorded only on a row that carries its facts
     (:data:`peak_facts.PEAK_FACTS`): a row from before them reads its other
     facts off its tier reasons, which a record of its rivals alone would hide.
 

@@ -192,9 +192,10 @@ class BatchPeaksResource(BaseResource):
                  and absent from a server that predates it),
                  ``level``, ``level_evidence``, ``level_lift`` and
                  ``identification_level`` (the batch peak's own
-                 identification level, read off its members' runs and the
-                 batch's isotope checks by the pass's *Identification
-                 level* stage, its two lines and its whole record; null
+                 identification level, read by the pass's *Identification
+                 level* stage of its members' runs pooled as one reading,
+                 with the facts only a batch has, its two lines and its
+                 whole record; null
                  where none stands for the consensus, on an earlier run's
                  ledger, and absent from a server that predates them),
                  ``series`` (the
@@ -385,11 +386,15 @@ class BatchPeaksResource(BaseResource):
                  ``run`` or ``batch``; null where no level is carried, and
                  absent from a server that predates it), ``batch_level``, ``batch_level_evidence``
                  and ``batch_level_lift`` (the anchor's own identification
-                 level, which the pass's *Identification level* stage read
-                 off its members' runs and the batch's isotope checks, with
-                 its two lines, repeated on each member as the consensus is;
+                 level, which the pass's *Identification level* stage reads
+                 by peaky's rules off the batch's pooled records, with its
+                 two lines, repeated on each member as the consensus is;
                  null where none stands for the consensus, and absent from a
-                 server that predates them), ``owner_batch_peak_id``, and
+                 server that predates them), ``batch_ion_only_why``,
+                 ``batch_fact_kind`` and ``batch_fact_family`` (on a 4c why
+                 it reads the ion only, on a 4a or above its facts' kinds and
+                 families; null where none, and absent from a server that
+                 predates them), ``owner_batch_peak_id``, and
                  ``stamped_isotopologue_of`` and ``stamp_source``: where a
                  *Stamp isotopologues* run stamped the member as a diagnostic
                  isotopologue (15N, 18O, 34S, 29Si, 30Si, 37Cl or 81Br) of
@@ -778,7 +783,8 @@ class BatchPeaksResource(BaseResource):
         ``engine_claim`` (free text, up to 1024 characters: an evidence level,
         the rule that decided) and ``engine_level`` (the identification level
         the engine stated, in the scale the engines share: ``5a``, ``5b``,
-        ``4a``, ``4b``, ``3a`` to ``3d``, ``2a`` or ``2b``; anything else is
+        ``4a`` to ``4c``, ``3a`` to ``3d`` or ``2a`` to ``2c``, or one of its
+        buckets, ``reagent`` or ``NA``; anything else is
         refused, ``1`` included, since level 1 is a confirmed structure, a
         person's claim in review). They are kept on the batch peak the row landed
         on, beside the consensus tier the server derives, wherever the

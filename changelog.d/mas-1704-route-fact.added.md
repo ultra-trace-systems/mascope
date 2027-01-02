@@ -8,5 +8,5 @@
   and why a neutral reads no such fact (an N or Br neutral, a committed
   formate alias, a labelled nitrate reagent, another reagent's cluster such
   as iodide, whose routes and shared files are still recorded, a positive
-  TOF). No level or tier reads it yet, and the co-variation shown in the
-  ledger is unchanged.
+  TOF). The batch's identification level reads it. No tier does, and the
+  co-variation shown in the ledger is unchanged.

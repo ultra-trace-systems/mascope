@@ -232,6 +232,25 @@ class TestTheWithdrawal:
         )
         assert not restore_row(curated)
 
+    def test_a_rows_level_of_an_older_scale_is_kept_apart(self):
+        # The claim is older than peaky's scale, and its withdrawal is not.
+        def put_back(**scale):
+            record = {"level": "4b", "evidence": "the split is open", **scale}
+            before = {"level": "4b", "provenance": {"identification_level": record}}
+            row = SimpleNamespace(
+                level="5a", source="database", provenance={ROW_BEFORE_KEY: before}
+            )
+            assert restore_row(row)
+            return row, record
+
+        row, record = put_back()
+        assert row.level is None
+        assert row.provenance["identification_level_before"] == record
+        assert row.provenance["identification_level"]["level"] is None
+        row, record = put_back(rules_version=10)
+        assert row.level == "4b"
+        assert row.provenance == {"identification_level": record}
+
 
 class TestTheJudging:
     def test_every_monoisotopic_reading_is_proposed_together(self):

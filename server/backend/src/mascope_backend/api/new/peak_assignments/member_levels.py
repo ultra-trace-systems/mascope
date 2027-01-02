@@ -49,7 +49,7 @@ from mascope_backend.api.new.peak_assignments.confidence_served import (
 )
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
-    is_level,
+    is_stated,
     level_lines,
 )
 from mascope_backend.api.new.peak_assignments.level_codes import LEVEL_FIELDS
@@ -75,6 +75,11 @@ LEVEL_CODES: dict[str, int] = {
     "4b": 9,
     "5a": 10,
     "5b": 11,
+    # Peaky's scale (MAS-1634): its two codes Mascope lacked, and its buckets.
+    "2c": 12,
+    "4c": 13,
+    "reagent": 14,
+    "NA": 15,
 }
 LEVEL_NAMES: dict[int, str] = {code: level for level, code in LEVEL_CODES.items()}
 
@@ -129,7 +134,7 @@ def member_level(
         (:data:`RUN_COLUMNS`).
     """
     if run_row is not None:
-        stated = is_level(run_row.level)
+        stated = is_stated(run_row.level)
         lines = level_lines({IDENTIFICATION_LEVEL: run_row.level_block})
         return StatedLevel(
             formula=run_row.assigned_formula,
@@ -350,7 +355,7 @@ async def count_member_levels(
             if formula is None or formula != anchor.consensus_formula:
                 continue
             level = LEVEL_NAMES.get(member_code)
-        if is_level(level):
+        if is_stated(level):
             found = counts[batch_peak_id]
             found[level] = found.get(level, 0) + int(count)
     return counts

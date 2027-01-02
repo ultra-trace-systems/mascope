@@ -1,1017 +1,1338 @@
-"""The batch's identification level (step 5.8c, ``batch_level.py``).
+"""The batch's level: each batch peak's reading one pooled pair (MAS-1634).
 
-Each lift on a member's record, the refutation, the facts read only while the
-record they came from stands, the batch peak's level over its members (3b and
-2b kept), and the per-sample overlay.
+``batch_level`` reads a batch peak's records into peaky's rules: its window
+record's competitors and chains, its batch checks' vetoes, its route fact,
+its TOF test set, and the pair facts pooled over its members (the line tests,
+the series line test, lowconf and fluorine, the split, the amine facts); it
+iterates the series exclusion with the anchors the pass reads to a fixed
+point, and lays the urea cluster-partner rule over the converged levels.
 """
 
 from __future__ import annotations
 
+import copy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
+from mascope_backend.api.new.peak_assignments import level_competitors
+from mascope_backend.api.new.peak_assignments import level_scale as scale
 from mascope_backend.api.new.peak_assignments.batch_level import (
-    BY_LINE,
-    BY_LOCK,
-    BY_STAMP,
-    BY_TWIN,
-    RECORD_LINES,
-    RECORD_LOCK,
-    BatchFacts,
+    BatchContext,
     MemberLevel,
-    batch_level,
+    batch_context,
     batch_level_fields,
     batch_level_record_of,
+    batch_pair,
+    fact_records,
     level_columns,
     levels_outcome,
-    overlay,
-    read_facts,
     read_levels,
     row_batch_level,
+    series_out,
     standing_batch_level_record,
-    still_read,
 )
-from mascope_backend.api.new.peak_assignments.batch_peaks import (
-    BATCH_LEVEL_KEY,
-    compute_consensus,
+from mascope_backend.api.new.peak_assignments.level_rules import (
+    FINAL_RUN,
+    Options,
+    decide,
 )
-from mascope_backend.api.new.peak_assignments.batch_staleness import (
-    STAGE_OF_KEY,
-    BatchStage,
-)
-from mascope_backend.api.new.peak_assignments.engine import GRID_RIVALS
-from mascope_backend.api.new.peak_assignments.fluorine_facts import PAIR_FACTS
-from mascope_backend.api.new.peak_assignments.identification_level import (
-    LIFT_4A,
-    LIFT_PAST_CAP_UNMEASURED,
-    LIFT_RIVALS_UNMEASURED,
-    LIFT_RIVALS_UNMEASURED_BEFORE,
-    LIFT_UNSCORED,
-    SPLIT,
-    LevelContext,
-    level_of,
-)
-from mascope_backend.api.new.peak_assignments.rival_set import RIVAL_SET
-from mascope_backend.api.new.peak_assignments.tiering import PREDICTED_ENVELOPE
+from mascope_backend.api.new.peak_assignments.split_facts import record_splits
+from mascope_tools.composition import amine_gate, profiles
+from mascope_tools.composition.level_space import _ion_of, counts_of
+from mascope_tools.composition.utils import parse_ionization
 
 
-FORMULA = "C6H5BrO"
-ION = "C6H4BrO-"
-MECH = "im-mh"
-#: A rival of the bromophenol reading that holds no bromine, and one that does.
-NO_BR = ("C4H9N2O3P", "C4H8N2O3P-")
-WITH_BR = ("C5H4BrN", "C5H3BrN-")
+ORBITRAP = BatchContext(instrument={"class": "orbitrap", "assessed": True})
 
 
-def reading(**extra) -> dict:
-    return {
-        "formula": FORMULA,
-        "ion_formula": ION,
-        "ionization_mechanism_id": MECH,
-        **extra,
-    }
+def reading_entry(formula, mechanism, *, committed=False, plausible=True, **more):
+    out = {"mechanism": mechanism, "formula": formula, "plausible": plausible}
+    if committed:
+        out["committed"] = True
+    out.update(more)
+    return out
 
 
-def open_rival(formula: str, ion: str | None, **extra) -> dict:
-    return {
+def anchor(
+    peak_id="bp-1",
+    formula="C10H16O4",
+    ion="C10H16NO7-",
+    mechanism="m-no3",
+    *,
+    competitors=None,
+    chains=None,
+    vetoes=None,
+    route=None,
+    tof=None,
+    mode="mode-neg",
+) -> SimpleNamespace:
+    reads = {
         "formula": formula,
         "ion_formula": ion,
-        "record": "rival_set",
-        "fit": 0.88,
-        "test": "open",
-        "detail": "its fit at the run's width is within the tie margin",
-        "held_by": ["plausibility"],
-        **extra,
+        "ionization_mechanism_id": mechanism,
     }
-
-
-def five_a(*rivals: dict, split: str = "4a", **extra) -> dict:
-    """A run's record at 5a over a measured shortlist, with its split."""
-    return {
-        "level": "5a",
-        "evidence": "rivals left open",
-        "lift": "exclude them",
-        "facts": [{"fact": "shortlist", "record": "rival_set"}],
-        "rivals": [
-            {"formula": "C7H7O2", "ion_formula": "C7H6O2-", "test": "mass"},
-            *rivals,
-        ],
-        SPLIT: {
-            "level": split,
-            "evidence": f"the split reads {split}",
-            "lift": LIFT_4A if split == "4a" else "settle the split",
-            "fact": {"fact": "split", "record": "cross_channel"},
-        },
-        **extra,
+    provenance = {
+        "calibrated_window": {
+            **reads,
+            "pooled_mz": 262.08,
+            "z": 0.4,
+            "inside": True,
+            "competitors": {
+                "competitors": competitors or [],
+                "competitors_total": len(competitors or []),
+                "not_counted": [],
+                "kept_out": [],
+            },
+            "series_chains": chains or {"chains": [], "competitors": []},
+        }
     }
-
-
-def lock(run: str = "run-1", **extra) -> dict:
-    return {
-        "element": "Br",
-        "label": "81Br",
-        "batch_peak_id": "bp-line",
-        "holds": 9,
-        "judged": 10,
-        "verdict": "locked",
-        "stamping_run_id": run,
-        **extra,
-    }
-
-
-def stamping(*entries: dict, run: str = "run-1", **extra) -> dict:
-    return {**reading(), "batch_peak_run_id": run, "predicted": list(entries), **extra}
-
-
-def line(label: str, *, stamped: bool = True, peak: str = "bp-line") -> dict:
-    return {
-        "label": label,
-        "batch_peak_id": peak,
-        "stamped": stamped,
-        "holds": 8,
-        "judged": 10,
-    }
-
-
-def anchor(peak_id: str = "bp-1", **provenance) -> SimpleNamespace:
+    if vetoes is not None:
+        provenance["batch_checks"] = {**reads, "vetoes": vetoes}
+    if route is not None:
+        provenance["route_fact"] = {
+            "formula": formula,
+            "ionization_mechanism_id": mechanism,
+            **route,
+        }
+    if tof is not None:
+        provenance["tof_test_set"] = {**reads, "pooled_mz": 262.08, **tof}
     return SimpleNamespace(
         batch_peak_id=peak_id,
-        consensus_formula=provenance.pop("formula", FORMULA),
-        consensus_ion_formula=provenance.pop("ion", ION),
-        ionization_mechanism_id=provenance.pop("mechanism", MECH),
+        consensus_formula=formula,
+        consensus_ion_formula=ion,
+        ionization_mechanism_id=mechanism,
+        ionization_mode_id=mode,
         consensus_role=None,
         isotopologue_of=None,
         provenance=provenance,
     )
 
 
-def locked_anchor(run: str = "run-1", stamped_run: str = "run-1") -> SimpleNamespace:
-    """A bromine parent whose 81Br line the stamping stamped and the checks
-    locked, the lock read off stamping run ``run``."""
-    return anchor(
-        batch_checks=reading(batch_peak_run_id="run-2", halogen_lock=lock(run)),
-        diagnostic_isotopologues=stamping(line("81Br"), run=stamped_run),
-    )
-
-
-LOCK = BatchFacts(lock={**lock(), "batch_peak_run_id": "run-2"})
-
-
-def run_record(*rivals: tuple, tof: bool = False, quiet: bool = False) -> dict:
-    """The bromophenol row's record as its run states it
-    (``identification_level.level_of``), ``rivals`` measured in the tie;
-    ``quiet``, its isotope lines under the file's detectability threshold."""
-    row = {
-        "peak_assignment_id": "pa-1",
-        "assigned_formula": FORMULA,
-        "ion_formula": ION,
-        "role": "M0",
-        "tier": "assigned",
-        "source": "database",
-        "fit_score": 0.9,
-        "ionization_mechanism_id": MECH,
-        "sample_peak_id": "p-1",
-        "sample_peak_intensity": 1000.0,
-        "mz_error_ppm": 0.0,
-        "owner_peak_assignment_id": None,
-        "alternatives": None,
-        "provenance": {
-            "cross_channel": {"channels": ["[M-H]-"]},
-            "plausibility": 1.0,
-            GRID_RIVALS: {"fit_score": 0.9, "added": 0, "rivals": []},
-            RIVAL_SET: {
-                "fit_score": 0.9,
-                "rivals": [
-                    {
-                        "formula": formula,
-                        "ion_formula": ion,
-                        "fit_score": 0.88,
-                        "mz_error_ppm": 0.1,
-                        "monoisotopic": True,
-                    }
-                    for formula, ion in rivals
-                ],
-                "rivals_unlisted": 0,
-            },
+def record(channel="[M+NO3]-", readings=None, **pooled) -> dict:
+    split = {
+        "ion": "C10H16NO7-",
+        "channel": channel,
+        "grid": ["[M+NO3]-", "[M-H]-"],
+        "readings": readings
+        or [
+            reading_entry("C10H16O4", channel, committed=True),
+            reading_entry("C10H17NO7", "[M-H]-", plausible=False, fails="senior_cap"),
+        ],
+        "locked": [],
+        "space": {"profile": "NO3"},
+    }
+    base_pooled = {
+        "isotope_lines": {
+            "nmin": 3,
+            "a": [],
+            "b": [],
+            "matched": {"neutral": [], "adduct": [], "lines": []},
+            "excluded": [],
+            "contradicted": False,
         },
     }
-    if quiet:
-        row["provenance"][PREDICTED_ENVELOPE] = {"lines": []}
-    context = LevelContext(
-        neutral_channels={}, notation_by_id={MECH: "[M-H]-"}, tof=tof
+    base_pooled.update(pooled)
+    return {"split_facts": split, "pair_facts": base_pooled}
+
+
+def members(n=3, **changes) -> list[MemberLevel]:
+    out = []
+    for k in range(n):
+        values = dict(
+            sample_item_id=f"s-{k}",
+            level="4b",
+            record=None,
+            ion_formula="C10H16NO7-",
+            intensity=1000.0 * (k + 1),
+            facts={"formula_structures": {"count": None}},
+            evidence=0.9,
+            plausibility=0.9,
+            mass_z=0.5,
+        )
+        values.update(changes)
+        out.append(MemberLevel(**values))
+    return out
+
+
+def level(peak, rec, ctx=ORBITRAP, held=None):
+    pair, _ = batch_pair(peak, held or members(), rec, ctx)
+    return decide(pair)
+
+
+# --- the pooled pair ----------------------------------------------------------------
+
+
+def test_a_batch_peak_with_its_facts_reads_by_peakys_rules():
+    assert level(anchor(), record()).level == scale.LEVEL_4B
+
+
+def test_a_batch_not_assessed_reads_na():
+    ctx = BatchContext(
+        instrument={"class": "tof", "assessed": False, "reason": "no_tof_axis"}
     )
-    return level_of(row, [], context)
+    result = level(anchor(), record(), ctx)
+    assert result.level == scale.NOT_ASSESSED
+    assert "no fitted mass axis" in result.evidence
 
 
-class TestTheHalogenLock:
-    def test_it_puts_out_the_rivals_without_its_halogen_5a_to_4(self):
-        record = overlay(five_a(open_rival(*NO_BR)), ION, LOCK)
-
-        assert record["level"] == "4a"
-        assert record["stated"] == "5a"
-        assert record["moved_by"] == [BY_LOCK]
-        [kept, out] = record["rivals"]
-        assert kept["test"] == "mass"
-        assert out["test"] == "isotopes"
-        assert out["record"] == RECORD_LOCK
-        assert "held_by" not in out
-        assert "81Br line is stamped in 9 of 10 samples" in out["detail"]
-        assert "carries no bromine" in out["detail"]
-        assert record["evidence"].startswith(
-            "two rivals out: one by mass, one by the batch's isotope checks"
-        )
-        assert record["evidence"].endswith("the split reads 4a")
-        assert record["lift"] == LIFT_4A
-        assert {"fact": "isotopes", "record": RECORD_LOCK, "detail": NO_BR[0]} in (
-            record["facts"]
-        )
-        assert SPLIT not in record
-
-    def test_the_letter_of_4_is_the_split_its_run_read(self):
-        record = overlay(five_a(open_rival(*NO_BR), split="4b"), ION, LOCK)
-
-        assert record["level"] == "4b"
-        assert record["lift"] == "settle the split"
-
-    def test_a_rival_holding_the_halogen_stays_open(self):
-        record = overlay(five_a(open_rival(*NO_BR), open_rival(*WITH_BR)), ION, LOCK)
-
-        assert record["level"] == "5a"
-        assert record["evidence"].startswith("one rival left open: C5H4BrN")
-        tests = {entry["formula"]: entry["test"] for entry in record["rivals"]}
-        assert tests == {"C7H7O2": "mass", NO_BR[0]: "isotopes", WITH_BR[0]: "open"}
-
-    @pytest.mark.parametrize(
-        "kind, test",
-        [
-            ("orbitrap", ": an isotope line one of them cannot make"),
-            ("tof", ": a heavy-isotope twin one of them cannot make"),
-            ("quiet", ""),
-        ],
+def test_a_mode_with_no_run_window_states_no_level_on_its_own_pairs():
+    # The windows are stated per ionization mode (MAS-1736): a pair of the
+    # mode with none states no level, the other mode's pairs read theirs.
+    ctx = BatchContext(
+        instrument={"class": "orbitrap", "assessed": True},
+        no_window_modes=frozenset({"mode-pos"}),
     )
-    def test_its_lift_asks_only_of_the_rivals_left_open(self, kind, test):
-        own = run_record(NO_BR, WITH_BR, tof=kind == "tof", quiet=kind == "quiet")
-        assert f"exclude {NO_BR[0]}, {WITH_BR[0]}{test}" in own["lift"]
+    result = level(anchor(mode="mode-pos"), record(), ctx)
+    assert result.level is None
+    assert "ionization mode" in result.evidence
+    assert level(anchor(mode="mode-neg"), record(), ctx).level == scale.LEVEL_4B
 
-        record = overlay(own, ION, LOCK)
 
-        assert record["level"] == "5a"
-        assert record["lift"] == own["lift"].replace(
-            f"exclude {NO_BR[0]}, {WITH_BR[0]}", f"exclude {WITH_BR[0]}"
-        )
+def test_a_batch_veto_rejects_the_pair():
+    vetoes = {"iso_veto": [{"check": "REQ", "record": "required_line"}]}
+    result = level(anchor(vetoes=vetoes), record())
+    assert result.level == scale.LEVEL_5B
+    assert result.rejected_by == ("contradicted_required_line_absent",)
 
-    def test_its_lift_names_the_first_three_left_open_as_its_run_names_them(self):
-        brominated = [(f"C{n}H4BrN", f"C{n}H3BrN-") for n in (5, 6, 7)]
-        own = run_record(NO_BR, *brominated)
-        listed = [rival["formula"] for rival in own["rivals"]]
-        assert NO_BR[0] in listed[:3]
-        assert own["lift"].startswith(f"exclude {', '.join(listed[:3])}:")
 
-        record = overlay(own, ION, LOCK)
+def test_a_label_veto_rejects_the_pair():
+    vetoes = {"label_veto": [{"state": "excess", "record": "label_line"}]}
+    result = level(anchor(vetoes=vetoes), record())
+    assert result.rejected_by == ("contradicted_label_twin",)
 
-        left = [formula for formula in listed if formula != NO_BR[0]]
-        assert record["lift"].startswith(f"exclude {', '.join(left)}:")
 
-    def test_its_lift_names_no_rival_its_run_put_out(self):
-        by_mass = {**open_rival("C8H9NO4", "C8H8NO4-"), "test": "mass"}
-        own = five_a(
-            by_mass,
-            open_rival(*NO_BR),
-            open_rival(*WITH_BR),
-            lift=f"exclude {NO_BR[0]}, {WITH_BR[0]}: an isotope line",
-        )
+def test_any_members_mass_z_past_six_rejects_the_pair():
+    held = members() + members(1, sample_item_id="s-9", mass_z=-6.8)
+    assert level(anchor(), record(), held=held).level == scale.LEVEL_5B
 
-        record = overlay(own, ION, LOCK)
 
-        assert record["lift"] == f"exclude {WITH_BR[0]}: an isotope line"
+def test_evidence_under_the_bar_in_every_sample_caps_at_5a():
+    result = level(anchor(), record(), held=members(evidence=0.79))
+    assert result.level == scale.LEVEL_5A
+    assert result.ceilings == ("low_confidence",)
 
-    # The parts on the rivals the row does not list, in the words of a run
-    # from before MAS-1364 and of one since: the batch tests none of them.
-    @pytest.mark.parametrize(
-        "unlisted",
-        [
-            "measure the rivals past the stored shortlist",
-            LIFT_PAST_CAP_UNMEASURED,
-            "score the formula search's candidates past its limit",
-            LIFT_UNSCORED,
-            f"{LIFT_PAST_CAP_UNMEASURED}; {LIFT_UNSCORED}",
-        ],
+
+def test_one_sample_at_the_bar_lifts_the_pair():
+    held = members(evidence=0.79) + members(1, sample_item_id="s-9", evidence=0.80)
+    assert level(anchor(), record(), held=held).level == scale.LEVEL_4B
+
+
+def test_a_samples_best_member_answers_for_it():
+    # Two members of one sample: the one with the more evidence stands.
+    held = members(1, evidence=0.85) + members(1, evidence=0.3)
+    assert level(anchor(), record(), held=held).level == scale.LEVEL_4B
+
+
+def test_a_lowconf_fact_stored_at_another_bar_is_not_read():
+    # A record made at 0.45 has a pair at 0.6 lifted: the level asks the
+    # members' evidence again, against this build's bar.
+    at_045 = {"under": 0.45, "every_sample_under": False, "lifted_by": ["s-0"]}
+    held = members(evidence=0.6)
+    assert level(anchor(), record(lowconf=at_045), held=held).level == scale.LEVEL_5A
+    at_090 = {"under": 0.90, "every_sample_under": True, "lifted_by": []}
+    held = members(evidence=0.85)
+    assert level(anchor(), record(lowconf=at_090), held=held).level == scale.LEVEL_4B
+
+
+def fluorinated(formula, *facts_by_sample) -> tuple[SimpleNamespace, dict, list]:
+    """A deprotonated fluorine neutral's batch peak, its members' rows with
+    these facts, and the record the batch pools of them."""
+    ion = _ion_of(counts_of(formula), parse_ionization("[M-H]-"))[0]
+    peak = anchor(formula=formula, ion=ion, mechanism="m-h")
+    held = [
+        member
+        for k, found in enumerate(facts_by_sample)
+        for member in members(1, sample_item_id=f"s-{k}", ion_formula=ion, facts=found)
+    ]
+    rec = record(
+        channel="[M-H]-", readings=[reading_entry(formula, "[M-H]-", committed=True)]
     )
-    def test_its_lift_keeps_what_it_asks_of_the_rivals_the_row_does_not_list(
-        self, unlisted
-    ):
-        own = five_a(
-            open_rival(*NO_BR),
-            rivals_unlisted=2,
-            lift=f"exclude {NO_BR[0]}: an isotope line; {unlisted}",
-        )
-
-        record = overlay(own, ION, LOCK)
-
-        assert record["lift"] == unlisted
-
-    # A member's lift is read as its run stored it: a run from before MAS-1336
-    # asked to "measure the shortlist", one since says the rivals were not.
-    @pytest.mark.parametrize(
-        "unmeasured", [LIFT_RIVALS_UNMEASURED, LIFT_RIVALS_UNMEASURED_BEFORE]
-    )
-    def test_its_lift_asks_for_the_shortlist_while_an_unmeasured_rival_is_open(
-        self, unmeasured
-    ):
-        unmeasured_br = {
-            "formula": WITH_BR[0],
-            "ion_formula": WITH_BR[1],
-            "test": "open",
-        }
-        unmeasured_no_br = {**unmeasured_br, "formula": "C7H8O3", "ion_formula": None}
-        # The run names its measured open rivals, its unmeasured ones not.
-        lift = unmeasured + "; exclude {}: an isotope line"
-
-        kept = overlay(
-            five_a(open_rival(*NO_BR), unmeasured_br, lift=lift.format(NO_BR[0])),
-            ION,
-            LOCK,
-        )
-        gone = overlay(
-            five_a(
-                open_rival(*NO_BR),
-                unmeasured_no_br,
-                open_rival(*WITH_BR),
-                lift=lift.format(f"{NO_BR[0]}, {WITH_BR[0]}"),
-            ),
-            ION,
-            LOCK,
-        )
-
-        assert kept["lift"] == unmeasured
-        assert gone["level"] == "5a"
-        assert gone["lift"] == f"exclude {WITH_BR[0]}: an isotope line"
-
-    def test_its_lift_keeps_the_rivals_past_the_shortlist_once_the_listed_are_out(
-        self,
-    ):
-        # The two "not measured" parts are two sets of rivals: the batch can
-        # put out the listed one, never the ones the row does not list.
-        unmeasured = {"formula": "C7H8O3", "ion_formula": None, "test": "open"}
-        record = overlay(
-            five_a(
-                open_rival(*NO_BR),
-                unmeasured,
-                rivals_unlisted=1,
-                lift=f"{LIFT_RIVALS_UNMEASURED}; exclude {NO_BR[0]}: an isotope "
-                f"line; {LIFT_PAST_CAP_UNMEASURED}",
-            ),
-            ION,
-            LOCK,
-        )
-
-        assert record["level"] == "5a"
-        assert record["lift"] == LIFT_PAST_CAP_UNMEASURED
-
-    def test_it_puts_out_nothing_where_every_open_rival_holds_it(self):
-        assert overlay(five_a(open_rival(*WITH_BR)), ION, LOCK) is None
-
-    def test_a_rival_of_the_ion_read_off_its_neutral_where_it_names_no_ion(self):
-        record = overlay(five_a(open_rival(NO_BR[0], None)), ION, LOCK)
-
-        assert record["level"] == "4a"
-
-    def test_a_rival_reading_another_ions_line_is_not_asked(self):
-        rival = open_rival(*NO_BR, monoisotopic=False)
-
-        assert overlay(five_a(rival), ION, LOCK) is None
-
-    def test_a_rival_the_row_does_not_list_holds_it_at_5a(self):
-        record = overlay(five_a(open_rival(*NO_BR), rivals_unlisted=2), ION, LOCK)
-
-        assert record["level"] == "5a"
-        assert "two rivals not listed, not tested" in record["evidence"]
-
-    def test_a_tied_rival_it_does_not_list_is_not_said_to_be_untested(self):
-        own = five_a(open_rival(*NO_BR), rivals_unlisted=3, rivals_unlisted_tied=2)
-
-        record = overlay(own, ION, LOCK)
-
-        assert record["level"] == "5a"
-        assert (
-            "two rivals not listed, within the tie margin of the reading's fit; "
-            "one rival not listed, not tested"
-        ) in record["evidence"]
-
-    def test_tied_rivals_alone_are_never_said_to_be_untested(self):
-        own = five_a(open_rival(*NO_BR), rivals_unlisted=2, rivals_unlisted_tied=2)
-
-        record = overlay(own, ION, LOCK)
-
-        assert record["level"] == "5a"
-        assert "two rivals not listed, within the tie margin" in record["evidence"]
-        assert "not tested" not in record["evidence"]
-
-    def test_a_row_whose_shortlist_was_not_measured_is_not_lifted(self):
-        unmeasured = {"level": "5a", "evidence": "rivals not measured", "rivals": []}
-
-        assert overlay(unmeasured, ION, LOCK) is None
-
-    def test_a_row_whose_run_recorded_no_split_stays_at_5a(self):
-        record = five_a(open_rival(*NO_BR), lift=f"exclude {NO_BR[0]}: a line")
-        record.pop(SPLIT)
-
-        lifted = overlay(record, ION, LOCK)
-
-        assert lifted["level"] == "5a"
-        assert "did not record the split" in lifted["evidence"]
-        assert lifted["lift"] == "assign the sample again, so its run records the split"
-
-    @pytest.mark.parametrize("fact", ["lock", "34S"])
-    def test_a_rival_whose_ion_cannot_be_read_stays_open(self, fact):
-        facts = (
-            LOCK
-            if fact == "lock"
-            else read_facts(anchor(diagnostic_isotopologues=stamping(line(fact))), {})
-        )
-
-        assert overlay(five_a(open_rival(None, None)), ION, facts) is None
-
-    def test_a_lock_that_did_not_lock_is_no_fact(self):
-        facts = read_facts(
-            anchor(
-                batch_checks=reading(
-                    batch_peak_run_id="run-2", halogen_lock=lock(verdict="silicon")
-                ),
-                diagnostic_isotopologues=stamping(line("81Br")),
-            ),
-            {},
-        )
-
-        assert facts.lock is None
+    pooled = fact_records([peak], {peak.batch_peak_id: held})[peak.batch_peak_id]
+    rec["pair_facts"].update(pooled["pair_facts"])
+    return peak, rec, held
 
 
-class TestStampedLines:
-    @pytest.mark.parametrize(
-        "label, element, word, rival",
-        [
-            ("34S", "S", "sulfur", ("C7H8O3", "C7H7O3-")),
-            ("29Si", "Si", "silicon", ("C7H8O3", "C7H7O3-")),
-            ("30Si", "Si", "silicon", ("C7H8O3", "C7H7O3-")),
-        ],
-    )
-    def test_a_stamped_line_puts_out_the_rivals_that_cannot_make_it(
-        self, label, element, word, rival
-    ):
-        facts = read_facts(anchor(diagnostic_isotopologues=stamping(line(label))), {})
-
-        assert facts.lines[0]["element"] == element
-        record = overlay(five_a(open_rival(*rival)), ION, facts)
-
-        assert record["level"] == "4a"
-        assert record["moved_by"] == [BY_LINE]
-        out = record["rivals"][1]
-        assert out["record"] == RECORD_LINES
-        assert f"stamped the reading's {label} line in 8 of 10 samples" in out["detail"]
-        assert f"carries no {word}" in out["detail"]
-
-    def test_a_line_not_stamped_is_no_fact(self):
-        facts = read_facts(
-            anchor(diagnostic_isotopologues=stamping(line("34S", stamped=False))), {}
-        )
-
-        assert facts.lines == ()
-
-    def test_a_rival_holding_the_element_stays_open(self):
-        facts = read_facts(anchor(diagnostic_isotopologues=stamping(line("34S"))), {})
-
-        assert overlay(five_a(open_rival("C6H6OS", "C6H5OS-")), ION, facts) is None
-
-
-class TestTheLabelTwin:
-    LABELLED = "C3H5O5[15N]-"
-    TWIN = BatchFacts(twin={"present": 7, "judged": 9, "batch_peak_id": "bp-twin"})
-
-    def test_a_present_twin_pins_a_labelled_ions_split_4b_to_4a(self):
-        record = overlay(
-            {"level": "4b", "evidence": "the split is open", "lift": "settle"},
-            self.LABELLED,
-            self.TWIN,
-        )
-
-        assert record["level"] == "4a"
-        assert record["stated"] == "4b"
-        assert record["moved_by"] == [BY_TWIN]
-        assert record["lift"] == LIFT_4A
-        assert "14N twin present in 7 of 9 samples" in record["evidence"]
-        assert record["evidence"].endswith("its run stated 4b: the split is open")
-        assert record["facts"][-1] == {
-            "fact": "label_twin",
-            "record": "batch_checks.label_twin",
-        }
-
-    def test_an_ion_carrying_no_label_is_not_pinned(self):
-        assert overlay({"level": "4b", "evidence": "x"}, ION, self.TWIN) is None
-
-    def test_a_twin_not_read_present_is_no_fact(self):
-        facts = read_facts(
-            anchor(
-                ion=self.LABELLED,
-                batch_checks={
-                    **reading(ion_formula=self.LABELLED),
-                    "label_twin": {"verdict": "absent", "present": 0, "judged": 9},
-                },
-            ),
-            {},
-        )
-
-        assert facts.twin is None
-
-    def test_it_pins_the_split_of_a_row_the_lock_lifts(self):
-        facts = BatchFacts(lock=LOCK.lock, twin=self.TWIN.twin)
-
-        record = overlay(five_a(open_rival(*NO_BR), split="4b"), self.LABELLED, facts)
-
-        assert record["level"] == "4a"
-        assert record["moved_by"] == [BY_LOCK, BY_TWIN]
-
-    def test_it_pins_nothing_of_a_row_the_lock_lifts_to_a_split_of_4a(self):
-        facts = BatchFacts(lock=LOCK.lock, twin=self.TWIN.twin)
-
-        record = overlay(five_a(open_rival(*NO_BR), split="4a"), self.LABELLED, facts)
-
-        assert record["level"] == "4a"
-        assert record["moved_by"] == [BY_LOCK]
-        assert record["evidence"].endswith("the split reads 4a")
-        assert record["lift"] == LIFT_4A
-        assert {"fact": "label_twin", "record": "batch_checks.label_twin"} not in (
-            record["facts"]
-        )
-
-
-class TestStampingStands:
-    def test_a_lock_whose_stamping_record_no_longer_stands_lifts_nothing(self):
-        # A later stamping replaced the record the lock was read off.
-        stale = locked_anchor(run="run-1", stamped_run="run-3")
-
-        facts = read_facts(stale, {})
-
-        assert facts.lock is None
-        assert overlay(five_a(open_rival(*NO_BR)), ION, facts) is None
-
-    def test_a_lock_whose_stamping_record_stands_is_read(self):
-        facts = read_facts(locked_anchor(), {})
-
-        assert facts.lock["stamping_run_id"] == "run-1"
-        assert facts.lock["batch_peak_run_id"] == "run-2"
-        assert facts.lines == ()
-
-    def test_a_record_read_for_another_reading_gives_no_fact(self):
-        moved = locked_anchor()
-        moved.consensus_formula = "C6H6O"
-
-        assert not read_facts(moved, {})
-
-
-#: A halogen-free reading of a peak 4.2c stamped as the bromine parent's line.
-LINE_READING = {"formula": "C7H8NO4", "ion": "C7H7NO4-", "mechanism": MECH}
-
-
-def stamped_line(run: str = "run-1", label: str = "81Br", **reading_) -> tuple:
-    """A parent and the line it stamped as its ``label`` line, which the
-    line's own members read as a monoisotopic formula."""
-    parent = anchor(diagnostic_isotopologues=stamping(line(label), run=run))
-    the_line = anchor(
-        "bp-line",
-        **{**LINE_READING, **reading_},
-        stamped_isotopologue_of={
-            "batch_peak_id": "bp-1",
-            "label": label,
-            "stamps": {"s-1": "predicted", "s-2": "picker"},
-            "batch_peak_run_id": "run-1",
+def fluorine_facts(*, unconfirmed=True, lifts=False, full=False, refuted=None) -> dict:
+    return {
+        "fluorine": {"f": 4, "confirmed_by": [], "unconfirmed": unconfirmed},
+        "cf2_ladder": {
+            "lifts": lifts,
+            "full": full,
+            "refuted_by": {"by": refuted} if refuted else None,
         },
-    )
-    return parent, the_line
+    }
 
 
-class TestTheRefutation:
-    def test_a_stamped_halogen_line_refutes_a_halogen_free_reading(self):
-        parent, the_line = stamped_line()
-        facts = read_facts(the_line, {"bp-1": parent})
-
-        record = overlay(
-            {
-                "level": "4a",
-                "evidence": "every rival out",
-                "rivals": [{"formula": "C8H12O3", "test": "mass"}],
-            },
-            LINE_READING["ion"],
-            facts,
-        )
-
-        assert record["level"] == "5b"
-        assert record["stated"] == "4a"
-        assert record["moved_by"] == [BY_STAMP]
-        assert record["evidence"] == (
-            "refuted by the batch's isotopes: the batch stamped this peak as the "
-            "81Br line of C6H4BrO- in 2 samples, a line C7H7NO4- cannot make, "
-            "holding no bromine; its run stated 4a: every rival out"
-        )
-        assert "the 81Br line of C6H4BrO-" in record["lift"]
-        rival = record["rivals"][0]
-        assert rival["formula"] == FORMULA
-        assert rival["line"] == "81Br"
-        assert rival["test"] == "open"
-        assert rival["monoisotopic"] is False
-        assert record["facts"][-1]["fact"] == "stamped_halogen_line"
-
-    def test_a_reading_holding_the_halogen_is_not_refuted(self):
-        parent, the_line = stamped_line(formula="C5H6BrNO", ion="C5H5BrNO-")
-        facts = read_facts(the_line, {"bp-1": parent})
-
-        assert overlay({"level": "4a", "evidence": "x"}, "C5H5BrNO-", facts) is None
-
-    def test_it_goes_before_a_lift(self):
-        parent, the_line = stamped_line()
-        facts = read_facts(the_line, {"bp-1": parent})
-        facts = BatchFacts(lock=LOCK.lock, stamp=facts.stamp)
-
-        record = overlay(five_a(open_rival(*NO_BR)), LINE_READING["ion"], facts)
-
-        assert record["level"] == "5b"
-        assert SPLIT not in record
-
-    def test_a_stamp_of_an_earlier_stamping_refutes_nothing(self):
-        parent, the_line = stamped_line(run="run-3")
-
-        assert read_facts(the_line, {"bp-1": parent}).stamp is None
-
-    def test_a_stamp_its_parent_no_longer_names_refutes_nothing(self):
-        parent, the_line = stamped_line()
-        parent.provenance["diagnostic_isotopologues"] = stamping(
-            line("81Br", peak="bp-other")
-        )
-
-        assert read_facts(the_line, {"bp-1": parent}).stamp is None
-        assert read_facts(the_line, {}).stamp is None
-
-    def test_a_stamp_of_another_line_refutes_nothing(self):
-        parent, the_line = stamped_line(label="34S")
-
-        assert read_facts(the_line, {"bp-1": parent}).stamp is None
-
-    def test_a_chlorine_stamp_reads_chlorine(self):
-        parent, the_line = stamped_line(label="37Cl")
-        parent.provenance["diagnostic_isotopologues"] = stamping(line("37Cl"))
-
-        stamp = read_facts(the_line, {"bp-1": parent}).stamp
-
-        assert stamp["element"] == "Cl"
-        record = overlay(
-            {"level": "5a", "evidence": "x"}, "C7H7NO4-", BatchFacts(stamp=stamp)
-        )
-        assert record["level"] == "5b"
-        assert "holding no chlorine" in record["evidence"]
-
-    def test_a_5b_row_stays_5b_with_the_refutation_named(self):
-        parent, the_line = stamped_line()
-        facts = read_facts(the_line, {"bp-1": parent})
-
-        record = overlay({"level": "5b", "evidence": "implausible"}, "C7H7NO4-", facts)
-
-        assert record["level"] == "5b"
-        assert record["evidence"].endswith("holding no bromine; implausible")
+def fluorine_level(formula, *facts_by_sample):
+    peak, rec, held = fluorinated(formula, *facts_by_sample)
+    return level(peak, rec, held=held)
 
 
-def member(sample: str, level: str, record: dict | None = None, intensity=1.0, ion=ION):
-    return MemberLevel(sample, level, record, ion, intensity)
+NO_LADDER = fluorine_facts()
+PARTIAL = fluorine_facts(lifts=True)
+FULL = fluorine_facts(lifts=True, full=True)
+REFUTED = fluorine_facts(refuted="13c_line")
 
 
-class TestTheBatchPeaksLevel:
-    def test_with_no_batch_fact_it_is_the_level_most_members_state(self):
-        members = [
-            member("s-1", "5a", five_a(open_rival(*NO_BR))),
-            member(
-                "s-2", "4a", {"level": "4a", "evidence": "pinned", "lift": "L"}, 5.0
-            ),
-            member(
-                "s-3", "4a", {"level": "4a", "evidence": "pinned", "lift": "L"}, 2.0
-            ),
-        ]
+def test_unconfirmed_fluorine_in_a_sample_its_ladder_does_not_lift_caps_at_5a():
+    assert fluorine_level("C6H8F4O2", FULL, FULL).level == scale.LEVEL_4B
+    for other in (NO_LADDER, PARTIAL):
+        result = fluorine_level("C6H8F4O2", FULL, other)
+        assert result.level == scale.LEVEL_5A
+        assert result.ceilings == ("fluorine_ladder_incomplete",)
 
-        record = batch_level(anchor(), members, BatchFacts(), "run-9")
 
-        assert record["level"] == "4a"
-        assert record["evidence"] == "pinned; 2 of 3 members' runs state 4a"
-        assert record["lift"] == "L"
-        assert record["members"] == {"4a": 2, "5a": 1}
-        assert record["members_moved"] == 0
-        assert record["read_from"] == "s-2"
-        assert "members_under_batch" not in record
-        assert record["batch_facts"] == {}
-        assert record["batch_peak_run_id"] == "run-9"
-        assert {key: record[key] for key in ("formula", "ion_formula")} == {
-            "formula": FORMULA,
-            "ion_formula": ION,
+def test_a_line_that_refutes_an_unconfirmed_counts_ladder_rejects_the_pair():
+    result = fluorine_level("C6H8F4O2", FULL, REFUTED)
+    assert result.level == scale.LEVEL_5B
+    assert result.rejected_by == ("chemistry_rule",)
+    # The sample whose ladder a line refutes is the one whose count is in
+    # doubt: a line that confirms the count there leaves the ladder nothing to
+    # say, and the other sample's count is unconfirmed.
+    confirmed = fluorine_facts(unconfirmed=False, refuted="13c_line")
+    assert fluorine_level("C6H8F4O2", NO_LADDER, confirmed).level == scale.LEVEL_5A
+
+
+@pytest.mark.parametrize("found", [NO_LADDER, PARTIAL, FULL, REFUTED])
+def test_a_perfluoro_acids_batch_peak_has_no_fluorine_ceiling(found):
+    assert fluorine_level("C4HF7O2", found, found).level == scale.LEVEL_4B
+
+
+def test_the_series_line_test_gives_the_elements_on_an_orbitrap():
+    rec = record(
+        series_lines={
+            "read": True,
+            "matched": {"neutral": ["C"], "adduct": [], "lines": ["13C"]},
+            "c13": {"in_band": True, "resolved": False, "range": "9-11"},
         }
+    )
+    result = level(anchor(), rec)
+    assert result.level == scale.LEVEL_4A
+    assert result.fact_kind == f"ion: {scale.FACT_C13_OPEN}"
 
-    def test_the_lock_lifts_the_members_and_the_batch_reads_most_of_them(self):
-        members = [
-            member("s-1", "5a", five_a(open_rival(*NO_BR)), 3.0),
-            member("s-2", "5a", five_a(open_rival(*NO_BR)), 1.0),
-            member("s-3", "5a", five_a(open_rival(*WITH_BR)), 9.0),
+
+def test_without_the_series_the_vote_gives_no_carbon():
+    rec = record(
+        isotope_lines={
+            "matched": {"neutral": ["C"], "adduct": [], "lines": ["13C"]},
+            "excluded": [],
+            "contradicted": False,
+        },
+        series_lines={"read": False, "why": "no_snr"},
+    )
+    assert level(anchor(), rec).level == scale.LEVEL_4B
+
+
+def test_rule_cs_batch_reading_is_a_13c_fact():
+    vetoes = {"carbon_count": {"fact": True, "carbon_range": "10", "n_used": 12}}
+    result = level(anchor(vetoes=vetoes), record())
+    assert result.level == scale.LEVEL_4A
+    assert result.fact_kind == "ion: 13C"
+
+
+def test_a_route_fact_is_a_split_fact():
+    route = {
+        "fact": True,
+        "two_routes": True,
+        "routes": [
+            {
+                "adduct": "[M+NO3]-",
+                "partner_adduct": "[M-H]-",
+                "r": 0.93,
+                "n_spectra": 40,
+                "bar": 0.8,
+                "clears": True,
+            }
+        ],
+        "exclusions": [],
+    }
+    result = level(anchor(route=route), record())
+    assert result.level == scale.LEVEL_4A
+    assert result.fact_kind == "split: route"
+
+
+def test_a_competitor_the_pooled_tests_exclude_is_out():
+    competitors = [
+        {
+            "ion": "C9H12NO8-",
+            "sources": ["window"],
+            "readings": [{"formula": "C9H12O5", "mechanism": "[M+NO3]-"}],
+        }
+    ]
+    assert level(anchor(competitors=competitors), record()).level == scale.LEVEL_5A
+    rec = record(
+        isotope_lines={
+            "matched": {"neutral": [], "adduct": [], "lines": []},
+            "excluded": [{"ion": "C9H12NO8-", "b": [{"line": "13C"}]}],
+            "contradicted": False,
+        }
+    )
+    assert level(anchor(competitors=competitors), rec).level == scale.LEVEL_4B
+
+
+def test_a_tof_reading_off_its_window_caps_at_5a():
+    ctx = BatchContext(instrument={"class": "tof", "assessed": True})
+    result = level(anchor(tof={"tof_off_window": True}), record(), ctx)
+    assert result.level == scale.LEVEL_5A
+    assert result.ceilings == ("off_axis_window",)
+
+
+def test_a_tof_test_set_record_of_another_reading_is_not_read():
+    ctx = BatchContext(instrument={"class": "tof", "assessed": True})
+    peak = anchor(tof={"tof_off_window": True})
+    peak.provenance["tof_test_set"]["formula"] = "C9H14O4"
+    assert level(peak, record(), ctx).level == scale.LEVEL_4B
+
+
+def test_a_tof_acid_cluster_reads_the_ion_formula_only():
+    ctx = BatchContext(instrument={"class": "tof", "assessed": True})
+    result = level(anchor(tof={"acid_cluster": True}), record(), ctx)
+    assert result.level == scale.LEVEL_4C
+    assert result.ion_only_why.startswith("acid cluster")
+
+
+# --- the split, in the ionization mode's level space ----------------------------------
+
+#: A mode's level space as the pass's window step records it
+#: (``level_competitors.batch_level_spaces``): a chamber nitrate batch's, no
+#: family open.
+SPACE = {
+    "ionization_mode_id": "mode-neg",
+    "base": "C0-40 H0-60 N0-3 O0-25 S0-2",
+    "context": "chamber",
+    "open": [],
+    "shadow": [],
+    "nox_skeleton": False,
+    "positive": False,
+    "curated_formulas": [],
+}
+
+
+def ctx_of(instrument="orbitrap", **space) -> BatchContext:
+    """A batch's context with its one mode's level space."""
+    return batch_context(
+        {"class": instrument, "assessed": True}, (), {}, [{**SPACE, **space}]
+    )
+
+
+def test_a_batch_peaks_split_is_judged_in_its_own_modes_space():
+    # X as its bromide cluster, and X + HBr deprotonated, which the search
+    # grid refused: the mode's level space holds its reagent's bromine.
+    rec = record(
+        "[M+Br]-",
+        [
+            reading_entry("C10H16O4", "[M+Br]-", committed=True),
+            reading_entry(
+                "C10H17BrO4", "[M-H]-", plausible=False, fails="element_space"
+            ),
+        ],
+    )
+    bromine = {"open": ["Br"], "shadow": ["Br"]}
+    result = level(anchor(), rec, ctx_of(**bromine))
+    assert result.level == scale.LEVEL_4C
+    assert "C10H17BrO4 [M-H]-" in result.ion_only_why
+    # Another mode's space is not its own.
+    other = ctx_of(ionization_mode_id="mode-pos", **bromine)
+    assert level(anchor(), rec, other).level == scale.LEVEL_4B
+    assert level(anchor(), rec, ctx_of()).level == scale.LEVEL_4B
+
+
+def test_a_batch_neutral_outside_its_windows_leaves_its_split_open():
+    rec = record(readings=[reading_entry("C8H6O4", "[M+NO3]-", committed=True)])
+    result = level(anchor(formula="C8H6O4", ion="C8H6NO7-"), rec, ctx_of())
+    assert result.level == scale.LEVEL_4C
+    assert "outside the context's H/C, DBE/C" in result.ion_only_why
+
+
+@pytest.mark.parametrize(
+    "formula, listed, searched, evidence, ceilings",
+    [
+        ("HO2", ["HO2"], False, 0.97, ()),
+        ("HO2", ["HO2"], False, 0.65, ("low_confidence",)),
+        # One the formula search chose in every sample: 5a at most (MAS-1987),
+        # unless a list of a sample's names it, or one sample's row is no
+        # search's.
+        ("C10H17O5", [], True, 0.97, ("searched_radical",)),
+        ("C10H17O5", [], True, 0.65, ("low_confidence", "searched_radical")),
+        ("C10H17O5", ["C10H17O5"], True, 0.97, ()),
+        ("C10H17O5", [], None, 0.97, ()),
+    ],
+)
+def test_a_radical_batch_peak_reads_4c_and_5a_under_a_ceiling(
+    formula, listed, searched, evidence, ceilings
+):
+    # A radical's bromide cluster: the pass's own competitors and its split
+    # over the batch's grid.
+    bromide = profiles.BR
+    air = profiles.get_chemistry_context("ambient-air")
+    resolved = SimpleNamespace(
+        profile=bromide,
+        context=air,
+        element_ranges=profiles.resolve_element_ranges(bromide, air),
+        nox_skeleton=False,
+    )
+    ion, mz = _ion_of(counts_of(formula), parse_ionization("[M+Br]-"))
+    one = {
+        "role": "M0",
+        "assigned_formula": formula,
+        "ion_formula": ion,
+        "ionization_mechanism_id": "m-br",
+        "sample_peak_id": "p1",
+        "sample_peak_mz": mz,
+        "provenance": {"peak_facts": {}},
+    }
+    window = {"mu_ppm": 0.0, "sigma_ppm": 0.3}
+    by_id = {"m-br": "[M+Br]-"}
+    sample = level_competitors.record_level_space(
+        [one],
+        notation_by_id=by_id,
+        resolved=resolved,
+        window=window,
+        listed_formulas=listed,
+    )
+    record_splits([one], notation_by_id=by_id, resolved=resolved)
+    space = level_competitors.batch_level_space({"s-0": sample, "s-1": sample})
+    peak = anchor(formula=formula, ion=ion, mechanism="m-br")
+    asked = {
+        "batch_peak_id": "bp-1",
+        "formula": formula,
+        "ion_formula": ion,
+        "channel": "[M+Br]-",
+        "pooled_mz": mz,
+        "member_mz": {},
+    }
+    fact = level_competitors.batch_peak_competitors(
+        [asked], {"run_window": window, "windows": {}}, space
+    )["bp-1"]
+    peak.provenance["calibrated_window"]["competitors"] = fact
+    assert fact["space"] == "level" and "widened" not in fact
+    held = members(
+        ion_formula=ion,
+        split=one["provenance"]["peak_facts"]["split"],
+        evidence=evidence,
+        named=formula == "HO2",
+        searched=searched is not False,
+    )
+    if searched is None:
+        held[0] = replace(held[0], searched=False)
+    rec = fact_records([peak], {"bp-1": held})["bp-1"]
+    ctx = batch_context(
+        {"class": "orbitrap", "assessed": True},
+        (),
+        {"bp-1": rec},
+        [{**space, "ionization_mode_id": "mode-neg"}],
+    )
+    result = level(peak, rec, ctx, held)
+    assert result.level == (scale.LEVEL_5A if ceilings else scale.LEVEL_4C)
+    assert result.ceilings == ceilings
+    if not ceilings:
+        assert "committed neutral not plausible (odd_electron)" in result.ion_only_why
+
+
+NITRATE = {"formula": "C10H17NO7", "ion": "C10H17N2O10-"}
+
+
+def test_a_tofs_split_holds_its_hno3_twins():
+    # C10H16O4 clustered with HNO3 and nitrate is C10H17NO7's nitrate
+    # cluster: the TOF test set lists it, and the split reads it.
+    own = reading_entry("C10H17NO7", "[M+NO3]-", committed=True)
+    twins = {
+        "channels": ["[M+HNO3+NO3]-"],
+        "readings": [reading_entry("C10H16O4", "[M+HNO3+NO3]-")],
+    }
+    ctx = ctx_of("tof")
+    result = level(anchor(**NITRATE, tof={"twins": twins}), record(readings=[own]), ctx)
+    assert result.level == scale.LEVEL_4C
+    assert "C10H16O4 [M+HNO3+NO3]-" in result.ion_only_why
+    alone = level(anchor(**NITRATE, tof={}), record(readings=[own]), ctx)
+    assert alone.level == scale.LEVEL_4B
+
+
+def test_a_tof_keeps_x_plus_hno3_though_its_space_refuses_it():
+    # Four nitrogens, past the grid's three: no reading on an Orbitrap, and
+    # on a TOF the isobar of the cluster all the same.
+    rec = record(
+        readings=[
+            reading_entry("C10H15N3O4", "[M+NO3]-", committed=True),
+            reading_entry(
+                "C10H16N4O7", "[M-H]-", plausible=False, fails="element_space"
+            ),
         ]
+    )
+    peak = anchor(formula="C10H15N3O4", ion="C10H15N4O7-")
+    result = level(peak, rec, ctx_of("tof"))
+    assert result.level == scale.LEVEL_4C
+    assert "X+reagent isobar admitted over the space" in result.ion_only_why
+    assert level(peak, rec, ctx_of()).level == scale.LEVEL_4B
 
-        record = batch_level(anchor(), members, LOCK)
 
-        assert record["level"] == "4a"
-        assert record["members"] == {"5a": 3}
-        assert record["members_under_batch"] == {"4a": 2, "5a": 1}
-        assert record["members_moved"] == 2
-        assert record["read_from"] == "s-1"
-        assert record["evidence"].endswith(
-            "2 of 3 members read 4a under the batch's isotope checks"
+CHLORO = ("C10H15ClO4", "C10H16ClO4+")
+
+
+def chloro(lines=(), matched=(), profile="UR", formula=CHLORO[0], **changes) -> dict:
+    """A chlorinated neutral protonated on a uronium batch whose space holds
+    no chlorine, with its isotope lines over the batch's files."""
+    rec = record(
+        "[M+H]+",
+        [
+            reading_entry(
+                formula,
+                "[M+H]+",
+                committed=True,
+                plausible=False,
+                fails="element_space",
+            )
+        ],
+        isotope_lines={
+            "nmin": 3,
+            "lines": [{"label": k, "tested_at_gate": n} for k, n in lines],
+            "matched": {
+                "neutral": ["Cl"] if matched else [],
+                "adduct": [],
+                "lines": list(matched),
+            },
+            "excluded": [],
+            "contradicted": False,
+        },
+        **changes,
+    )
+    rec["split_facts"]["space"] = {"profile": profile}
+    return rec
+
+
+def test_a_batch_peaks_own_line_over_its_files_opens_its_halogen():
+    peak = anchor(formula=CHLORO[0], ion=CHLORO[1])
+    opened = level(peak, chloro([("37Cl", 5)], ["37Cl"]), ctx_of(context="uronium"))
+    assert opened.level == scale.LEVEL_4A
+    assert opened.split.how == (
+        "only decomposition [element opened by its own line: Cl1 (own 37Cl line "
+        "in band)]"
+    )
+
+
+def test_a_line_out_of_band_or_untested_keeps_the_halogen_shut():
+    peak = anchor(formula=CHLORO[0], ion=CHLORO[1])
+    ctx = ctx_of(context="uronium")
+    # Enough files could show the line and it does not match.
+    out = level(peak, chloro([("37Cl", 3)]), ctx)
+    assert out.level == scale.LEVEL_4C
+    assert "[own line: Cl: own 37Cl line not in band]" in out.ion_only_why
+    # Two files could, of the three a pooled pair needs.
+    few = level(peak, chloro([("37Cl", 2)]), ctx)
+    assert "[own line: Cl: own 37Cl line not testable]" in few.ion_only_why
+
+
+def test_a_batchs_own_line_is_the_series_where_it_was_read():
+    # The series line test replaces the vote's matched lines (§5.3).
+    def read(*lines, done=True):
+        matched = {"neutral": ["Cl"] * bool(lines), "adduct": [], "lines": [*lines]}
+        return {"read": done, "matched": matched}
+
+    def of_lines(vote, series):
+        peak = anchor(formula=CHLORO[0], ion=CHLORO[1])
+        rec = chloro([("37Cl", 5)], vote, series_lines=series)
+        return level(peak, rec, ctx_of(context="uronium"))
+
+    shut = of_lines(["37Cl"], read())
+    assert shut.level == scale.LEVEL_4C
+    assert "[own line: Cl: own 37Cl line not in band]" in shut.ion_only_why
+    assert of_lines([], read("37Cl")).level == scale.LEVEL_4A
+    # A series nobody read says nothing of the lines.
+    assert of_lines(["37Cl"], read(done=False)).level == scale.LEVEL_4A
+
+
+def test_no_own_line_is_asked_off_a_urea_or_charge_transfer_orbitrap():
+    peak = anchor(formula=CHLORO[0], ion=CHLORO[1])
+    seen = [("37Cl", 5)], ["37Cl"]
+    nitrate = level(peak, chloro(*seen, profile="NO3"), ctx_of(context="uronium"))
+    assert nitrate.level == scale.LEVEL_4C and "own line" not in nitrate.ion_only_why
+    on_tof = level(peak, chloro(*seen), ctx_of("tof", context="uronium"))
+    assert on_tof.level == scale.LEVEL_4C and "own line" not in on_tof.ion_only_why
+
+
+def test_a_batchs_listed_y_is_protected_only_where_the_grid_cannot_make_it():
+    # A list names C6H10O3, read on [M+NH4]+ on a uronium batch: the grid's own
+    # reading of it is open, and one the grid refuses is the list's alone.
+    def nh4(**judged):
+        rec = record(
+            "[M+NH4]+",
+            [reading_entry("C6H10O3", "[M+NH4]+", committed=True, **judged)],
         )
-        assert record["moved_by"] == [BY_LOCK]
-        assert "stated" not in record
-        assert record["batch_facts"]["halogen_lock"]["element"] == "Br"
-
-    def test_it_shows_a_member_the_batch_moved_so_its_lines_name_the_fact(self):
-        # The brightest member at 4a was there by its own run; the batch's level
-        # is 4a because the lock moved the others, and its lines say so.
-        own = {"level": "4a", "evidence": "pinned by its run", "lift": "L"}
-        members = [
-            member("s-1", "4a", own, 9.0),
-            member("s-2", "5a", five_a(open_rival(*NO_BR)), 2.0),
-            member("s-3", "5a", five_a(open_rival(*NO_BR)), 1.0),
-            member("s-4", "5a", five_a(open_rival(*WITH_BR)), 5.0),
-        ]
-
-        record = batch_level(anchor(), members, LOCK)
-
-        assert record["level"] == "4a"
-        assert record["members"] == {"4a": 1, "5a": 3}
-        assert record["read_from"] == "s-2"
-        assert record["moved_by"] == [BY_LOCK]
-        assert "the batch's isotope checks" in record["evidence"]
-        assert record["rivals"][1]["record"] == RECORD_LOCK
-
-    def test_no_fact_is_named_where_the_members_it_moved_left_the_level_as_it_was(self):
-        members = [
-            member("s-1", "5a", five_a(open_rival(*NO_BR))),
-            member("s-2", "5a", five_a(open_rival(*WITH_BR))),
-            member("s-3", "5a", five_a(open_rival(*WITH_BR))),
-        ]
-
-        record = batch_level(anchor(), members, LOCK)
-
-        assert record["level"] == "5a"
-        assert record["members_moved"] == 1
-        assert "moved_by" not in record
-
-    def test_it_names_how_many_unlisted_rivals_of_the_member_it_shows_tie(self):
-        shown = five_a(open_rival(*NO_BR), rivals_unlisted=3, rivals_unlisted_tied=2)
-
-        record = batch_level(anchor(), [member("s-1", "5a", shown)], BatchFacts())
-
-        assert record["rivals_unlisted"] == 3
-        assert record["rivals_unlisted_tied"] == 2
-
-    def test_a_tie_reads_as_the_level_further_down_the_scale(self):
-        members = [
-            member("s-1", "5a", five_a(open_rival(*NO_BR))),
-            member("s-2", "5a", five_a(open_rival(*WITH_BR))),
-        ]
-
-        assert batch_level(anchor(), members, LOCK)["level"] == "5a"
-
-    def test_members_at_3b_keep_their_level_and_so_does_the_batch(self):
-        three_b = {"level": "3b", "evidence": "an acid of this formula", "lift": "list"}
-        members = [
-            member("s-1", "3b", three_b),
-            member("s-2", "3b", three_b),
-            member("s-3", "5a", five_a(open_rival(*NO_BR))),
-        ]
-
-        record = batch_level(anchor(), members, LOCK)
-
-        assert record["level"] == "3b"
-        assert record["members_under_batch"] == {"3b": 2, "4a": 1}
-
-    def test_a_member_at_2b_is_never_brought_down_by_a_lift(self):
-        two_b = {"level": "2b", "evidence": "one plausible structure", "lift": "L1"}
-
-        assert overlay(two_b, ION, LOCK) is None
-        record = batch_level(anchor(), [member("s-1", "2b", two_b)], LOCK)
-        assert record["level"] == "2b"
-        assert record["evidence"].startswith("one plausible structure")
-
-    def test_a_record_that_is_not_the_members_level_is_not_read(self):
-        # The column says 4a; a record left from another statement is not it.
-        record = batch_level(
-            anchor(), [member("s-1", "4a", five_a(open_rival(*NO_BR)))], LOCK
-        )
-
-        assert record["level"] == "4a"
-        assert record["evidence"] == "1 of 1 members' runs state 4a"
-
-    def test_a_member_whose_record_is_missing_counts_at_its_column(self):
-        record = batch_level(anchor(), [member("s-1", "4b", None)], LOCK)
-
-        assert record["level"] == "4b"
-        assert record["evidence"] == "1 of 1 members' runs state 4b"
-
-    def test_no_member_stating_a_level_states_none(self):
-        assert batch_level(anchor(), [member("s-1", None)], LOCK) is None
-        assert batch_level(anchor(), [], LOCK) is None
-
-
-class TestTheStage:
-    def test_it_reads_every_anchor_that_commits_a_formula(self):
-        locked = locked_anchor()
-        role = anchor("bp-reagent", formula=None, ion="NO3-")
-        members = {"bp-1": [member("s-1", "5a", five_a(open_rival(*NO_BR)))]}
-
-        records, summary = read_levels([locked, role], members, batch_peak_run_id="r")
-
-        assert set(records) == {"bp-1"}
-        assert records["bp-1"]["level"] == "4a"
-        assert summary["anchors_read"] == 1
-        assert summary["levels"] == {"4a": 1}
-        assert summary["lifted"] == 1
-        assert summary["refuted"] == 0
-        assert summary["by_halogen_lock"] == 1
-        assert summary["members_moved"] == 1
-        assert (
-            "1 lifted by the batch's isotope checks (1 by a halogen lock)"
-            in (levels_outcome(summary, "b")["message"])
-        )
-
-    def test_a_source_roles_reading_states_no_level(self):
-        reagent = locked_anchor()
-        reagent.consensus_role = "reagent"
-        members = {"bp-1": [member("s-1", "5a", five_a(open_rival(*NO_BR)))]}
-
-        records, summary = read_levels([reagent], members)
-
-        assert records == {}
-        assert summary["anchors_read"] == 0
-
-    def test_an_isotope_line_states_no_level_of_its_own(self):
-        line = anchor("bp-13c")
-        line.isotopologue_of = "bp-1"
-        members = {"bp-13c": [member("s-1", "4a", {"level": "4a", "evidence": "x"})]}
-
-        records, summary = read_levels([line], members)
-
-        assert records == {}
-        assert summary["anchors_read"] == 0
-
-    def test_it_counts_a_refutation(self):
-        parent, the_line = stamped_line()
-        members = {
-            "bp-line": [
-                member("s-1", "4a", {"level": "4a", "evidence": "x"}, ion="C7H7NO4-")
+        rec["split_facts"]["space"] = {"profile": "UR"}
+        rec["amine_facts"] = {
+            "readings": [
+                {
+                    "formula": "C6H10O3",
+                    "class": "multifunctional",
+                    "amine": {"formula": "C6H13NO3", "possible": True},
+                    "protected": [{"by": "reference_list", "mechanism": "[M+H]+"}],
+                }
             ]
         }
+        peak = anchor(formula="C6H10O3", ion="C6H14NO3+")
+        listed = ctx_of(context="uronium", curated_formulas=["C6H10O3"])
+        return level(peak, rec, listed)
 
-        records, summary = read_levels([parent, the_line], members)
-
-        assert records["bp-line"]["level"] == "5b"
-        assert summary["refuted"] == 1
-        assert summary["by_stamped_halogen_line"] == 1
-
-    def test_the_write_keeps_only_records_whose_reading_stands(self):
-        moved = anchor()
-        moved.consensus_formula = "C6H6O"
-        records = {"bp-1": batch_level(anchor(), [member("s-1", "4a", None)], LOCK)}
-
-        assert still_read([anchor()], records) == records
-        assert still_read([moved], records) == {}
-        assert still_read([], records) == {}
-
-    def test_the_stage_is_the_passs_last_and_owns_its_record(self):
-        assert list(BatchStage)[-1] is BatchStage.LEVEL
-        assert STAGE_OF_KEY[BATCH_LEVEL_KEY] is BatchStage.LEVEL
+    assert nh4().level == scale.LEVEL_4C
+    assert nh4(plausible=False, fails="element_space").level == scale.LEVEL_4B
 
 
-def with_level(**reading_) -> SimpleNamespace:
-    record = batch_level(
-        anchor(), [member("s-1", "5a", five_a(open_rival(*NO_BR)))], LOCK, "run-9"
-    )
-    return anchor(**reading_, identification_level=record)
+def test_an_ammonium_reading_that_follows_a_steady_parent_leaves_the_split_open():
+    # C10H16O's urea cluster is C11H17NO2's ammonium adduct too, and no row
+    # commits C11H17NO2 under a uronium parent. Its protonated ion's trace may
+    # be steady: the ammonium reading that follows it stands beside ours.
+    steady = [10, 11, 9, 12, 10, 8, 11, 9, 10, 12, 9, 11, 8, 10]
 
-
-class TestTheRecordStands:
-    def test_it_stands_while_the_consensus_names_its_reading(self):
-        standing = with_level()
-
-        assert standing_batch_level_record(standing)["level"] == "4a"
-        assert level_columns(standing_batch_level_record(standing))["level"] == "4a"
-        assert batch_level_fields(standing)["batch_level"] == "4a"
-
-    def test_the_ledger_serves_the_record_but_not_its_pair_facts(self):
-        standing = with_level()
-        record = standing.provenance[BATCH_LEVEL_KEY]
-        lowconf = {"lowconf": {"lifted_by": [f"s-{i}" for i in range(80)]}}
-        record[PAIR_FACTS] = lowconf
-
-        served = level_columns(standing_batch_level_record(standing))
-
-        assert PAIR_FACTS not in served["identification_level"]
-        assert served["identification_level"] == {
-            key: value for key, value in record.items() if key != PAIR_FACTS
-        }
-        assert served["identification_level"]["level"] == "4a"
-        assert standing_batch_level_record(standing)[PAIR_FACTS] == lowconf
-
-    def test_not_once_the_reading_moved(self):
-        moved = with_level(formula="C6H6O")
-
-        assert batch_level_record_of(moved) is not None
-        assert standing_batch_level_record(moved) is None
-        assert level_columns(None) == {
-            "level": None,
-            "level_evidence": None,
-            "level_lift": None,
-            "identification_level": None,
-        }
-        assert batch_level_fields(moved) == {
-            "batch_level": None,
-            "batch_level_evidence": None,
-            "batch_level_lift": None,
-        }
-
-    def test_the_consensus_keeps_it_and_marks_it_stale_where_the_reading_moves(self):
-        record = with_level().provenance[BATCH_LEVEL_KEY]
-        members = [
-            {
-                "sample_item_id": f"s-{i}",
-                "assigned_formula": FORMULA,
-                "ion_formula": ION,
-                "ionization_mechanism_id": MECH,
-                "tier": "assigned",
-                "fit_score": 0.9,
-                "intensity": 1.0,
-                "role": "M0",
-            }
-            for i in range(3)
-        ]
-
-        kept = compute_consensus(members, batch_peak_id="bp-1", batch_level=record)
-        moved = compute_consensus(
-            [{**m, "assigned_formula": "C6H6O"} for m in members],
-            batch_peak_id="bp-1",
-            batch_level=record,
+    def urea_cluster(parent):
+        rec = record(
+            "[M+CH4N2O+H]+",
+            [
+                reading_entry("C10H16O", "[M+CH4N2O+H]+", committed=True),
+                reading_entry("C11H17NO2", "[M+NH4]+"),
+            ],
         )
+        rec["split_facts"]["space"] = {"profile": "UR"}
+        rec["amine_facts"] = {
+            "readings": [
+                {
+                    "formula": "C11H17NO2",
+                    "class": "multifunctional",
+                    "carbon": 11,
+                    "oxygen": 2,
+                    "amine": {"formula": "C11H20N2O2", "possible": True},
+                    "tracking": amine_gate.tracking(
+                        dict(enumerate(steady)), {amine_gate.PROTONATED: parent}
+                    ),
+                }
+            ]
+        }
+        peak = anchor(formula="C10H16O", ion="C11H21N2O2+")
+        return level(peak, rec, ctx_of(context="uronium"))
 
-        assert kept.provenance[BATCH_LEVEL_KEY] == record
-        assert moved.provenance[BATCH_LEVEL_KEY] == {**record, "stale": True}
-        assert (
-            batch_level_record_of(SimpleNamespace(provenance=moved.provenance)) is None
-        )
+    assert urea_cluster(dict(enumerate(steady))).level == scale.LEVEL_4C
+    assert urea_cluster(None).level == scale.LEVEL_4B
 
 
-def sample_row(level: str = "5a", record: dict | None = None, **extra) -> dict:
-    record = record if record is not None else five_a(open_rival(*NO_BR))
+# --- the series exclusion ------------------------------------------------------------
+
+
+def chains(members_, tests, unit="CH2") -> dict:
+    return {"chains": [{"unit": unit, "members": members_}], "competitors": tests}
+
+
+def member(k, pair_id, *, anchor_by="two_routes", two_routes=True):
     return {
-        "role": "M0",
-        "assigned_formula": FORMULA,
-        "ion_formula": ION,
-        "level": level,
-        "provenance": {"identification_level": record},
-        **extra,
+        "k": k,
+        "pair_id": pair_id,
+        "two_routes": two_routes,
+        "spacing_ok": True,
+        "anchor_by": anchor_by,
     }
 
 
-class TestASamplesRow:
-    def test_the_batchs_level_beside_its_own_where_the_batch_lifts_it(self):
-        found = row_batch_level(sample_row(), with_level())
+TESTED = {
+    "ion": "C9H12NO8-",
+    "tested": True,
+    "unit": "CH2",
+    "committed_at": {"CH2": []},
+}
+NAMES = {"C9H12NO8-": "C9H12O5 [M+NO3]-"}
 
-        assert found["level"] == "4a"
-        assert found["stated"] == "5a"
-        assert found["borrowed"] is True
-        assert found["batch_peak_id"] == "bp-1"
-        assert found["batch_level"] == "4a"
-        assert found["rivals"][1]["record"] == RECORD_LOCK
 
-    def test_none_where_the_batch_moves_nothing(self):
-        record = five_a(open_rival(*WITH_BR))
+def test_a_competitor_whose_shift_no_anchor_commits_is_out():
+    record_ = chains([member(1, "a"), member(2, "b")], [TESTED])
+    out = series_out(
+        record_, NAMES, frozenset({"a", "b"}), frozenset({"a", "b"}), frozenset()
+    )
+    assert out == {"C9H12O5 [M+NO3]-"}
 
-        assert row_batch_level(sample_row(record=record), with_level()) is None
-        pinned = {"level": "4a", "evidence": "x"}
-        assert row_batch_level(sample_row("4a", pinned), with_level()) is None
-        # The lock puts one rival out and leaves one: the row is still at 5a.
-        partly = five_a(open_rival(*NO_BR), open_rival(*WITH_BR))
-        assert row_batch_level(sample_row(record=partly), with_level()) is None
 
-    def test_none_on_a_row_reading_another_formula_or_role(self):
-        assert (
-            row_batch_level(sample_row(assigned_formula="C6H6O"), with_level()) is None
+def test_a_competitor_an_anchor_commits_the_shift_of_stays():
+    held = {**TESTED, "committed_at": {"CH2": [{"k": 1, "ion": "C10H14NO8-"}]}}
+    record_ = chains([member(1, "a"), member(2, "b")], [held])
+    out = series_out(
+        record_,
+        NAMES,
+        frozenset({"a", "b"}),
+        frozenset({"a", "b"}),
+        frozenset({"C10H14NO8-"}),
+    )
+    assert out == set()
+
+
+def test_a_shift_committed_only_by_a_rejected_pair_does_not_hold():
+    held = {**TESTED, "committed_at": {"CH2": [{"k": 1, "ion": "C10H14NO8-"}]}}
+    record_ = chains([member(1, "a"), member(2, "b")], [held])
+    out = series_out(
+        record_, NAMES, frozenset({"a", "b"}), frozenset({"a", "b"}), frozenset()
+    )
+    assert out == {"C9H12O5 [M+NO3]-"}
+
+
+def test_a_member_the_pass_reads_at_5a_anchors_nothing():
+    record_ = chains([member(1, "a"), member(2, "b")], [TESTED])
+    out = series_out(
+        record_, NAMES, frozenset({"a"}), frozenset({"a", "b"}), frozenset()
+    )
+    assert out == set()
+
+
+def test_a_chain_does_not_run_over_a_rejected_member():
+    record_ = chains([member(1, "a"), member(2, "b"), member(3, "c")], [TESTED])
+    out = series_out(
+        record_, NAMES, frozenset({"a", "b", "c"}), frozenset({"b", "c"}), frozenset()
+    )
+    assert out == set()
+    out = series_out(
+        record_, NAMES, frozenset({"a", "b", "c"}), frozenset({"a", "b"}), frozenset()
+    )
+    assert out == {"C9H12O5 [M+NO3]-"}
+
+
+def test_an_untested_competitor_is_never_put_out():
+    untested = {"ion": "13C line of C9H13O4-", "tested": False, "why": "isotope_line"}
+    record_ = chains([member(1, "a"), member(2, "b")], [untested])
+    assert (
+        series_out(
+            record_,
+            {"13C line of C9H13O4-": "x"},
+            frozenset({"a", "b"}),
+            frozenset({"a", "b"}),
+            frozenset(),
         )
-        assert row_batch_level(sample_row(role="iso_child"), with_level()) is None
-        assert row_batch_level(sample_row(), None) is None
+        == set()
+    )
 
-    def test_none_where_no_level_of_the_batch_stands(self):
-        assert row_batch_level(sample_row(), with_level(formula="C6H6O")) is None
-        assert row_batch_level(sample_row(), anchor()) is None
 
-    def test_none_where_the_rows_record_is_not_its_level(self):
-        assert row_batch_level(sample_row(level="4b"), with_level()) is None
-        assert row_batch_level({**sample_row(), "provenance": {}}, with_level()) is None
+# --- the source: the fixed point and the partner overlay --------------------------------
+
+
+COMPETITOR = {
+    "ion": "C9H12NO8-",
+    "sources": ["window"],
+    "readings": [{"formula": "C9H12O5", "mechanism": "[M+NO3]-"}],
+}
+
+
+def seen_through(partner_id, **changes) -> dict:
+    """A route record: the reading seen through a second of the reagent's own
+    routes, the batch peak ``partner_id``."""
+    route = {"partner_id": partner_id, "two_routes": True, **changes}
+    return {"fact": False, "two_routes": True, "routes": [route], "exclusions": []}
+
+
+def own_split(formula, channel="[M+NO3]-", **pooled) -> dict:
+    """A record whose split is its committed reading alone."""
+    return record(channel, [reading_entry(formula, channel, committed=True)], **pooled)
+
+
+def a_series(tests=(TESTED,), extra=()):
+    """A batch peak with one competitor, and the two others of its CH2 chain,
+    each seen as its nitrate cluster and deprotonated: the anchors that put
+    the competitor out."""
+    anchors = [
+        anchor(
+            "bp-x",
+            competitors=[COMPETITOR],
+            chains=chains([member(1, "bp-a"), member(2, "bp-b")], list(tests)),
+        )
+    ]
+    records = {"bp-x": record()}
+    for key, formula, ion, deprotonated in (
+        ("bp-a", "C11H18O4", "C11H18NO7-", "C11H17O4-"),
+        ("bp-b", "C12H20O4", "C12H20NO7-", "C12H19O4-"),
+    ):
+        other = f"{key}-h"
+        anchors += [
+            anchor(key, formula=formula, ion=ion, route=seen_through(other)),
+            anchor(other, formula=formula, ion=deprotonated, mechanism="m-h"),
+        ]
+        records[key] = own_split(formula)
+        records[other] = own_split(formula, "[M-H]-")
+    anchors += extra
+    held = {peak.batch_peak_id: members() for peak in anchors}
+    return anchors, held, records
+
+
+def of(anchors, peak_id):
+    return next(peak for peak in anchors if peak.batch_peak_id == peak_id)
+
+
+def test_the_series_exclusion_anchors_read_the_pass_to_a_fixed_point():
+    anchors, held, records = a_series()
+    summary = read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_4B
+    assert summary["series_anchors"] == 2
+    # Without the anchors' route tag the competitor stands.
+    anchors, held, records = a_series()
+    for key in ("bp-a", "bp-b"):
+        of(anchors, key).provenance["route_fact"].update(
+            seen_through(f"{key}-h", two_routes=False)
+        )
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+
+
+def test_a_partner_the_pass_does_not_hold_makes_no_route():
+    # The other route's ion refuted by its mass (5b), held under a ceiling,
+    # or not levelled at all: one anchor short, the competitor stands.
+    for changes in ({"mass_z": 7.0}, {"evidence": 0.5}):
+        anchors, held, records = a_series()
+        held["bp-a-h"] = members(**changes)
+        read_levels(anchors, held, records, ORBITRAP)
+        assert records["bp-x"]["level"] == scale.LEVEL_5A, changes
+    anchors, held, records = a_series()
+    del records["bp-a-h"]
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+    # A partner at 5a by a competitor of its own is a seen ion all the same.
+    anchors, held, records = a_series()
+    window = of(anchors, "bp-a-h").provenance["calibrated_window"]
+    window["competitors"]["competitors"] = [COMPETITOR]
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-a-h"]["level"] == scale.LEVEL_5A
+    assert records["bp-x"]["level"] == scale.LEVEL_4B
+
+
+def test_a_formate_alias_takes_the_fact_and_leaves_the_anchor():
+    anchors, held, records = a_series()
+    for key in ("bp-a", "bp-b"):
+        route = of(anchors, key).provenance["route_fact"]
+        route["exclusions"] = [{"kind": "formate_alias"}]
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_4B
+    assert records["bp-a"]["fact_kind"] == ""
+
+
+def test_a_chain_stops_at_a_member_under_a_ceiling():
+    # The anchors sit at k 2 and 3, past a member no sample grades Good.
+    def three():
+        anchors, held, records = a_series()
+        near = anchor("bp-n", formula="C13H22O4", ion="C13H22NO7-")
+        target = of(anchors, "bp-x")
+        target.provenance["calibrated_window"]["series_chains"] = chains(
+            [
+                member(1, "bp-n", anchor_by=None, two_routes=False),
+                member(2, "bp-a"),
+                member(3, "bp-b"),
+            ],
+            [TESTED],
+        )
+        records["bp-n"] = own_split("C13H22O4")
+        held["bp-n"] = members()
+        return [*anchors, near], held, records
+
+    anchors, held, records = three()
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_4B
+    anchors, held, records = three()
+    held["bp-n"] = members(evidence=0.5)
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-n"]["ceilings"] == ["low_confidence"]
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+
+
+def test_a_shift_committed_under_a_ceiling_does_not_hold():
+    # The competitor's own next homologue is committed at the anchor's step:
+    # it holds where the pair that commits it stands, not under a ceiling.
+    shifted = {**TESTED, "committed_at": {"CH2": [{"k": 1, "ion": "C10H14NO8-"}]}}
+    homologue = anchor("bp-s", formula="C10H14O5", ion="C10H14NO8-")
+    anchors, held, records = a_series((shifted,), [homologue])
+    records["bp-s"] = own_split("C10H14O5")
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+    anchors, held, records = a_series((shifted,), [homologue])
+    records["bp-s"] = own_split("C10H14O5")
+    held["bp-s"] = members(evidence=0.5)
+    read_levels(anchors, held, records, ORBITRAP)
+    assert records["bp-x"]["level"] == scale.LEVEL_4B
+
+
+def test_a_tie_of_anchors_goes_to_the_ch2_chain():
+    # Two chains of three members and two anchors each. The CF2 chain's third
+    # member is seen through two routes and is no anchor: it ranks nothing.
+    held_on_ch2 = {
+        **TESTED,
+        "committed_at": {"CH2": [{"k": 1, "ion": "C10H14NO8-"}], "CF2": []},
+    }
+    tied = {
+        "chains": [
+            {
+                "unit": "CF2",
+                "members": [
+                    member(1, "a"),
+                    member(2, "b"),
+                    member(3, "c", anchor_by=None),
+                ],
+            },
+            {
+                "unit": "CH2",
+                "members": [
+                    member(1, "a"),
+                    member(2, "b"),
+                    member(3, "d", anchor_by=None, two_routes=False),
+                ],
+            },
+        ],
+        "competitors": [held_on_ch2],
+    }
+    every = frozenset({"a", "b", "c", "d"})
+    out = series_out(
+        tied, NAMES, frozenset({"a", "b"}), every, frozenset({"C10H14NO8-"})
+    )
+    assert out == set()
+    # As an anchor at no clean spacing it counts, and the CF2 chain is best.
+    out = series_out(
+        tied, NAMES, frozenset({"a", "b", "c"}), every, frozenset({"C10H14NO8-"})
+    )
+    assert out == {"C9H12O5 [M+NO3]-"}
+
+
+def test_a_pair_its_own_space_does_not_hold_anchors_nothing():
+    # The anchors' neutral outside the context's windows.
+    def wide(space):
+        anchors, held, records = a_series()
+        target = of(anchors, "bp-x")
+        target.provenance["calibrated_window"]["series_chains"] = chains(
+            [member(1, "bp-w"), member(2, "bp-b")], [TESTED]
+        )
+        anchors += [
+            anchor(
+                "bp-w",
+                formula="C8H6O4",
+                ion="C8H6NO7-",
+                route=seen_through("bp-w-h"),
+            ),
+            anchor("bp-w-h", formula="C8H6O4", ion="C8H5O4-", mechanism="m-h"),
+        ]
+        records["bp-w"] = own_split("C8H6O4")
+        records["bp-w-h"] = own_split("C8H6O4", "[M-H]-")
+        held |= {"bp-w": members(), "bp-w-h": members()}
+        read_levels(anchors, held, records, space)
+        return records
+
+    records = wide(ctx_of())
+    assert records["bp-w"]["level"] == scale.LEVEL_4C
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+    listed = wide(ctx_of(curated_formulas=["C8H6O4"]))
+    assert listed["bp-w"]["level"] == scale.LEVEL_4B
+    assert listed["bp-x"]["level"] == scale.LEVEL_4B
+
+
+def test_a_pair_with_no_plausible_neutral_or_no_split_anchors_nothing():
+    for split in (
+        {
+            "readings": [
+                reading_entry(
+                    "C11H18O4",
+                    "[M+NO3]-",
+                    committed=True,
+                    plausible=False,
+                    fails="senior_cap",
+                )
+            ]
+        },
+        {},
+    ):
+        anchors, held, records = a_series()
+        records["bp-a"]["split_facts"] = split
+        read_levels(anchors, held, records, ORBITRAP)
+        assert records["bp-a"]["level"] == scale.LEVEL_4C
+        assert records["bp-x"]["level"] == scale.LEVEL_5A, split
+
+
+def chlorinated_homologues(urea=None, **space) -> dict:
+    """The records of a batch peak with one competitor whose CH2 chain holds
+    two chlorinated homologues, each seen protonated and as its urea cluster.
+    Their 37Cl lines open chlorine for each alone. ``urea``: the homologues
+    are read on the cluster, against its covalent X + urea reading."""
+    target = anchor(
+        "bp-x",
+        competitors=[COMPETITOR],
+        chains=chains([member(1, "bp-a"), member(2, "bp-b")], [TESTED]),
+    )
+    anchors, records = [target], {"bp-x": own_split("C10H16O4")}
+    for key, formula, covalent in (
+        ("bp-a", "C11H17ClO4", "C12H21ClN2O5"),
+        ("bp-b", "C12H19ClO4", "C13H23ClN2O5"),
+    ):
+        other = f"{key}-u"
+        anchors += [
+            anchor(key, formula=formula, ion=key, route=seen_through(other)),
+            anchor(other, formula=formula, ion=other, mechanism="m-u"),
+        ]
+        records[key] = chloro([("37Cl", 5)], ["37Cl"], formula=formula)
+        records[other] = own_split(formula, "[M+CH4N2O+H]+")
+        if urea:
+            shut = {"plausible": False, "fails": "element_space"}
+            records[key]["split_facts"].update(
+                channel=urea,
+                readings=[
+                    reading_entry(formula, urea, committed=True, **shut),
+                    reading_entry(covalent, "[M+H]+", **shut),
+                ],
+            )
+            records[other] = own_split(formula, "[M+H]+")
+    held = {peak.batch_peak_id: members() for peak in anchors}
+    read_levels(anchors, held, records, ctx_of(context="uronium", **space))
+    return records
+
+
+def test_a_pair_its_own_line_opened_anchors_nothing():
+    # A 4a of its own, and no anchor of another reading's series.
+    records = chlorinated_homologues()
+    assert records["bp-a"]["level"] == scale.LEVEL_4A
+    assert "opened by its own line" in records["bp-a"]["split"]["how"]
+    assert records["bp-x"]["level"] == scale.LEVEL_5A
+    # Nor with its split open: its space holds no chlorine without its line.
+    clusters = chlorinated_homologues(urea="[M+CH4N2O+H]+")
+    assert clusters["bp-a"]["level"] == scale.LEVEL_4C
+    assert "opened by its own line" in clusters["bp-a"]["split"]["how"]
+    assert clusters["bp-x"]["level"] == scale.LEVEL_5A
+    # Listed, both are in the space as they are, and anchor it.
+    listed = chlorinated_homologues(curated_formulas=["C11H17ClO4", "C12H19ClO4"])
+    assert listed["bp-a"]["level"] == scale.LEVEL_4A
+    assert listed["bp-x"]["level"] == scale.LEVEL_4B
+
+
+# --- the name hold of a CH2 series (§7.0) ----------------------------------------------
+
+
+NAMED = {"evaluable": True, "n": 1, "lift": True, "name": "pinonic acid"}
+
+
+def a_named_series(unit="CH2", options=FINAL_RUN, **rejected):
+    """A batch peak one compound is named for, in a chain with three others."""
+    chain = chains(
+        [member(k, f"bp-{k}", two_routes=False, anchor_by=None) for k in (1, 2, 3)],
+        [],
+        unit,
+    )
+    target = anchor("bp-x", chains=chain)
+    others = [
+        anchor(f"bp-{k}", formula=f"C{10 + k}H{16 + 2 * k}O4", ion=f"ion-{k}")
+        for k in (1, 2, 3)
+    ]
+    anchors = [target, *others]
+    records = {
+        peak.batch_peak_id: own_split(peak.consensus_formula) for peak in anchors
+    }
+    held = {peak.batch_peak_id: members() for peak in others}
+    held["bp-x"] = members(facts={"name_universe": NAMED})
+    held |= {f"bp-{k[1:]}": members(**changes) for k, changes in rejected.items()}
+    read_levels(anchors, held, records, ORBITRAP, options=options)
+    return records["bp-x"]
+
+
+def test_one_named_compound_of_a_ch2_series_of_four_is_no_3c():
+    held = a_named_series()
+    assert held["level"] == scale.LEVEL_4B
+    assert held["rule_3c_why"].startswith("CH2 series member (4 members")
+    # A CF2 chain names no homologue, and the option takes the hold off.
+    assert a_named_series("CF2")["level"] == scale.LEVEL_3C
+    off = a_named_series(options=Options(series_name_hold=False))
+    assert off["level"] == scale.LEVEL_3C
+
+
+def test_a_member_the_pass_does_not_hold_is_none_of_the_series():
+    # Refuted by its mass, or under a ceiling: three are left.
+    assert a_named_series(k3={"mass_z": 7.0})["level"] == scale.LEVEL_3C
+    assert a_named_series(k3={"evidence": 0.5})["level"] == scale.LEVEL_3C
+    # And the chain does not run over it.
+    assert a_named_series(k1={"mass_z": 7.0})["level"] == scale.LEVEL_3C
+
+
+def test_the_record_carries_the_level_beside_the_members_own():
+    peak = anchor()
+    records = {"bp-1": record()}
+    read_levels([peak], {"bp-1": members()}, records, ORBITRAP)
+    saved = records["bp-1"]
+    assert saved["level"] == scale.LEVEL_4B
+    assert saved["members"] == {"4b": 3}
+    assert saved["members_level"] == "4b"
+    assert saved["fact_kind"] == "" and saved["ion_only_why"] == ""
+    assert "pair_facts" in saved and "split_facts" in saved
+
+
+# --- the urea cluster-partner rule, over the pass -----------------------------------
+
+
+def a_urea_cluster(*, two_routes=True, by_a_series=False, ions=9):
+    """A uronium batch: C5H8O3 protonated and as its urea cluster, the two
+    co-varying, beside ``ions`` more that set the common trend. With
+    ``by_a_series``, the protonated ion's one competitor went out by its CH2
+    chain's two anchors."""
+
+    def route(adduct, partner, partner_id):
+        return seen_through(
+            partner_id,
+            adduct=adduct,
+            partner_adduct=partner,
+            r=0.95,
+            n_spectra=40,
+            bar=0.7,
+            clears=True,
+            two_routes=two_routes,
+        )
+
+    anchors = [
+        anchor(
+            "bp-u",
+            formula="C5H8O3",
+            ion="C6H13N2O4+",
+            mechanism="m-u",
+            route=route("[M+CH4N2O+H]+", "[M+H]+", "bp-mh"),
+        ),
+        anchor(
+            "bp-mh",
+            formula="C5H8O3",
+            ion="C5H9O3+",
+            mechanism="m-mh",
+            route=route("[M+H]+", "[M+CH4N2O+H]+", "bp-u"),
+            competitors=[COMPETITOR] if by_a_series else None,
+            chains=chains([member(1, "bp-a"), member(2, "bp-b")], [TESTED])
+            if by_a_series
+            else None,
+        ),
+    ]
+    records = {
+        "bp-u": record(
+            "[M+CH4N2O+H]+",
+            [
+                reading_entry("C5H8O3", "[M+CH4N2O+H]+", committed=True),
+                reading_entry("C6H12N2O4", "[M+H]+"),
+            ],
+        ),
+        "bp-mh": own_split("C5H8O3", "[M+H]+"),
+    }
+    for key, carbons in (("bp-a", 6), ("bp-b", 7)):
+        formula = f"C{carbons}H{2 * carbons - 2}O3"
+        for peak_id, channel, mechanism, other in (
+            (key, "[M+H]+", "m-mh", f"{key}-u"),
+            (f"{key}-u", "[M+CH4N2O+H]+", "m-u", key),
+        ):
+            anchors.append(
+                anchor(
+                    peak_id,
+                    formula=formula,
+                    ion=f"{formula}-{channel}",
+                    mechanism=mechanism,
+                    route=seen_through(other),
+                )
+            )
+            records[peak_id] = own_split(formula, channel)
+    for n in range(ions - 4):
+        formula = f"C{n + 8}H10O4"
+        anchors.append(
+            anchor(f"bp-{n}", formula=formula, ion=f"{formula}+", mechanism="m-mh")
+        )
+        records[f"bp-{n}"] = own_split(formula, "[M+H]+")
+    for found in records.values():
+        found["split_facts"]["space"] = {"profile": "UR"}
+    return anchors, records
+
+
+def read_urea_cluster(anchors, records) -> tuple[str, dict]:
+    held = {peak.batch_peak_id: members() for peak in anchors}
+    ctx = batch_context({"class": "orbitrap", "assessed": True}, (), records)
+    summary = read_levels(anchors, held, records, ctx)
+    assert records["bp-mh"]["level"] in (scale.LEVEL_4A, scale.LEVEL_4B)
+    return records["bp-u"]["level"], summary
+
+
+def test_a_urea_cluster_its_protonated_partner_settles_reads_4b():
+    level_of_it, summary = read_urea_cluster(*a_urea_cluster())
+    assert level_of_it == scale.LEVEL_4B
+    assert summary["settled_by_cluster_partner"] == 1
+
+
+def test_a_common_trend_over_few_ions_settles_no_urea_cluster():
+    # Two routes of the pair and the chain's four make six, and ten are asked.
+    assert read_urea_cluster(*a_urea_cluster(ions=7))[0] == scale.LEVEL_4C
+    assert read_urea_cluster(*a_urea_cluster(ions=8))[0] == scale.LEVEL_4B
+
+
+def test_a_partner_read_at_4b_by_a_series_the_pair_anchors_settles_nothing():
+    assert read_urea_cluster(*a_urea_cluster(by_a_series=True))[0] == scale.LEVEL_4C
+    # The pair is no anchor of its own: others put the competitor out.
+    alone = a_urea_cluster(by_a_series=True, two_routes=False)
+    assert read_urea_cluster(*alone)[0] == scale.LEVEL_4B
+
+
+@pytest.mark.parametrize(
+    ("lines", "settled"),
+    [
+        ({"lines": [{"label": "13C", "tested_at_gate": 3}]}, False),
+        ({"lines": [{"label": "13C", "tested_at_gate": 2}]}, True),
+        (
+            {
+                "lines": [{"label": "13C", "tested_at_gate": 3}],
+                "matched": {"neutral": [], "lines": ["13C"]},
+            },
+            True,
+        ),
+    ],
+)
+def test_a_urea_cluster_missing_a_line_its_files_could_show_is_not_settled(
+    lines, settled
+):
+    anchors, records = a_urea_cluster()
+    records["bp-u"]["pair_facts"]["isotope_lines"].update(lines)
+    found, _ = read_urea_cluster(anchors, records)
+    assert found == (scale.LEVEL_4B if settled else scale.LEVEL_4C)
+
+
+def test_a_urea_clusters_lines_in_band_are_the_series_where_it_was_read():
+    anchors, records = a_urea_cluster()
+    records["bp-u"]["pair_facts"]["isotope_lines"].update(
+        lines=[{"label": "13C", "tested_at_gate": 3}],
+        matched={"neutral": [], "lines": ["13C"]},
+    )
+    records["bp-u"]["pair_facts"]["series_lines"] = {
+        "read": True,
+        "matched": {"neutral": [], "lines": []},
+    }
+    assert read_urea_cluster(anchors, records)[0] == scale.LEVEL_4C
+
+
+# --- what the ledger and the export serve -------------------------------------------
+
+
+def test_the_served_record_and_columns_stand_while_the_consensus_names_them():
+    peak = anchor()
+    records = {"bp-1": record()}
+    read_levels([peak], {"bp-1": members()}, records, ORBITRAP)
+    peak.provenance["identification_level"] = records["bp-1"]
+    assert batch_level_record_of(peak)["level"] == scale.LEVEL_4B
+    assert standing_batch_level_record(peak)["level"] == scale.LEVEL_4B
+    columns = level_columns(standing_batch_level_record(peak))
+    assert columns["level"] == scale.LEVEL_4B
+    assert "pair_facts" not in columns["identification_level"]
+    fields = batch_level_fields(peak)
+    assert fields["batch_level"] == scale.LEVEL_4B
+    assert fields["batch_fact_kind"] is None
+    moved = copy.copy(peak)
+    moved.consensus_formula = "C9H14O4"
+    assert standing_batch_level_record(moved) is None
+
+
+def test_a_samples_row_shows_the_batch_level_where_it_differs():
+    peak = anchor()
+    records = {"bp-1": record()}
+    read_levels([peak], {"bp-1": members()}, records, ORBITRAP)
+    peak.provenance["identification_level"] = records["bp-1"]
+    row = {"role": "M0", "assigned_formula": "C10H16O4", "level": "5a"}
+    shown = row_batch_level(row, peak)
+    assert shown["level"] == scale.LEVEL_4B and shown["borrowed"] is True
+    assert row_batch_level({**row, "level": "4b"}, peak) is None
+    assert row_batch_level({**row, "assigned_formula": "C9H14O4"}, peak) is None
+
+
+def test_the_outcome_names_the_counts():
+    outcome = levels_outcome({"anchors_read": 2, "levels": {"4b": 2}}, "sb-1")
+    assert outcome["message"].startswith(
+        "Read the identification level of 2 batch peaks"
+    )
+    assert "2 at 4b" in outcome["message"]

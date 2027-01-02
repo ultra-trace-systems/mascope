@@ -111,9 +111,14 @@ SIDES = {
         "level": (
             "batch_level.py",
             "batch_level_sources.py",
+            "cluster_partner.py",
             "identification_level.py",
             "level_codes.py",
+            "level_inputs.py",
+            "level_rules.py",
+            "level_scale.py",
             "member_levels.py",
+            "relevel.py",
         ),
         # What the engine does with a reading: the tier, the tiering pass.
         "disposition": (

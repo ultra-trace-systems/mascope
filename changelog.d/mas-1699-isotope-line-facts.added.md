@@ -6,5 +6,5 @@
   records the reference engine's four isotope tests over the sample, for
   the reading and for each competitor in its window, and which elements
   its lines confirm, the neutral's apart from the adduct's. A batch peak
-  records the same tests over its samples. Nothing reads them yet: no
-  tier, level or formula moves.
+  records the same tests over its samples. The identification level reads
+  them; no tier or formula moves.
