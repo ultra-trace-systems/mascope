@@ -1122,9 +1122,11 @@ def _step_zero(
     facts: PairFacts, left: Sequence[str], shadow: Sequence[str], ion_text: str
 ) -> Optional[Level]:
     """Step 0's 5b (§4): a veto, the reading's own lines, a setter of
-    implausible chemistry, or nothing to enumerate; None where none holds."""
+    implausible chemistry, or nothing to enumerate; None where none holds. A
+    rejected pair names what could not be run as well (§2.7)."""
     tokens, notes, words = _rejections(facts)
     under = tuple(f"ceiling under 5b: {token}" for token in _ceilings(facts))
+    untested = (facts.untestable,) if facts.untestable else ()
     if tokens:
         return Level(
             scale.LEVEL_5B,
@@ -1135,16 +1137,17 @@ def _step_zero(
             not_counted=tuple(shadow),
             rejected_by=tuple(tokens),
             rejected_note=tuple(notes),
+            untested=untested,
             tags=under,
         )
-    if facts.untestable:
+    if untested:
         cause = UNTESTABLE_TEXT.get(facts.untestable, facts.untestable)
         return Level(
             scale.LEVEL_5B,
             f"5b: untestable: {cause}",
             LIFT_UNTESTABLE,
             scale.CLAIM_TENTATIVE,
-            untested=(facts.untestable,),
+            untested=untested,
             rejected_note=(cause,),
             tags=under,
         )

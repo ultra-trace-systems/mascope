@@ -453,6 +453,12 @@ def test_the_reading_contradicted_by_its_own_lines_is_5b():
     record = level_of(row(peak_facts=facts(isotope_lines=lines)))
     assert record["level"] == scale.LEVEL_5B
     assert record["rejected_by"] == ["contradicted_own_line_a"]
+    assert "untested" not in record
+    # One the enumeration could not read either names that as well.
+    outside = facts()["competitors"] | {"widened": {"admitted": False}}
+    record = level_of(row(peak_facts=facts(isotope_lines=lines, competitors=outside)))
+    assert record["rejected_by"] == ["contradicted_own_line_a"]
+    assert record["untested"] == ["outside_enumerable_space"]
 
 
 def test_the_13c_gate_gives_c_and_the_vote_gives_the_other_elements():
