@@ -1,10 +1,11 @@
 """
-Hermetic tests for the intensity unit the bundled example notebooks label
-their axes with.
+Hermetic tests for the bundled example notebooks: the intensity unit they
+label their axes with, and the clustering of notebook 08.
 
 No CI job runs the notebooks, so these read the code out of them: the axis
 titles name no unit of their own, and ``height_unit``, which each notebook
-carries a copy of, answers for the samples the server lists.
+carries a copy of, answers for the samples the server lists. The clustering
+cells run on a small matrix.
 """
 
 import ast
@@ -12,7 +13,9 @@ import json
 from importlib.resources import files
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import pytest
 
 
@@ -240,3 +243,28 @@ def test_height_unit_is_empty_for_an_older_server(name):
     """A release from before the field lists samples without it."""
     samples = pd.DataFrame({"sample_item_id": ["sample-1"]})
     assert _height_unit(name, samples) == ""
+
+
+def test_the_clustering_runs_on_a_correlation_matrix(monkeypatch):
+    """Pandas 3 hands out read-only views, and the cells zero a diagonal."""
+    shown = []
+    monkeypatch.setattr(go.Figure, "show", lambda figure: shown.append(figure))
+    (name,) = (name for name in NOTEBOOKS if name.startswith("08"))
+    cells = [cell for cell in NOTEBOOKS[name] if "dist_matrix" in cell]
+    values = np.random.default_rng(0).random((8, 4))
+    # A bin in too few samples has no correlation, not even with itself
+    values[2:, 3] = np.nan
+    scope = {
+        "np": np,
+        "min_periods": 3,
+        "intensity_matrix": pd.DataFrame(values),
+        "bin_mz": pd.Series([100.0, 101.0, 102.0, 103.0]),
+        "bin_labels": pd.DataFrame({"target_ion_formula": []}),
+    }
+    for cell in cells:
+        exec(cell, scope)
+    assert not np.diagonal(scope["dist_matrix"]).any()
+    # Four bins join in three merges, each drawn as one trace
+    assert len(scope["Z"]) == 3
+    (dendrogram,) = shown
+    assert len(dendrogram.data) == 3
