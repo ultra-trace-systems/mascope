@@ -3078,7 +3078,7 @@ The "Lint and format" check runs `tooling/changelog.py check`, which fails a pul
 
 #### Paths that need the owner's review
 
-A pull request that changes what builds a release or what a production host runs needs the repository owner's approving review. [`.github/CODEOWNERS`](../../.github/CODEOWNERS) lists the paths: the file itself, every workflow in `.github/workflows/`, the `docker-compose*.yaml` files at the root, `tooling/systemd/`, the production commands in `tooling/cli/src/mascope_cli/cmd/prod/`, and the compose files, configuration layers and systemd units the CLI ships in `tooling/cli/src/mascope_cli/data/`. GitHub requests the review when the pull request opens. It holds the merge back until the owner approves only where the branch ruleset has *Require review from Code Owners* turned on.
+A pull request that changes what builds a release or what a production host runs needs the repository owner's approving review. [`.github/CODEOWNERS`](../../.github/CODEOWNERS) lists the paths: the file itself, every workflow in `.github/workflows/`, the scripts and actions those run from `.github/scripts/` and `.github/actions/`, the `docker-compose*.yaml` files at the root, `tooling/systemd/`, the production commands in `tooling/cli/src/mascope_cli/cmd/prod/`, and the compose files, configuration layers and systemd units the CLI ships in `tooling/cli/src/mascope_cli/data/`. GitHub requests the review when the pull request opens. It holds the merge back until the owner approves only where the branch ruleset has *Require review from Code Owners* turned on.
 
 #### Code structure
 

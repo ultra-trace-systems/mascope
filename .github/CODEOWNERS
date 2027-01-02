@@ -12,6 +12,11 @@
 # Workflows: all of them, since any one can be given a release's permissions
 /.github/workflows/                       @kausiala
 
+# What the workflows run from here: the upload to PyPI among the scripts, and
+# the demo bundle step of the release workflows among the actions
+/.github/scripts/                         @kausiala
+/.github/actions/                         @kausiala
+
 # Compose files
 /docker-compose*.yaml                     @kausiala
 
