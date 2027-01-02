@@ -11,11 +11,14 @@ const app = reactive({
     workspace: { list: [] },
     batch: { focusedId: 'b-1', focused: null },
     sample: { focused: null, selected: [] }
-  }
+  },
+  ui: { notification: { push: vi.fn() } }
 })
+const copyText = vi.hoisted(() => vi.fn())
 
 vi.mock('@/stores', () => ({ useApp: () => app }))
 vi.mock('@/api', () => ({ api: {} }))
+vi.mock('@/lib/clipboard', () => ({ copyText }))
 vi.mock('primevue/useconfirm', () => ({ useConfirm: () => ({ require: vi.fn() }) }))
 vi.mock('@/lib/panes/PaneBrowserSample/stores/batchContextMenu.js', () => ({
   useBatchContextMenu: () => ({ hide: vi.fn() })
@@ -59,6 +62,48 @@ describe('Process', () => {
     expect(menu.entries.find(({ label }) => label === 'Process').items).toEqual(
       [recalibrate, refresh, rematch, detectPeaks].map((action) => expect.objectContaining(action))
     )
+  })
+})
+
+describe('Copy name', () => {
+  const copyName = () => menu.entries.find(({ label }) => /^Copy names?$/.test(label))
+  const sample = (id) => ({ sample_item_id: id, sample_item_name: `Sample ${id}` })
+
+  beforeEach(() => {
+    copyText.mockReset().mockResolvedValue(true)
+    app.ui.notification.push.mockReset()
+  })
+
+  it("puts the sample's name on the clipboard", async () => {
+    open(sample('s-1'))
+    expect(copyName().label).toBe('Copy name')
+    expect(copyName().visible).toBeTruthy()
+    await copyName().command()
+    expect(copyText).toHaveBeenCalledExactlyOnceWith('Sample s-1')
+    expect(app.ui.notification.push).not.toHaveBeenCalled()
+  })
+
+  it('copies the names of several selected samples, one per line', async () => {
+    open(sample('s-1'))
+    app.data.sample.selected = [sample('s-1'), sample('s-2')]
+    expect(copyName().label).toBe('Copy names')
+    await copyName().command()
+    expect(copyText).toHaveBeenCalledExactlyOnceWith('Sample s-1\nSample s-2')
+  })
+
+  it('says so when the browser refuses', async () => {
+    copyText.mockResolvedValue(false)
+    open(sample('s-1'))
+    await copyName().command()
+    expect(app.ui.notification.push).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'copy_to_clipboard', status: 'warning' })
+    )
+  })
+
+  it('is not offered with no sample at hand', () => {
+    app.data.sample.selected = []
+    menu.row = null
+    expect(copyName().visible).toBeFalsy()
   })
 })
 

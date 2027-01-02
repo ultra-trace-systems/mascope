@@ -9,7 +9,7 @@ import InputText from 'primevue/inputtext'
 
 import { FilterMatchMode } from '@primevue/core/api'
 
-import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField } from '@/lib/base'
+import { BaseTabbedPanel, BaseMatchTag } from '@/lib/base'
 import BaseOverflowButton from '@/lib/base/BaseOverflowButton.vue'
 import { DialogSampleOp, DialogCalibration } from '@/lib/dialogs'
 import { assignmentStatus } from '@/lib/assignmentStatus'
@@ -84,6 +84,8 @@ function onColumnReorder({ dragIndex, dropIndex }) {
 }
 
 const batch = computed(() => app.data.batch.focused)
+// A row's height, px: what the virtual scroller slices by and the rows take.
+const rowHeight = computed(() => app.ui.density.rowHeight(35.74))
 // The open batch's samples inside the scope: a window brushed on the scope
 // strip hides the samples outside it (stores/ui/scope.js).
 const samples = computed(
@@ -222,6 +224,14 @@ const openCalibration = (sample) => {
   contextMenu.row = sample
   contextMenu.dialog.calibration = true
 }
+
+// A badge with nothing to open leaves the click to the row, which selects it.
+const onCalibrationClick = (event, sample) => {
+  const { mz_calibration, mz_calibration_collection_stale } = sample
+  if (!calibrationStatus(mz_calibration, mz_calibration_collection_stale).clickable) return
+  event.stopPropagation()
+  openCalibration(sample)
+}
 </script>
 
 <template>
@@ -245,8 +255,8 @@ const openCalibration = (sample) => {
         <p>Click on a sample to select it. Hold Shift or Ctrl to select multiple samples.</p>
 
         <p>Right-click a sample, or use the … button at the end of its row, to edit, copy, process
-        or delete the selected samples. The … button above the table selects all samples, chooses
-        the columns and downloads the batch.</p>
+        or delete the selected samples, or to copy their names. The … button above the table
+        selects all samples, chooses the columns and downloads the batch.</p>
       `,
         {
           doc: app.ui.help.docUrl(
@@ -302,7 +312,8 @@ const openCalibration = (sample) => {
       size="small"
       scrollable
       scrollHeight="flex"
-      :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.74) }"
+      :virtualScrollerOptions="{ itemSize: rowHeight }"
+      :style="{ '--sample-row-h': `${rowHeight}px` }"
       :pt="{ bodyRow: ({ context }) => ({ id: samples[context.index]?.sample_item_id }) }"
     >
       <!-- Every column carries a key of its own. PrimeVue matches the dragged
@@ -361,14 +372,14 @@ const openCalibration = (sample) => {
                 .tooltip,
               showDelay: 500
             }"
-            @click.stop="
-              calibrationStatus(data.mz_calibration, data.mz_calibration_collection_stale)
-                .clickable && openCalibration(data)
-            "
+            @click="(event) => onCalibrationClick(event, data)"
           />
         </template>
       </Column>
 
+      <!-- Values are plain text, with no button among them: a click anywhere on
+           them is the row's, and selects the sample. Copying a name is in the
+           row's menu. -->
       <template v-for="{ field, label, kind, type } in customizer.config.columns" :key="field">
         <Column
           v-if="kind == 'standard'"
@@ -378,8 +389,8 @@ const openCalibration = (sample) => {
           sortable
         >
           <template #body="{ data }">
-            <span class="field" :class="{ 'field-row': field === 'sample_item_name' }">
-              <BaseCopyableField :field="data[field]" />
+            <span class="field field-row">
+              <span>{{ data[field] }}</span>
               <!-- A sample whose file holds MS2 groups is marked beside its
                    name, so it stands out with the MS2 column hidden. -->
               <span
@@ -399,7 +410,9 @@ const openCalibration = (sample) => {
           sortable
         >
           <template #body="{ data }">
-            <BaseCopyableField :field="data.sample_item_attributes[field]" />
+            <span class="field field-row">
+              <span>{{ data.sample_item_attributes[field] }}</span>
+            </span>
           </template>
         </Column>
         <!-- A shared field of the acquisition metadata: written on the raw
@@ -498,3 +511,11 @@ const openCalibration = (sample) => {
     <SampleContextMenu />
   </BaseTabbedPanel>
 </template>
+
+<style scoped>
+/* One fixed height per row, as the virtual scroller slices them: rows shorter
+   than it reckons leave the end of the list blank. */
+:deep(.p-datatable-tbody > tr[data-p-selectable-row]) {
+  height: var(--sample-row-h);
+}
+</style>

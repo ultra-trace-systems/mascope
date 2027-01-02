@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import { useConfirm } from 'primevue/useconfirm'
 
 import { api } from '@/api'
+import { copyText } from '@/lib/clipboard'
 import { INGESTED_SAMPLE_TYPE } from '@/lib/constants'
 import { canCalibrateInstrument } from '@/lib/permissions'
 import { processEntry } from '@/lib/processActions'
@@ -162,6 +163,23 @@ export const useSampleContextMenu = defineStore('browser.sample.sampleCtxMenu', 
               })
             )
           )
+        }
+      },
+      {
+        // The names as text, one per line: Copy sample puts the samples
+        // themselves on the clipboard, to paste into a batch.
+        label: `Copy name${s}`,
+        icon: 'pi pi-clone',
+        visible: sampleContext.value,
+        command: async () => {
+          const names = app.data.sample.selected.map(({ sample_item_name }) => sample_item_name)
+          if (!(await copyText(names.join('\n')))) {
+            app.ui.notification.push({
+              type: 'copy_to_clipboard',
+              status: 'warning',
+              message: 'Could not copy to the clipboard'
+            })
+          }
         }
       },
       {

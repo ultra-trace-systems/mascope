@@ -2093,7 +2093,8 @@ flowchart LR
   samples the batch holds and which one is focused, or how many are selected. Click it to
   open the sample table in place, with its search, its selection (Shift, Ctrl, and
   Ctrl+A for every filtered row), a menu on each row, and its columns and downloads in
-  the **...** menu above it. Click the
+  the **...** menu above it. A click anywhere on a row selects the sample, and **Copy
+  name** in the row's menu copies its name. Click the
   strip again to fold the table. The main area comes back the way you left it, open or
   folded, after a reload.
 - **The ledger** lists the assignments, in one of two scopes, chosen with the switch at

@@ -376,8 +376,9 @@
     cursor: pointer;
   }
 
-  /* The sample name's cell: the name, and the MS2 marker beside it on a
-     sample whose file holds MS2 groups. */
+  /* A value in the sample table, and beside a name the MS2 marker of a sample
+     whose file holds MS2 groups. In a row the text shrinks to its column and
+     ends in "..."; stacked, as .field has it, it would be cut off without. */
   .browser .field.field-row {
     flex-flow: row;
     align-items: center;

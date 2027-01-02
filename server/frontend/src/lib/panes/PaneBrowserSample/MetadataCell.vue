@@ -196,7 +196,10 @@ defineExpose({ open, save, cancel, editing, draft, problem })
   gap: var(--space-2);
   width: 100%;
 }
+/* At the cell's right edge, clear of the value: a click in the middle of the
+   cell is the row's, and selects the sample. */
 .metadata-edit {
+  margin-left: auto;
   visibility: hidden;
   border: none;
   background: none;
