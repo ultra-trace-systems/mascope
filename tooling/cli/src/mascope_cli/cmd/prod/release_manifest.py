@@ -7,7 +7,9 @@ update preflight (and, later, an automated updater) can tell whether moving to
 the release will run a database migration - the downtime-bearing case - without
 having to spawn a throwaway container to read the head out of the image. It
 also names the CLI cut with the release (``cli_version``), the one a wheel
-install has to run to deploy it (``mascope_cli.release``).
+install has to run to deploy it (``mascope_cli.release``), and can carry the
+digest of each image the release pushed (``images``), which an update holds the
+images it pulls against before it starts them.
 
 The manifest is deliberately minimal and forward-compatible: consumers check
 ``schema_version`` and read the fields they understand. Generation reads the
@@ -32,8 +34,9 @@ from mascope_cli import release
 
 # Bump when the manifest shape changes incompatibly. Consumers reject a
 # schema_version they do not recognise rather than misread newer fields. A new
-# optional field is not such a change: `cli_version` was added under 1, so the
-# CLIs already deployed keep reading the manifests of the releases after it.
+# optional field is not such a change: `cli_version` and `images` were added
+# under 1, so the CLIs already deployed keep reading the manifests of the
+# releases after them.
 SCHEMA_VERSION = 1
 
 # Conventional filename for the published manifest artifact (e.g. a GitHub
@@ -43,6 +46,9 @@ MANIFEST_FILENAME = "mascope-manifest.json"
 # What a `cli_version` may be: a PEP 440 release such as the CLI's calver
 # (2026.10.28), optionally with a suffix (2026.10.28.post1, 2026.11.1rc1).
 _CLI_VERSION = re.compile(r"[0-9]+(\.[0-9]+)*([.]?(a|b|rc|post|dev)[0-9]+)*")
+
+# An image digest as a registry names it and docker reports it in RepoDigests.
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class ManifestError(RuntimeError):
@@ -101,11 +107,38 @@ def manifest_cli_version(app_version: str) -> Optional[str]:
     return release.cli_version()
 
 
-def build_manifest(app_version: str, backend_path: Path) -> dict:
+def parse_image_digests(references: list[str]) -> dict[str, str]:
+    """
+    The ``images`` map of a manifest, from ``NAME@sha256:<hex>`` references.
+
+    The form docker reports a pushed image in (``RepoDigests``), so a release
+    build can pass on what it reads there.
+
+    :raises ManifestError: if a reference is not of that form, or two name
+        the same image with different digests.
+    """
+    images: dict[str, str] = {}
+    for reference in references:
+        name, _, digest = reference.partition("@")
+        if not name or not _DIGEST.fullmatch(digest):
+            raise ManifestError(
+                f"Invalid image digest {reference!r} - expected NAME@sha256:<64 hex>"
+            )
+        if images.setdefault(name, digest) != digest:
+            raise ManifestError(f"Two different digests given for image '{name}'")
+    return images
+
+
+def build_manifest(
+    app_version: str, backend_path: Path, images: Optional[dict[str, str]] = None
+) -> dict:
     """
     Assemble the release manifest for ``app_version`` from a backend checkout.
+
+    :param images: The digest of each pushed image by its name without a tag.
+        Left out of the manifest when there are none.
     """
-    return {
+    manifest = {
         "schema_version": SCHEMA_VERSION,
         "app_version": app_version,
         "alembic_head": read_alembic_head(backend_path),
@@ -115,6 +148,9 @@ def build_manifest(app_version: str, backend_path: Path) -> dict:
         .isoformat()
         .replace("+00:00", "Z"),
     }
+    if images:
+        manifest["images"] = images
+    return manifest
 
 
 def load_manifest(path: Path) -> dict:
@@ -154,6 +190,15 @@ def load_manifest(path: Path) -> dict:
         not isinstance(cli_version, str) or not _CLI_VERSION.fullmatch(cli_version)
     ):
         raise ManifestError(f"Manifest names an invalid cli_version {cli_version!r}")
+
+    # Optional: absent from the manifests of releases before it, and from one
+    # generated without digests.
+    images = data.get("images")
+    if images is not None and not (
+        isinstance(images, dict)
+        and all(isinstance(d, str) and _DIGEST.fullmatch(d) for d in images.values())
+    ):
+        raise ManifestError("Manifest names an invalid image digest under 'images'")
 
     return data
 

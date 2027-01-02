@@ -78,6 +78,19 @@ def healthy_containers(monkeypatch):
     monkeypatch.setattr(auto_update, "lacks_healthcheck", lambda container: False)
 
 
+@pytest.fixture(autouse=True)
+def no_github(monkeypatch):
+    """
+    Every release GitHub is asked for has no assets, with no request sent.
+
+    An update to a release asks for its manifest. A test about the manifest
+    stubs its own answers over this.
+    """
+    from mascope_cli.cmd.prod import auto_update
+
+    monkeypatch.setattr(auto_update, "_http_get_json", lambda url, **k: {"assets": []})
+
+
 @pytest.fixture
 def cli_runner():
     from typer.testing import CliRunner

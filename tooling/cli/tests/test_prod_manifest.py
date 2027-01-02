@@ -193,7 +193,7 @@ def test_manifest_command_stdout(monkeypatch, cli_runner):
     monkeypatch.setattr(
         prod_main.release_manifest,
         "build_manifest",
-        lambda version, backend_path: {
+        lambda version, backend_path, images: {
             "schema_version": 1,
             "app_version": version,
             "alembic_head": _HEAD,
@@ -211,7 +211,10 @@ def test_manifest_command_output_file(monkeypatch, cli_runner, tmp_path):
     monkeypatch.setattr(
         prod_main.release_manifest,
         "build_manifest",
-        lambda version, backend_path: {"schema_version": 1, "alembic_head": _HEAD},
+        lambda version, backend_path, images: {
+            "schema_version": 1,
+            "alembic_head": _HEAD,
+        },
     )
     out = tmp_path / "mascope-manifest.json"
     result = cli_runner.invoke(
