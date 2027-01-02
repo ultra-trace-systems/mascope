@@ -46,6 +46,7 @@ import os
 import re
 import socket
 import sys
+from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -825,6 +826,14 @@ DECOY_MZ_SPLIT = 350.0
 DECOY_BIN_DA = 50
 #: The run config key under which a decoy run names the run it is a decoy of.
 DECOY_ARM_KEY = "decoy_arm"
+#: The arm that searches each channel of the mode through a wrong adduct.
+SWAP_ARM = "swap_adducts"
+#: What a report says of that arm's channels, above each set's.
+SWAP_HEAD = "The swap-adduct arm's channels"
+SWAP_NOTE = (
+    "The wrong adduct each channel of a set's mode was searched through, as the "
+    "set's swap runs recorded it. The arm's counts move when these do."
+)
 #: The arm the engine refuses with, in a refused decoy run's error.
 DECOY_REFUSAL = "no decoy:"
 #: The heading of the diff's decoy rows per tier (:func:`decoy_tier_lines`).
@@ -997,6 +1006,56 @@ def newest_decoys(runs: pd.DataFrame | None) -> dict[str, pd.Series]:
     return newest
 
 
+def swap_channels(decoy: dict | None) -> dict | None:
+    """What the swap-adduct arm's runs of a set searched each channel through.
+
+    Each run records its own mode's channels and the wrong adduct it took for
+    each (``swapped_channels``), None for a channel left without one and so
+    not searched. Samples whose runs recorded the same make one pairing.
+
+    :param decoy: The set's :func:`decoy_report`.
+    :return: ``{"samples", "not_recorded", "pairings": [{"samples",
+        "channels": {channel: adduct or None}}]}``, the pairing of most samples
+        first; ``not_recorded`` counts the runs that carry no record. None
+        where no swap run was read.
+    """
+    records = [
+        arms[SWAP_ARM].get("swapped_channels")
+        for arms in (decoy or {}).get("per_sample", {}).values()
+        if SWAP_ARM in arms
+    ]
+    if not records:
+        return None
+    counts = Counter(tuple(sorted(one.items())) for one in records if one)
+    return {
+        "samples": len(records),
+        "not_recorded": sum(1 for one in records if not one),
+        "pairings": [
+            {"samples": n, "channels": dict(pairs)}
+            for pairs, n in sorted(
+                counts.items(), key=lambda item: (-item[1], str(item[0]))
+            )
+        ],
+    }
+
+
+def swap_line(swap: dict) -> str:
+    """A set's :func:`swap_channels` in words, saying so where its runs
+    disagree."""
+    pairings = swap["pairings"]
+    parts = [
+        ", ".join(
+            f"`{own}` as `{wrong}`" if wrong else f"`{own}` not searched"
+            for own, wrong in one["channels"].items()
+        )
+        + f" (samples: {one['samples']})"
+        for one in pairings
+    ]
+    if swap["not_recorded"]:
+        parts.append(f"not recorded (samples: {swap['not_recorded']})")
+    return ("the runs disagree: " if len(pairings) > 1 else "") + "; ".join(parts)
+
+
 def decoy_report(
     client: MascopeClient, sample_ids: list[str], controls: dict | None = None
 ) -> dict:
@@ -1063,7 +1122,7 @@ def decoy_report(
             decoy.update(on_control_reagent(decoy_rows, control_ledger))
             decoy.update(metrics.level_counts(decoy_ledger))
             decoy.update(metrics.tier_counts(decoy_ledger))
-            if arm == "swap_adducts":
+            if arm == SWAP_ARM:
                 decoy.update(ion_split(decoy_rows, control_ledger))
             # The model the control scored and capped at, which its decoy
             # reads unchanged: an arm's move is read against the controls that
@@ -1079,6 +1138,10 @@ def decoy_report(
                 "decoy": decoy,
                 **decoy_rates(control, decoy),
             }
+            if arm == SWAP_ARM:
+                per_sample[sample_id][arm]["swapped_channels"] = config[
+                    DECOY_ARM_KEY
+                ].get("swapped_channels")
             arm_total = pooled.setdefault(arm, _empty_arm())
             _add_arm(arm_total, control, decoy, model, decoy_model != model)
         print(
@@ -1123,6 +1186,9 @@ def decoy_markdown(result: dict) -> str:
             f"{total['held_ge_350_pct']} | {total['held_intensity_pct']} | "
             f"{decoy['on_control_reagent']} | {new} |"
         )
+    swap = swap_channels(result)
+    if swap is not None:
+        lines += ["", f"{SWAP_HEAD}: {swap_line(swap)}."]
     if result["skipped"]:
         lines += ["", "Arms not read:", ""]
         lines += [
@@ -1364,7 +1430,7 @@ CARD_WORDS = frozenset(
     for text in [label for _, label, _ in metrics.CARD_ROWS]
     + list(metrics.DECOY_LABELS.values())
     + [TRUTH_NOTE, BATCH_ARM_NOTE, BATCH_ARM_COVERS, SERIES_NOTE]
-    + [LEVEL_HEAD, LEVEL_NOTE]
+    + [LEVEL_HEAD, LEVEL_NOTE, SWAP_HEAD, SWAP_NOTE]
     + [label for _, label in LEVEL_COLUMNS]
     + list(DECISION_LABELS.values())
     + [
@@ -1384,6 +1450,7 @@ CARD_WORDS = frozenset(
         "committed",
         "tof instrument mixed readings miss ok no sample on only",
         "for this ref new develop s fixed worse than",
+        "the runs disagree as not searched recorded samples",
     ]
     for word in re.split(r"[^A-Za-z0-9]+", text)
     if word
@@ -1401,8 +1468,13 @@ def _keys(value) -> set[str]:
 
 def card_vocabulary(card: dict) -> set[str]:
     """The words a card's JSON prints of its own beyond :data:`CARD_WORDS`: its
-    keys at any depth, and the thresholds file it carries, prose included."""
+    keys at any depth, the adducts the swap-adduct arm searched through (each
+    a formula of real elements, as the server takes no other), and the
+    thresholds file it carries, prose included."""
     texts = sorted(_keys(card))
+    for column in card["columns"].values():
+        for one in (column.get("swap_channels") or {}).get("pairings", []):
+            texts += [wrong for wrong in one["channels"].values() if wrong]
     if card.get("thresholds"):
         texts.append(json.dumps(card["thresholds"]))
     return {
@@ -2155,6 +2227,7 @@ def card_markdown(card: dict, names: list[str] | None = None) -> str:
         lines.append(row)
     if metrics.SERIES_LIFTED_METRICS[0][0] in keys:
         lines += ["", SERIES_NOTE]
+    lines += swap_lines(card, names)
     lines += batch_arm_lines(card, names)
     baseline = card.get("baseline")
     if baseline is not None:
@@ -2171,6 +2244,15 @@ def card_markdown(card: dict, names: list[str] | None = None) -> str:
                 )
         lines += decoy_tier_lines(baseline, names)
     return "\n".join(lines) + "\n"
+
+
+def swap_lines(card: dict, names: list[str]) -> list[str]:
+    """The card's section on what the swap-adduct arm searched each channel
+    through, a line per set of ``names`` the arm was read on; nothing where it
+    was read on none."""
+    swaps = {name: card["columns"][name].get("swap_channels") for name in names}
+    lines = [f"- {name}: {swap_line(swap)}" for name, swap in swaps.items() if swap]
+    return ["", f"## {SWAP_HEAD}", "", SWAP_NOTE, ""] + lines if lines else []
 
 
 def batch_arm_lines(card: dict, names: list[str]) -> list[str]:
@@ -3046,6 +3128,9 @@ def build_card(collected: dict[str, dict], manifest: dict, args) -> dict:
                 else metrics.unread_readings(one["skipped"], truth.get(name))
             ),
         }
+        swap = swap_channels(one["decoy"])
+        if swap is not None:
+            columns[name]["swap_channels"] = swap
     read = [one for one in collected.values() if one["frame"] is not None]
     pooled_frame = pd.concat([one["frame"] for one in read], ignore_index=True)
     instruments = sorted({columns[name]["instrument"] for name in columns})

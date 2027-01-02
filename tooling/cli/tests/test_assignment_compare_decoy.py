@@ -482,3 +482,66 @@ def test_the_set_pools_each_arm_s_tier_counts():
     pooled = result["pooled"]["mz_shift_ppm=+9"]["decoy"]
     assert (pooled["assigned_main"], pooled["candidate_main"]) == (2, 2)
     assert pooled["committed_all"] == 4
+
+
+# --- What the swap-adduct arm searched each channel through --------------------------
+
+NITRATE = {"[M+NO3]-": "[M+Cl]-", "[M-H]-": "[M+I]-"}
+
+
+def _swapped(records: dict):
+    """The report of a set whose samples' swap runs recorded ``records``."""
+    runs, ledgers = {}, {"control": CONTROL}
+    for sample, swapped in records.items():
+        arm = _run(f"arm-{sample}", decoy="swap_adducts", control="control")
+        if swapped is not None:
+            arm["config"]["decoy_arm"]["swapped_channels"] = swapped
+        runs[sample] = [arm, _run("control")]
+        ledgers[f"arm-{sample}"] = CONTROL.iloc[:1]
+    return _report(runs, ledgers, samples=tuple(records))[1]
+
+
+def test_a_set_s_swap_runs_say_what_each_channel_was_searched_through():
+    # The second sample recorded the same pairs in another order.
+    result = _swapped({"s1": NITRATE, "s2": dict(reversed(NITRATE.items()))})
+
+    assert result["per_sample"]["s1"]["swap_adducts"]["swapped_channels"] == NITRATE
+    swap = compare_runs.swap_channels(result)
+    assert swap == {
+        "samples": 2,
+        "not_recorded": 0,
+        "pairings": [{"samples": 2, "channels": NITRATE}],
+    }
+    line = "`[M+NO3]-` as `[M+Cl]-`, `[M-H]-` as `[M+I]-` (samples: 2)"
+    assert compare_runs.swap_line(swap) == line
+    assert f"The swap-adduct arm's channels: {line}.\n" in compare_runs.decoy_markdown(
+        result
+    )
+
+
+def test_a_set_whose_swap_runs_disagree_says_so_the_most_samples_first():
+    lost = {"[M+NO3]-": "[M+I]-", "[M-H]-": None}
+    swap = compare_runs.swap_channels(
+        _swapped({"s1": lost, "s2": NITRATE, "s3": NITRATE, "s4": None})
+    )
+
+    assert (swap["samples"], swap["not_recorded"]) == (4, 1)
+    assert compare_runs.swap_line(swap) == (
+        "the runs disagree: `[M+NO3]-` as `[M+Cl]-`, `[M-H]-` as `[M+I]-` "
+        "(samples: 2); `[M+NO3]-` as `[M+I]-`, `[M-H]-` not searched (samples: 1); "
+        "not recorded (samples: 1)"
+    )
+
+
+def test_swap_runs_without_a_record_are_counted_and_no_swap_run_says_nothing():
+    swap = compare_runs.swap_channels(_swapped({"s1": None}))
+    assert compare_runs.swap_line(swap) == "not recorded (samples: 1)"
+
+    runs = {
+        "s1": [_run("arm", decoy="mz_shift_ppm=+9", control="control"), _run("control")]
+    }
+    _, shifted = _report(runs, {"control": CONTROL, "arm": CONTROL.iloc[:1]})
+    assert compare_runs.swap_channels(shifted) is None
+    assert compare_runs.SWAP_HEAD not in compare_runs.decoy_markdown(shifted)
+    assert "swapped_channels" not in shifted["per_sample"]["s1"]["mz_shift_ppm=+9"]
+    assert compare_runs.swap_channels(None) is None

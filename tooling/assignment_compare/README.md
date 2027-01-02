@@ -101,8 +101,8 @@ not read, and the rest of the set still is.
 
 | file | content |
 |---|---|
-| `decoy.json` | per arm, pooled over the set and per sample: the control's and the arm's assigned rows and intensity below and above m/z 350 and per 50-Da bin, the share the arm holds, the arm's committed rows per tier (main peaks and with isotope lines), and on the adduct arm the rows that are new ions against those that read an ion the control reads as another neutral; per sample the measurement model version of the control and of the decoy, and per arm the same counts split by the control's version (`by_model`) and the decoys at another version than their control (`model_differs`); the arms that were refused, are still running or lost their control, and why |
-| `decoy.md` | the pooled table, one row per arm, ready to paste |
+| `decoy.json` | per arm, pooled over the set and per sample: the control's and the arm's assigned rows and intensity below and above m/z 350 and per 50-Da bin, the share the arm holds, the arm's committed rows per tier (main peaks and with isotope lines), and on the adduct arm the rows that are new ions against those that read an ion the control reads as another neutral; per sample the measurement model version of the control and of the decoy, and per arm the same counts split by the control's version (`by_model`) and the decoys at another version than their control (`model_differs`); per sample the adducts the swap run searched each channel through (`swapped_channels`); the arms that were refused, are still running or lost their control, and why |
+| `decoy.md` | the pooled table, one row per arm, and what the adduct arm searched each channel through, ready to paste |
 
 A row counts where it is a monoisotopic row at the `assigned` tier. The m/z
 350 split is the reference engine's: below it a 0.35 Da shift lands in the
@@ -314,7 +314,7 @@ no row's read can fail, and `detail_failed` reads 0.
 | file | content |
 |---|---|
 | `card.md` | the table: a metric per row, a set per column and the pooled one, the target of the stage the thresholds name, a `MISS` on every gated reading that misses; the pass-or-fail line; the readings that moved since the baseline |
-| `card.json` | the same as data: per column its instrument, the engines' versions, the tiering rule sets, the decoy arms not read, and every reading as `{"value": ..., "n": ...}`, the number and the rows it is a share of or counted over; the gate and its marks; the thresholds; the diff |
+| `card.json` | the same as data: per column its instrument, the engines' versions, the tiering rule sets, the decoy arms not read, what the swap-adduct arm searched each channel through (`swap_channels`), and every reading as `{"value": ..., "n": ...}`, the number and the rows it is a share of or counted over; the gate and its marks; the thresholds; the diff |
 | `card_<set>.md`, `card_<set>.json` | one set's card: each reading with its count, its target and its mark, and the set's batch arm where it has one. Its JSON is a card of its own, so it can be the baseline of another |
 
 A card whose sets asked for the batch arm also writes it, under *After the
@@ -382,6 +382,14 @@ A card reads a sample's arm only where its control is the run the card
 reads of that sample. An arm refused before it ran makes no run, so the
 newest arm the store keeps can be one an earlier build made against its own
 control: that arm is counted among the decoy arms not read.
+Under the table, *The swap-adduct arm's channels* gives per set the wrong
+adduct each channel of its mode was searched through, or *not searched*, as
+the swap runs the card reads recorded it (`swapped_channels` in their
+`decoy_arm`). The engine takes those adducts from the deployment's mechanism
+rows, so a row added or lost can move the arm's counts with no change to the
+engine, and this is where it shows. Where a set's runs recorded different
+pairings, the line says *the runs disagree* and gives each with its number of
+samples; a run that carries no record is counted as *not recorded*.
 
 ### The batch arm (`batch_arm`)
 

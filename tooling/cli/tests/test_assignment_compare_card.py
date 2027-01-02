@@ -2827,6 +2827,54 @@ def test_with_decoy_the_arms_join_each_set_s_card_and_the_pooled_one(served, tmp
     assert "decoy swap_adducts: held at assigned" in (out / "card_A.md").read_text()
 
 
+def test_the_card_says_what_each_set_s_swap_arm_searched_its_channels_through(
+    served, tmp_path
+):
+    # A workspace may be named by an adduct's own formula, which the card then
+    # prints as one: that refuses no card.
+    manifest = json.loads(served.read_text())
+    manifest["sets"]["A"]["workspace"] = "Acquisitions NH4 H3O"
+    served.write_text(json.dumps(manifest))
+    swapped = {"[M+H3O]+": "[M+NH4]+", "[M+H]+": None}
+    _Client.runs["s1"] += [
+        _run(
+            "rd1",
+            "mascope",
+            "0.6.0",
+            "2026-11-10T11:00:00Z",
+            {"decoy_arm": {"control_run_id": "ra1", "swapped_channels": swapped}},
+            decoy="swap_adducts",
+        )
+    ]
+    _Client.ledgers["rd1"] = [_row("p1")]
+    out = tmp_path / "card"
+    argv = ["--sets", str(served), "--card", str(out)]
+    line = "- A: `[M+H3O]+` as `[M+NH4]+`, `[M+H]+` not searched (samples: 1)\n"
+    section = f"## {compare_runs.SWAP_HEAD}\n\n{compare_runs.SWAP_NOTE}\n\n{line}"
+
+    assert compare_runs.main([*argv, "--decoy"]) == 0
+
+    card = json.loads((out / "card.json").read_text())
+    assert card["columns"]["A"]["swap_channels"] == {
+        "samples": 1,
+        "not_recorded": 0,
+        "pairings": [{"samples": 1, "channels": swapped}],
+    }
+    # A set with no swap run, and the pooled column, have no record to show.
+    assert "swap_channels" not in card["columns"]["G"]
+    assert "swap_channels" not in card["columns"]["pooled"]
+    whole = (out / "card.md").read_text()
+    assert section in whole
+    assert "- G: `" not in whole
+    assert section in (out / "card_A.md").read_text()
+    assert compare_runs.SWAP_HEAD not in (out / "card_G.md").read_text()
+
+    # A card without the arms is the card it was.
+    assert compare_runs.main(argv) == 0
+    assert compare_runs.SWAP_HEAD not in (out / "card.md").read_text()
+    assert "swap_channels" not in (out / "card.json").read_text()
+
+
 def test_with_decoy_each_arm_s_rows_per_tier_join_the_card_as_counts(served, tmp_path):
     # MAS-1516: the arm's committed rows per tier, main peaks and with their
     # isotope lines, per set and pooled; they add up to its committed rows.
