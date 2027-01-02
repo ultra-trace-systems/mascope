@@ -40,6 +40,7 @@ Everything below assumes an Ubuntu host provisioned with
 | Rebuild the stored TOF isotope lines of target ions made before the current grouping, which sets the TOF batches they reach to rematch (dry run first; `REBUILD_TOF_SCOPE=calibration` or `REBUILD_TOF_COLLECTIONS=<id>,<id>` to narrow it) | `DRY_RUN=1 mascope prod db script run rebuild_tof_target_isotopes`, then without `DRY_RUN` |
 | Give stored matches the intensity of isotope lines that missed their ratio (once, after the upgrade; dry run first) | `DRY_RUN=1 mascope prod db script run reaggregate_ratio_gated_intensity`, then without `DRY_RUN` |
 | Audit a TOF instrument's m/z calibration | `TOF_AUDIT_INSTRUMENT=<name> mascope prod db script run audit_tof_calibration` |
+| Report the sample interval the stored TOF files record: per instrument, named by a letter, the files at each value, with none and with null (writes nothing) | `mascope prod db script run report_tof_sample_intervals` |
 | Fill the model of instruments registered before it was read (once, after the upgrade) | `DRY_RUN=1 mascope prod db script run backfill_instrument_model`, then without `DRY_RUN` |
 | Recompute every sample's TIC as the mean per scan (after the upgrade that brings it, and again after the one that reads a stitched sample's TIC off its spectrum) | `DRY_RUN=1 mascope prod db script run fix_sample_item_tic`, then without `DRY_RUN` |
 | Give the copies made before origin keys one, where their window was not edited (count first) | `DRY_RUN=1 mascope prod db script run backfill_origin_keys`, then without `DRY_RUN` |
