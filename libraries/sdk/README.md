@@ -389,7 +389,7 @@ if peaks is not None and peaks.attrs["warnings"]:
     peaks = mascope.load_peaks_by_stage(sample=sample_id, stages=stages)
 ```
 
-It sends the missing peaks in chunks of up to 500 (`POST /api/samples/{id}/peaks/timeseries/compute`), and the server computes each chunk in one pass over the sample's data file. A server that predates that route is asked one peak per request instead, with one pass over the file each, which is slow where many peaks are missing: a sample that was never matched can take thousands of requests. On such a server, give it `mz_min` / `mz_max`, or `peak_ids=[...]`, to compute only what the analysis needs. Peaks that already have a timeseries are skipped, so it can be interrupted and run again, and it goes on where it stopped. A chunk that fails stops it with a log line that says how far it got. Peak ids the sample does not have are raised as `NotFoundError` once the others are computed.
+It sends the missing peaks in chunks of up to 500 (`POST /api/samples/{id}/peaks/timeseries/compute`), and the server computes each chunk in one pass over the sample's data file. A server that predates that route is asked one peak per request instead, with one pass over the file each, which is slow where many peaks are missing: a sample that was never matched can take thousands of requests. On such a server, give it `mz_min` / `mz_max`, or `peak_ids=[...]`, to compute only what the analysis needs. `max_one_by_one=N` refuses, with `OneByOneLimitError` and before computing any, a call that would send more than `N` peaks one per request; it has no effect on a server with the chunked route. Peaks that already have a timeseries are skipped, so it can be interrupted and run again, and it goes on where it stopped. A chunk that fails stops it with a log line that says how far it got. Peak ids the sample does not have are raised as `NotFoundError` once the others are computed.
 
 **Older servers.** An empty `attrs["warnings"]` means "nothing was left out" from a server newer than 1.10.1. Servers up to 1.10.1 warn only while the read still lists some peaks: one that left out *every* peak is answered exactly as a range that holds none. The SDK cannot tell the two apart there, so an empty time-ranged read from such a server carries a warning of the SDK's own that says it may be either. Their warning also still ends "Re-run peak detection", which does not bring the peaks back; the SDK's hint that follows it in the log is the one to act on.
 
@@ -1574,6 +1574,7 @@ except NotFoundError:
 
 - `MascopeError` — Base exception
   - `ConfigurationError` — Missing/invalid configuration
+  - `OneByOneLimitError` — `samples.compute_peak_timeseries` would exceed `max_one_by_one` on an older server; nothing was computed
   - `MascopeConnectionError` — Network/connection issues
     - `MascopeTimeoutError` — Request timeout
   - `MascopeAPIError` — API errors (includes `status_code`, `message`, `url`, and the server's answer: `body`, its `detail`, and the `code` that names the condition where the server gives one)

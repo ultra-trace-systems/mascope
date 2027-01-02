@@ -34,6 +34,31 @@ class ConfirmationRequiredError(MascopeError):
         )
 
 
+class OneByOneLimitError(MascopeError):
+    """Raised when a computation would go to the server one peak per request,
+    for more peaks than the caller allows that way.
+
+    ``samples.compute_peak_timeseries`` sends peaks in chunks, and falls back
+    to one request per peak against a server without that route. With
+    ``max_one_by_one`` given, it stops here instead when more peaks than that
+    are missing. Nothing has been computed.
+
+    :ivar count: The number of peaks it would have asked for.
+    :vartype count: int
+    :ivar limit: The ``max_one_by_one`` it exceeded.
+    :vartype limit: int
+    """
+
+    def __init__(self, count: int, limit: int):
+        self.count = count
+        self.limit = limit
+        super().__init__(
+            f"{count} peaks have no timeseries, and this server computes them "
+            f"only one per request, above the max_one_by_one of {limit}. "
+            "Nothing was computed. Give fewer peak_ids or a narrower m/z range."
+        )
+
+
 class ConfigurationError(MascopeError):
     """Raised when SDK configuration is invalid or missing.
 

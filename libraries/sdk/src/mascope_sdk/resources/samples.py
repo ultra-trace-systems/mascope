@@ -9,7 +9,7 @@ from loguru import logger
 
 from .._concurrent import failure_record, mark_complete, progress_bar, run_concurrent
 from .._resolve import _match_names, _pattern_text, resolve_id
-from ..exceptions import MascopeAPIError, NotFoundError
+from ..exceptions import MascopeAPIError, NotFoundError, OneByOneLimitError
 from ._base import (
     BaseResource,
     Needs,
@@ -791,6 +791,7 @@ class SamplesResource(BaseResource):
         *,
         mz_min: float | None = None,
         mz_max: float | None = None,
+        max_one_by_one: int | None = None,
     ) -> int:
         """Have the server compute the time series of a sample's peaks.
 
@@ -815,7 +816,8 @@ class SamplesResource(BaseResource):
         many peaks missing: give ``peak_ids``, or an m/z range, to compute only
         what the analysis needs. There a peak that fails every time stops it
         at the same place each time; pass ``peak_ids`` without that peak to
-        compute the rest.
+        compute the rest. ``max_one_by_one`` bounds that slow path alone: it
+        has no effect on a server that computes the peaks in chunks.
 
         :param sample_id: The ID of the sample.
         :type sample_id: str
@@ -828,10 +830,16 @@ class SamplesResource(BaseResource):
         :param mz_max: Compute only peaks at or below this m/z. Not valid with
                        ``peak_ids``.
         :type mz_max: float, optional
+        :param max_one_by_one: The most peaks to compute one per request, on
+                               a server without the chunked route. No limit
+                               when not provided.
+        :type max_one_by_one: int, optional
         :return: The number of time series computed: the peaks asked for that
                  had none. 0 when there was nothing to do.
         :rtype: int
         :raises ValueError: If both ``peak_ids`` and an m/z range are given.
+        :raises OneByOneLimitError: If more peaks than ``max_one_by_one``
+            would have to be computed one per request. None is computed.
         :raises AuthenticationError: If authentication fails.
         :raises NotFoundError: If the sample or one of the peaks is not found.
             The peaks that were found are computed first, from a server that
@@ -875,6 +883,8 @@ class SamplesResource(BaseResource):
             done, not_found = self._compute_in_chunks(sample_id, missing, pbar)
             if done is None:
                 # A server without the route: one peak per request
+                if max_one_by_one is not None and len(missing) > max_one_by_one:
+                    raise OneByOneLimitError(len(missing), max_one_by_one)
                 done = self._compute_one_by_one(sample_id, missing, pbar)
             computed = done
 
