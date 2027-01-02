@@ -220,6 +220,10 @@ def _provenance(hit: ReagentHit, batch: BatchSpecies | None = None) -> dict:
     if hit.cluster.observed:
         # No work names this ion; the row says what shows it instead.
         record["reagent"]["observed"] = hit.cluster.observed
+    if hit.cluster.shows_molecule:
+        # The ion may come from the sample too: the row says which molecule it
+        # shows, and the claim stays the source's.
+        record["reagent"]["shows_molecule"] = hit.cluster.shows_molecule
     if hit.is_isotopologue and hit.predicted_relative is not None:
         # The isotopologue's share of its cluster's monoisotopic peak, so a reader
         # can check the claim against the peak's own height. Which cluster it
@@ -487,6 +491,7 @@ def batch_species_from(record: dict, batch_peak_id: str) -> BatchSpecies | None:
         family=species.get("family") or FAMILY_REAGENT,
         references=tuple(species.get("references") or ()),
         observed=species.get("observed") or "",
+        shows_molecule=species.get("shows_molecule") or "",
     )
     return BatchSpecies(
         cluster,
@@ -655,6 +660,8 @@ def batch_species_row(
     }
     if cluster.observed:
         record["observed"] = cluster.observed
+    if cluster.shows_molecule:
+        record["shows_molecule"] = cluster.shows_molecule
     alternatives = list(row.get("alternatives") or [])
     if row.get("assigned_formula") and not isotopologue:
         alternatives = [reading_as_alternative(row, DISPLACED_BY_CLAIM), *alternatives]

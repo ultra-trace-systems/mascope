@@ -447,8 +447,10 @@ keeps (*A sample's run reads what the batch decided*, under
   certain, no formula grid holds bromine or iodine, and the bright dimers are good
   anchors. But they do not follow the reagent ion: across Mascope's bromide test spectra
   the trimer stands at 1.5 to 35% of the base peak. Their height says how much Br2 or I2
-  reached the source, not how much reagent it makes. Br2 and I2 are also among the small
-  inorganics the *carbon-free formula* flag lets through as real neutrals.
+  reached the source, not how much reagent it makes. The inspector's **Why reagent** box
+  says so on these rows; a batch assigned before this release shows it after it is
+  assigned again. Br2 and I2 are also among the small inorganics the *carbon-free
+  formula* flag lets through as real neutrals.
 - **The air's ions.** What a discharge makes of nitrogen, oxygen, water and carbon dioxide
   before any reagent or analyte is involved. On a charge-transfer source they are the
   source; on a reagent source, its background.

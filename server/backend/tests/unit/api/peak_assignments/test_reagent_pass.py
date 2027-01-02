@@ -149,6 +149,28 @@ class TestTheReagentRow:
         assert observed.startswith("no work found names it; ")
         assert "test spectra show it" in observed
 
+    def test_an_ion_the_sample_may_also_make_says_which_molecule_it_shows(self):
+        """On the ion's lines too, and the claim stays the reagent's."""
+        rows = _rows("BR", ("Br", -1, 1e6), ("Br2", -1, 3e5), ("Br3", -1, 2e5))
+        shown: dict[str, set] = {}
+        for row in rows:
+            record = row["provenance"]["reagent"]
+            shown.setdefault(record["ion"], set()).add(record.get("shows_molecule"))
+            assert (row["role"], record["family"]) == (ROLE_REAGENT, "reagent")
+            assert row["assigned_formula"] is None
+
+        assert shown == {
+            "[Br]-": {None},
+            "[Br2]-": {"molecular bromine"},
+            "[Br3]-": {"molecular bromine"},
+        }
+        assert sum(r["provenance"]["reagent"]["ion"] == "[Br2]-" for r in rows) > 1
+        assert all(
+            "shows_molecule" not in row["provenance"]["reagent"]
+            for row in rows
+            if row["provenance"]["reagent"]["ion"] == "[Br]-"
+        )
+
     def test_every_row_lands_on_a_real_peak_of_the_sample(self):
         peaks = _peaks(("Br", -1, 1e6), ("Br2", -1, 3e5))
         hits, _ = claim_reagent_peaks(

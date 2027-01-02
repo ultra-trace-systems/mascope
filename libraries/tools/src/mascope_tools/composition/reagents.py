@@ -1208,6 +1208,11 @@ class ReagentCluster:
         names that ion, not its family.
     :param observed: Where no work names the ion: what shows it. Said in so
         many words rather than covered by a citation that does not name it.
+    :param shows_molecule: Where the ion may come from the sample as well as
+        from the reagent's supply: the molecule it shows, in the words a row's
+        reader is told it in (``"molecular bromine"``). Empty for an ion the
+        source makes on its own. It says what a claimed ion is and changes no
+        claim; the rung's ``references`` are the works that read it so.
     """
 
     formula: str
@@ -1218,6 +1223,7 @@ class ReagentCluster:
     family: str = FAMILY_REAGENT
     references: tuple[str, ...] = ()
     observed: str = ""
+    shows_molecule: str = ""
 
     @property
     def mz(self) -> float:
@@ -1248,6 +1254,7 @@ def _rung(
     anchor: bool = False,
     observed: str = "",
     family: str = FAMILY_REAGENT,
+    shows: str = "",
 ) -> ReagentCluster:
     """A rung of a source's own ladder, with the works that name it.
 
@@ -1255,6 +1262,7 @@ def _rung(
     :param references: The works that name it.
     :param observed: Where no work names it: what shows it.
     :param family: The ladder's family, the reagent's unless said.
+    :param shows: Its ``shows_molecule``.
     """
     return ReagentCluster(
         _ion_formula((formula, 1)),
@@ -1265,6 +1273,7 @@ def _rung(
         family=family,
         references=references,
         observed=observed,
+        shows_molecule=shows,
     )
 
 
@@ -1277,6 +1286,9 @@ def _seen(evidence: str) -> str:
 #: rungs the corona-discharge studies name beside the bare anion.
 DEFAULT_MAX_NEUTRAL = 2
 
+
+#: The molecules the halogen dimers and trimers show, as a row's reader is told.
+_BROMINE, _IODINE = "molecular bromine", "molecular iodine"
 
 #: The bromide reagent's ladder. The bare monomer and dimer anchor the pass:
 #: they are the two brightest ions a bromide source makes and no analyte shares
@@ -1304,8 +1316,8 @@ _BROMIDE_LADDER: tuple[ReagentCluster, ...] = (
     _rung("Br", -1, "[Br]-", KIND_CLUSTER, "san16", "ris19", "wa21", anchor=True),
     _rung("BrH2O", -1, "[Br+H2O]-", KIND_ADDUCT, "san16", "ris19", "wa21"),
     _rung("BrH4O2", -1, "[Br+2xH2O]-", KIND_ADDUCT, "ris19"),
-    _rung("Br2", -1, "[Br2]-", KIND_CLUSTER, "san16", anchor=True),
-    _rung("Br3", -1, "[Br3]-", KIND_CLUSTER, "wa21"),
+    _rung("Br2", -1, "[Br2]-", KIND_CLUSTER, "san16", anchor=True, shows=_BROMINE),
+    _rung("Br3", -1, "[Br3]-", KIND_CLUSTER, "wa21", shows=_BROMINE),
     _rung(
         "Br2H",
         -1,
@@ -1351,8 +1363,8 @@ _BROMIDE_LADDER: tuple[ReagentCluster, ...] = (
 _IODIDE_LADDER: tuple[ReagentCluster, ...] = (
     _rung("I", -1, "[I]-", KIND_CLUSTER, "dor21", anchor=True),
     _rung("H2IO", -1, "[I+H2O]-", KIND_ADDUCT, "dor21"),
-    _rung("I2", -1, "[I2]-", KIND_CLUSTER, "gom22", anchor=True),
-    _rung("I3", -1, "[I3]-", KIND_CLUSTER, "gom22"),
+    _rung("I2", -1, "[I2]-", KIND_CLUSTER, "gom22", anchor=True, shows=_IODINE),
+    _rung("I3", -1, "[I3]-", KIND_CLUSTER, "gom22", shows=_IODINE),
 )
 
 

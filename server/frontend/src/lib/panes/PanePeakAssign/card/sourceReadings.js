@@ -144,10 +144,13 @@ export function sourceStatement(row, provenance) {
   const ion = ionName(row, record)
   const from = FAMILIES[record.family]
   const subject = isLine(row) ? `The ${formatIsotopeLabel(row.isotope_label)} line of ${ion}` : ion
-  const lead =
-    `${subject} is an ion of the run's chemistry` +
-    (from ? `, from ${from}` : '') +
-    ': the source made it, not the sample.'
+  // An ion the pass records a molecule on may be the sample's as well as the
+  // reagent supply's; a record without one is the source's own.
+  const lead = record.shows_molecule
+    ? `${subject} is ${record.shows_molecule} on the source, from the reagent supply or from the sample.`
+    : `${subject} is an ion of the run's chemistry` +
+      (from ? `, from ${from}` : '') +
+      ': the source made it, not the sample.'
   const notes = []
   const references = Array.isArray(record.references) ? record.references.length : 0
   if (references) notes.push(`Named in ${plural(references, 'published work')}.`)
@@ -387,6 +390,11 @@ function rivalsText(role, alternatives, provenance) {
     )
   }
   if (readAs) return `No formula competes with it.${before}`
+  // An ion that may be the sample's is the chemistry's all the same: the claim
+  // takes it, so nothing competes with it.
+  if (reagentRecord(provenance).shows_molecule) {
+    return "No formula competes with it: the peak is claimed as an ion of the run's chemistry."
+  }
   return `No formula competes with it: the peak comes from the ${owner}, not from a compound.`
 }
 

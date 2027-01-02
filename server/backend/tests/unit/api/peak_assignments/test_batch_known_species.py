@@ -334,6 +334,55 @@ class TestTheSpecies:
         assert listed_species(row).formula == D4
 
 
+class TestTheMoleculeAnIonShows:
+    """An ion the sample may also make keeps saying so on the batch's word:
+    from the claims, or the library where no claim's row is left, through the
+    record, to the rows the batch and a later run write."""
+
+    CLAIM = {
+        "ion": "[Br3]-",
+        "kind": "cluster",
+        "family": "reagent",
+        "references": ["wa21"],
+        "mz": ion_mz("Br3", -1),
+        "shows_molecule": "molecular bromine",
+    }
+
+    def _species(self, claims):
+        row = Row(
+            anchor("B", self.CLAIM["mz"], ion="Br3-", role="reagent"),
+            {"s0": claimed("s0", ion="Br3-")},
+        )
+        return library_species(row, claims)
+
+    @pytest.mark.parametrize("claims", [{"pa-s0": CLAIM}, {}])
+    def test_it_reaches_the_row_the_batch_writes(self, claims):
+        species = self._species(claims)
+        values = batch_species_row(
+            {"sample_peak_mz": self.CLAIM["mz"]}, species.as_batch_species({})
+        )
+
+        assert species.shows_molecule == "molecular bromine"
+        assert values["role"] == "reagent"
+        record = values["provenance"]["reagent"]
+        assert record["shows_molecule"] == "molecular bromine"
+
+    def test_it_reaches_the_species_a_run_reads_off_the_record(self):
+        record = {"species": self._species({}).to_json(), "verdict": "present"}
+
+        one = batch_species_from(record, "B")
+        assert one.cluster.shows_molecule == "molecular bromine"
+
+    def test_an_ion_of_the_source_alone_says_nothing(self):
+        species = library_species(trimer_row(SAMPLES), {"pa-s0": TRIMER_CLAIM})
+        values = batch_species_row(
+            {"sample_peak_mz": TRIMER_MZ}, species.as_batch_species({})
+        )
+
+        assert species.shows_molecule is None
+        assert "shows_molecule" not in values["provenance"]["reagent"]
+
+
 class TestEachFile:
     def test_a_file_whose_own_test_held(self):
         assert sample_decision(claimed("s0"), LIBRARY) == ALREADY
