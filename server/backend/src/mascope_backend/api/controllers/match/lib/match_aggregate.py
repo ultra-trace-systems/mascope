@@ -271,12 +271,13 @@ async def set_ions_match_category(
     """Set the match_category field for each ion in the DataFrame.
 
     This function determines the match_category for each ion based on match score and
-    predefined thresholds. It uses provided filters, or defaults if none are provided,
-    and falls back to ion-specific filters when available.
+    predefined thresholds. Each threshold is the provided one, else the ion's stored
+    one for its instrument, else the score version's default.
 
     :param match_ions_df: DataFrame containing ion data with match scores.
     :type match_ions_df: pd.DataFrame
-    :param match_params: Optional ion-specific filter parameters.
+    :param match_params: Optional filter parameters; a partial set may hold one
+        threshold, or none.
     :type match_params: Optional[BaseMatchParams]
     :param score_version: The scale ``match_score`` is actually on, as reported by
         :func:`effective_match_score_version` for the isotope frame it was aggregated
@@ -292,26 +293,28 @@ async def set_ions_match_category(
         return match_ions_df
 
     # --- Resolve per-ion thresholds (vectorized) ---
-    if match_params:
-        # Provided parameters take priority for every ion.
-        probable = pd.Series(
-            match_params.probable_match_threshold, index=match_ions_df.index
-        )
-        possible = pd.Series(
-            match_params.possible_match_threshold, index=match_ions_df.index
-        )
-    else:
+    thresholds = {}
+    provided = match_params.set_keys() if match_params else {}
+    threshold_keys = ("probable_match_threshold", "possible_match_threshold")
+    unset_keys = [key for key in threshold_keys if key not in provided]
+    if unset_keys:
         # Ion-specific overrides (filter_params keyed by instrument), falling back to
         # the score-version-aware module defaults: v2 is a fit-quality score whose
         # category bands differ from v1's cutoffs (see params.py).
         if (score_version if score_version is not None else match_score_version()) == 2:
-            default_probable = DEFAULT_PROBABLE_MATCH_THRESHOLD_V2
-            default_possible = DEFAULT_POSSIBLE_MATCH_THRESHOLD_V2
+            defaults = {
+                "probable_match_threshold": DEFAULT_PROBABLE_MATCH_THRESHOLD_V2,
+                "possible_match_threshold": DEFAULT_POSSIBLE_MATCH_THRESHOLD_V2,
+            }
         else:
-            default_probable = DEFAULT_PROBABLE_MATCH_THRESHOLD
-            default_possible = DEFAULT_POSSIBLE_MATCH_THRESHOLD
-        probable = pd.Series(default_probable, index=match_ions_df.index, dtype=float)
-        possible = pd.Series(default_possible, index=match_ions_df.index, dtype=float)
+            defaults = {
+                "probable_match_threshold": DEFAULT_PROBABLE_MATCH_THRESHOLD,
+                "possible_match_threshold": DEFAULT_POSSIBLE_MATCH_THRESHOLD,
+            }
+        for key in unset_keys:
+            thresholds[key] = pd.Series(
+                defaults[key], index=match_ions_df.index, dtype=float
+            )
         if "filter_params" in match_ions_df.columns:
             for i, (instrument, filter_params) in enumerate(
                 zip(match_ions_df["instrument"], match_ions_df["filter_params"])
@@ -319,14 +322,18 @@ async def set_ions_match_category(
                 if isinstance(filter_params, dict) and instrument in filter_params:
                     ion_filters = filter_params[instrument]
                     idx = match_ions_df.index[i]
-                    probable.at[idx] = ion_filters["probable_match_threshold"]
-                    possible.at[idx] = ion_filters["possible_match_threshold"]
+                    for key in unset_keys:
+                        thresholds[key].at[idx] = ion_filters[key]
+    for key in threshold_keys:
+        if key in provided:
+            # A provided threshold takes priority for every ion.
+            thresholds[key] = pd.Series(provided[key], index=match_ions_df.index)
 
     # Determine match_category from match_score against the resolved thresholds.
     match_score = match_ions_df["match_score"]
     category = pd.Series(0, index=match_ions_df.index, dtype=int)
-    category[match_score >= possible] = 1
-    category[match_score >= probable] = 2
+    category[match_score >= thresholds["possible_match_threshold"]] = 1
+    category[match_score >= thresholds["probable_match_threshold"]] = 2
     match_ions_df["match_category"] = category
 
     return match_ions_df
@@ -430,8 +437,8 @@ async def aggregate_match_ions(
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Aggregate fields for match ions from aggregated filtered match isotopes dataframe.
-    Provided filters are passed to set_ions_match_category, if none match_params are
-    provided, stored ion-specific or default params will be applied.
+    Provided filters are passed to set_ions_match_category; a threshold they do not
+    set is the stored ion-specific or the default one.
 
     It prepares two DataFrames:
     1) match_ions_data_df with detailed data for correct further aggregation on

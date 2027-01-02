@@ -27,7 +27,6 @@ def test_an_unknown_key_in_match_params_is_refused_and_named():
         )
     errors = caught.value.errors()
     assert errors, "the body parsed with an unknown key"
-    # The union tries both instrument models; each names the key.
     assert all(error["type"] == "extra_forbidden" for error in errors)
     assert all(error["loc"][0] == "match_params" for error in errors)
     assert all(error["loc"][-1] == "mz_tolerence" for error in errors)
