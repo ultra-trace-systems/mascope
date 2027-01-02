@@ -2138,7 +2138,8 @@ out of reach at shutdown", and a worker killed outright reports nothing.
 
 What is lost so is caught up on where the account still shows it. Once an hour
 the worker holding each web socket reads the socket's account, and evicts the
-socket if the account is disabled, deleted, held at the password screen, or has had its sessions ended. It says so in
+socket if the account is disabled, deleted, held at the password or the
+two-factor enrolment screen, or has had its sessions ended. It says so in
 GlitchTip with a warning, "Socket ... held rooms its account may no longer read;
 evicting them at its renewal". That costs one account read per open socket per
 hour. Lost access to one workspace or dataset is not caught up on, as the

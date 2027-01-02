@@ -42,6 +42,7 @@ from mascope_backend.api.new.users.user_manager.dependencies import get_user_man
 from mascope_backend.api.new.users.user_manager.service import UserManager
 from mascope_backend.db import User
 from mascope_backend.runtime import runtime
+from mascope_backend.socket.eviction import evict_ended_sessions
 
 
 mfa_router = APIRouter(prefix="/mfa")
@@ -250,6 +251,11 @@ async def enroll_confirm_route(
     codes = await service.confirm_enrollment(user, body.code)
     if codes is None:
         raise InvalidMfaCodeException()
+
+    # The account's sockets were held to its own room while it owed this; those
+    # that may read now hear the room-less broadcasts again. The tab asks for
+    # its other rooms itself.
+    await evict_ended_sessions(user.id)
 
     # A code was just presented, so the step-up window opens here too - enrolling
     # must not immediately ask for a second code to finish what the user was

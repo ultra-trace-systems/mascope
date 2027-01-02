@@ -202,6 +202,24 @@ describe('auth store: mandatory enrolment', () => {
     expect(callback).toHaveBeenCalledTimes(1)
   })
 
+  it('asks for its rooms again when a tab held mid-session is let back in', async () => {
+    // The server took the held tab's socket out of every room but its own, and
+    // the focus that subscribed them has not changed.
+    await identifyAs(ENROLLED_USER)
+    await identifyAs(UNENROLLED_USER)
+    expect(socket.resubscribe).not.toHaveBeenCalled()
+
+    await identifyAs(ENROLLED_USER)
+    expect(socket.resubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for no room again on a plain sign-in or a profile refresh', async () => {
+    await identifyAs(ENROLLED_USER)
+    await identifyAs({ ...ENROLLED_USER })
+
+    expect(socket.resubscribe).not.toHaveBeenCalled()
+  })
+
   it('keeps an unenrolled tab in its own socket room', async () => {
     // That room is how the tab hears the enrolment landing, so the
     // subscription must not wait for the gate to clear.

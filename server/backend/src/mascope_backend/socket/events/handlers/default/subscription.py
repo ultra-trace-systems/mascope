@@ -32,7 +32,9 @@ async def subscribe(sid, room):
     gated tab hears that it has been gated, and that it has been released - the
     owner sweep and the credentials route both emit there. The handshake stays
     open for the same reason: refusing it would leave the SPA with no channel
-    at all, and nothing to receive the release on.
+    at all, and nothing to receive the release on. An account that owes the
+    enrolment of a second factor is held the same way, as the REST gate holds
+    its web session.
 
     A socket whose web session has been ended since it authenticated - the
     account's session cutoff has moved past the token's issue time, the same

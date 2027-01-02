@@ -463,8 +463,9 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
             # token still issued to the person, which is revoked with the rest.
             await delete_user_access_tokens(user_id=user.id)
 
-        # A password write or a disable may leave this account's open sockets
-        # in rooms subscribe would now refuse them; eviction decides which.
+        # A password write, a disable or a role the second factor is required
+        # at may leave this account's open sockets in rooms subscribe would now
+        # refuse them; eviction decides which.
         await evict_ended_sessions(user.id, user)
         # A lower global role loses the rooms only the higher one reached: every
         # instrument's for an admin, everything for an owner.

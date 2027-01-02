@@ -72,8 +72,8 @@ person who operates the server can clear it from the server's command line.
 owners can reset anyone but themselves. A reset only clears the second factor
 — it never reveals or changes a password — and you are asked for your own
 current code before it goes through. The holder sets up a new authenticator
-from their settings (or at their next sign-in, where two-factor authentication
-is required).
+from their settings. Where two-factor authentication is required, Mascope asks
+them to do so straight away, in the tabs they have open too.
 
 Whether the server requires two-factor authentication, and for which roles, is
 set by whoever operates the server; the note at the bottom of **Manage users**

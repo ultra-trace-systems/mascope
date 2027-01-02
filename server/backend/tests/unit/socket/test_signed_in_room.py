@@ -48,6 +48,8 @@ def _user(**overrides):
         is_active=True,
         sessions_revoked_at=None,
         password_changed_at=None,
+        mfa_enabled=False,
+        account_type="person",
     )
     fields.update(overrides)
     return SimpleNamespace(**fields)

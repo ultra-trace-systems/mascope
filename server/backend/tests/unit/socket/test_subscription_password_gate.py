@@ -91,6 +91,8 @@ async def _subscribe(
         is_active=is_active,
         sessions_revoked_at=sessions_revoked_at,
         password_changed_at=password_changed_at,
+        mfa_enabled=False,
+        account_type="person",
     )
     if expires_at is None:
         expires_at = int(time.time()) + 86400

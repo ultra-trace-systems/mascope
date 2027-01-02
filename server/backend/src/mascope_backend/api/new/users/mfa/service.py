@@ -14,6 +14,7 @@ from mascope_backend.api.new.auth.mfa.reauth import clear_recent_verification
 from mascope_backend.api.new.auth.mfa.service import disable_mfa
 from mascope_backend.api.new.users.service import get_user
 from mascope_backend.runtime import runtime
+from mascope_backend.socket.eviction import evict_ended_sessions
 from mascope_backend.socket.records.service import emit_record_updated
 
 
@@ -42,6 +43,10 @@ async def reset_user_mfa(user_id: int) -> dict:
     # removed, so it must not outlive it.
     await clear_recent_verification(user_id)
 
+    # Where the policy covers the role, the account now owes an enrolment: its
+    # open sockets leave their rooms, as its requests are refused.
+    await evict_ended_sessions(user_id)
+
     updated = (await get_user(user_id=user_id))["data"]
     runtime.logger.info(f"MFA reset for user {updated.username}")
 
@@ -49,6 +54,14 @@ async def reset_user_mfa(user_id: int) -> dict:
         record_type="user",
         record_id=str(user_id),
         record=updated.model_dump(),
+    )
+    # And its open tabs read the profile again, which shows the enrolment
+    # screen rather than a page that no longer hears updates.
+    await emit_record_updated(
+        record_type="user_me",
+        record_id=str(user_id),
+        record={"id": user_id},
+        room=f"user-{user_id}",
     )
     return {
         "message": (
