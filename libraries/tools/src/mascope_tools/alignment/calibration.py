@@ -520,7 +520,7 @@ class _Heap:
             if spectrum[0].size > 0:
                 # Push (m/z, spectrum_index, resolution) to the heap
                 mz = spectrum[0][0]
-                resolution = spectrum[0][2]
+                resolution = spectrum[2][0]
                 heapq.heappush(self._heap, (mz, spec_idx, resolution))
                 self._next_peak_indices[spec_idx] = 1
 
