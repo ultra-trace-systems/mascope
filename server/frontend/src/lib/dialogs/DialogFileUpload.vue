@@ -227,7 +227,10 @@ const cancel = () => {
     <!-- TOF FILES -->
     <template v-if="processed.invalid.tof.length > 0">
       <h3>Invalid TOF Files</h3>
-      <p>The following h5 files do not have a valid TOF instrument name as a prefix:</p>
+      <p>
+        The following .h5 files (Tofwerk TOF or Ionicon PTR-TOF) do not have a valid TOF instrument
+        name as a prefix:
+      </p>
       <ul>
         <li v-for="file in processed.invalid.tof" :key="file.name">
           {{ file.name }}

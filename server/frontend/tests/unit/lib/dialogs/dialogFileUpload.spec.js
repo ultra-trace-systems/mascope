@@ -115,6 +115,20 @@ describe('DialogFileUpload', () => {
       expect(uploaded[0].meta.instrument).toBe('Orbi-1')
     })
 
+    it('says an .h5 file can be a Tofwerk TOF or an Ionicon PTR-TOF', async () => {
+      // IoniTOF's own file names start with no instrument.
+      const wrapper = mountDialog([file('Data_14_05_33.h5')])
+      expect(wrapper.text()).toContain('.h5 files (Tofwerk TOF or Ionicon PTR-TOF)')
+      await chooseInstrument(wrapper, 'PTR-Lab2')
+      await wrapper.findComponent({ name: 'Checkbox' }).vm.$emit('update:modelValue', true)
+      await nextTick()
+      await button(wrapper, 'Save').vm.$emit('click')
+
+      const [[uploaded]] = wrapper.emitted('upload')
+      expect(uploaded[0].name).toBe('Data_14_05_33.h5')
+      expect(uploaded[0].meta.instrument).toBe('PTR-Lab2')
+    })
+
     it('has a name the server does not know confirmed first', async () => {
       const wrapper = mountDialog([file('ambient_a.raw')])
       await chooseInstrument(wrapper, 'Lab-2')

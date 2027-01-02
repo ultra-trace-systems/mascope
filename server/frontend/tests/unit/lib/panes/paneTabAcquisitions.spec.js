@@ -190,6 +190,13 @@ describe('PaneTabAcquisitions', () => {
     mocks.peakAssignment = false
   })
 
+  it('names the instruments whose files the upload takes', () => {
+    mountPane()
+    const notes = mocks.uppy.use.mock.calls.map(([, options]) => options?.note).filter(Boolean)
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toContain('.raw (Thermo Orbitrap), .h5 (Tofwerk TOF, Ionicon PTR-TOF)')
+  })
+
   describe('the instrument column', () => {
     // With no instrument chosen in the toolbar the list spans every
     // instrument the user can see, and the file name need not begin with the
