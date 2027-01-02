@@ -103,7 +103,7 @@ def _stop_path(
         patch.object(service, "install_stop_signal", lambda: None),
         patch.object(service, "wait_for_backend", lambda: True),
         patch.object(service, "FSWatcher", MagicMock()),
-        patch.object(service, "H5Processor", MagicMock()),
+        patch.object(service, "H5Converter", MagicMock()),
         patch.object(service, "RawProcessor", raw_processor or MagicMock()),
         patch.object(service, "main", main),
     ):

@@ -133,11 +133,15 @@ def read_mz_calibration(h5_file) -> dict:
 
 
 @contextmanager
-def open_h5_file(datafile_path: str):
+def open_h5_file(datafile_path: str, locking: bool | None = None):
     """Context manager for safely opening and closing Tofwerk h5-files.
 
     :param datafile_path: Path to the Tofwerk HDF5 file (.h5) containing the data.
     :type datafile_path: str
+    :param locking: Whether HDF5 locks the file while it is open; its own
+        default when None. Only a look at a file that another process may have
+        open for writing asks for False: what it reads may be half written.
+    :type locking: bool | None
     :yield: h5py File object
     :raises ExternalReferenceError: When the file refers to data in another
         file (:func:`refuse_external_references`).
@@ -147,7 +151,7 @@ def open_h5_file(datafile_path: str):
     # to open the file. No log here either - the raised exception is logged
     # by the caller's handler.
     try:
-        h5_file = h5py.File(datafile_path, "r")
+        h5_file = h5py.File(datafile_path, "r", locking=locking)
     except Exception as e:
         err_message = f"Failed to open the file {Path(datafile_path).name}: {e}"
         raise Exception(err_message) from e

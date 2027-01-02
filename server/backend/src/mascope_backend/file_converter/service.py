@@ -5,6 +5,7 @@ from queue import Queue
 from threading import Event, Thread
 from time import monotonic
 
+from mascope_backend.file_converter.h5_converter import H5Converter
 from mascope_backend.file_converter.peak_guard import PeakDetectionGuard
 from mascope_backend.file_converter.peak_recompute_worker import (
     PeakRecomputeWorker,
@@ -14,7 +15,6 @@ from mascope_backend.file_converter.socket.client import FileConverterSocketClie
 from mascope_backend.file_converter.watcher import FSWatcher
 from mascope_runtime.logging import SENTRY_FINGERPRINT
 from mascope_thermo.processor import RawProcessor
-from mascope_tofwerk.processor import H5Processor
 
 from .runtime import runtime
 
@@ -382,12 +382,12 @@ def run():
         return
 
     # Initialize streamer thread(s)
-    # tof streamers
+    # tof streamers, for TofDaq's files and IoniTOF's alike
     h5_file_queue = Queue()
     h5_streamers = [
         _Supervised(
-            f"H5Processor #{n}",
-            lambda: H5Processor(
+            f"H5Converter #{n}",
+            lambda: H5Converter(
                 socket_client=SOCKET_CLIENT,
                 file_queue=h5_file_queue,
                 shutdown_event=SHUTDOWN_EVENT,

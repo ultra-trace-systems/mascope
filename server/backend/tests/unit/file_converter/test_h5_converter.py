@@ -1,0 +1,319 @@
+"""``H5Converter``: an ``.h5`` file goes to the processor for what wrote it.
+
+TofDaq and IoniTOF both write ``.h5``, so the file's content decides. A file
+IoniTOF wrote goes to ``IoniconProcessor``; every other goes to
+``H5Processor``, a file TofDaq wrote on a PTR instrument and one that cannot be
+read included.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+from queue import Queue
+from threading import Event
+
+import h5py
+import numpy as np
+import pytest
+from ionitof_acquisition import ionicon_test_support  # the tests root, on sys.path
+from tofdaq_acquisition import write_tofdaq_file
+
+import mascope_file.io as m_io
+import mascope_file.name as m_name
+from mascope_backend.file_converter.h5_converter import H5Converter, holds_ionitof
+from mascope_backend.file_converter.peak_guard import PeakDetectionGuard
+from mascope_ionicon.ionitof import is_ptr
+
+
+ionitof = ionicon_test_support()
+
+CALIBRATION = (5_000.0, -10_000.0)
+RESOLUTION = 2000.0
+#: A peak at every other nominal mass of a short axis, which ends at m/z 64.
+MASSES = [mz + 0.02 + mz * 4e-4 for mz in range(20, 62, 2)]
+
+
+def _spectra(scans: int = 4, samples: int = 30_000) -> np.ndarray:
+    """Scans with a peak at each of :data:`MASSES` over a background."""
+    a, b = CALIBRATION
+    sample = np.arange(float(samples))
+    spectrum = np.zeros(samples)
+    for mz in MASSES:
+        sigma = a * np.sqrt(mz) / (2 * RESOLUTION) / 2.355
+        spectrum += 5e4 * np.exp(-0.5 * ((sample - a * np.sqrt(mz) - b) / sigma) ** 2)
+    return spectrum + np.random.default_rng(1603).poisson(2.0, (scans, samples))
+
+
+def _tofdaq(path, **options):
+    return write_tofdaq_file(
+        path, _spectra(), **{"calibration": CALIBRATION, **options}
+    )
+
+
+def _without_attributes(path):
+    """Drop every attribute of a file, as a tool that copies its datasets does."""
+    with h5py.File(path, "r+") as h5_file:
+
+        def drop(_name, item):
+            for attribute in list(item.attrs):
+                del item.attrs[attribute]
+
+        drop("/", h5_file)
+        h5_file.visititems(drop)
+    return path
+
+
+@pytest.fixture
+def made(monkeypatch):
+    """A converter whose processors only note what they are handed, as
+    ``(processor's class, path)`` in ``made.handed``."""
+    converter = H5Converter(
+        socket_client=None, file_queue=Queue(), shutdown_event=Event()
+    )
+    converter.handed = []
+    for processor in (converter.tofdaq, converter.ionitof):
+
+        def convert(path, name=type(processor).__name__):
+            converter.handed.append((name, path))
+
+        monkeypatch.setattr(processor, "convert", convert)
+    return converter
+
+
+# ---- Which processor a file goes to -----------------------------------------
+
+
+@pytest.mark.parametrize("layout", ionitof.LAYOUTS)
+def test_an_ionitof_file_goes_to_ionicons_processor(tmp_path, made, layout):
+    path = str(ionitof.write_ionitof_file(tmp_path / "ptr.h5", layout))
+
+    made.convert(path)
+
+    assert made.handed == [("IoniconProcessor", path)]
+
+
+@pytest.mark.parametrize("ptr", [False, True])
+def test_a_tofdaq_file_goes_to_tofdaqs_processor(tmp_path, made, ptr):
+    """One acquired on a PTR instrument as well: its spectra are TofDaq's."""
+    path = _tofdaq(tmp_path / "tof.h5", ptr=ptr)
+    with h5py.File(path, "r") as h5_file:
+        assert is_ptr(h5_file) is ptr
+
+    made.convert(path)
+
+    assert made.handed == [("H5Processor", path)]
+
+
+def _not_hdf5(path):
+    path.write_bytes(b"not an HDF5 file")
+
+
+def _linked(path):
+    """What makes a file IoniTOF's, but in another file."""
+    other = ionitof.write_ionitof_file(path.with_name("other.h5"))
+    with h5py.File(path, "w") as h5_file:
+        h5_file["SPECdata"] = h5py.ExternalLink(str(other), "/SPECdata")
+
+
+@pytest.mark.parametrize("write", [_not_hdf5, _linked, lambda path: None])
+def test_a_file_that_cannot_be_read_goes_to_tofdaqs_processor(tmp_path, made, write):
+    """Which fails it and says why; the look at it never does."""
+    path = tmp_path / "file.h5"
+    write(path)
+
+    made.convert(str(path))
+
+    assert made.handed == [("H5Processor", str(path))]
+
+
+#: Holds a file open for writing until its input closes.
+_WRITER = """
+import sys, h5py
+with h5py.File(sys.argv[1], "r+") as h5_file:
+    print("open", flush=True)
+    sys.stdin.read()
+"""
+
+
+def test_a_file_another_process_is_writing_is_told_all_the_same(tmp_path):
+    """HDF5 refuses to lock it, and the look at it takes no lock."""
+    path = ionitof.write_ionitof_file(tmp_path / "ptr.h5")
+    writer = subprocess.Popen(
+        [sys.executable, "-c", _WRITER, str(path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    with writer:
+        assert writer.stdout.readline().strip() == "open"
+        with pytest.raises(OSError):
+            h5py.File(path, "r").close()
+
+        assert holds_ionitof(str(path))
+
+
+# ---- The file in hand -------------------------------------------------------
+
+
+class _ThreadKilled(BaseException):
+    """What no handler of a processor stops."""
+
+
+def test_a_file_dealt_with_is_no_longer_in_hand(tmp_path, made):
+    made.convert(_tofdaq(tmp_path / "tof.h5"))
+
+    assert made.file_to_process is None
+    assert made.requeue_inflight() is None
+
+
+def test_a_file_the_thread_died_of_is_handed_back(tmp_path, made, monkeypatch):
+    path = _tofdaq(tmp_path / "tof.h5")
+
+    def die(file_path):
+        made.tofdaq.file_to_process = file_path
+        raise _ThreadKilled
+
+    monkeypatch.setattr(made.tofdaq, "convert", die)
+    with pytest.raises(_ThreadKilled):
+        made.convert(path)
+
+    assert made.requeue_inflight() == path
+    assert made.file_queue.get_nowait() == path
+
+
+def test_a_file_the_look_at_it_died_of_is_handed_back(tmp_path, made, monkeypatch):
+    path = _tofdaq(tmp_path / "tof.h5")
+
+    def die(_path):
+        raise _ThreadKilled
+
+    monkeypatch.setattr("mascope_backend.file_converter.h5_converter.is_ionitof", die)
+    with pytest.raises(_ThreadKilled):
+        made.convert(path)
+
+    assert made.requeue_inflight() == path
+
+
+def test_a_thread_that_dies_after_the_file_hands_nothing_back(
+    tmp_path, made, monkeypatch
+):
+    """A processor that is done with a file says so, whatever ends the thread
+    after that: the file would be converted twice."""
+    path = _tofdaq(tmp_path / "tof.h5")
+
+    def die(_path):
+        made.tofdaq.file_to_process = None
+        raise _ThreadKilled
+
+    monkeypatch.setattr(made.tofdaq, "convert", die)
+    with pytest.raises(_ThreadKilled):
+        made.convert(path)
+
+    assert made.requeue_inflight() is None
+    assert made.file_queue.empty()
+
+
+def test_a_worker_with_nothing_to_convert_ends_at_the_stop():
+    converter = H5Converter(
+        socket_client=None, file_queue=Queue(), shutdown_event=Event()
+    )
+    converter.daemon = True  # so that a failure does not keep pytest from ending
+    converter.start()
+    converter.join(timeout=0.3)
+    assert converter.is_alive()
+
+    converter.shutdown_event.set()
+    converter.join(timeout=10)
+    assert not converter.is_alive()
+
+
+def test_both_processors_work_with_what_the_worker_was_given():
+    """The stop ends a wait inside either, and the guard keeps either from
+    detecting a file's peaks while a request detects them."""
+    client, queue, stop, guard = object(), Queue(), Event(), PeakDetectionGuard()
+
+    converter = H5Converter(client, queue, stop, guard)
+
+    assert (converter.file_queue, converter.shutdown_event) == (queue, stop)
+    for processor in (converter.tofdaq, converter.ionitof):
+        assert processor.socket_client is client
+        assert processor.file_queue is queue
+        assert processor.shutdown_event is stop
+        assert processor.peak_guard is guard
+
+
+# ---- Whole conversions ------------------------------------------------------
+
+
+@pytest.fixture
+def streams(tmp_path) -> Path:
+    folder = tmp_path / "streams"
+    folder.mkdir()
+    return folder
+
+
+def test_one_worker_converts_the_files_of_both(streams, server):
+    """Through the thread's own loop and one queue. The PTR file TofDaq wrote
+    converts as any TofDaq file: it has TofDaq's format and its peaks."""
+    ptr = _tofdaq(streams / "PtrTof_2026.01.01-12h00m00s_tofdaq.h5", ptr=True)
+    # No background, so it is stored as a blank, which is quick
+    ionicon = ionitof.write_ionitof_file(
+        streams / "Ptr_2026.01.01-12h00m00s_ionitof.h5"
+    )
+    queue, stop = Queue(), Event()
+    queue.put(ptr)
+    queue.put(str(ionicon))
+    converter = H5Converter(
+        socket_client=server.client, file_queue=queue, shutdown_event=stop
+    )
+    emit = server.client.emit
+
+    def stop_after_the_second(event, data):
+        emit(event, data)
+        if event != "file_processing_progress" and "ionitof" in data["filename"]:
+            stop.set()
+
+    server.client.emit = stop_after_the_second
+    converter.start()
+    try:
+        converter.join(timeout=60)
+        assert not converter.is_alive()
+    finally:
+        stop.set()  # a thread left running would keep pytest from ending
+    done = [
+        (event, data["filename"])
+        for event, data in server.events
+        if event != "file_processing_progress"
+    ]
+    assert done == [
+        ("file_processing_success", Path(ptr).name),
+        ("file_processing_success", ionicon.name),
+    ]
+    assert list(streams.iterdir()) == []
+    names = [Path(ptr).stem, ionicon.stem]
+    assert [m_io.read_props(name)["source_format"] for name in names] == [
+        "tofwerk_h5",
+        "ionicon_h5",
+    ]
+    assert m_name.get_sample_file_type(names[0]) == "tof_h5"
+    found = m_io.load_peak_data(names[0])
+    for mz in MASSES:
+        assert np.abs(found.mz.values / mz - 1).min() < 2e-5
+
+
+def test_a_ptr_file_tofdaq_wrote_has_any_tofdaq_files_props(tmp_path):
+    """The PTR groups change nothing of what is read."""
+    converter = H5Converter(
+        socket_client=None, file_queue=Queue(), shutdown_event=Event()
+    )
+    props = []
+    for folder, ptr in (("plain", False), ("ptr", True)):
+        (tmp_path / folder).mkdir()
+        converter.tofdaq._per_file_cache = {}
+        converter.tofdaq.file_to_process = _tofdaq(
+            tmp_path / folder / "Tof_ambient.h5", ptr=ptr
+        )
+        props.append(converter.tofdaq._get_sample_file_props())
+
+    assert props[0] == props[1]
+    assert props[1].polarity == "+"

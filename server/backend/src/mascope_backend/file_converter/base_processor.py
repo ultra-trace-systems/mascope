@@ -863,9 +863,8 @@ class BaseFileProcessor(FileWorker, ABC, metaclass=FileProcessorMeta):
     def instrument_type(self) -> str:
         """The instrument class, from the reader that opened the file.
 
-        Each processor reads one file type, and the watcher routes files to
-        processors by extension, so the extension names the reader and the
-        reader names the class. Recorded in the props and on the database row
+        Each processor reads files of one extension, and every format with that
+        extension is of one class. Recorded in the props and on the database row
         rather than parsed from the file name, which lets an instrument be
         called what its operator calls it.
         """
