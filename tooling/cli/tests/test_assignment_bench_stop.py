@@ -311,6 +311,22 @@ def test_a_run_past_its_turn_limit_ends_as_a_stopped_run(tmp_path, monkeypatch, 
         pass
 
 
+def test_a_turn_limit_is_in_minutes():
+    """Counted in seconds, the nightly's 660 would stop it 11 minutes into
+    every turn."""
+    sent = threading.Event()
+    after = []
+    started = time.monotonic()
+
+    def kill(pid, signum):
+        after.append(time.monotonic() - started)
+        sent.set()
+
+    with stopping.turn_limit(0.01, stopper=stopping.Stopper(), kill=kill):
+        assert sent.wait(timeout=20)  # counted in hours, it comes after 36 s
+    assert after[0] >= 0.6
+
+
 def test_a_turn_that_ends_within_its_limit_is_sent_nothing():
     sent = []
     before = set(threading.enumerate())
