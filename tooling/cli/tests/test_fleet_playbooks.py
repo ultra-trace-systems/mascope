@@ -6,6 +6,7 @@ itself is never imported (it is not a dependency of this suite, and the
 questions here are about task order and file contents, not execution).
 """
 
+import configparser
 import importlib
 import os
 import shutil
@@ -24,6 +25,7 @@ doctor = importlib.import_module("mascope_cli.cmd.prod.doctor")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 UPDATE_PLAYBOOK = REPO_ROOT / "tooling" / "fleet" / "update.yml"
 REBOOT_PLAYBOOK = REPO_ROOT / "tooling" / "fleet" / "reboot.yml"
+ANSIBLE_CONFIG = REPO_ROOT / "tooling" / "fleet" / "ansible.cfg"
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yaml"
 
 # Compose secrets the operator supplies by hand rather than the CLI generating
@@ -290,3 +292,17 @@ def test_the_reboot_probe_asks_the_loopback_listener_first(
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == answer
     assert log.read_text(encoding="utf-8").split() == asked
+
+
+def test_a_changed_host_key_is_refused():
+    """
+    The fleet's SSH sessions carry sudo passwords, so a changed key must stop.
+
+    `host_key_checking = False` makes Ansible pass `StrictHostKeyChecking=no`,
+    which would compete with the `accept-new` in `ssh_args`.
+    """
+    config = configparser.ConfigParser(interpolation=None)
+    config.read_string(ANSIBLE_CONFIG.read_text(encoding="utf-8"))
+
+    assert config.getboolean("defaults", "host_key_checking", fallback=True)
+    assert "-o StrictHostKeyChecking=accept-new" in config["ssh_connection"]["ssh_args"]

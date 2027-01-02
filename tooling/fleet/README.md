@@ -96,6 +96,39 @@ loaded explicitly by `site.yml`. This is deliberate: `group_vars` files are
 auto-decrypted for *every* play, which would force a vault prompt even on
 sudo-less playbooks like `update.yml`.
 
+## SSH host keys
+
+`ansible.cfg` has SSH record a server's host key in `~/.ssh/known_hosts` the
+first time it connects, and refuse the server if that key later changes. The
+sudo passwords travel over these connections, so a changed key has to be
+explained before anything is sent.
+
+A server whose key changed is reported `UNREACHABLE`, with
+`REMOTE HOST IDENTIFICATION HAS CHANGED` in the message, and no task runs on
+it. The run does not stop there: `site.yml`, `update.yml` and `reboot.yml` all
+carry on with the other servers. Press Ctrl+C to stop it while you find out why
+the key changed.
+
+A reinstalled server, regenerated host keys or a tailnet IP that moved to
+another machine all change the key. If none of these happened, treat it as a
+possible interception and do not clear the entry. If one did:
+
+1. Read the new key's fingerprint on the server itself, from the provider's
+   console rather than over SSH:
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` (the message names the
+   key type; use that type's file).
+2. Compare it with the fingerprint in the message.
+3. When they match, remove the stale entry on the machine that runs Ansible
+   (inside WSL, if that is where it runs), by the server's `ansible_host`:
+   `ssh-keygen -R <tailnet-ip>`.
+4. Before any playbook runs, connect once by hand from that same machine:
+   `ssh -o StrictHostKeyChecking=ask <deploy-user>@<tailnet-ip>`. Answer `yes`
+   only if the fingerprint at the prompt is the one you read on the console.
+   This records the new key.
+
+Do not skip step 4: with the old entry gone, a playbook records whatever key it
+is offered, without showing it, and may then send the sudo password.
+
 ## Workflow: check first, apply deliberately
 
 **Drift check** (read-only, safe anytime). With the vault, one vault-password
