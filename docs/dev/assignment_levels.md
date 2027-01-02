@@ -871,6 +871,122 @@ or more.
 
 No constant changes here. The choice is MAS-2001.
 
+### A second channel's partner, measured
+
+A formula seen through a second channel is excused from the caps that ask for
+a second observation: `lone_peak`, `context_prior`, `candidate_density`, and
+the cross-channel pass's doubts of an ion another molecule explains. The rule
+that decides it, `CORROBORATION_RULE` in `peak_assignments/second_channel.py`,
+counts a partner at any tier, below assignability included, and through any
+channel the run searched. The three other configurations of the rule count
+one only at candidate or better, through the mode's own channels. A partner
+below assignability is a second mass coincidence, not a second observation
+(science review 2/6, finding 4; set aside on MAS-1018 until MAS-982).
+
+MAS-1891 measured the rule with both restrictions, on the branch
+`mas-1891-measure-partner-tier`, which is not for merge. Every sample of the
+six sets was assigned twice in one process, from the branch's commit 804fb4127
+on the epic as it stood at 8cf447b08 (kept as
+`mas-1891-measure-partner-tier-old-base`): once with develop's rule put back,
+which is the epic's code at 8cf447b08, and once with the branch's. Rows are
+paired by peak, role, formula and channel. The counts are monoisotopic rows
+unless a row says otherwise.
+
+| | Db | Du | Nm | Nc | Na | Nq |
+|---|---|---|---|---|---|---|
+| committed readings | 41,593 | 107,193 | 6,421 | 1,477 | 4,803 | 6,382 |
+| at assigned under develop's rule | 8,755 | 56,744 | 137 | 14 | 77 | 1,048 |
+| readings that lose their second channel | 2,183 | 23,701 | 390 | 36 | 165 | 1,323 |
+| of them, every partner below assignability | 1,102 | 1,869 | 143 | 18 | 77 | 336 |
+| of them, a partner at candidate or better through an opportunistic channel only | 1,081 | 21,832 | 247 | 18 | 88 | 987 |
+| **assigned -> candidate** | **680** | **15,241** | **78** | **4** | **35** | **342** |
+| as % of the set's assigned | 7.8 | 26.9 | 56.9 | 28.6 | 45.5 | 32.6 |
+| of them, by the tier restriction | 653 | 511 | 20 | 3 | 17 | 28 |
+| of them, by the channel restriction | 27 | 14,730 | 58 | 1 | 18 | 314 |
+| isotope lines assigned -> candidate with their owner | 8 | 1,456 | 1 | 0 | 0 | 75 |
+| candidate -> assigned | 1 | 0 | 0 | 0 | 1 | 0 |
+
+No row moves to or from below assignability. The cap a moved row now
+carries, a row counted under each it gained:
+
+| cap | Db | Du | Nm | Nc | Na | Nq |
+|---|---|---|---|---|---|---|
+| `lone_peak` | 227 | 10,476 | 40 | 0 | 14 | 76 |
+| `no_line_read` | 445 | 3,216 | 35 | 4 | 19 | 200 |
+| `ambiguous_nitrogen` | 0 | 12,271 | 25 | 2 | 17 | 176 |
+| `ambiguous_adduct` | 16 | 0 | 24 | 0 | 0 | 84 |
+| `context_prior` | 0 | 229 | 15 | 0 | 3 | 0 |
+| `candidate_density` | 1 | 83 | 6 | 0 | 7 | 0 |
+| `minor_channel` | 0 | 1 | 0 | 0 | 0 | 0 |
+
+The level moves with it, as the level reads the same count
+(`identification_level`, through `cross_channel.channels_by_neutral`):
+4a -> 4b on 564, 4,509, 63, 13, 26 and 513 rows, and 4a -> 5a on 223, 773, 0,
+0, 0 and 45 rows.
+
+The decoy arms are read on two bench cards, every set: control at the epic's
+a8dab4131, branch at 802a22e7f, which is that commit with the rule changed.
+Each cell is control -> branch, in monoisotopic rows:
+
+| arm | tier | Db | Du | Nm | Nc | Na | Nq |
+|---|---|---|---|---|---|---|---|
+| +9 ppm | assigned | 123 -> 106 | 365 -> 97 | - | - | - | 16 -> 0 |
+| | candidate | 11,441 -> 11,458 | 41,484 -> 41,755 | - | - | - | 2,825 -> 2,841 |
+| -9 ppm | assigned | 205 -> 164 | 1,656 -> 161 | - | - | - | 48 -> 0 |
+| | candidate | 10,375 -> 10,418 | 39,438 -> 40,942 | - | - | - | 2,732 -> 2,780 |
+| swapped adducts | assigned | 115 | 235 -> 232 | 17 -> 16 | 3 | 20 -> 19 | 5 |
+| | candidate | 15,332 | 27,933 -> 27,936 | 4,798 -> 4,799 | 1,073 | 3,527 -> 3,528 | 1,797 |
+| +0.35 Da | assigned | - | - | 0 | 0 | 1 | - |
+| | candidate | - | - | 271 | 92 | 1,588 | - |
+| **control** | assigned | 8,755 -> 8,076 | 56,744 -> 41,503 | 137 -> 59 | 14 -> 10 | 77 -> 43 | 1,048 -> 706 |
+
+Seven of Du's 243 decoy runs, on four samples, passed the run limit on the
+branch's card: one at +9 ppm, two at -9 ppm, four with swapped adducts. They
+were run again on the private bench at 802a22e7f, and their rows are in the
+branch's numbers above. The card alone reads 96, 157 and 224 at assigned. The
+same runs with develop's rule put back hold 1,386, 3,131 and 5,369 committed
+rows, isotope lines included: exactly what the branch's card is short of.
+
+- **The two restrictions do different work.** A partner below assignability
+  is what the review named, and it accounts for most of the moves on Db (653
+  of 680), and for 20 of 78, 3 of 4 and 17 of 35 on the TOF sets Nm, Nc
+  and Na. On Du and Nq the restriction to
+  the mode's own channels does most of it: 14,730 of Du's 15,241 moves are
+  readings whose only partner at candidate or better came through a channel
+  the run opened for itself.
+- **The tier restriction alone is roughly the "by the tier restriction" row.**
+  A reading whose every partner sat below assignability loses its second
+  channel under either restriction; one whose partner was strong but
+  opportunistic loses it only under the channel one. For the real readings,
+  read the two rows as an estimate of each restriction on its own, not as a
+  measured run of either.
+- **On Du the cross-channel doubts follow.** A reading that loses its second
+  channel is no longer settled by it, so the rival the ion also reads as puts
+  it in doubt (`ambiguous_nitrogen`, 12,271 rows).
+- **What drops is mostly right on Db and Du.** By the cards' `G1`, the
+  reference commits another formula, or nothing, on about 4 % of the readings
+  that leave assigned on Db and on Du. It does so on about three in four on Nq
+  and five in six on Nm.
+- **On the decoys, the channel restriction does nearly all of it on Nq, and the
+  tier one about half at -9 ppm on Du.** The two shift arms were run on the private bench at
+  802a22e7f under three rules: develop's, the tier restriction alone, and both.
+  Every decoy is of the same control, so only the decoy's own rule differs.
+  Monoisotopic rows at assigned:
+
+  | | develop | tier only | both |
+  |---|---|---|---|
+  | Du, 12 of 81 samples, -9 ppm | 250 | 118 | 28 |
+  | Du, the same, +9 ppm | 55 | 41 | 16 |
+  | Nq, all 9 samples, -9 ppm | 48 | 45 | 0 |
+  | Nq, the same, +9 ppm | 16 | 13 | 0 |
+
+- **The swapped arm cannot test the channel restriction.** It opens none of the
+  profile's secondary channels, so it has no opportunistic partner to lose.
+- **The TOF sets show no gain.** Their decoys hardly move, while 117 of their
+  228 readings at assigned drop.
+- The call, tighten the rule or keep it, and by which restriction, is the plan
+  owner's: MAS-2005. MAS-1636 reads the answer.
+
 ## The fact map
 
 Every input of peaky's level rules, against the fact Mascope records for it
@@ -1595,6 +1711,7 @@ review are kept here only so that older text can be followed.
 | | channels and source ions let through by limits set against the base peak, where a scan starts above the reagent ion, measured ("Limits set against the base peak"): MAS-1980, decision MAS-2001 | |
 | | two batch peaks with one consensus reading counted, then each marked with its principal (`shared_reading`): MAS-1732 | 12.8, item 25 |
 | | the fit score measured three ways on real and decoy rows ("The fit score three ways"): MAS-1888; the score kept, decision 47: MAS-1956; the method page and `fit_score.md` say what it does not do: MAS-1965 | |
+| | a second channel's partner at candidate or better, through the mode's own channels: measured, MAS-1891, decision MAS-2005 | science review 2/6, finding 4 |
 
 Step 10.5 was decision 40 (MAS-1633).
 
