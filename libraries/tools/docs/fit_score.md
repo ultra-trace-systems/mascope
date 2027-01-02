@@ -194,9 +194,14 @@ $$ L^{\text{mass}}_i = \exp\!\left(-\tfrac{1}{2}\left(\frac{e_i}{\sigma_i}\right
 
 A Gaussian in ppm, as in SIRIUS, but with a **per-peak width**. The fixed part $\sigma$ is
 the **instrument's measured mass accuracy**, fitted per sample from the matched peaks' mass
-errors (robust median/MAD) and combined in quadrature with a small prediction term — this
-makes the score **resolution-fair** (a 2 ppm error is near-perfect on a ~10 ppm TOF but poor
-on a ~1 ppm Orbitrap). The second part is an **SNR-dependent centroiding term** $k/s_i$: a
+errors (robust median/MAD) and combined in quadrature with a fixed tolerance of 0.5 ppm
+(`PRED_SIGMA_PPM`). The tolerance is chosen, not measured: it keeps ordinary mass scatter
+from marking a right formula down. Right matches do not need it to cover their scatter: on
+two of the bench's three Orbitrap sets the confirmed rows scatter as the fitted width alone
+says (MAS-1889). The reference engine scores with the same width, and the level's 0.80 bar
+assumes it, so the value was kept (MAS-1985). Fitting the width per sample makes the score
+**resolution-fair** (a 2 ppm error is near-perfect on a ~10 ppm TOF but poor on a ~1 ppm
+Orbitrap). The second part is an **SNR-dependent centroiding term** $k/s_i$: a
 weak peak's centroid is *legitimately* less precise, so its mass error should not be judged
 against the tight high-SNR width. The demo goldens confirm this cleanly —
 $\sigma_{\text{mass}}^2 = \sigma_{\text{floor}}^2 + (k/\text{SNR})^2$ with
@@ -206,7 +211,8 @@ falls from ~0.63 ppm at SNR≈4 to ~0.10 ppm at SNR>1000. High-SNR peaks are unc
 especially, the low tail of correct-assignment scores (p10 0.45→0.50) — the trace
 isotopologues that were over-penalised — while ROC-AUC and calibrated ECE hold. The fallback
 `FALLBACK_SIGMA_PPM = 2.0` is Orbitrap-appropriate and *wrong* for TOF — always pass the
-fitted $\sigma$.
+fitted $\sigma$. Under SNR 5 this term alone is wider than the confirmed rows scatter on
+two of the bench's three Orbitrap sets, and on a TOF it adds next to nothing (MAS-1889).
 
 ### 3.2 Intensity likelihood (noise-propagated tolerance)
 
@@ -496,7 +502,7 @@ difference in fit.
 | `tolerance` | `None` (today's: band the share itself, floor `0.05`, `k_detect`) | the run's fitted envelope tolerance (§3.2a): the admitted band per bin of expected SNR, the centre, the floor, and the detectability threshold |
 | `n_scans`, `n_scans_total` | `None` (no counts: read as before) | per line, the scans holding its peak and the scans averaged (§3.2b): a counted line is read at its mean per scan, the censored-normal estimate from its count and SNR, and held to its share; an absent line is gated as without counts (§3.3) |
 | `SCAN_FLOOR_SNR` | `2.0` (`composition.scan_presence`) | the per-scan SNR under which a scan writes no centroid (§3.2b, §3.3) |
-| `PRED_SIGMA_PPM` | `0.5` (`composition.mass_accuracy`) | prediction/centroiding term added to $\sigma$ in quadrature by `scoring_sigma_ppm` |
+| `PRED_SIGMA_PPM` | `0.5` (`composition.mass_accuracy`) | fixed tolerance, chosen and not a measured scatter (§3.1), added to $\sigma$ in quadrature by `scoring_sigma_ppm` |
 
 ## 5. Properties (validated on the demo)
 

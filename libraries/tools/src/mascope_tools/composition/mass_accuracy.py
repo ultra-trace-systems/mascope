@@ -60,9 +60,22 @@ MASS_OFFSET_MIN_ANCHORS = MASS_ACCURACY_MIN_ANCHORS
 #: zero would make the mass likelihood a step function.
 MIN_FITTED_SIGMA_PPM = 0.05
 
-#: Correct matches spread wider than the calibration anchors do - centroiding,
-#: prediction error and the analyte's own tail - so the fitted instrument width
-#: is widened by this in quadrature before a candidate is scored against it.
+#: A tolerance, in ppm, added in quadrature to the fitted instrument width
+#: before a candidate is scored against it. It is chosen on a principle, not
+#: measured: ordinary mass scatter must not mark a right formula down. With it,
+#: a row read on one bright line keeps a score of 0.80 out to 1.5 and 1.7 times
+#: the scatter of the confirmed rows on the two sets below.
+#:
+#: It is not the scatter of right matches. On two of the bench's three Orbitrap
+#: sets the rows the reference confirms scatter 0.25 and 0.21 ppm, which is the
+#: fitted width alone (MAS-1889). A narrower value does not remove wrong
+#: formulas either: once the bar moves with the width, the same share of decoy
+#: rows passes, within 3 points (MAS-1985, on stored rows). So it sets the scale
+#: of the score, and two things rest on that scale: the reference engine scores
+#: with this same function, and the level's 0.80 bar is that engine's grade on it.
+#: Both measurements are in ``docs/dev/assignment_levels.md``, "The mass scatter
+#: against the scoring width, measured".
+#:
 #: Added by :func:`widen_sigma_ppm` (through :func:`scoring_sigma_ppm` where a
 #: fallback applies) and taken off by :func:`unwiden_sigma_ppm`, which is how
 #: every caller should reach it: the fitted width and the width a score is

@@ -127,9 +127,9 @@ class MeasurementModel:
     :param trend_refused: Why a v2 model kept the constant centre, once it had
         one.
     :param trend_rows: The committed monoisotopic rows the trend was asked of.
-    :param sigma_ppm: The fitted width, before the prediction's own spread is
-        added; None where too few anchors were found and the instrument
-        class's stands in.
+    :param sigma_ppm: The fitted width, before the score's fixed tolerance
+        (``mass_accuracy.PRED_SIGMA_PPM``) is added; None where too few anchors
+        were found and the instrument class's stands in.
     :param fallback_sigma_ppm: The instrument class's width, which stands in
         where nothing fitted one; None where the caller named no class, which
         reads as ``score_pattern_v2``'s generic width.
@@ -272,7 +272,7 @@ class MeasurementModel:
         """The width a mass error is judged in, by the score and by the caps.
 
         The fitted width, or the instrument class's where none was fitted,
-        widened by the prediction's own spread (``mass_accuracy.PRED_SIGMA_PPM``),
+        widened by the score's fixed tolerance (``mass_accuracy.PRED_SIGMA_PPM``),
         and never narrower than :attr:`width_floor_ppm`. None where there is
         neither a fit nor a class: ``score_pattern_v2``'s generic width then
         stands in.
@@ -290,7 +290,7 @@ class MeasurementModel:
     @property
     def fit_sigma_ppm(self) -> float | None:
         """The width as a fit score that widens its width itself takes it:
-        :attr:`width_ppm` with the prediction's spread taken back off
+        :attr:`width_ppm` with the fixed tolerance taken back off
         (``mass_accuracy.unwiden_sigma_ppm``), so the score widens it to
         :attr:`width_ppm` exactly."""
         width = self.width_ppm
@@ -347,7 +347,7 @@ class MeasurementModel:
     def fit_sigmas_ppm(self, mz: Iterable[float] | np.ndarray) -> np.ndarray | None:
         """:meth:`widths_ppm` as a fit score that widens its width itself
         takes them, as :attr:`fit_sigma_ppm` is :attr:`width_ppm`: each with
-        the prediction's spread taken back off, so the score widens it to the
+        the fixed tolerance taken back off, so the score widens it to the
         width at its line's m/z exactly."""
         widths = self.widths_ppm(mz)
         if widths is None:

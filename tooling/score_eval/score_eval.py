@@ -42,10 +42,9 @@ from mascope_tools.composition.mass_accuracy import (
 
 MZ_PPM = 5.0
 INT_TOL = 0.4  # mascope_tools ISOTOPE_MATCHING_INTENSITY_TOLERANCE
-# Correct matches spread WIDER than the calibration-anchor precision (centroiding +
-# prediction error + the analyte tail): the fitted instrument sigma is widened by
-# `mass_accuracy.PRED_SIGMA_PPM` in quadrature (`widen_sigma_ppm`), the engine's own
-# constant, so a tiny fitted sigma doesn't crush legitimate true ions.
+# The fitted instrument sigma is widened by `mass_accuracy.PRED_SIGMA_PPM` in
+# quadrature (`widen_sigma_ppm`), the engine's own constant. It is a tolerance, not a
+# measured scatter: it keeps ordinary mass scatter from marking a true ion down.
 
 
 def load_filestore_peaks(
@@ -515,8 +514,9 @@ def main() -> int:
         print(f"!! {cand_path} not found — run make_candidates.py first.")
         return 2
 
-    # per-file v2 mass-term params: (match window, scoring sigma, mu). Fitted +
-    # prediction-spread quadrature when available, else the fixed/fallback sigma.
+    # per-file v2 mass-term params: (match window, scoring sigma, mu). Fitted,
+    # with the 0.5 ppm tolerance added in quadrature, when available, else the
+    # fixed/fallback sigma.
     def _v2_params(filename):
         # `cal` is empty under --no-fit-sigma, so every file takes the fallback
         return mass_window(

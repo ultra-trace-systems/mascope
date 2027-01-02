@@ -643,24 +643,25 @@ per ion from its isotopologue peaks, and is deliberately:
   ([Kind & Fiehn 2006][kf06]);
 - **deterministic and reproducible** — the same spectrum always yields the same score.
 
-Rather than scoring the monoisotopic mass alone, the fit score scores the **whole isotope
-pattern**: each predicted isotopologue contributes a mass likelihood and an intensity
-likelihood. The mass likelihood is a Gaussian in ppm. Its width is the run's measured
-mass scatter, or the instrument class's where the run measured none, widened by a fixed
-0.5 ppm in quadrature: correct matches scatter wider than the anchors the width is
-measured on. It is widened again for weak peaks, whose centroids are legitimately less
-precise. So the score is fair on both high-resolution Orbitrap and lower-resolution TOF
-instruments. The intensity likelihood is a Gaussian on the line's share, its tolerance
-set by the peak's own signal-to-noise. A predicted peak that is **absent but should have
-been detectable** counts against the assignment at a fixed penalty; one that is below the
-noise is simply excluded. The per-peak likelihoods are combined as a geometric mean
-weighted by each line's predicted abundance, so the brightest lines carry most of the
-weight. This construction is inspired by the probabilistic isotope-pattern matching of
-**SIRIUS** ([Böcker et al. 2009][bo09]; [Dührkop et al. 2019][du19]), which multiplies
-its per-peak likelihoods unweighted and reads intensity errors on a log scale. The
-abundance weighting, the Gaussian on the linear share, the fixed penalty for a missing
-line and the detection-limit awareness are Mascope's own. The full mathematical model is
-in the developer reference, `libraries/tools/docs/fit_score.md`.
+Rather than scoring the monoisotopic mass alone, the fit score scores the **whole
+isotope pattern**: each predicted isotopologue contributes a mass likelihood and an
+intensity likelihood. The mass likelihood is a Gaussian in ppm. Its width is the run's
+measured mass scatter, or the instrument class's where the run measured none, widened by
+a fixed 0.5 ppm in quadrature. The 0.5 ppm is a tolerance, not a measured scatter: it
+keeps ordinary mass scatter from lowering the score of a correct formula. The width is
+widened again for weak peaks, whose centroids are legitimately less precise. So the
+score is fair on both high-resolution Orbitrap and lower-resolution TOF instruments. The
+intensity likelihood is a Gaussian on the line's share, its tolerance set by the peak's
+own signal-to-noise. A predicted peak that is **absent but should have been detectable**
+counts against the assignment at a fixed penalty; one that is below the noise is simply
+excluded. The per-peak likelihoods are combined as a geometric mean weighted by each
+line's predicted abundance, so the brightest lines carry most of the weight. This
+construction is inspired by the probabilistic isotope-pattern matching of **SIRIUS**
+([Böcker et al. 2009][bo09]; [Dührkop et al. 2019][du19]), which multiplies its per-peak
+likelihoods unweighted and reads intensity errors on a log scale. The abundance
+weighting, the Gaussian on the linear share, the fixed penalty for a missing line and
+the detection-limit awareness are Mascope's own. The full mathematical model is in the
+developer reference, `libraries/tools/docs/fit_score.md`.
 
 The Gaussian's width and centre come from the run's **measurement model**: where the
 sample's masses sit and how widely they scatter, and how closely a line's height follows

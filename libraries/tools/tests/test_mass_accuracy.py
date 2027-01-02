@@ -165,10 +165,9 @@ class TestTheWidthAScoreIsJudgedAt:
     """The fitted width is not yet the width the mass term uses."""
 
     def test_a_fitted_width_is_widened_for_prediction_and_centroiding(self):
-        # Correct matches spread wider than the calibration anchors do, so the
-        # instrument's measured width is not the width a candidate is scored
-        # against - scoring at the raw fit would charge a real assignment for
-        # the tail of its own peak shape.
+        # The score adds a fixed tolerance to the instrument's measured width,
+        # so that ordinary mass scatter does not mark a right formula down. The
+        # measured width is therefore not the width a candidate is scored at.
         assert scoring_sigma_ppm(0.30, 3.0) == pytest.approx(
             math.hypot(0.30, PRED_SIGMA_PPM)
         )
@@ -188,7 +187,7 @@ class TestTheWidthAScoreIsJudgedAt:
         # A run records the width it scored at; the fit is read back from it.
         assert unwiden_sigma_ppm(scoring_sigma_ppm(0.17, 0.3)) == pytest.approx(0.17)
         assert unwiden_sigma_ppm(widen_sigma_ppm(2.5)) == pytest.approx(2.5)
-        # A recorded width under the prediction term reads as a fit of zero.
+        # A recorded width under the tolerance reads as a fit of zero.
         assert unwiden_sigma_ppm(PRED_SIGMA_PPM / 2) == 0.0
 
 
