@@ -35,11 +35,13 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 # Agents override this at the package level: mascope_sdk.SERVICE_NAME = "file-agent"
 SERVICE_NAME = "mascope_sdk"
 
-# Whether agent requests verify the server's TLS certificate. On by default;
-# an agent overrides it at the package level for a self-signed deployment:
-# ``mascope_sdk.VERIFY_TLS = False``. Read per request via _get_verify() so the
-# agent can set it after import, exactly like SERVICE_NAME.
-VERIFY_TLS = True
+# How agent requests verify the server's TLS certificate: what requests takes as
+# ``verify``. True, the default, verifies it against the certifi bundle; the path
+# of a PEM file of CA certificates verifies it against that file alone; False
+# does not verify it. An agent overrides it at the package level:
+# ``mascope_sdk.VERIFY_TLS = "/path/to/ca.pem"``. Read per request via
+# _get_verify() so the agent can set it after import, exactly like SERVICE_NAME.
+VERIFY_TLS: bool | str = True
 
 #: Version of the agent making the requests, sent as the ``X-Agent-Version``
 #: header on every request so the server can show which release each paired
@@ -94,7 +96,7 @@ def _get_service_name() -> str:
     return SERVICE_NAME
 
 
-def _get_verify():
+def _get_verify() -> bool | str:
     """Return the current VERIFY_TLS from the package namespace."""
     pkg = sys.modules.get("mascope_sdk")
     if pkg is not None:

@@ -90,6 +90,44 @@ def test_renew_agent_token_uses_configured_tls_verification(monkeypatch):
     assert captured["verify"] is False
 
 
+@pytest.mark.parametrize("verify", [True, False, "/certs/ca.pem"])
+def test_every_agent_request_is_verified_as_the_package_says(
+    monkeypatch, upload_file, verify
+):
+    """The path of a CA bundle is passed on as it is, to every request."""
+    import mascope_sdk
+
+    seen = []
+
+    def request(self, method, url, **kwargs):
+        seen.append((method, kwargs["verify"]))
+        if method == "patch":
+            # Lost once, so that the offset is asked for; then refused, so
+            # that the abandoned upload is deleted.
+            if [call[0] for call in seen].count("patch") == 1:
+                raise requests.exceptions.ConnectionError("dropped")
+            return _fake_response(403)
+        return _fake_response(
+            200,
+            {"data": {"access_token": "fresh", "expires_in": 1}},
+            headers={"Location": "/upload/1", "Upload-Offset": "0"},
+        )
+
+    monkeypatch.setattr(requests.sessions.Session, "request", request)
+    # The real one again, which tus_deletes stands in for.
+    monkeypatch.setattr(_agents.requests, "delete", requests.api.delete)
+    monkeypatch.setattr(_agents.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mascope_sdk, "VERIFY_TLS", verify)
+
+    _agents.api_renew_agent_token("http://testserver", "tok")
+    _agents.api_post_file("http://testserver", "files", "tok", upload_file)
+    with pytest.raises(AuthenticationError):
+        _agents.api_post_file_tus("http://testserver", "tok", upload_file)
+
+    methods = ["post", "post", "post", "patch", "head", "patch", "delete"]
+    assert seen == [(method, verify) for method in methods]
+
+
 def test_renew_agent_token_missing_endpoint_signals_fallback(monkeypatch):
     # A 404 means the server has no renewal endpoint (older release); the agent
     # keeps its current token and backs off instead of ending the loop.

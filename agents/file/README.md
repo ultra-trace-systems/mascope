@@ -30,8 +30,14 @@ config_path = r"C:\Users\lab\AppData\Roaming\Mascope\FileAgent\config.toml"
 settings = AgentSettings.from_file(config_path)
 
 # Once per process, before pairing and before an agent starts: the service the
-# machine is paired as, and the version the server shows for it.
-identity("file-agent", version="1.2.3", verify_tls=settings.verify_tls)
+# machine is paired as, the version the server shows for it, and how the
+# server's certificate is verified.
+identity(
+    "file-agent",
+    version="1.2.3",
+    verify_tls=settings.verify_tls,
+    ca_bundle=settings.ca_bundle,
+)
 
 agent = Agent(settings, persist_token=settings.token_writer(config_path))
 agent.start()  # returns; the agent runs on threads of its own
@@ -54,6 +60,13 @@ agent.stop(timeout=30)
   new machine under Paired machines, and the old one stays there until
   someone revokes it. A Mascope server older than the `instrument-agent`
   name refuses to pair under it, and setup prints the server's reason.
+- `ca_bundle` is the full path of a PEM file of CA certificates, for a server
+  whose certificate comes from an organisation's own CA. Given, it is all the
+  process trusts: neither the public authorities nor `REQUESTS_CA_BUNDLE`
+  count. Leave it out and nothing changes for a program that passes
+  `verify_tls` alone. `Agent(settings)` raises `ConfigError` when the file in
+  `settings.ca_bundle` is missing or holds no certificate. The agent does not
+  read the Windows certificate store.
 - A program that saves tokens itself, through a `persist_token` of its own
   rather than `AgentSettings.token_writer()`, saves `mascope_sdk.SERVICE_NAME`
   as `paired_as` with each one, as `token_writer()` does. A token the agent

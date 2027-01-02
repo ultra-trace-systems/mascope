@@ -127,7 +127,8 @@ class Credentials:
         and a pairing are all asked at.
     :param access_token: The token the agent starts with.
     :param logger: Where the lines go.
-    :param verify_tls: Whether to verify the server's TLS certificate.
+    :param verify_tls: Whether to verify the server's TLS certificate, or the
+        path of the CA bundle to verify it against.
     :param instrument: Name of the instrument this machine watches, reported
         when pairing again.
     :param persist: Saves a new token so that a restart keeps using it; None
@@ -140,7 +141,7 @@ class Credentials:
         url: str,
         access_token: str | None,
         logger,
-        verify_tls: bool = True,
+        verify_tls: bool | str = True,
         instrument: str | None = None,
         persist: Callable[[str], None] | None = None,
         repair: Repair | None = None,

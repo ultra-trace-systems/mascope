@@ -31,10 +31,19 @@ uploads them to your Mascope server automatically.
 3. When the agent first starts, a guided setup runs in the console window.
    It asks for the **Mascope server address** (for example
    `mascope.example.com`) and whether to verify the server's TLS
-   certificate (answer *no* only for a self-signed test server), then for
-   the **folder to watch** for new data files (any folder on the PC — where
-   the agent is installed does not matter), whether to **also watch its
-   subfolders**, and the **file pattern** to upload (default `*.raw`).
+   certificate. Answer *no* only for a self-signed test server: the agent
+   then sends its access token and your files to whoever answers at the
+   server's address. With verification on, it asks for a **CA certificate
+   file**. Press Enter, unless your organization issued the server's
+   certificate itself. In that case ask your IT department for the
+   certificate of its certificate authority (CA) as a PEM file, save it on
+   this PC and enter its full path. Installing the CA in Windows is not
+   enough, because the agent does not read the Windows certificate store.
+
+   Setup then asks for the **folder to watch** for new data files (any
+   folder on the PC — where the agent is installed does not matter), whether
+   to **also watch its subfolders**, and the **file pattern** to upload
+   (default `*.raw`).
    The Windows account the agent runs as needs the **Modify** right in the
    folder, not only the right to read it.
 
@@ -130,7 +139,8 @@ All settings live in one file on the instrument PC:
 | `paired_as`       | The service the token was paired as, e.g. `file-agent` (written with the token; do not edit it, the token is accepted under that name only) |
 | `source`          | Full path of the folder watched for new data files                 |
 | `recursive`       | `true` to also watch subfolders of `source` (default `false`)      |
-| `verify_tls`      | `true` to verify the server's TLS certificate (default `true`)     |
+| `verify_tls`      | `true` to verify the server's TLS certificate (default `true`). `false` is for a self-signed test server only; the agent's log warns of it at every start |
+| `ca_bundle`       | Full path of a PEM file of CA certificates. When set, the server's certificate must come from a CA in this file, and no other is trusted. Empty (the default) trusts the public certificate authorities. The agent refuses to start when the file is missing or holds no certificate. Not used when `verify_tls` is `false` |
 | `timezone`        | IANA timezone of this machine, e.g. `Europe/Helsinki` (auto-detected when empty) |
 | `instrument`      | Name of the instrument this machine watches, e.g. `Orbi-Lab2` (letters, digits and hyphens); reported when pairing and with each upload. The agent refuses to start on a name the server would not accept |
 | `mask`            | Pattern of the files to upload, e.g. `*.raw`                       |

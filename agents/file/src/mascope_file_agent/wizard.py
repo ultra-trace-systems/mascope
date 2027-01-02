@@ -17,7 +17,14 @@ import urllib3
 
 import mascope_sdk
 from mascope_file_agent import __version__
-from mascope_file_agent.config import base_url, is_valid_instrument, normalize_host
+from mascope_file_agent.config import (
+    ConfigError,
+    base_url,
+    is_valid_instrument,
+    normalize_host,
+    request_verify,
+    validate_ca_bundle,
+)
 from mascope_sdk import agent_headers
 
 
@@ -93,7 +100,7 @@ class SetupCancelled(KeyboardInterrupt):
 
 
 def check_credential(
-    host: str, access_token: str, verify: bool = True
+    host: str, access_token: str, verify: bool | str = True
 ) -> tuple[str, str]:
     """Ask the server whether it still accepts this machine's credential.
 
@@ -104,8 +111,9 @@ def check_credential(
     :type host: str
     :param access_token: The access token to check
     :type access_token: str
-    :param verify: Whether to verify the server's TLS certificate
-    :type verify: bool
+    :param verify: Whether to verify the server's TLS certificate, or the path
+        of the CA bundle to verify it against
+    :type verify: bool | str
     :return: (outcome, user-facing message when not ok)
     :rtype: tuple[str, str]
     """
@@ -152,7 +160,7 @@ def check_credential(
 
 
 def verify_connection(
-    host: str, access_token: str, verify: bool = True
+    host: str, access_token: str, verify: bool | str = True
 ) -> tuple[bool, str]:
     """Whether the server accepts this credential, for the setup wizard.
 
@@ -160,8 +168,9 @@ def verify_connection(
     :type host: str
     :param access_token: The access token to verify
     :type access_token: str
-    :param verify: Whether to verify the server's TLS certificate
-    :type verify: bool
+    :param verify: Whether to verify the server's TLS certificate, or the path
+        of the CA bundle to verify it against
+    :type verify: bool | str
     :return: (ok, user-facing error message when not ok)
     :rtype: tuple[bool, str]
     """
@@ -215,6 +224,36 @@ def _prompt_yes_no(label: str, default: bool = False) -> bool:
             return True
         if answer in ("n", "no"):
             return False
+
+
+def _prompt_ca_bundle(default: str) -> str:
+    """Prompt for the CA bundle, until it is one pairing can run against.
+
+    :param default: Previously configured path, if any
+    :type default: str
+    :return: Full path of a PEM file of CA certificates, or empty for the
+        public authorities
+    :rtype: str
+    """
+    print(
+        "  If the server's certificate comes from your organisation's own\n"
+        "  certificate authority (CA), enter the full path of a PEM file with\n"
+        "  the CA's certificate. Otherwise press Enter."
+    )
+    if default:
+        print(f"  Answer {CLEAR_ANSWER} to stop using the file below.")
+    while True:
+        answer = _prompt("CA certificate file (optional)", default, required=False)
+        if not answer:
+            return ""
+        # In full: the agent is next started from another folder than this.
+        path = os.path.abspath(os.path.expandvars(os.path.expanduser(answer)))
+        try:
+            validate_ca_bundle(path)
+        except ConfigError as e:
+            print(f"{e}\nEnter another path, or {CLEAR_ANSWER} to use no file.")
+            continue
+        return path
 
 
 def _prompt_source(default: str) -> str:
@@ -521,7 +560,7 @@ def _refusal_reason(resp: requests.Response) -> str | None:
 
 
 def start_pairing(
-    host: str, verify: bool = True, instrument: str | None = None
+    host: str, verify: bool | str = True, instrument: str | None = None
 ) -> dict | None:
     """Request a pairing code from the server.
 
@@ -531,8 +570,9 @@ def start_pairing(
 
     :param host: Normalized server host
     :type host: str
-    :param verify: Whether to verify the server's TLS certificate
-    :type verify: bool
+    :param verify: Whether to verify the server's TLS certificate, or the path
+        of the CA bundle to verify it against
+    :type verify: bool | str
     :param instrument: Name of the instrument this machine watches, if set
     :type instrument: str | None
     :return: The pairing response (user_code, device_code, expires_in,
@@ -588,14 +628,15 @@ def start_pairing(
 
 
 def run_pairing(
-    host: str, verify: bool = True, instrument: str | None = None
+    host: str, verify: bool | str = True, instrument: str | None = None
 ) -> str | None:
     """Interactive pairing: display the code and poll until approved.
 
     :param host: Normalized server host
     :type host: str
-    :param verify: Whether to verify the server's TLS certificate
-    :type verify: bool
+    :param verify: Whether to verify the server's TLS certificate, or the path
+        of the CA bundle to verify it against
+    :type verify: bool | str
     :param instrument: Name of the instrument this machine watches, if set
     :type instrument: str | None
     :return: The access token, or None when pairing did not complete
@@ -627,7 +668,7 @@ def run_pairing(
 
 
 def _await_approval(
-    host: str, verify: bool, device_code: str, interval: int
+    host: str, verify: bool | str, device_code: str, interval: int
 ) -> str | None:
     """Poll until the pairing is approved or its code has expired.
 
@@ -665,7 +706,9 @@ def _await_approval(
         print(".", end="", flush=True)
 
 
-def _obtain_token(host: str, verify: bool, instrument: str | None = None) -> str | None:
+def _obtain_token(
+    host: str, verify: bool | str, instrument: str | None = None
+) -> str | None:
     """Get the access token by pairing with the web app.
 
     Pairing is the only way an agent obtains a credential: the token stays a
@@ -674,8 +717,9 @@ def _obtain_token(host: str, verify: bool, instrument: str | None = None) -> str
 
     :param host: Normalized server host
     :type host: str
-    :param verify: Whether to verify the server's TLS certificate
-    :type verify: bool
+    :param verify: Whether to verify the server's TLS certificate, or the path
+        of the CA bundle to verify it against
+    :type verify: bool | str
     :param instrument: Name of the instrument this machine watches, if set
     :type instrument: str | None
     :return: The access token, or None if the user gave up
@@ -711,6 +755,12 @@ def run_setup_wizard(settings: dict) -> dict:
         "self-signed or development server)",
         bool(settings.get("verify_tls", True)),
     )
+    # Nothing to verify against when nothing is verified. A bundle set before
+    # stays in the settings, for whoever turns verification on again.
+    ca_bundle = settings.get("ca_bundle") or ""
+    if verify_tls:
+        ca_bundle = _prompt_ca_bundle(ca_bundle)
+    verify = request_verify(verify_tls, ca_bundle)
 
     # The local questions come first and pairing last: pairing needs a second
     # person at a browser, and the instrument name it reports is best chosen
@@ -737,6 +787,7 @@ def run_setup_wizard(settings: dict) -> dict:
         **settings,
         "host": host,
         "verify_tls": verify_tls,
+        "ca_bundle": ca_bundle,
         "source": source,
         "recursive": recursive,
         "mask": mask,
@@ -744,11 +795,11 @@ def run_setup_wizard(settings: dict) -> dict:
         "filename_prefix": current_prefix,
     }
 
-    access_token = _obtain_token(host, verify_tls, instrument or None)
+    access_token = _obtain_token(host, verify, instrument or None)
 
     while access_token is not None:
         print("Checking the connection...")
-        ok, message = verify_connection(host, access_token, verify=verify_tls)
+        ok, message = verify_connection(host, access_token, verify=verify)
         if ok:
             print("Connected - the server accepted the access token.\n")
             break
@@ -763,12 +814,12 @@ def run_setup_wizard(settings: dict) -> dict:
         if choice == "s":
             host = normalize_host(_prompt("Mascope server address", host))
             answers["host"] = host
-            access_token = _obtain_token(host, verify_tls, instrument or None)
+            access_token = _obtain_token(host, verify, instrument or None)
         elif choice == "c":
             print("Continuing without verification.\n")
             break
         else:
-            access_token = _obtain_token(host, verify_tls, instrument or None)
+            access_token = _obtain_token(host, verify, instrument or None)
 
     if access_token is None:
         raise SetupCancelled("Setup cancelled: the agent was not paired.", answers)

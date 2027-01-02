@@ -319,6 +319,7 @@ def test_runtime_config_carries_every_user_settable_key(tmp_path):
             "instrument": "Orbi-Lab2",
             "filename_prefix": "pre_",
             "filename_suffix": "_post",
+            "ca_bundle": "C:/certs/ca.pem",
         }
     )
     env_path = tmp_path / "env"

@@ -136,12 +136,23 @@ and the checkout.
      name (`mascope.app`), so the warning appears whatever address the server
      is reached at. The File Agent verifies the certificate too, so each
      agent's setup has to be told not to (`verify_tls = false` in its
-     configuration). For a warning-free deployment use one of the options
+     configuration). That is for a test server only: the agent then sends its
+     access token and every raw file to whoever answers at the server's
+     address, so anyone on the network path can take the token and read or
+     replace the files. For a warning-free deployment use one of the options
      below - whichever certificate you install, its file names in
      `.runtime/secrets/` stay `mascope.app.pem`/`.key`.
    - **Internal CA** (e.g. [mkcert](https://github.com/FiloSottile/mkcert) or an
      org CA): warning-free on the LAN; install the CA on client machines once,
-     then issue a certificate for the server's hostname.
+     then issue a certificate for the server's hostname. Installing the CA
+     reaches the browsers on a machine but not the File Agent, which does not
+     read the Windows certificate store. On each instrument PC, also save the
+     CA's certificate as a PEM file and name that file in the agent's setup
+     (`ca_bundle` in [its configuration](user/instruments/index.md#changing-the-configuration)).
+     Leave `verify_tls` on. An agent older than the `ca_bundle` setting, or
+     one inside an instrument control program that does not offer it, needs
+     the environment variable `REQUESTS_CA_BUNDLE` set to the file's path
+     instead.
    - **Real certificate** via a domain + Let's Encrypt **DNS-01** (a reverse
      proxy such as Caddy or Traefik automates issuance/renewal): trusted, no
      warnings, no client setup. DNS-01 does not require exposing the server to
@@ -326,7 +337,7 @@ item has bitten some isolated Linux box:
 | Concern | Do this |
 |---|---|
 | Time | Point the host's time sync (`systemd-timesyncd` on Ubuntu) at the customer's NTP server, or at the instrument PC, whose Windows Time service can be configured to serve NTP. A minute of skew locks every two-factor user out: TOTP verifies with a 30 s step and one step of tolerance either way, and token expiry is time-based too. |
-| TLS | Use the internal-CA or self-signed option above. The DNS-01 option needs egress at every renewal and is out. |
+| TLS | Use the internal-CA option above, and name the CA's file in `ca_bundle` on each instrument PC: the File Agent does not read the Windows certificate store. The self-signed option is for a test server only, because its agents need `verify_tls = false`. The DNS-01 option needs egress at every renewal and is out. |
 | OS patching | Unattended upgrades cannot run. Either apply security updates by hand when someone is on the host (the fleet's `reboot.yml` verifies the stack after a reboot), or agree that the customer's own patching regime covers the host. Write down which, per site. |
 | Backups | Keep [`backup-cron.sh`](maintaining.md#backups)'s local layer; point restic at a local path or a customer NAS over SFTP instead of an internet target. If off-site copies are required, a machine that is online - the instrument PC, say - can push the local restic repository out. |
 | Monitoring | Leave `HEALTHCHECK_URL` and `MASCOPE_SENTRY_DSN` unset, so nothing fails nightly for want of a route; error events would be dropped anyway, as the SDK keeps no on-disk queue. `mascope prod doctor` on the host is the status report. |

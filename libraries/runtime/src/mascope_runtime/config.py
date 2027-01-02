@@ -699,6 +699,9 @@ class FileAgentConfig(ModuleConfig):
     # Verify the server's TLS certificate. On by default; a self-signed or
     # plain-HTTP dev deployment turns it off.
     verify_tls: bool = True
+    # Full path of a PEM file of CA certificates to verify it against, and
+    # nothing else. Empty means the public authorities.
+    ca_bundle: str = ""
     # IANA timezone of this instrument PC, reported with each upload so the
     # converter can turn the instrument-local acquisition time into UTC.
     # Empty means auto-detect from the operating system. Set it explicitly when
