@@ -576,7 +576,14 @@ async def create_sample_items(
             await emit_record_created(
                 record_type="sample",
                 record_id=sample["sample_item_id"],
-                record=sample,
+                # A client lists the record as it comes until its next load,
+                # so it carries the units a sample row is served with.
+                record={
+                    **sample,
+                    "intensity_units": m_units.intensity_units(
+                        sample["instrument_type"]
+                    ),
+                },
                 room=sample["sample_batch_id"],
             )
 
