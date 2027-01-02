@@ -45,6 +45,10 @@ read again before (MAS-1172), all three read only through
 - each ion's predicted envelope at that resolving power
   (``envelope_memo``), predicted once for the whole pass.
 
+It keeps one thing its samples share: the fine structure of each ion
+(``fine_structure_memo``), which reads no file, so the whole pass predicts an
+ion once, its fold included (MAS-1915).
+
 The store lives as long as the pass; nothing is written. The pass sets it
 around each stage (:data:`PASS_KEPT`), so a stage's propagation measures
 through it too, and the judging after the stage reads again what the
@@ -57,7 +61,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -66,6 +70,7 @@ from mascope_backend.api.new.peak_assignments import sample_inputs
 from mascope_backend.api.new.peak_assignments.envelope_memo import EnvelopeMemo
 from mascope_backend.api.new.peak_assignments.seeded_scoring import scored_maps
 from mascope_tools.composition.custom_elements import CUSTOM_ELEMENTS, label_purity
+from mascope_tools.composition.fine_structure_memo import FineStructureMemo, open_memo
 
 
 #: A seed: a formula and the mechanism its ion is made through.
@@ -73,6 +78,9 @@ Seed = tuple[str, str]
 
 #: The scorer, ``seeded_scoring.score_seeds`` as the stage list calls it.
 Scorer = Callable[..., Awaitable[tuple[dict, dict, dict, pd.DataFrame]]]
+
+#: What a step of the pass answers (:meth:`KeptMeasurement.sharing`).
+Answer = TypeVar("Answer")
 
 #: The peak list's columns the fingerprint reads.
 _PEAK_COLUMNS = ("sample_peak_id", "mz", "intensity")
@@ -107,12 +115,21 @@ class KeptMeasurement:
     """The readings a pass measured, by sample, and what each judging of a
     sample scored and kept (``counts``, by sample, the last judging's); and
     what it read of each sample (``reads``) and predicted of its ions'
-    envelopes (``envelopes``)."""
+    envelopes (``envelopes``) and, for every sample, of their fine structure
+    (``fine_structures``)."""
 
     samples: dict[str, _Sample] = field(default_factory=dict)
     counts: dict[str, Counter] = field(default_factory=dict)
     reads: dict[str, _Reads] = field(default_factory=dict)
     envelopes: dict[str, EnvelopeMemo] = field(default_factory=dict)
+    fine_structures: FineStructureMemo = field(default_factory=FineStructureMemo)
+
+    async def sharing(self, step: Awaitable[Answer]) -> Answer:
+        """Run a step of the pass, the fold or a stage, with the pass's fine
+        structures open to it: a sample's run that is handed no store
+        (``batch_untargeted``, the fold) reads through them all the same."""
+        with open_memo(self.fine_structures):
+            return await step
 
     def forget(self, sample_item_id: str, *, unrecorded: bool = False) -> None:
         """Keep nothing of a sample: one measured whole, as a sample whose run
@@ -170,6 +187,14 @@ def envelopes_of(ctx: Any) -> Optional[EnvelopeMemo]:
     if kept is None:
         return None
     return kept.envelopes.setdefault(str(ctx.sample.sample_item_id), EnvelopeMemo())
+
+
+def fine_structures_of(ctx: Any) -> Optional[FineStructureMemo]:
+    """The memo a stage list pass predicts its fine structures in
+    (``fine_structure_memo.open_memo``): the batch's pass's, or None, which
+    reads through the one open already or opens one for this pass alone."""
+    kept: Optional[KeptMeasurement] = ctx.kept
+    return None if kept is None else kept.fine_structures
 
 
 async def kept_resolution(ctx: Any) -> Any:
@@ -382,6 +407,7 @@ __all__ = [
     "KeptMeasurement",
     "PASS_KEPT",
     "envelopes_of",
+    "fine_structures_of",
     "fingerprint",
     "kept_grid",
     "kept_lists",

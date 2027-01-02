@@ -13,6 +13,7 @@ import pytest
 
 from mascope_backend.api.new.peak_assignments import pipeline, stage_a_pass, stage_elect
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+from mascope_backend.api.new.peak_assignments.kept_measurement import KeptMeasurement
 from mascope_backend.api.new.peak_assignments.peak_facts import (
     FORMULA_STRUCTURES,
     PEAK_FACTS,
@@ -29,6 +30,7 @@ from mascope_backend.api.new.peak_assignments.tiering import (
     UNTESTABLE_RANGE,
     LineGate,
 )
+from mascope_tools.composition.fine_structure_memo import FineStructureMemo, open_memo
 from mascope_tools.composition.formula_structures import ENUM_RULES
 
 
@@ -99,6 +101,42 @@ async def test_a_round_runs_again_until_the_cap_settles_the_judging(rounds):
     head = list(STAGES[: STAGES.index(Stage.REFIT)])
     tail = list(STAGES[STAGES.index(Stage.CAP) + 1 :])
     assert ctx.ran == head + list(ROUND) * rounds + tail
+
+
+async def _fine_structure_memos(kept=None) -> list:
+    """The fine structure memo open to each stage of one run."""
+    opened = []
+
+    async def record(ctx):
+        # Reads through the memo open here, or opens one of its own.
+        with open_memo() as memo:
+            opened.append(memo)
+        if len(opened) > STAGES.index(Stage.CAP):
+            ctx.judged = object()
+
+    ctx = _context(pipeline.RUN)
+    ctx.kept = kept
+    with (
+        patch.dict(pipeline.STAGE_FUNCTIONS, {stage: record for stage in STAGES}),
+        patch.object(pipeline, "sample_label_purity", AsyncMock(return_value=None)),
+    ):
+        await pipeline.run_stages(ctx)
+    assert len(opened) == len(STAGES)
+    return opened
+
+
+@pytest.mark.asyncio
+async def test_a_runs_stages_share_one_memo_of_fine_structures():
+    # A run with no pass around it opens its own, and drops it at its end.
+    first, *rest = await _fine_structure_memos()
+    assert all(memo is first for memo in rest)
+    assert (await _fine_structure_memos())[0] is not first
+    # A judging of a batch's pass reads through the pass's.
+    kept = KeptMeasurement()
+    assert (await _fine_structure_memos(kept))[0] is kept.fine_structures
+    # So does a run inside the pass that is handed no store.
+    with open_memo(FineStructureMemo()) as outer:
+        assert (await _fine_structure_memos())[0] is outer
 
 
 @pytest.mark.asyncio

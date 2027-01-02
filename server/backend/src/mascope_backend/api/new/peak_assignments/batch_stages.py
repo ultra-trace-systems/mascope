@@ -990,7 +990,7 @@ async def _run_stage(
     token = STAGE_VERSION.set(version)
     kept_token = PASS_KEPT.set(call.kept)  # the stage's propagation reads it
     try:
-        outcomes = await spec.run(call)
+        outcomes = await call.kept.sharing(spec.run(call))
         run_ids = [call.batch_peak_run_id] if call.batch_peak_run_id else []
         await stamp_versions(call.sample_batch_id, spec.record_keys, run_ids, version)
         if spec.rewrites:
@@ -1702,14 +1702,14 @@ async def assign_batch(
         if reasons:
             record.start(FOLD_STAGE)
             await announce(FOLD_STAGE, FOLD_LABEL, PHASE_GATHER, index)
-            outcome = await rebuild_batch_ledger(
+            step = rebuild_batch_ledger(
                 sample_batch_id,
                 user_id=user_id,
                 process_id=gen_id(8),
                 parent_id=process_id,
                 batch_peak_run_id=run_id,
             )
-            record.done(FOLD_STAGE, [outcome], reasons=reasons)
+            record.done(FOLD_STAGE, [await call.kept.sharing(step)], reasons=reasons)
             await reload()
             index += 1
             await stop_if_cancelled(call)

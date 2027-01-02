@@ -9,7 +9,8 @@ model moved is measured whole; and so is one whose model no record held,
 which keeps nothing. With the real seeded chain, the frame put together from
 two scorings is the frame one scoring of every reading gives. The pass also
 reads a sample's resolving power and its lists once, and keeps one envelope
-memo per sample (MAS-1172). See ``kept_measurement.py``.
+memo per sample (MAS-1172) and one fine structure memo for them all
+(MAS-1915). See ``kept_measurement.py``.
 """
 
 from collections import Counter
@@ -27,6 +28,7 @@ from mascope_backend.api.new.peak_assignments import (
 from mascope_backend.api.new.peak_assignments.kept_measurement import (
     KeptMeasurement,
     envelopes_of,
+    fine_structures_of,
     kept_grid,
     kept_lists,
     kept_resolution,
@@ -38,6 +40,7 @@ from mascope_backend.api.new.peak_assignments.seeded_scoring import (
 )
 from mascope_match.params import OrbiMatchParams
 from mascope_tools.composition.custom_elements import labelled_purity
+from mascope_tools.composition.fine_structure_memo import open_memo
 from mascope_tools.composition.mass_accuracy import SampleMassAccuracy
 from mascope_tools.composition.measurement_model import MeasurementModel
 from mascope_tools.composition.profiles import INSTRUMENT_FALLBACK_SIGMA_PPM
@@ -455,6 +458,24 @@ async def test_a_sample_keeps_one_envelope_memo_a_pass():
     assert envelopes_of(_read_ctx(kept)) is memo
     assert envelopes_of(_read_ctx(kept, sample="si-2")) is not memo
     assert envelopes_of(_read_ctx(None)) is None
+
+
+async def test_the_samples_of_a_pass_share_its_fine_structures():
+    kept = KeptMeasurement()
+    assert fine_structures_of(_read_ctx(kept)) is kept.fine_structures
+    assert fine_structures_of(_read_ctx(kept, sample="si-2")) is kept.fine_structures
+    assert fine_structures_of(_read_ctx(None)) is None
+
+
+async def test_a_step_of_the_pass_runs_with_its_fine_structures_open():
+    kept = KeptMeasurement()
+
+    async def step():
+        with open_memo() as memo:
+            return memo
+
+    assert await kept.sharing(step()) is kept.fine_structures
+    assert await step() is not kept.fine_structures
 
 
 async def test_the_lists_are_read_once_a_pass_at_the_same_inputs(resolution_reads):
