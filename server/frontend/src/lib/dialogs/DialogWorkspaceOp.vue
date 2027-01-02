@@ -102,6 +102,17 @@ function init() {
   ;((info.message = null), (info.initial = original.value))
 }
 
+// Whoever may delete a workspace reads its collections, so the list holds them all.
+const collectionsNote = computed(() => {
+  const count = app.data.target.collection.list.filter(
+    (collection) => collection.workspace_id === info.initial?.workspace_id
+  ).length
+  if (!count) return null
+  return count === 1
+    ? '1 target collection of this workspace will be deleted with it. Its compounds stay in Mascope.'
+    : `${count} target collections of this workspace will be deleted with it. Their compounds stay in Mascope.`
+})
+
 const invalid = computed(() =>
   action.value == 'create' || action.value == 'edit' ? (info.name?.trim().length ?? 0) == 0 : false
 )
@@ -128,6 +139,7 @@ const invalid = computed(() =>
             datasets and sample data. This action cannot be undone.
           </p>
           <p>Are you sure you want to delete the '{{ info.initial?.workspace_name }}' workspace?</p>
+          <p v-if="collectionsNote">{{ collectionsNote }}</p>
         </template>
       </template>
     </section>
