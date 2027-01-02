@@ -75,7 +75,7 @@ onMounted(() => {
       closeModalOnClickOutside: true,
       closeAfterFinish: true,
       proudlyDisplayPoweredByUppy: false,
-      note: `Supported file types: .h5 (TOF), .raw (Orbi). ${timezoneNote()}`
+      note: `Supported file types: .raw (Thermo Orbitrap), .h5 (Tofwerk TOF, Ionicon PTR-TOF). ${timezoneNote()}`
     })
 })
 
