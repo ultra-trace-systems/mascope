@@ -1,5 +1,5 @@
 <script setup>
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 
 import Button from 'primevue/button'
 import ConfirmPopup from 'primevue/confirmpopup'
@@ -18,14 +18,21 @@ const dialog = reactive({
   rating: -1
 })
 
+const RATING_OFF = 'Rate Match is off until the match of the sample in focus is shown'
+
+// A rating is saved for the focused sample, so the match on screen must be its.
+const ratable = computed(() => app.data.match.visualized.ratable)
+
 /**
- * Submits a match rating for the currently visualized ion match.
+ * Submits a match rating for the currently visualized ion match, if that is the
+ * focused sample's: the sample can change while the popup is open.
  * Checks for unsaved filter parameter changes and prompts the user to save or discard them.
  * Proceeds to submit the rating to the API if conditions are met.
  *
  * @param {number} rating - The rating to be submitted (0 = No Detection, 1 = Ambiguous, 2 = Detection)
  */
 async function submitRating(rating) {
+  if (!ratable.value) return
   if (app.data.match.params.changed) {
     handleUnsavedMatchParams()
   } else {
@@ -91,21 +98,29 @@ function handleUnsavedMatchParams() {
 </script>
 
 <template>
-  <Button
-    v-tooltip.bottom="'Rate Match'"
-    severity="secondary"
-    text
-    icon="pi pi-star"
-    iconClass="small-icon"
-    @click="
-      (event) => {
-        confirm.require({
-          target: event.currentTarget,
-          group: 'match-rating'
-        })
-      }
-    "
-  />
+  <!-- The tooltip is the wrapper's: a disabled button gets no hover events. -->
+  <span
+    v-tooltip.bottom="ratable ? 'Rate Match' : RATING_OFF"
+    class="rate-match"
+    data-testid="rate-match"
+  >
+    <Button
+      severity="secondary"
+      text
+      icon="pi pi-star"
+      iconClass="small-icon"
+      aria-label="Rate Match"
+      :disabled="!ratable"
+      @click="
+        (event) => {
+          confirm.require({
+            target: event.currentTarget,
+            group: 'match-rating'
+          })
+        }
+      "
+    />
+  </span>
   <ConfirmPopup group="match-rating">
     <template #container="{ acceptCallback }">
       <div class="col" style="padding: 1rem; gap: 0.2rem">
@@ -113,6 +128,7 @@ function handleUnsavedMatchParams() {
           <Button
             v-tooltip.top="'No Detection'"
             severity="danger"
+            :disabled="!ratable"
             icon="pi pi-times-circle"
             @click="
               () => {
@@ -124,6 +140,7 @@ function handleUnsavedMatchParams() {
           <Button
             v-tooltip.top="'Ambiguous'"
             severity="info"
+            :disabled="!ratable"
             icon="pi pi-question-circle"
             @click="
               () => {
@@ -135,6 +152,7 @@ function handleUnsavedMatchParams() {
           <Button
             v-tooltip.top="'Detection'"
             severity="success"
+            :disabled="!ratable"
             icon="pi pi-check-circle"
             @click="
               () => {
@@ -152,6 +170,16 @@ function handleUnsavedMatchParams() {
 </template>
 
 <style scoped>
+.rate-match {
+  display: inline-flex;
+}
+
+/* Take the disabled button out of hit-testing so the wrapper receives the
+   hover that shows why. */
+.rate-match :deep(.p-button:disabled) {
+  pointer-events: none;
+}
+
 .p-panel {
   padding: 0.75rem;
 }

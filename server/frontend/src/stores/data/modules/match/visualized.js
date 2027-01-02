@@ -35,6 +35,14 @@ export const useMatchVisualized = defineStore('app.data.match.visualized', () =>
     collectionId: null
   })
 
+  // The number of the newest load. A load reads it again once its answer is
+  // in, and drops an answer that is no longer the newest asked for: the answers
+  // come back in any order, and an earlier sample's must not replace a later's.
+  let newest = 0
+
+  // The sample the last debounced `set` was for.
+  let soonSampleId = null
+
   const instrument = computed(() => sample.focused?.instrument)
   const instrumentType = computed(() => sampleInstrumentType(sample.focused))
 
@@ -51,6 +59,18 @@ export const useMatchVisualized = defineStore('app.data.match.visualized', () =>
   const isotopeMain = computed(() =>
     monoisotopicIsotope(isotopes.value, ion.value?.target_ion_formula)
   )
+
+  /**
+   * Whether the match on screen is the focused sample's. Not while a match is
+   * loading, nor when the focused sample has none for the ion. A rating is saved
+   * for the focused sample, so it may only be given while this holds.
+   */
+  const ratable = computed(() => {
+    const sampleId = ion.value?.match?.sample_item_id
+    return (
+      Boolean(sampleId) && sampleId === sample.focused?.sample_item_id && isotopes.value !== null
+    )
+  })
 
   // actions
   /**
@@ -97,12 +117,30 @@ export const useMatchVisualized = defineStore('app.data.match.visualized', () =>
     await load({ sampleId, ionId, collectionId, isotopeId, init: true })
   }
 
+  const setDebounced = debounce(set)
+
+  function setSoon(options) {
+    soonSampleId = options.sampleId
+    setDebounced(options)
+  }
+
+  /**
+   * Drop a `set` still waiting out its debounce. `clear` does not: it also runs
+   * on a sample change with no match open, when the `set` waiting may be a
+   * shared link's for that very sample.
+   */
+  function cancel() {
+    setDebounced.cancel()
+  }
+
   async function reload({ init } = { init: false }) {
     await load({ init })
   }
 
   async function clear() {
     console.debug('[🧬 data match.visualized] Clear')
+    // A match still loading must not open once its answer is in.
+    newest++
     if (!ion.value) {
       return
     }
@@ -114,15 +152,21 @@ export const useMatchVisualized = defineStore('app.data.match.visualized', () =>
   }
 
   async function load({ sampleId, ionId, collectionId, isotopeId, init } = { init: true }) {
+    const request = ++newest
     // Hold on to the rows being replaced: the colours below are read off them,
     // and the reset on the next line would otherwise be all the lookup could see.
     const previous = isotopes.value
     isotopes.value = null
-    // Resolve IDs from current state or cache
+    // Resolve the ids not given from what was last asked for, before what is on
+    // screen: a reload while the next sample's match is on its way is for that one.
     const sample_item_id =
-      sampleId ?? ion.value?.match?.sample_item_id ?? sample.focused?.sample_item_id
-    const target_ion_id = ionId ?? ion.value?.target_ion_id
-    const target_collection_id = collectionId ?? matchCollection.focused.target_collection_id
+      sampleId ??
+      cache.sampleId ??
+      ion.value?.match?.sample_item_id ??
+      sample.focused?.sample_item_id
+    const target_ion_id = ionId ?? cache.ionId ?? ion.value?.target_ion_id
+    const target_collection_id =
+      collectionId ?? cache.collectionId ?? matchCollection.focused.target_collection_id
     const target_isotope_id = isotopeId ?? isotopeSelected.value?.target_isotope_id
     if (!sample_item_id || !target_ion_id || !target_collection_id) {
       isotopeSelected.value = null
@@ -142,9 +186,16 @@ export const useMatchVisualized = defineStore('app.data.match.visualized', () =>
         type: 'load_matches'
       }
     )
+    if (request !== newest) return
     if (!response?.match_ions?.[0]) {
+      // No match for the ion in this sample. An open view stays open, on the ion
+      // asked for and without a match, so that the next sample is followed.
+      if (ion.value) ion.value = { ...describeIon(target_ion_id), match: null }
       isotopes.value = []
       isotopeSelected.value = null
+      if (init) {
+        matchParams.set({ params: matchParams.db })
+      }
       return
     }
     // Store ion with nested match structure intact
@@ -192,6 +243,13 @@ export const useMatchVisualized = defineStore('app.data.match.visualized', () =>
     )
   }
 
+  /** What is known of an ion the server answered no match for. */
+  function describeIon(ionId) {
+    if (ion.value.target_ion_id === ionId) return ion.value
+    const listed = matchIon.list.find(({ target_ion_id }) => target_ion_id === ionId)
+    return listed ?? { target_ion_id: ionId, filter_params: {} }
+  }
+
   // Clear visualization when dataset changes
   const dataset = useDataset()
   watch(() => dataset.focused, clear)
@@ -201,13 +259,20 @@ export const useMatchVisualized = defineStore('app.data.match.visualized', () =>
     () => sample.focused,
     async (focusedSample) => {
       console.debug('[🧬 data match.visualized] React to sample.focused')
+      const sampleId = focusedSample?.sample_item_id
+      // A `set` still waiting for the previous sample would fire after this step
+      // and put that sample's match back. One waiting for this sample stays.
+      if (soonSampleId !== sampleId) cancel()
+
       // Only update if we have an active visualization and a focused sample
       if (!ion.value || !focusedSample) {
+        // The focused record is replaced when the sample list reloads. That is
+        // no step, so the first match still loading for it goes on.
+        if (focusedSample && cache.sampleId === sampleId) return
         clear()
         return
       }
 
-      const sampleId = focusedSample.sample_item_id
       const ionId = cache.ionId
       const isotopeId = cache.isotopeId
       const collectionId = cache.collectionId
@@ -223,10 +288,12 @@ export const useMatchVisualized = defineStore('app.data.match.visualized', () =>
     isotopes,
     isotopeSelected,
     isotopeMain,
+    ratable,
     instrument,
     instrumentType,
     // actions
-    set: debounce(set),
+    set: setSoon,
+    cancel,
     reload,
     clear
   }

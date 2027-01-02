@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 
 // The isotope the match tab opens on. The endpoint returns an ion's isotopes in
@@ -17,20 +18,27 @@ vi.mock('@/api', () => ({
   }
 }))
 
+const ionList = vi.hoisted(() => [])
+const matchParams = vi.hoisted(() => ({ ui: {}, db: { mz_tolerance: 5 }, set: vi.fn() }))
 vi.mock('@/stores/ui', () => ({ useUi: () => ({ chart: { clear: vi.fn() } }) }))
 vi.mock('@/stores/data/modules/dataset', () => ({ useDataset: () => ({ focused: null }) }))
-vi.mock('@/stores/data/modules/sample', () => ({ useSample: () => ({ focused: null }) }))
+vi.mock('@/stores/data/modules/sample', async () => {
+  const { reactive } = await import('vue')
+  const store = reactive({ focused: null })
+  return { useSample: () => store }
+})
 vi.mock('@/stores/data/modules/match', () => ({
   // load() early-returns without a collection id; the getter cases never reach it.
   useMatchCollection: () => ({ focused: { target_collection_id: 'COLLECTION' } }),
-  useMatchIon: () => ({ list: [] })
+  useMatchIon: () => ({ list: ionList })
 }))
 vi.mock('@/stores/data/modules/match/params', () => ({
-  useMatchParams: () => ({ ui: {}, db: {}, set: vi.fn() })
+  useMatchParams: () => matchParams
 }))
 
 const { api } = await import('@/api')
 const { useMatchVisualized } = await import('@/stores/data/modules/match/visualized')
+const { useSample } = await import('@/stores/data/modules/sample')
 
 /** An isotope row as the ion aggregate endpoint returns one. */
 const isotope = (mz, formula) => ({
@@ -54,6 +62,10 @@ beforeEach(() => {
   setActivePinia(createPinia())
   store = useMatchVisualized()
 })
+
+// The sample mock is shared, so a store left watching it would load again at
+// every later test's step.
+afterEach(() => store.$dispose())
 
 describe('match.visualized isotopeMain', () => {
   it("is a labelled ion's labelled line, not the lighter remainder", () => {
@@ -160,9 +172,15 @@ describe('match.visualized isotope colours', () => {
   /** The colour of each row, in the order the store holds them. */
   const colors = () => store.isotopes.map((row) => row.color)
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    useSample().focused = { sample_item_id: 'SAMPLE', instrument: 'x' }
+    await flushPromises()
     // The ids of the first load, which has no previous response to resolve from.
     store.ion = { target_ion_id: 'nitrate', match: { sample_item_id: 'SAMPLE' } }
+  })
+
+  afterEach(() => {
+    useSample().focused = null
   })
 
   it('carries a drawn colour across a reload of the same ion', async () => {
@@ -204,5 +222,273 @@ describe('match.visualized isotope colours', () => {
     serve('nitrate', NITRATE)
     await store.reload()
     expect(colors()).toEqual([null, null])
+  })
+})
+
+// The answers come back in any order, and the one on screen must be the focused
+// sample's: a rating is saved for the focused sample.
+describe('match.visualized while the samples are stepped', () => {
+  const sample = useSample()
+  const ION_A = { target_ion_id: 'A', target_ion_formula: 'C9H16NO7-', filter_params: {} }
+  const ION_B = { target_ion_id: 'B', target_ion_formula: 'CHBr4-', filter_params: {} }
+
+  /** The match requests not answered yet, oldest first. */
+  let asked
+  /** Answer the oldest request for a sample: with the ion's match, or with none. */
+  const answer = async (sampleId, { matched = true } = {}) => {
+    const index = asked.findIndex((request) => request.sampleId === sampleId)
+    expect(index, `a request for ${sampleId}`).toBeGreaterThan(-1)
+    const [{ ionId, resolve }] = asked.splice(index, 1)
+    const ion = { A: ION_A, B: ION_B }[ionId]
+    resolve(
+      matched
+        ? {
+            match_ions: [{ ...ion, match: { sample_item_id: sampleId, match_score: 0.9 } }],
+            match_isotopes: NITRATE
+          }
+        : // The read handler hands over nothing: this answer has no `data`.
+          undefined
+    )
+    await flushPromises()
+  }
+
+  const step = async (sampleId) => {
+    sample.focused = sampleId ? { sample_item_id: sampleId, instrument: 'x' } : null
+    await flushPromises()
+  }
+  const open = (sampleId, ionId = 'A') => store.set({ sampleId, ionId, collectionId: 'COLLECTION' })
+  const debounce = async () => {
+    vi.advanceTimersByTime(500)
+    await flushPromises()
+  }
+  const shown = () => [store.ion?.target_ion_id, store.ion?.match?.sample_item_id]
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    asked = []
+    ionList.length = 0
+    sample.focused = { sample_item_id: 'S1', instrument: 'x' }
+    api.http.post.mockReset()
+    api.http.post.mockImplementation((url, body) => {
+      if (!url.endsWith('/ion')) return Promise.resolve({})
+      const sampleId = url.split('/').at(-2)
+      return new Promise((resolve) =>
+        asked.push({ sampleId, ionId: body.target_ion_id, body, resolve })
+      )
+    })
+    matchParams.set.mockClear()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    sample.focused = null
+  })
+
+  const openOnFirst = async () => {
+    open('S1')
+    await debounce()
+    await answer('S1')
+    expect(shown()).toEqual(['A', 'S1'])
+  }
+
+  it('drops a slow answer that arrives after the next sample has answered', async () => {
+    await openOnFirst()
+    await step('S2')
+    await step('S3')
+
+    await answer('S3')
+    expect(shown()).toEqual(['A', 'S3'])
+    const drawn = store.isotopes
+
+    await answer('S2')
+    expect(shown()).toEqual(['A', 'S3'])
+    expect(store.isotopes).toBe(drawn)
+    expect(store.ratable).toBe(true)
+  })
+
+  it('drops a slow answer with no match, too', async () => {
+    await openOnFirst()
+    await step('S2')
+    await step('S3')
+    await answer('S3')
+
+    await answer('S2', { matched: false })
+
+    expect(shown()).toEqual(['A', 'S3'])
+    expect(store.isotopes).toHaveLength(2)
+  })
+
+  it('shows nothing of a dropped answer while the newest is on its way', async () => {
+    await openOnFirst()
+    await step('S2')
+    await step('S3')
+
+    await answer('S2')
+
+    expect(store.isotopes).toBeNull()
+    expect(store.ratable).toBe(false)
+  })
+
+  it('drops a debounced set that a step has outlived', async () => {
+    await openOnFirst()
+    open('S1', 'B')
+    await step('S2')
+    await debounce()
+
+    expect(asked.map(({ sampleId }) => sampleId)).toEqual(['S2'])
+    await answer('S2')
+    expect(shown()).toEqual(['A', 'S2'])
+  })
+
+  // The batch chart's click focuses a sample and sets its match in one go: the
+  // step is seen after the set, which is for the sample stepped to.
+  it('keeps a debounced set that is for the sample stepped to', async () => {
+    await openOnFirst()
+    sample.focused = { sample_item_id: 'S2', instrument: 'x' }
+    open('S2', 'B')
+    await flushPromises()
+    await debounce()
+
+    await answer('S2')
+    await answer('S2')
+    expect(shown()).toEqual(['B', 'S2'])
+  })
+
+  it('drops a debounced set with no match open, once its sample is left', async () => {
+    open('S1')
+    await step('S2')
+    await debounce()
+
+    expect(asked).toEqual([])
+  })
+
+  // A shared link restores its match once its sample is focused, and the sample
+  // list may reload, which replaces the focused record, before it is shown.
+  it('keeps a first match through a reload of its own sample', async () => {
+    open('S1')
+    await step('S1')
+    await debounce()
+    await step('S1')
+    await answer('S1')
+
+    expect(shown()).toEqual(['A', 'S1'])
+  })
+
+  it('does not open a first match whose sample was left while it loaded', async () => {
+    open('S1')
+    await debounce()
+    await step('S2')
+    await answer('S1')
+
+    expect(store.ion).toBeNull()
+  })
+
+  it('does not open again when an answer arrives after a clear', async () => {
+    await openOnFirst()
+    await step('S2')
+    await store.clear()
+    await answer('S2')
+
+    expect(store.ion).toBeNull()
+  })
+
+  it('drops a waiting set when told to cancel', async () => {
+    open('S1')
+    store.cancel()
+    await debounce()
+
+    expect(asked).toEqual([])
+  })
+
+  // A parameter moved while the next sample's match is on its way.
+  it('reloads the match last asked for, not the one it replaces', async () => {
+    await openOnFirst()
+    store.set({ sampleId: 'S1', ionId: 'B', collectionId: 'OTHER' })
+    await debounce()
+    await step('S2')
+    asked.length = 0
+
+    store.reload()
+
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({
+      sampleId: 'S2',
+      body: { target_ion_id: 'B', target_collection_id: 'OTHER' }
+    })
+  })
+
+  describe('to one with no match for the ion', () => {
+    it('keeps the view open, without the score of the sample before', async () => {
+      await openOnFirst()
+      await step('S2')
+      await answer('S2', { matched: false })
+
+      expect(store.ion).toMatchObject({ ...ION_A, match: null })
+      expect(store.isotopes).toEqual([])
+      expect(store.ratable).toBe(false)
+    })
+
+    it('goes on following the samples', async () => {
+      await openOnFirst()
+      await step('S2')
+      await answer('S2', { matched: false })
+      await step('S3')
+      await answer('S3')
+
+      expect(shown()).toEqual(['A', 'S3'])
+      expect(store.ratable).toBe(true)
+    })
+
+    it('names the ion asked for, not the one before it', async () => {
+      ionList.push(ION_B)
+      await openOnFirst()
+      open('S1', 'B')
+      await debounce()
+      matchParams.set.mockClear()
+      await answer('S1', { matched: false })
+
+      expect(store.ion).toEqual({ ...ION_B, match: null })
+      // Its own parameters too, or the drawer would offer to save the last ion's.
+      expect(matchParams.set).toHaveBeenCalledExactlyOnceWith({ params: matchParams.db })
+    })
+
+    it('does not name the ion before it when the one asked for is not listed', async () => {
+      await openOnFirst()
+      open('S1', 'B')
+      await debounce()
+      await answer('S1', { matched: false })
+
+      expect(store.ion).toEqual({ target_ion_id: 'B', filter_params: {}, match: null })
+    })
+
+    it('opens no view when none was open', async () => {
+      open('S1')
+      await debounce()
+      await answer('S1', { matched: false })
+
+      expect(store.ion).toBeNull()
+    })
+  })
+
+  it("is ratable only while the match on screen is the focused sample's", async () => {
+    expect(store.ratable).toBe(false)
+    await openOnFirst()
+    expect(store.ratable).toBe(true)
+
+    // Another ion of the same sample: nothing is on screen until it arrives.
+    open('S1', 'B')
+    await debounce()
+    expect(store.ratable).toBe(false)
+    await answer('S1')
+    expect(store.ratable).toBe(true)
+
+    // Before the store has reacted to the step.
+    sample.focused = { sample_item_id: 'S2', instrument: 'x' }
+    expect(store.ratable).toBe(false)
+
+    // No match, and then no sample: neither names one, which is not agreement.
+    await flushPromises()
+    await answer('S2', { matched: false })
+    sample.focused = null
+    expect(store.ratable).toBe(false)
   })
 })

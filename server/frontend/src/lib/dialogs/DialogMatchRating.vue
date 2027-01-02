@@ -40,6 +40,12 @@ const checklist = reactive({
 
 const expandedIsotopes = ref()
 
+const SUBMIT_OFF = 'The match on screen is no longer the one this rating is for'
+
+// The match the dialog was opened on. The sample can change while it is open,
+// and its answers are about this match, not the one then on screen.
+const opened = reactive({ sampleId: null, ionId: null })
+
 // computed
 const title = computed(() => {
   const ionSumIntensity = peak.format(
@@ -65,9 +71,15 @@ const checklistLabel = computed(() =>
 const invalid = computed(
   () => checklist.timeseriesGoodMatch === null || checklist.timeseriesExpectedBehavior === null
 )
+const onOpenedMatch = computed(() => {
+  const { ratable, ion } = app.data.match.visualized
+  return (
+    ratable && ion.match.sample_item_id === opened.sampleId && ion.target_ion_id === opened.ionId
+  )
+})
 
 const isotopes = computed(() =>
-  app.data.match.visualized.isotopes.map((isotope) => {
+  (app.data.match.visualized.isotopes ?? []).map((isotope) => {
     let failures = []
     if (Math.abs(isotope.match.match_mz_error) > app.data.match.params.ui.mz_tolerance) {
       failures.push({
@@ -97,6 +109,7 @@ const isotopes = computed(() =>
   })
 )
 async function submit() {
+  if (!onOpenedMatch.value) return
   await api.http.post(
     `/match_ratings`,
     {
@@ -143,6 +156,8 @@ watch(
 watch(visible, init)
 function init(active) {
   if (!active) return
+  opened.sampleId = app.data.match.visualized.ion?.match?.sample_item_id ?? null
+  opened.ionId = app.data.match.visualized.ion?.target_ion_id ?? null
   checklist.isotopeRating = {}
   checklist.timeseriesGoodMatch = null
   checklist.timeseriesExpectedBehavior = null
@@ -288,7 +303,17 @@ const peak = new Intl.NumberFormat('en-US', {
       </TabPanels>
     </Tabs>
     <menu>
-      <Button label="Submit" @click="submit" :disabled="invalid" />
+      <span v-tooltip.top="onOpenedMatch ? null : SUBMIT_OFF" class="submit-rating">
+        <Button label="Submit" @click="submit" :disabled="invalid || !onOpenedMatch" />
+      </span>
     </menu>
   </Dialog>
 </template>
+
+<style scoped>
+/* Take the disabled button out of hit-testing so the wrapper receives the
+   hover that shows why. */
+.submit-rating :deep(.p-button:disabled) {
+  pointer-events: none;
+}
+</style>
