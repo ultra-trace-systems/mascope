@@ -9,6 +9,7 @@
     bench.py status
     bench.py inspect
     bench.py mass-scatter [--card PATH]
+    bench.py hydrates [--card PATH]
 
 ``init`` builds the bench instance (env ``bench``) from a sets manifest
 (``manifest.py``; ``manifests/demo.json`` is the public one): it binds the env
@@ -44,7 +45,8 @@ database sessions and without the lock (``inspection.py``).
 
 ``mass-scatter`` reads a card's committed rows the same way: their mass errors
 against the width they were scored at, by S/N and instrument class
-(``mass_scatter.py``).
+(``mass_scatter.py``). ``hydrates`` counts its unexplained peaks one and two
+waters from a committed ion, against the count by chance (``hydrates.py``).
 
 Everything the bench keeps lives in its home, ``$MASCOPE_PATH/.runtime/bench``
 (``--home`` or ``MASCOPE_BENCH_HOME`` elsewhere): a copy of the manifest with
@@ -2557,6 +2559,21 @@ def mass_scatter(home: Home, instance: Instance, card=None, out=None) -> int:
     )
 
 
+def hydrates(home: Home, instance: Instance, card=None, out=None) -> int:
+    """``bench hydrates``: unexplained peaks one and two waters from a committed
+    ion, against chance (``hydrates.py``), read as ``inspect`` reads."""
+    import hydrates as bench_hydrates  # here for the reason above
+
+    return inspect_bench(
+        home,
+        instance,
+        out,
+        look=bench_hydrates.Hydrates,
+        reader=bench_hydrates.Reader,
+        card_path=card,
+    )
+
+
 # ---------------------------------------------------------------------- cli
 
 
@@ -2808,6 +2825,17 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PATH",
         help="the card to read, as `status` names it; develop's baseline if left out",
     )
+    p_hydrates = sub.add_parser(
+        "hydrates",
+        help="a card's unexplained peaks one and two waters from a committed ion, "
+        "against the count by chance; read-only and without the lock, names "
+        "scrubbed",
+    )
+    p_hydrates.add_argument(
+        "--card",
+        metavar="PATH",
+        help="the card to read, as `status` names it; develop's baseline if left out",
+    )
     args = parser.parse_args(argv)
 
     # A signal or a starter that goes away ends the command through its
@@ -2842,7 +2870,7 @@ def _main(args) -> int:
     try:
         home = Home(args.home or default_home())
         instance = DevInstance(home, env=args.env)
-        if args.command in ("inspect", "mass-scatter"):
+        if args.command in ("inspect", "mass-scatter", "hydrates"):
             # Every session it opens read-only: the server refuses a write.
             instance.read_only = True
 
@@ -2859,6 +2887,8 @@ def _main(args) -> int:
             return inspect_bench(home, instance)
         if args.command == "mass-scatter":
             return mass_scatter(home, instance, args.card)
+        if args.command == "hydrates":
+            return hydrates(home, instance, args.card)
         if args.command == "post":
             runner = bench_run.BenchRun(
                 home=home,

@@ -32,6 +32,7 @@ uv run python tooling/assignment_bench/bench.py review --record <sheet> --recali
 uv run python tooling/assignment_bench/bench.py status
 uv run python tooling/assignment_bench/bench.py inspect
 uv run python tooling/assignment_bench/bench.py mass-scatter
+uv run python tooling/assignment_bench/bench.py hydrates
 ```
 
 - **`init <manifest> [--ref REF]`** builds the instance, or brings it up to
@@ -140,6 +141,9 @@ uv run python tooling/assignment_bench/bench.py mass-scatter
   how far their mass errors sit from their run's centre in units of the width
   they were scored at; "The mass scatter of a card's rows" below. It reads as
   `inspect` does.
+- **`hydrates [--card PATH]`** counts the same card's unexplained peaks one and
+  two waters from a committed ion, against the count by chance; "Unexplained
+  peaks a water away" below. It reads as `inspect` does.
 - `--checkout DIR` names a `corpus checkout` for a manifest that names
   corpus objects. `--keep-running` leaves the backend up. `--wait` queues
   behind the bench commands that hold the lock or wait for it ("One run at
@@ -1244,6 +1248,28 @@ instrument class:
   reference than the bench holds now (its pin, version, mode, settings or
   universe differ). While a run puts the database back, no
   card can be read; ask again when it has ended.
+
+## Unexplained peaks a water away (`hydrates`)
+
+`bench.py hydrates` asks whether the peaks the engine cannot explain are
+hydrates of ions it can. Each ion read as assigned or candidate is moved by a
+mass step, and the run's unexplained peaks inside its search window of there
+are counted. It takes about 25 seconds.
+
+- **Unexplained is read two ways:** peaks with no formula, and those with the
+  monoisotopic rows below assignability, whose formula the engine refused.
+- **Steps:** one and two waters up, where a hydrate sits, and down, the mirror;
+  CH2 and O both ways, which no cluster makes. Formulas in one sample differ by
+  whole groups, so most steps find far more than chance. A hydrate shows as
+  water up standing out from the others.
+- **Chance** is the median over 34 steps 8 to 40 mDa to either side. The mean
+  would take in the ones that meet another chemistry.
+- **Ions** counts each ion once however many samples repeat it.
+- **Two windows:** the search window, and two scoring widths.
+
+`bromide_hf.py FILESTORE` is apart from the bench: it reads the peak lists and
+averaged spectra of a filestore's bromide files, such as the public demo
+bundle's, for Br-(HF), CF3O- and the two lines of Br-(H2O).
 
 ## The bench's home
 
