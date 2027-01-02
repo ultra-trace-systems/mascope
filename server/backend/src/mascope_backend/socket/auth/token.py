@@ -4,6 +4,7 @@ import re
 
 from mascope_backend.api.new.auth.backend import auth_backend_jwt
 from mascope_backend.api.new.auth.config import auth_settings
+from mascope_backend.api.new.auth.exceptions import SessionCheckUnavailableException
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.auth.exceptions import SocketUnauthenticatedError
 
@@ -38,18 +39,16 @@ async def get_jwt_from_cookies(cookies: str) -> str:
 
 async def validate_jwt_token(jwt_token: str):
     """
-    Validate JWT token and return associated user and the token's issue and
-    expiry times.
+    Validate JWT token and return the web session it opens.
 
     Verifies the provided JWT token using the configured authentication strategy
     and retrieves the associated user from the database. A token whose session
-    has been revoked is refused here as it is on the REST API.
+    has been revoked or ended is refused here as it is on the REST API.
 
     :param jwt_token: JWT token string from client cookie
     :type jwt_token: str
-    :return: ``(user, iat, exp)``; ``iat`` is ``None`` for a token minted
-        before tokens carried one, ``exp`` for a token without an expiry
-    :rtype: tuple[User, Optional[int], Optional[int]]
+    :return: The session: its user, issue and expiry times, and id
+    :rtype: WebSession
     """
     try:
         # Step 1. Basic token format validation
@@ -75,6 +74,9 @@ async def validate_jwt_token(jwt_token: str):
             return session
     except SocketUnauthenticatedError:
         raise
+    except SessionCheckUnavailableException as e:
+        # Redis out of reach, logged where the check failed.
+        raise SocketUnauthenticatedError("The session could not be checked") from e
     except Exception as e:
         # logger.exception: the raised SocketUnauthenticatedError is handled
         # as a routine rejection upstream, so this is the only record of the

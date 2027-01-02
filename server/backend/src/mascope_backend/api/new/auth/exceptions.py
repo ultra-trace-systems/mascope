@@ -81,3 +81,21 @@ class AgentCredentialRefusedException(InvalidTokenException, ClientFacingDetail)
     "Token validation failed" - losing this message and logging an error for
     a routine, expected outcome.
     """
+
+
+class SessionCheckUnavailableException(HTTPException):
+    """
+    The server cannot tell whether a web session has been ended (503).
+
+    Ended sessions are on record in Redis, and Redis did not answer. Not 401:
+    the browser keeps its cookie and stays where it is, as the session is most
+    likely good and signing in again could not be checked either.
+    """
+
+    def __init__(
+        self,
+        detail: str = (
+            "Your session cannot be checked right now. Please try again in a moment."
+        ),
+    ):
+        super().__init__(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)

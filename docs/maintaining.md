@@ -2201,16 +2201,15 @@ What is lost so is caught up on where the account still shows it. Once an hour
 the worker holding each web socket reads the socket's account, and evicts the
 socket if the account is disabled, deleted, held at the password or the
 two-factor enrolment screen, or has had its sessions ended. It says so in
-GlitchTip with a warning, "Socket ... held rooms its account may no longer read;
+GlitchTip with a warning, "Socket ... held rooms its session may no longer read;
 evicting them at its renewal". That costs one account read per open socket per
-hour. Lost access to one workspace or dataset is not caught up on, as the
-account itself shows nothing: the sockets keep those rooms until they reconnect
-or their token expires. A logout leaves no such mark: its
-token ends only in the browser. So a logout whose sign-out is lost to an outage
-and a worker stop is not caught up on. Its sockets keep their rooms until they
-reconnect or their token expires (`JWT_EXPIRATION_SECONDS`, 7 days by default).
+hour. A logout leaves its mark in Redis, the record of the session it ended, and
+the same hourly check reads that too. Lost access to one workspace or dataset is
+not caught up on, as the account itself shows nothing: the sockets keep those
+rooms until they reconnect or their token expires (`JWT_EXPIRATION_SECONDS`,
+7 days by default).
 A socket whose sign-out Redis had cut off partway has lost its session, so
-neither its token's expiry nor the account check reaches it. It is held to a
+neither its token's expiry nor that check reaches it. It is held to a
 rule instead: a web socket with no session holds no rooms. Once an hour the
 worker holding each web socket that Redis says has no session looks for rooms
 it is still in. A tab on the sign-in screen has none, and is left as it is. A
@@ -2243,6 +2242,19 @@ that cannot reach Redis lets the request through, and its error says
 "... failed open (Redis out of reach)"; the MFA step-up check refuses the
 action, "... failed closed, refusing the action (Redis out of reach)". These
 errors have no stack. Any other failure of theirs keeps its stack.
+
+**Web sessions are refused while Redis is down.** A logout records the session
+it ended in Redis, until the session would have expired, and every request with
+a session cookie asks for that record. When Redis does not answer, the request
+gets a 503, "Your session cannot be checked right now", and the log says "Web
+session check failed; failed closed, refusing the request". That is an error in
+GlitchTip like the others here, and the 503 itself is a second one. Signing out
+answers 503 too, and signs nobody out. Browsers keep their cookie and work again
+as soon as Redis answers. Requests with an access token are served throughout:
+the File Agent, the other instrument agents and the SDK. The record lives in
+Redis alone, so emptying Redis makes cookies copied before a logout work again
+until they expire; to end them, sign the account out everywhere or change its
+password.
 
 Backend images ship `sentry-sdk` (the runtime's `[sentry]` extra) since
 2026-07, so there is nothing to install per server; the DSN alone toggles

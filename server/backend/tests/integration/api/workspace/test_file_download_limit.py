@@ -44,6 +44,10 @@ class _InMemoryRedis:
     async def expire(self, key: str, seconds: int, nx: bool = False) -> bool:
         return True
 
+    async def exists(self, *keys: str) -> int:
+        # Asked of every cookie: none of these sessions was signed out.
+        return 0
+
     async def ttl(self, key: str) -> int:
         return 60
 

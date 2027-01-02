@@ -109,10 +109,17 @@ class InMemoryRedis:
     async def sismember(self, key: str, member: str) -> bool:
         return member in self.sets.get(key, set())
 
+    # Last: after it, `set` in the class body is this method, not the type.
+    async def set(self, key: str, value: str, ex: int | None = None) -> bool:
+        self.values[key] = value
+        return True
+
 
 @pytest.fixture(autouse=True)
-def live_rate_limiter(monkeypatch) -> InMemoryRedis:
-    """A per-test limiter backend, so budget assertions mean something."""
+def live_rate_limiter(monkeypatch, ended_sessions) -> InMemoryRedis:
+    """A per-test limiter backend, so budget assertions mean something.
+
+    After ``ended_sessions``, whose stub it replaces."""
     stub = InMemoryRedis()
     monkeypatch.setattr(redis_storage_client, "_client", stub)
     return stub

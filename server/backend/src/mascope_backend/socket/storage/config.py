@@ -83,6 +83,8 @@ class SocketStorageConfig(BaseModel):
     socket_rooms_key_prefix: str = "mascope:sockets:rooms:"  # Rooms a socket is in
     worker_key_prefix: str = "mascope:workers:"  # Worker heartbeat keys
     socket_worker_key_prefix: str = "mascope:sockets:worker:"  # A socket's worker
+    # Web sessions a logout has ended (api/new/auth/sessions.py)
+    ended_session_key_prefix: str = "mascope:sessions:ended:"
 
     def _prefix(self, prefix: str) -> str:
         """
@@ -182,6 +184,21 @@ class SocketStorageConfig(BaseModel):
         :rtype: str
         """
         return f"{self._prefix(self.socket_worker_key_prefix)}{sid}"
+
+    def ended_session_key(self, session_id: str) -> str:
+        """
+        Build Redis key for the record that a web session has been ended.
+
+        Scoped like the rest: instances on one Redis may hold copies of the
+        same accounts, and the id of an older session is made of its account
+        and its issue time.
+
+        :param session_id: The session, as ``sessions.web_session_id`` names it
+        :type session_id: str
+        :return: Full Redis key (e.g., "mascope:sessions:ended:x7Qf...")
+        :rtype: str
+        """
+        return f"{self._prefix(self.ended_session_key_prefix)}{session_id}"
 
 
 # Global storage config instance

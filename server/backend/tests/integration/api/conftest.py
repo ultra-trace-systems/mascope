@@ -51,6 +51,42 @@ from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.auth.devices.machine_account import create_machine_account
 from mascope_backend.app.fast import fast
 from mascope_backend.db import AgentDevice, Role, User
+from mascope_backend.socket.storage import redis_storage_client
+
+
+class EndedSessionsRedis:
+    """
+    The two Redis commands a web session's record uses, over a dict.
+
+    Every other command fails as the client does before it is connected, which
+    is what it is in these tests: the app's lifespan never runs, and the rate
+    limits stay out of the way by failing open.
+    """
+
+    def __init__(self):
+        self.values: dict[str, str] = {}
+
+    async def exists(self, *keys: str) -> int:
+        return sum(key in self.values for key in keys)
+
+    async def set(self, key: str, value: str, ex: int | None = None) -> bool:
+        self.values[key] = value
+        return True
+
+    def __getattr__(self, name: str):
+        raise RuntimeError("Redis client not connected. Call connect() first.")
+
+
+@pytest.fixture(autouse=True)
+def ended_sessions(monkeypatch) -> EndedSessionsRedis:
+    """Somewhere to ask whether a cookie's session was signed out.
+
+    A cookie is refused when that cannot be asked, so without this every
+    request of the clients below would answer 503.
+    """
+    stub = EndedSessionsRedis()
+    monkeypatch.setattr(redis_storage_client, "_client", stub)
+    return stub
 
 
 @pytest_asyncio.fixture(scope="session")

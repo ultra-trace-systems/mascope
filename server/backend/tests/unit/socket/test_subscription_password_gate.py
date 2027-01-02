@@ -28,6 +28,8 @@ import pytest
 # its own. Importing the auth stack first lets socket.auth complete once.
 import mascope_backend.api.new.auth  # noqa: F401
 from mascope_backend.socket.events.handlers.default.subscription import subscribe
+from mascope_backend.socket.storage import redis_storage_client
+from mascope_backend.socket.storage.config import storage_config
 
 
 _HANDLER = "mascope_backend.socket.events.handlers.default.subscription"
@@ -70,6 +72,8 @@ async def _subscribe(
     password_changed_at: datetime | None = None,
     issued_at: int | None = ISSUED_AT,
     expires_at: int | None = None,
+    session_id: str | None = "session-1",
+    ended: str | None = None,
 ):
     """
     Drive ``subscribe`` for a user in the given credential state.
@@ -82,6 +86,9 @@ async def _subscribe(
     :param issued_at: The ``iat`` the socket session recorded.
     :param expires_at: The ``exp`` the socket session recorded; a day from now
         unless given.
+    :param session_id: The session id the socket session recorded; ``None`` for
+        one saved before sessions kept it.
+    :param ended: The id of the session a logout has ended.
     :return: The patched ``sio`` mock, for asserting on ``enter_room``.
     """
     user = SimpleNamespace(
@@ -101,7 +108,12 @@ async def _subscribe(
         "role_id": _ROLE_ID,
         "issued_at": issued_at,
         "expires_at": expires_at,
+        "session_id": session_id,
     }
+
+    async def exists(key):
+        return int(ended is not None and key == storage_config.ended_session_key(ended))
+
     sio = MagicMock()
     sio.enter_room = AsyncMock()
     room_tracker = MagicMock()
@@ -114,6 +126,7 @@ async def _subscribe(
         patch(f"{_HANDLER}.sio", sio),
         patch(f"{_HANDLER}.room_tracker", room_tracker),
         patch(_ACL, AsyncMock(return_value=True)),
+        patch.object(redis_storage_client, "_client", SimpleNamespace(exists=exists)),
         patch(
             "mascope_backend.db.async_session",
             MagicMock(return_value=_FakeSession(user)),
@@ -229,3 +242,28 @@ async def test_an_expired_session_still_joins_its_own_channel():
         OWN_ROOM, must_change_password=False, expires_at=int(time.time()) - 1
     )
     sio.enter_room.assert_awaited_once_with("test-sid", OWN_ROOM)
+
+
+# ============= A session ended by its logout =============
+
+
+@pytest.mark.parametrize(
+    "session_id, ended",
+    [
+        pytest.param("session-1", "session-1", id="by-its-id"),
+        # Saved before sessions kept an id: its account and issue time name it.
+        pytest.param(None, f"{USER_ID}:{ISSUED_AT}", id="by-its-issue-time"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_signed_out_session_is_refused_a_resource_room(session_id, ended):
+    sio = await _subscribe(
+        RESOURCE_ROOM, must_change_password=False, session_id=session_id, ended=ended
+    )
+    sio.enter_room.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_another_session_of_a_signed_out_account_joins():
+    sio = await _subscribe(RESOURCE_ROOM, must_change_password=False, ended="session-2")
+    sio.enter_room.assert_awaited_once_with("test-sid", RESOURCE_ROOM)

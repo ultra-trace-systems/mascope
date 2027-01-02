@@ -195,9 +195,11 @@ early when any of these happens, and the browser is sent back to the sign-in
 screen on its next request:
 
 - **Signing out** in that browser. Every tab of the browser is signed out,
-  not only the one signed out in.
+  not only the one signed out in, and a copy of its session cookie stops
+  working. Sessions in other browsers carry on.
 - **A password change**, by the account holder or by an administrator's reset.
-  Every session the account had is ended, not just the others.
+  Every session the account had is ended, the one it was changed in included:
+  sign in again with the new password.
 - **Disabling the account.** Enabling it again does not bring old sessions
   back.
 - **An owner requiring a new password of every account** (see Passwords).
@@ -211,8 +213,12 @@ screen on its next request:
   account can sign in again straight away; to keep someone out, disable the
   account as well.
 
-A session started in the minute before one of these may survive it: the
-servers allow that much for their clocks to disagree.
+A session started in the second before an account-wide one of these may survive
+it: sessions are dated to the whole second.
+
+The server keeps its record of signed-out sessions in Redis, and refuses every
+web session while it cannot read it. The browser stays where it is and works
+again once Redis answers; access tokens are not affected.
 
 The same holds for the live updates an open tab receives. When a session ends,
 or its account is held at the password screen, that tab's live connection

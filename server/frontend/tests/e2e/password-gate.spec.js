@@ -10,9 +10,10 @@ import { env } from './fixtures/env'
  *
  * This spans a database column, an API dependency, an axios interceptor and a
  * template branch, so a unit test cannot show that the pieces line up. What it
- * proves that nothing else can: after the change, the app actually loads -
- * meaning the requirement cleared server-side and the login callbacks that
- * populate the stores fired.
+ * proves that nothing else can: the change ends the session it was made in,
+ * and after a sign-in with the new password the app actually loads - meaning
+ * the requirement cleared server-side and the login callbacks that populate the
+ * stores fired.
  *
  * Two constraints shape it:
  *
@@ -97,7 +98,18 @@ test.describe('mandatory password change', () => {
       await field(page, 'current-password').fill(account.password)
       await field(page, 'new-password').fill(account.newPassword)
       await field(page, 'new-password-verify').fill(account.newPassword)
+      // A session opened within the last second may survive the change (its
+      // issue time is a whole second), so let this one grow older than that.
+      await page.waitForTimeout(2_500)
       await page.getByRole('button', { name: 'Set password' }).click()
+
+      // The change ended every session of the account, this one included, so
+      // the app is back at the sign-in screen.
+      await expect(field(page, 'login-email')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByText('Set a new password')).toBeHidden()
+      await field(page, 'login-email').fill(account.email)
+      await field(page, 'login-password').fill(account.newPassword)
+      await page.getByRole('button', { name: 'Login' }).click()
 
       // The app loads: the requirement cleared server-side and the stores that
       // register a login callback ran.

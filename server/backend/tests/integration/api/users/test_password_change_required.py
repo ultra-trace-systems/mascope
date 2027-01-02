@@ -118,7 +118,7 @@ async def test_updating_the_username_is_refused(flagged_client):
 
 @pytest.mark.asyncio
 async def test_changing_the_password_clears_the_requirement(
-    flagged_client, flagged_user, async_session_factory
+    flagged_client, flagged_user, async_session_factory, create_jwt_auth_token
 ):
     resp = await flagged_client.patch(
         "/api/users/me/creds",
@@ -136,7 +136,12 @@ async def test_changing_the_password_clears_the_requirement(
         assert stored.password_change_reason is None
         assert stored.password_changed_at is not None
 
-    # And the app is open again.
+    # And the app is open again, to a session opened since: the change ended the
+    # one it was made in.
+    flagged_client.cookies.clear()
+    flagged_client.cookies.set(
+        auth_settings.COOKIE_NAME, create_jwt_auth_token(flagged_user)
+    )
     assert (await flagged_client.get("/api/workspaces")).status_code == 200
 
 

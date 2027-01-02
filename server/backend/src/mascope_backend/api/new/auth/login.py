@@ -14,6 +14,8 @@ factor check of its own.
 
 Logout is the library's implementation, restated here rather than mounted from
 a second router so that both halves of the session's lifecycle read together.
+It ends the session on the server as well as in the browser
+(``SessionJWTStrategy.destroy_token``), so a copy of the cookie stops working.
 It also signs out the tab's socket, which login authenticated from the same
 ``X-SID`` header: clearing the cookie alone left the socket in its rooms, its
 session still naming the account. The cookie is the browser's, so the
@@ -139,6 +141,9 @@ async def logout_route(
     :param request: The incoming request; its ``X-SID`` names the tab's socket.
     :param user_token: The authenticated user and their session token.
     :param strategy: Session token strategy for the cookie backend.
+    :raises SessionCheckUnavailableException: 503 when Redis is out of reach,
+        so the session could not be ended. The cookie is kept: clearing it
+        would look like a sign-out while a copy of it still worked.
     :return: The transport's logout response, which clears the cookie.
     """
     user, token = user_token

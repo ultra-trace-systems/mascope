@@ -23,8 +23,7 @@ leaves; a socket eviction keeps is put back in it, which is how the tab of an
 account released from the password screen hears those broadcasts again.
 
 Only the sockets subscribe would now refuse are evicted - the same comparison,
-:func:`socket_hold_reason` - so a session the cutoff's tolerance still keeps,
-the one that just changed its own password, carries on.
+:func:`socket_hold_reason` - so a session opened since the cutoff carries on.
 
 Access to a single room is checked at subscribe too, and lost while the account
 itself stays as it was: its workspace membership is removed, the workspace is
@@ -84,17 +83,14 @@ has lost the room from the socket's record, so it keeps the rooms it left, and
 the retry drops the account's membership of them as well.
 
 What a worker keeps is in its memory: a worker that stops before Redis is back
-drops it, and says so in monitoring. What is lost so is caught up on, where
-the server still has a mark of it, by the renewal that keeps each connected
-socket alive: once an hour it reads the account and evicts a socket the
-account's state no longer lets read (:func:`evict_held_socket`). A logout
-leaves no such mark, since its token ends only in the browser: a socket whose
-sign-out was lost with its worker before it began keeps its rooms until it
-reconnects or its token expires. One whose sign-out Redis had cut off partway
-has lost its session, so neither its token's expiry nor the account check
-reaches it. The renewal holds it to one rule instead: a web socket with no
-session holds no rooms. It finds the socket's session absent and takes it out
-of its rooms within the hour (:func:`sign_out_sessionless_socket`).
+drops it, and says so in monitoring. What is lost so is caught up on by the
+renewal that keeps each connected socket alive: once an hour it reads the
+account and the record of the sessions a logout ended, and evicts a socket they
+no longer let read (:func:`evict_held_socket`). A socket whose sign-out Redis
+had cut off partway has lost its session, so neither its token's expiry nor
+that check reaches it. The renewal holds it to one rule instead: a web socket
+with no session holds no rooms. It finds the socket's session absent and takes
+it out of its rooms within the hour (:func:`sign_out_sessionless_socket`).
 """
 
 import asyncio
@@ -140,8 +136,11 @@ _kept_count = 0
 _retry_task: asyncio.Task | None = None
 
 
-def socket_hold_reason(
-    user, issued_at: Optional[int], expires_at: Optional[int]
+async def socket_hold_reason(
+    user,
+    issued_at: Optional[int],
+    expires_at: Optional[int],
+    session_id: Optional[str],
 ) -> Optional[str]:
     """
     Why a web socket of this account may hear nothing but its own room.
@@ -152,18 +151,29 @@ def socket_hold_reason(
     for the same sessions: a service's socket, authenticated by a token in a
     namespace of its own, is never asked about.
 
+    Raises what Redis fails with when it cannot say whether a logout ended the
+    session, so no caller takes an outage for "nothing holds it": a subscribe
+    is dropped, and an eviction is tried again.
+
     :param user: The account the socket is signed in as, or ``None`` when the
         account no longer exists.
     :param issued_at: The ``iat`` the socket's session recorded.
     :param expires_at: The ``exp`` the socket's session recorded; ``None`` for
         a session saved before sessions kept it, which nothing expires.
+    :param session_id: The session id the socket's session recorded; ``None``
+        for a session saved before sessions kept it, whose token carried no id
+        of its own and goes by its account and issue time.
     :return: The reason, worded to follow "user <id>", or ``None`` when the
         socket may join the rooms its access allows.
     """
     # Imported lazily: the auth package imports socket.auth, which imports the
     # socket storage this module sits beside.
     from mascope_backend.api.new.auth.mfa.policy import enrollment_required
-    from mascope_backend.api.new.auth.sessions import session_revoked
+    from mascope_backend.api.new.auth.sessions import (
+        session_ended,
+        session_revoked,
+        web_session_id,
+    )
 
     if user is None:
         return "has been deleted"
@@ -177,6 +187,8 @@ def socket_hold_reason(
         user.role_id, user.mfa_enabled, account_type=user.account_type
     ):
         return "owes a second-factor enrolment"
+    if await session_ended(session_id or web_session_id(user.id, issued_at)):
+        return "has signed its session out"
     return None
 
 
@@ -248,18 +260,25 @@ async def evict_ended_sessions(
                 await forget_user_socket(user_id, sid)
             if (
                 session is not None
-                and socket_hold_reason(
-                    user, session.get("issued_at"), session.get("expires_at")
+                and await socket_hold_reason(
+                    user,
+                    session.get("issued_at"),
+                    session.get("expires_at"),
+                    session.get("session_id"),
                 )
                 is None
             ):
                 kept |= rooms
                 # A socket that may read hears the room-less broadcasts again:
-                # the held tab of an account that has just changed its
-                # password left the room, or never entered it, at sign-in.
+                # the held tab of an account released from the password screen
+                # left the room, or never entered it, at sign-in.
                 if SIGNED_IN_ROOM not in rooms:
                     await admit_signed_in(
-                        sid, user, session.get("issued_at"), session.get("expires_at")
+                        sid,
+                        user,
+                        session.get("issued_at"),
+                        session.get("expires_at"),
+                        session.get("session_id"),
                     )
                 continue
             for room in rooms - {own_room}:
@@ -646,13 +665,10 @@ async def evict_held_socket(sid: str, session: dict) -> bool:
     by another worker that runs on. This reads the account and evicts as
     :func:`evict_ended_sessions` does when :func:`socket_hold_reason` says the
     socket may no longer read and it still holds a room but its own. So a
-    disabled, deleted or revoked account, or one held at the password or the
-    enrolment screen, loses its rooms within the hour whatever was lost on the way, at one
-    account read per socket per hour.
-
-    A logout moves nothing on the account, so a sign-out lost so is not
-    caught here (see the module's docstring). Never raises: the renewal that
-    calls it must carry on.
+    disabled, deleted or revoked account, one held at the password or the
+    enrolment screen, or a session a logout ended, loses its rooms within the
+    hour whatever was lost on the way, at one account read per socket per hour.
+    Never raises: the renewal that calls it must carry on.
 
     :param sid: The socket, on the default namespace.
     :param session: Its session, as the renewal read it.
@@ -663,8 +679,11 @@ async def evict_held_socket(sid: str, session: dict) -> bool:
     try:
         user = await _read_account(user_id)
         if (
-            socket_hold_reason(
-                user, session.get("issued_at"), session.get("expires_at")
+            await socket_hold_reason(
+                user,
+                session.get("issued_at"),
+                session.get("expires_at"),
+                session.get("session_id"),
             )
             is None
         ):
@@ -680,7 +699,7 @@ async def evict_held_socket(sid: str, session: dict) -> bool:
         )
         return False
     runtime.logger.warning(
-        f"Socket {sid} of user {user_id} held rooms its account may no longer "
+        f"Socket {sid} of user {user_id} held rooms its session may no longer "
         f"read; evicting them at its renewal [Worker {os.getpid()}]"
     )
     # The account's every socket, as the eviction that missed them would have.

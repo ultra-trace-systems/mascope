@@ -12,7 +12,7 @@ which a web socket is in only while its session may read:
   holding it: at connect from its cookie, or at sign-in from the login route;
 - eviction makes it leave with its other rooms when the account may no longer
   read, and enters it again when eviction finds the socket may read - the tab
-  of a held account that has just changed its password;
+  of an account released from the password screen;
 - a client cannot ask for it: the ``user-`` prefix is the private channels',
   and subscribe refuses every one but the socket's own.
 
@@ -32,7 +32,11 @@ SIGNED_IN_ROOM = "user-*"
 
 
 async def admit_signed_in(
-    sid: str, user, issued_at: Optional[int], expires_at: Optional[int]
+    sid: str,
+    user,
+    issued_at: Optional[int],
+    expires_at: Optional[int],
+    session_id: Optional[str],
 ) -> bool:
     """
     Put a web socket in the signed-in room if its session may read, else out.
@@ -41,12 +45,14 @@ async def admit_signed_in(
     :param user: The account it has just authenticated as.
     :param issued_at: The ``iat`` of the token it authenticated with.
     :param expires_at: The ``exp`` of that token.
+    :param session_id: What a logout ends that token's session by.
     :return: Whether the socket is now in the room.
     """
     # Imported lazily: eviction imports this module to readmit a socket.
     from mascope_backend.socket.eviction import socket_hold_reason
 
-    if (reason := socket_hold_reason(user, issued_at, expires_at)) is not None:
+    reason = await socket_hold_reason(user, issued_at, expires_at, session_id)
+    if reason is not None:
         runtime.logger.debug(
             f"Socket {sid} left out of the signed-in room: its user {reason}"
         )

@@ -466,13 +466,14 @@ async def test_read_needs_the_editor_role(fake_redis, public_client, guest_clien
 
 
 class _ReauthMarkers:
-    """The step-up check's store: ``exists`` on the marker key, nothing else."""
+    """The step-up check's store: ``exists`` on the marker key. The session's own
+    check asks the same store, and no session was signed out."""
 
     def __init__(self):
         self.present = False
 
     async def exists(self, key):
-        return 1 if self.present else 0
+        return 1 if self.present and key.startswith("mascope:mfa:reauth:") else 0
 
 
 @pytest_asyncio.fixture
@@ -886,6 +887,10 @@ class _CountingRedis:
 
     async def expire(self, key, seconds, nx=False):
         return True
+
+    async def exists(self, *keys):
+        # Asked of every cookie: none of these sessions was signed out.
+        return 0
 
     async def ttl(self, key):
         return 60
