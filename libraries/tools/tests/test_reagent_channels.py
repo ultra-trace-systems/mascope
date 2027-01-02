@@ -199,10 +199,10 @@ class TestDetection:
         assert R.present_notations(evidence) == ["[M+Br2]-"]
 
     def test_the_fluoranthene_ion_switches_hydride_abstraction_on(self):
-        # The reagent cation is the hydride acceptor: where the beam is, the
-        # abstraction channel is, and so is methyl loss, which is read off the
-        # same beam. Proton transfer needs its own evidence. A window from 15
-        # shows hydronium's absence, so only the beam's own channels come on.
+        # The beam's presence is what switches the abstraction channel on, and
+        # methyl loss with it, which is read off the same beam. Proton transfer
+        # needs its own evidence. A window from 15 shows hydronium's absence, so
+        # only the beam's own channels come on.
         mz = np.array([15.0, FLUORANTHENE_CATION, 300.0])
         intensity = np.array([1.0e6, 3.0e5, 1.0e4])
         evidence = R.detect_channels(
@@ -224,8 +224,8 @@ class TestDetection:
     def test_the_beams_own_13c_line_does_not_switch_proton_transfer_on(self):
         # Protonated fluoranthene sits 22 ppm above the beam's 13C line, inside
         # the probe window, so a spectrum reading two ppm high would have
-        # switched the channel on with no protonated reagent in it. The probe
-        # is not there to be fooled: proton transfer is read off hydronium.
+        # switched the channel on with no protonated fluoranthene in it. The
+        # probe is not there to be fooled: proton transfer is read off hydronium.
         high = 1 + 2.1e-6
         mz = np.array(
             [15.0, FLUORANTHENE_CATION * high, FLUORANTHENE_13C * high, 300.0]

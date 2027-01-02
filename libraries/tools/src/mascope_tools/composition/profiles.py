@@ -911,9 +911,15 @@ ESI_NEG = ReagentProfile(
 )
 
 #: The charge-transfer source. An Orbitrap's EASY-IC internal-calibration
-#: source is a fluoranthene ion beam, and run as a low-pressure chemical
-#: ionization source it ionizes the sample by charge transfer: a mode built on
-#: it declares electron transfer, ``[M]+.`` or ``[M]-.``, and nothing else.
+#: source is a fluoranthene ion beam. Run as a low-pressure chemical ionization
+#: source it also makes ions of the air, and in positive mode those ionize the
+#: sample by charge transfer: N2+ and O2+, whose molecules' ionization energies
+#: (15.58 and 12.07 eV) are above nearly any analyte's. The fluoranthene ion
+#: only marks that the source is running. At 7.9 eV it cannot take an electron
+#: from toluene (8.83 eV), chlorobenzene (9.07) or benzene (9.24); the values
+#: are the NIST Chemistry WebBook's evaluated ones ("nist" in
+#: ``reagents.SOURCE_ION_REFERENCES``). A mode built on the source declares
+#: electron transfer, ``[M]+.`` or ``[M]-.``, and nothing else.
 #: Before this profile existed such a mode fell to the ESI
 #: preset of its polarity, a C60 grid with no matrix prior, and on a chamber
 #: dataset that read 357 of the 373 neutrals it committed on the negative
@@ -926,9 +932,9 @@ ESI_NEG = ReagentProfile(
 #: ratio windows are what reject the nitrogen-rich, hydrogen-poor formulas
 #: above; the PAH corner peaky's own context opens (H/C down to 0.3) is left to
 #: a reference list, since the one PAH the source is certain to show is its
-#: reagent, and the reagent pass names that.
+#: calibrant beam, and the reagent pass names that.
 #:
-#: The reagent's own channels are opportunistic here, not declared: charge
+#: The source's other channels are opportunistic here, not declared: charge
 #: transfer keeps an aromatic intact as its radical cation, but the same source
 #: abstracts a hydride from an alcohol or an alkane (``[M-H]+``, ethanol's only
 #: channel, and the tropylium ion of toluene) and protonates where a proton is
@@ -954,6 +960,9 @@ EASYIC_POS = ReagentProfile(
     label="Charge transfer (EASY-IC), positive",
     polarity="+",
     element_ranges="C0-40 H0-80 N0-5 O0-15 S0-2",
+    # The calibrant beam's composition, fluoranthene, which the reagent pass
+    # claims as the source's own ion. It marks the source; the air's ions are
+    # what ionizes the sample.
     reagent_formula="C16H10",
     detection=("[M]+.",),
     # Hydride abstraction (``[M-H]+``: a hydride removed leaves a cation),
@@ -986,6 +995,7 @@ EASYIC_NEG = ReagentProfile(
     # Oxygen to 20: the negative source reads acids, and a deprotonated acid
     # carries more oxygen than the hydrocarbons the positive one keeps intact.
     element_ranges="C0-40 H0-80 N0-5 O0-20 S0-2",
+    # The calibrant beam's composition, as in the positive profile.
     reagent_formula="C16H10",
     detection=("[M]-.",),
     # Deprotonation, opened where the spectrum shows the source's anions

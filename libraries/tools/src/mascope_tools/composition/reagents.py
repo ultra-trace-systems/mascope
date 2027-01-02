@@ -356,10 +356,15 @@ _HALIDE_FORMATE_NOTE = "formate and its dimer with formic acid"
 
 
 #: The fluoranthene ion of a charge-transfer (EASY-IC) source, in the polarity
-#: the source runs. Its presence is the statement that the fluoranthene beam is
-#: what ionizes this sample, which is what the source's abstraction channel
-#: needs: the reagent cation is the hydride acceptor, so where it is, so is
-#: hydride abstraction.
+#: the source runs. It marks that this source is running, and that is all the
+#: source's hydride abstraction channel is switched on by. It cannot be what
+#: ionizes most of a sample: charge moves from an ion to a molecule only where the
+#: molecule's ionization energy is the lower one, and fluoranthene's, 7.9 eV,
+#: is below toluene's (8.83), chlorobenzene's (9.07) and benzene's (9.24). The
+#: air's cations are what ionizes those: O2's is 12.07 eV and N2's 15.58
+#: (evaluated values, NIST Chemistry WebBook [nist], read 2027-01-01). Which
+#: ion takes the hydride is not known here: no work found gives the hydride
+#: affinity of fluoranthene's cation.
 _FLUORANTHENE_CATION_PROBES = (
     ProbeIon("C16H10", 1, "[C16H10]+"),
     ProbeIon("C16H9", 1, "[C16H10-H]+"),
@@ -372,7 +377,7 @@ _FLUORANTHENE_CATION_PROBES = (
 #: at two). Protonated fluoranthene is deliberately not a probe: it sits 22 ppm
 #: above the beam's own 13C line, inside the probe window, so a spectrum
 #: reading two ppm high would switch the channel on with no protonated
-#: reagent in it at all.
+#: fluoranthene in it at all.
 _PROTON_TRANSFER_PROBES = (
     ProbeIon("H3O", 1, "[H3O]+"),
     ProbeIon("H5O2", 1, "[H3O+H2O]+"),
@@ -393,11 +398,11 @@ _DEPROTONATED_ACID_PROBES = (
 #: shown them. The fluoranthene ion sits at m/z 202, and the acquisitions this
 #: source is used for are narrow: the chamber batches that measured this
 #: profile were acquired at m/z 42 to 160, where no fluoranthene ion, no
-#: hydronium and no reagent-derived cluster could appear. The source ran all
+#: hydronium and no cluster of the beam's could appear. The source ran all
 #: the same, so the window's silence is a fact about the window.
 _CHARGE_TRANSFER_NOTE = (
-    "the fluoranthene beam is the source's own reagent and this acquisition "
-    "cannot show it below m/z 202, so its silence is not evidence"
+    "the fluoranthene beam marks that this source is running and this "
+    "acquisition cannot show it below m/z 202, so its silence is not evidence"
 )
 
 #: Why the methyl-loss channel is read off the same beam as hydride abstraction.
@@ -1428,9 +1433,9 @@ _UREA_LADDER: tuple[ReagentCluster, ...] = (
 
 
 def _fluoranthene_ladder() -> tuple[ReagentCluster, ...]:
-    """The charge-transfer source's own ions: the fluoranthene beam.
+    """The charge-transfer source's calibrant ions: the fluoranthene beam.
 
-    The reagent cation ``[C16H10]+`` at m/z 202.078 anchors the pass - the
+    The beam's cation ``[C16H10]+`` at m/z 202.078 anchors the pass - the
     brightest thing an EASY-IC source makes in a window that reaches it, and
     an aromatic no chamber or ambient sample shows at that height. Around it
     sit what the beam does to itself: the hydrogen- and dihydrogen-loss ions,
@@ -1439,8 +1444,9 @@ def _fluoranthene_ladder() -> tuple[ReagentCluster, ...]:
     channels of the cation's own fragmentation. The dimer is not here: no work
     found names it, and no test spectrum's window reaches it.
 
-    Every atom here is the reagent's own. The ions the discharge makes of the
-    air are the air family's (:data:`_AIR_CATIONS`).
+    Every atom here is the beam's own. The ions the discharge makes of the air,
+    which are what ionizes the sample, are the air family's
+    (:data:`_AIR_CATIONS`).
     """
     return (
         ReagentCluster("C16H10", 1, "[C16H10]+", KIND_CLUSTER, anchor=True),
@@ -1491,9 +1497,9 @@ _BEAM_PAH_IONS: tuple[ReagentCluster, ...] = (
 )
 
 
-#: The negative source's reagent: the fluoranthene radical anion, the negative
-#: EASY-IC lock mass at m/z 202.079. The anions it goes on to make from air are
-#: the air family's (:data:`_AIR_ANIONS`), not the reagent's own ladder.
+#: The negative source's calibrant: the fluoranthene radical anion, the negative
+#: EASY-IC lock mass at m/z 202.079. The anions the source makes of air are the
+#: air family's (:data:`_AIR_ANIONS`), not the beam's own.
 _FLUORANTHENE_ANION: tuple[ReagentCluster, ...] = (
     ReagentCluster("C16H10", -1, "[C16H10]-", KIND_CLUSTER, anchor=True),
 )

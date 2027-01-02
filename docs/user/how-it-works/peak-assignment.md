@@ -192,10 +192,10 @@ ionization mechanisms: a mode carrying the bromide mechanism is a bromide source
 the mode is called. On an Orbitrap, a mode with no reagent whose mechanisms include
 electron transfer, `[M]+.` or `[M]-.`, is a charge-transfer source, the way that
 instrument's EASY-IC source is declared: it searches a hydrocarbon-sized grid under the
-ambient prior, its reagent pass claims the fluoranthene beam, and the channels such a
-source also runs, hydride abstraction (`[M-H]+`), proton transfer and methyl loss
-(`[M-CH3]+`, what charge transfer leaves of alpha-pinene at m/z 121 and of a cyclic
-siloxane at its base peak) in positive mode and deprotonation in negative, are opened as
+ambient prior, and its fluoranthene beam is set aside as a calibrant (*The calibrant
+beam*, below). The channels such a source also runs, hydride abstraction (`[M-H]+`),
+proton transfer and methyl loss (`[M-CH3]+`, what charge transfer leaves of alpha-pinene
+at m/z 121 and of a cyclic siloxane at its base peak) in positive mode and deprotonation in negative, are opened as
 secondary ones where the spectrum shows the source runs them (or where the acquisition
 could not have shown it), and capped at candidate without corroboration. A channel the
 mode declares itself, proton transfer beside electron transfer, is the mode's own and is
@@ -461,8 +461,13 @@ keeps (*A sample's run reads what the batch decided*, under
 - **The calibrant beam.** An Orbitrap's EASY-IC source is a fluoranthene beam, its radical
   cation at m/z 202.0777 and its radical anion at 202.0788 [Thermo Fisher Scientific
   2018][easyic], [Leborgne et al. 2023][leb23], [Ashbacher et al. 2026][ash26], [Martens
-  et al. 2016][mar16]. Beside the cation it carries the ion one hydrogen lighter, the
-  protonated ion and the ions two and three hydrogens heavier where the source is humid
+  et al. 2016][mar16]. The beam shows that the source is running; it cannot be what
+  ionizes most of a sample. An ion takes an electron only from a molecule with a lower
+  ionization energy than its own molecule's. Fluoranthene's is 7.9 eV, below toluene's
+  8.83 eV and benzene's 9.24 eV, so its cation cannot ionize either. The air's cations
+  can: oxygen's is 12.07 eV and nitrogen's 15.58 eV [NIST WebBook][nist]. Beside its
+  cation the beam carries the ion one hydrogen lighter, the protonated ion and the ions
+  two and three hydrogens heavier where the source is humid
   [Shcherbinin et al. 2024][shc24], [West et al. 2018][wes18], and the cation's own
   fragments, less H2 and less one and two acetylenes, which its electron-ionization
   spectrum shows [NIST WebBook][nist]. It also carries two polycyclic aromatic ions one
@@ -5243,7 +5248,8 @@ engine found, and leave the rest of the table alone.
   [link](https://doi.org/10.1039/c7cp07369k)
 - <a id="nist"></a>Linstrom, P. J.; Mallard, W. G. (eds.). *NIST Chemistry WebBook, NIST
   Standard Reference Database Number 69*; electron-ionization spectra from the NIST Mass
-  Spectrometry Data Center, and its ion clustering data.
+  Spectrometry Data Center, its ion clustering data and its evaluated ionization
+  energies.
   [link](https://doi.org/10.18434/T4D303)
 - <a id="gri73"></a>Grimsrud, E. P.; Kebarle, P. *Gas phase ion equilibria studies of the
   hydrogen ion by methanol, dimethyl ether, and water. Effect of hydrogen bonding.* J. Am.

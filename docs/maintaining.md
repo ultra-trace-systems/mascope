@@ -2314,8 +2314,8 @@ The shipped collections are read off the reagent-ion library. Nitrate,
 chemistries each get a calibrant collection, the reagent ion and its own
 clusters (`[Br]-`, `[Br2]-` and `[Br3]-` for bromide; the fluoranthene ion of
 an Orbitrap's EASY-IC beam for charge transfer), and a diagnostic collection,
-every ion the reagent makes on its own. Protonation, deprotonation and the
-ammonium chemistries have no reagent there and get none. The charge-transfer
+every ion the reagent or the beam makes on its own. Protonation, deprotonation
+and the ammonium chemistries have no reagent there and get none. The charge-transfer
 chemistries are an Orbitrap's EASY-IC source, not an APi-TOF's ambient ions
 with no reagent: their one calibrant is the source's lock mass, which a TOF
 fit cannot use. A cluster series gives a TOF fit the three points it needs to
