@@ -199,3 +199,17 @@ async def test_a_file_whose_props_name_none_reads_its_header(files, props, reade
     props[f"models_{files.modelled}.raw"] = {"instrument_model": None}
     models = await service.instrument_models_of(files.files)
     assert models[files.modelled] == "Orbitrap Exploris 120"
+
+
+@pytest.mark.asyncio
+async def test_only_a_tof_file_can_be_ptrs(files, props):
+    """An Orbitrap file's props are not read for it."""
+    ionicon = {"vendor": "IONICON Analytik", "acquisition_params": {"cycles": 9}}
+    props[f"models_{files.tof}.raw"] = ionicon
+    props[f"models_{files.bare}.raw"] = ionicon
+    assert await service.ptr_files_of(files.files) == {files.tof}
+
+
+@pytest.mark.asyncio
+async def test_a_tof_file_without_props_is_not_ptrs(files, props):
+    assert await service.ptr_files_of(files.files) == set()

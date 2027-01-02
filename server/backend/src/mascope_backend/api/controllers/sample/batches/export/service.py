@@ -36,7 +36,10 @@ from mascope_backend.api.controllers.sample.batches.export.util import (
     type_formulas_as_text,
 )
 from mascope_backend.api.lib.api_features import api_controller_background_task
-from mascope_backend.api.new.instruments.registry import model_in_props
+from mascope_backend.api.new.instruments.registry import (
+    ionized_by_ptr,
+    model_in_props,
+)
 from mascope_backend.api.new.match.records.collection.service import (
     get_match_collection_records,
 )
@@ -157,16 +160,13 @@ async def build_batch_sheets(sample_batch_id: str) -> BatchSheets:
     ionization_modes = await _ionization_mode_names(
         {sample.get("ionization_mode_id") for sample in data["samples"]}
     )
-    instrument_models = await instrument_models_of(
-        {
-            sample["sample_file_id"]: (
-                sample["filename"],
-                sample.get("instrument_type"),
-            )
-            for sample in data["samples"]
-            if sample.get("sample_file_id")
-        }
-    )
+    measured_files = {
+        sample["sample_file_id"]: (sample["filename"], sample.get("instrument_type"))
+        for sample in data["samples"]
+        if sample.get("sample_file_id")
+    }
+    instrument_models = await instrument_models_of(measured_files)
+    ptr_files = await ptr_files_of(measured_files)
 
     # --- Prepare lookup dictionaries ---
     samples_lookup = {sample["sample_item_id"]: sample for sample in data["samples"]}
@@ -258,6 +258,7 @@ async def build_batch_sheets(sample_batch_id: str) -> BatchSheets:
                     instrument_models.get(sample.get("sample_file_id")),
                     sample.get("instrument_type"),
                     sample.get("polarity"),
+                    ptr=sample.get("sample_file_id") in ptr_files,
                 ),
             }
         )
@@ -447,8 +448,9 @@ async def instrument_models_of(
     The row comes last because it holds one model per instrument name, the
     one the last registered file reported: an instrument that kept its name
     across a hardware change, or an older file registered after newer ones,
-    would give every file of the name the same model. A TOF file names no
-    model the vocabulary has a term for, and its raw file is not opened.
+    would give every file of the name the same model. A TOF's raw file is not
+    opened: what it says of its model, an IoniTOF file's is in the props, and a
+    TofDaq file names none.
 
     :param files: The sample files, by id: their name and their instrument
         class (``"orbi"`` or ``"tof"``).
@@ -481,6 +483,26 @@ async def instrument_models_of(
             )
             recorded = {file_id: model for file_id, model in rows.all() if model}
     return {file_id: own.get(file_id) or recorded.get(file_id) for file_id in files}
+
+
+async def ptr_files_of(files: dict[str, tuple[str, str | None]]) -> set[str]:
+    """
+    The sample files whose ions were made by proton transfer reaction.
+
+    :param files: The sample files, as :func:`instrument_models_of` takes them.
+        Only a TOF's props are read: no Orbitrap is a PTR instrument.
+    :return: Their ids.
+    :rtype: set[str]
+    """
+
+    def read() -> set[str]:
+        return {
+            file_id
+            for file_id, (filename, instrument_type) in files.items()
+            if instrument_type == "tof" and ionized_by_ptr(_props(filename))
+        }
+
+    return await asyncio.to_thread(read)
 
 
 def _props(filename: str) -> dict | None:
@@ -522,7 +544,11 @@ def _instrument_model(filename: str) -> str | None:
 
 
 def _vocabulary_columns(
-    model: str | None, instrument_type: str | None, polarity: str | None
+    model: str | None,
+    instrument_type: str | None,
+    polarity: str | None,
+    *,
+    ptr: bool = False,
 ) -> dict[str, str | None]:
     """
     A sample's acquisition context as PSI-MS terms, for the Samples sheet.
@@ -536,11 +562,12 @@ def _vocabulary_columns(
         ``instrument_models_of`` gives it, None if unknown.
     :param instrument_type: ``"orbi"`` or ``"tof"``.
     :param polarity: The sample's polarity, ``"+"`` or ``"-"``.
+    :param ptr: Whether its file is one of :func:`ptr_files_of`.
     :return: The columns, in their order.
     :rtype: dict[str, str | None]
     """
     model_term = vocabulary.instrument_model_term(model)
-    source = vocabulary.source_term(instrument_type)
+    source = vocabulary.source_term(instrument_type, ptr=ptr)
     analyser = vocabulary.analyser_term(instrument_type)
     detector = vocabulary.detector_term(instrument_type)
     polarities = vocabulary.polarity_terms(polarity)

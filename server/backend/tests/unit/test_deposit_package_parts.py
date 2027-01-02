@@ -574,7 +574,7 @@ def test_file_names_that_read_alike_in_a_path_get_paths_of_their_own(monkeypatch
         _sample_file("first", "x_2026.01.01-12h00m00s_a:b"),
         _sample_file("second", "x_2026.01.01-12h00m00s_a_b"),
     ]
-    entries, package_files = collect._raw_files(files, {}, None)
+    entries, package_files = collect._raw_files(files, {}, set(), None)
     assert [entry["path"] for entry in entries] == [
         "raw/x_2026.01.01-12h00m00s_a_b.raw",
         "raw/x_2026.01.01-12h00m00s_a_b_second.raw",

@@ -58,6 +58,16 @@ def test_a_tof_sample_gets_every_term_but_the_model():
     assert columns["Scan polarity accession"] == "MS:1000130"
 
 
+def test_a_ptr_sample_gets_its_own_ion_source_and_its_model():
+    columns = service._vocabulary_columns("PTR-TOF 8000", "tof", "+", ptr=True)
+    assert list(columns) == COLUMNS
+    assert columns["Instrument model"] == "PTR-TOF 8000"
+    assert columns["Instrument model accession"] == "MS:1003550"
+    assert columns["Ion source"] == "proton transfer reaction"
+    assert columns["Ion source accession"] == "MS:1003248"
+    assert columns["Mass analyser accession"] == "MS:1000084"
+
+
 def test_the_model_is_written_as_its_psi_ms_name_not_the_readers():
     """The name cell is the term's, so it always matches its accession."""
     columns = service._vocabulary_columns("Orbitrap XL", "orbi", "+")

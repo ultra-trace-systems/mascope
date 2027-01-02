@@ -383,6 +383,11 @@ memory. A five-cycle copy of file B compresses to about 530 kB
   an instrument of Ionicon's whose TofDaq files were registered then stays TOFWERK's.
 * **The model is `InstSubType`** where an IoniTOF file has it and it names one (MAS-1604). Files
   A and B have none, so what it holds is to be checked on untouched files (MAS-1618).
+* **The exports state a PTR ion source** (`MS:1003248`) for an Ionicon file whose
+  `acquisition_params` were read and list at most one reagent, H3O+ or one without a name
+  (`ionized_by_ptr` in `registry.py`): PSI-MS defines the term as proton transfer from H3O+. Any
+  other keeps chemical ionization, which is true of them all. So does a TofDaq-written PTR file,
+  whose `acquisition_params` are empty until MAS-1963 reads its reagent.
 * **No PTR concepts.** There is no H3O+ mode or reagent profile; the hydronium cluster series
   is listed only as air cations in `libraries/tools/src/mascope_tools/composition/reagents.py`.
   Nothing reads drift-tube conditions, transmission or primary-ion normalisation, and TOF
