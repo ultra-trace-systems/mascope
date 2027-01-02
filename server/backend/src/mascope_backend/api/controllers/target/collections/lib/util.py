@@ -16,12 +16,14 @@ from mascope_backend.api.models.target.collections.target_collection_pydantic_mo
 )
 from mascope_backend.api.new.ionization.modes.versions import (
     held_by_earlier_versions,
+    lineage,
     still_held,
 )
 from mascope_backend.db import (
     Dataset,
     IonizationMode,
     SampleBatch,
+    SampleItem,
     TargetCollection,
     async_session,
 )
@@ -266,4 +268,50 @@ async def validate_scope_change(
             user_message=msg,
             tech_message=msg,
             status_code=409,
+        )
+
+
+async def calibrated_batch_ids(target_collection_id: str) -> set[str]:
+    """The batches whose files a mode calibrates on this collection.
+
+    The batches holding samples under any version of a mode whose current
+    version names the collection its calibration collection. A sample an
+    earlier version left on its version moves onto the current one when it is
+    re-processed, so it is calibrated on this collection then too, as the
+    ionization mode edit reads it (``api/new/ionization/modes/service.py``).
+    A mode whose current version calibrates on another collection is not
+    counted: its batches were flagged when the mode was pointed away.
+
+    :param target_collection_id: The collection.
+    :return: The batch ids, empty when no mode calibrates on it.
+    """
+    async with async_session() as session:
+        mode_ids = (
+            (
+                await session.execute(
+                    select(IonizationMode.ionization_mode_id).where(
+                        IonizationMode.calibration_collection_id
+                        == target_collection_id,
+                        IonizationMode.is_active.is_(True),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        versions = set()
+        for mode_id in mode_ids:
+            versions.update(await lineage(session, mode_id))
+        if not versions:
+            return set()
+        return set(
+            (
+                await session.execute(
+                    select(SampleItem.sample_batch_id)
+                    .where(SampleItem.ionization_mode_id.in_(versions))
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
         )
