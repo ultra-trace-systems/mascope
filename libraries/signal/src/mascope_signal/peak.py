@@ -1294,6 +1294,7 @@ def compute_peaks(
     per_stream: bool | None = None,
     before_write: Callable[[], None] | None = None,
     write_if: Callable[[int], bool] | None = None,
+    on_failure: Callable[[Exception], None] | None = None,
 ) -> bool:
     """Compute peaks for a sample file.
 
@@ -1324,6 +1325,17 @@ def compute_peaks(
         file's store as it is when a detection finds nothing in it. It runs
         in the calling thread, under the file's detection lock.
     :type write_if: Callable[[int], bool] | None
+    :param on_failure: Called with the error when ``before_write``, or
+        anything up to the end of the store's write, fails: what has to put
+        back what ``before_write`` changed. The file has the store and the
+        recorded decision it had by then, but for a file with no store,
+        which keeps the new decision. It runs in the calling thread, still
+        under the file's detection lock, so no other detection or m/z
+        calibration of the file comes between the failure and its end; it
+        may not take that lock itself. The error propagates after it, or
+        what it raises does. Not called for a failure before
+        ``before_write``, which has changed nothing.
+    :type on_failure: Callable[[Exception], None] | None
     :return: Whether the store was written: False only where ``write_if``
         said not to.
     :rtype: bool
@@ -1347,27 +1359,41 @@ def compute_peaks(
             peak_detector.peak_timeseries.sizes.get("mz", 0)
         ):
             return False
-        if before_write is not None:
-            before_write()
-        props = m_io.read_props(filename)
-        had_store = os.path.exists(
-            m_name.filename_to_zarr_path(filename, "peak_timeseries")
-        )
-        peak_detector.record_decision()
         try:
-            asyncio.run(peak_detector.write_peaks_to_zarr())
-        except Exception:
-            if had_store:
-                # The store the file had is still the one it has
-                # (``mascope_file.io.write_peaks``), so the decision it was
-                # built by stands too: a store and a record that disagree
-                # would have the next rebuild write another store than the
-                # file's samples were made against. A file with no store
-                # keeps the new record, which is the decision its first
-                # store is to be built by (record_decision).
-                _restore_decision(filename, props)
+            if before_write is not None:
+                before_write()
+            _record_and_write(filename, peak_detector)
+        except Exception as error:
+            if on_failure is not None:
+                on_failure(error)
             raise
     return True
+
+
+def _record_and_write(filename: str, peak_detector: BasePeakDetector) -> None:
+    """Record the decision a file's peaks were detected by, and write them.
+
+    :param filename: Filename of the sample file.
+    :param peak_detector: The file's detector, its peaks detected.
+    """
+    props = m_io.read_props(filename)
+    had_store = os.path.exists(
+        m_name.filename_to_zarr_path(filename, "peak_timeseries")
+    )
+    peak_detector.record_decision()
+    try:
+        asyncio.run(peak_detector.write_peaks_to_zarr())
+    except Exception:
+        if had_store:
+            # The store the file had is still the one it has
+            # (``mascope_file.io.write_peaks``), so the decision it was
+            # built by stands too: a store and a record that disagree
+            # would have the next rebuild write another store than the
+            # file's samples were made against. A file with no store
+            # keeps the new record, which is the decision its first
+            # store is to be built by (record_decision).
+            _restore_decision(filename, props)
+        raise
 
 
 def _restore_decision(filename: str, props: dict) -> None:

@@ -22,12 +22,13 @@ import os
 import re
 import shutil
 import threading
+from collections import Counter
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import centroid_acquisition
 import ms2_fixture
@@ -85,8 +86,10 @@ from mascope_backend.db import (
     Workspace,
 )
 from mascope_backend.db.id import gen_id
+from mascope_backend.db.scripts import backfill_ms2_store as backfill
 from mascope_backend.db.scripts import rebuild_stale_peak_stores as rebuild
 from mascope_backend.db.scripts import reconvert_raw_files as script
+from mascope_backend.db.scripts import reflag_orbitrap_weak_peaks as reflag
 from mascope_backend.file_converter import base_processor
 from mascope_backend.file_converter import reconvert as module
 from mascope_signal import ms2_store as m_ms2_store
@@ -1322,36 +1325,52 @@ def _applying(filename: str):
         yield
 
 
+_CALIBRATION = {"mode": "one-point", "par": {"calibration_factor": 1.00001}}
+
+
+def _calibrate(filename: str) -> None:
+    with _applying(filename):
+        m_io.update_props(
+            filename, {"mz_calibration": _CALIBRATION, "range": [41.5, 499.5]}
+        )
+
+
+#: What a reflag records of a file, whenever it does.
+_REFLAGGED = {**reflag._record_of("unchanged"), "at": ANY}
+
+
 @pytest.mark.asyncio
-async def test_a_calibration_applied_during_the_put_back_stays(
-    acquisition, stored, change_row, monkeypatch
+@pytest.mark.parametrize(
+    ("write", "written"),
+    [
+        (_calibrate, {"mz_calibration": _CALIBRATION, "range": [41.5, 499.5]}),
+        (
+            lambda filename: reflag._record(filename, "unchanged"),
+            {reflag.RECORD_FIELD: _REFLAGGED},
+        ),
+    ],
+    ids=["an m/z calibration", "a weak-peak reflag"],
+)
+async def test_props_written_during_the_put_back_stay(
+    acquisition, stored, change_row, monkeypatch, write, written
 ):
-    """One that waited for the detection lock takes it as the detection
-    fails. It may not come between the put-back's read of the props and its
-    write, which would lose it."""
+    """By one that waits for the detection lock. It may not come between the
+    put-back's read of the props and its write, which would lose it."""
     await _misread(acquisition, stored, change_row)
     filename = acquisition.filename
-    calibration = {"mode": "one-point", "par": {"calibration_factor": 1.00001}}
     put_back, read_props = module._Change._put_back_files, m_io.read_props
+    writing = threading.Thread(target=write, args=(filename,), daemon=True)
 
-    def apply():
-        with _applying(filename):
-            m_io.update_props(
-                filename, {"mz_calibration": calibration, "range": [41.5, 499.5]}
-            )
-
-    applying = threading.Thread(target=apply, daemon=True)
-
-    def read_then_applied(name):
+    def read_then_written(name):
         props = read_props(name)
-        if applying.ident is None:
-            applying.start()
+        if writing.ident is None:
+            writing.start()
             # It is done at once, unless it has to wait for the lock
-            applying.join(0.5)
+            writing.join(0.5)
         return props
 
     def put_back_files(self, before):
-        monkeypatch.setattr(m_io, "read_props", read_then_applied)
+        monkeypatch.setattr(m_io, "read_props", read_then_written)
         try:
             put_back(self, before)
         finally:
@@ -1362,87 +1381,76 @@ async def test_a_calibration_applied_during_the_put_back_stays(
 
     with pytest.raises(OSError, match="broken on purpose"):
         await module.reconvert(stored.file)
-    applying.join(10)
-    assert not applying.is_alive()
+    writing.join(10)
+    assert writing.ident is not None and not writing.is_alive()
 
     props = m_io.read_props(filename)
-    assert props["mz_calibration"] == calibration
-    assert props["range"] == [41.5, 499.5]
+    assert {name: props[name] for name in written} == written
     # What is the conversion's own is put back
     assert props["polarity"] == "+-"
 
 
-#: How long a test waits for another thread [s]. Only a broken one waits it
-#: out.
-_LONG = 30
-
-
-def _overtaken(monkeypatch, detect):
-    """Have another detection of the file overtake a conversion that fails.
-
-    It waits for the detection lock while the conversion takes its steps. The
-    write of the store then fails, and the other detection has the lock
-    before anything is put back.
+def _overtaking(monkeypatch, detect):
+    """Have another detection of the file wait for the detection lock while a
+    conversion takes its steps and then fails, and be given every chance to
+    come before the rows are put back.
 
     :param detect: Makes the other detection, to await.
-    :return: The other detection, once it is begun, and what is set once the
-        conversion has put everything back.
+    :return: The other detection, once it is begun.
     """
-    others, has_lock, put_back_ended = [], threading.Event(), threading.Event()
-    make, put_back = module._Change.make, module._Change.put_back
-    get_peak_detector, write_peaks = m_peak.get_peak_detector, m_io.write_peaks
+    others, ended = [], threading.Event()
+    make, put_back_rows = module._Change.make, module._Change._put_back_rows
+    write_peaks = m_io.write_peaks
+
+    async def other():
+        try:
+            await detect()
+        finally:
+            ended.set()
 
     async def make_beside_the_other(self):
-        others.append(asyncio.ensure_future(detect()))
+        others.append(asyncio.ensure_future(other()))
         await make(self)
-
-    def detector(*args, **kwargs):
-        # The first thing a detection does under the lock
-        if others:
-            has_lock.set()
-        return get_peak_detector(*args, **kwargs)
 
     async def fails_once(*args, **kwargs):
         monkeypatch.setattr(m_io, "write_peaks", write_peaks)
         raise OSError("broken on purpose")
 
-    async def put_back_after_the_other_began(self, error):
-        assert await asyncio.to_thread(has_lock.wait, _LONG)
-        try:
-            await put_back(self, error)
-        finally:
-            put_back_ended.set()
+    async def rows_put_back_late(self, before):
+        # Were the lock let go already, the other would end meanwhile
+        assert not await asyncio.to_thread(ended.wait, 3)
+        await put_back_rows(self, before)
 
     monkeypatch.setattr(module._Change, "make", make_beside_the_other)
-    monkeypatch.setattr(module._Change, "put_back", put_back_after_the_other_began)
-    monkeypatch.setattr(m_peak, "get_peak_detector", detector)
+    monkeypatch.setattr(module._Change, "_put_back_rows", rows_put_back_late)
     monkeypatch.setattr(m_io, "write_peaks", fails_once)
-    return others, put_back_ended
+    return others
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("acquisition", ["ms2"], indirect=True)
-async def test_a_put_back_does_not_wait_for_another_detection(
+async def test_a_waiting_detection_begins_once_everything_is_put_back(
     acquisition, stored, rows_of, monkeypatch
 ):
-    """Nor undo it. A rebuild of the file's store takes the detection lock as
-    the conversion fails, and its resets follow the put-back. After it, the
-    old matches would be back beside the new peaks, their batches at
-    ``ready``, and the old record of the MS2 store beside the new one."""
+    """It ends with its own matches, here none yet, and no old ones. Let in
+    before, the old matches would come back beside the new peaks, their
+    batches at ``ready``, and the old record of the MS2 store beside the new
+    one."""
     filename = acquisition.filename
     earlier = {**m_io.read_props(filename)["ms2_store"], "reader": "earlier"}
     m_io.update_props(filename, {"ms2_store": earlier})
+    before = await rows_of(stored)
+    old_ids = set(_peak_ids(filename))
     functions = await read_instrument_functions(filename=filename)
-    put_back_first = []
+    found = []
 
     async def resets():
-        # A real file's detection takes longer than the put-back
-        put_back_first.append(await asyncio.to_thread(put_back_ended.wait, _LONG))
+        found.append((await rows_of(stored), m_io.read_props(filename)["ms2_store"]))
         assert await rebuild._refresh_ms2(stored.file, filename)
         await rebuild._queue_rematch(sorted(stored.items))
         await rebuild._remove_matches(list(stored.items.values()))
 
-    others, put_back_ended = _overtaken(
+    others = _overtaking(
         monkeypatch, lambda: rebuild._detect_and_write(filename, functions, resets)
     )
 
@@ -1450,7 +1458,16 @@ async def test_a_put_back_does_not_wait_for_another_detection(
         await module.reconvert(stored.file)
     await others[0]
 
-    assert put_back_first == [True]
+    # It found the file as it was before the conversion, but for the claim,
+    # which the conversion gives back last
+    ((rows, record),) = found
+    assert (rows.matches, rows.statuses, rows.tics, rows.groups) == (
+        before.matches,
+        before.statuses,
+        before.tics,
+        before.groups,
+    )
+    assert record == earlier
     after = await rows_of(stored)
     assert after.matches == [[], [], [], [], []]
     assert after.statuses == {
@@ -1461,44 +1478,34 @@ async def test_a_put_back_does_not_wait_for_another_detection(
     assert (
         m_io.read_props(filename)["ms2_store"] == acquisition.fresh.stored["ms2_store"]
     )
+    assert not old_ids & set(_peak_ids(filename))
+
+
+def _peak_ids(filename: str) -> list[str]:
+    return m_io.load_array(filename, "peak_timeseries").peak_id.values.tolist()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("acquisition", ["two ranges"], indirect=True)
 @pytest.mark.parametrize("had_store", [True, False])
-async def test_the_decision_of_another_detection_stays(
+async def test_the_decision_of_a_waiting_detection_stays(
     acquisition, stored, monkeypatch, had_store
 ):
-    """Another detection, by another decision than the file's, takes the lock
-    as the conversion fails. The record stays the one its store is built by,
-    whether it has written that store before the put-back or is about to."""
+    """Another detection, by another decision than the file's, waits for the
+    lock as the conversion fails. The record is the one its store is built
+    by, whether or not the file had a store before."""
     filename = acquisition.filename
     functions = await read_instrument_functions(filename=filename)
     assert m_io.read_props(filename)[PER_STREAM_PROP] is True
-    monkeypatch.setattr(module, "composites_scan_streams", lambda: False)
     if not had_store:
         m_io.remove_path(m_name.filename_to_zarr_path(filename, "peak_timeseries"))
-    put_back_files = module._Change._put_back_files
 
-    async def detect():
-        # It writes the store once the put-back had time to come first
-        await asyncio.to_thread(
-            m_peak.compute_peaks,
-            filename,
-            functions,
-            per_stream=False,
-            before_write=lambda: put_back_ended.wait(0 if had_store else 1),
-        )
-        written.set()
-
-    def put_back_files_late(self, before):
-        if had_store:
-            assert written.wait(_LONG)
-        put_back_files(self, before)
-
-    written = threading.Event()
-    others, put_back_ended = _overtaken(monkeypatch, detect)
-    monkeypatch.setattr(module._Change, "_put_back_files", put_back_files_late)
+    others = _overtaking(
+        monkeypatch,
+        lambda: asyncio.to_thread(
+            m_peak.compute_peaks, filename, functions, per_stream=False
+        ),
+    )
 
     with pytest.raises(OSError, match="broken on purpose"):
         await module.reconvert(stored.file)
@@ -1509,42 +1516,162 @@ async def test_the_decision_of_another_detection_stays(
 
 
 @pytest.mark.asyncio
-async def test_the_rows_do_not_wait_for_the_files_to_be_put_back(
-    acquisition, stored, rows_of, monkeypatch
+@pytest.mark.parametrize("outcome", [module.PEAKS, module.BLANK])
+@pytest.mark.parametrize("broken", ["the last step", "the write"])
+async def test_everything_is_put_back_under_the_detection_lock(
+    acquisition, stored, rows_of, change_row, monkeypatch, held, outcome, broken
 ):
-    """An m/z calibration that waited for the detection is applied first, and
-    the props wait for it. The matches and the statuses are back meanwhile."""
-    filename = acquisition.filename
+    """That of a detection, and that an empty store is written under, when
+    the write fails or a step before it does."""
+    if outcome == module.BLANK:
+        await _make_blank(acquisition, stored, change_row)
+    await _misread(acquisition, stored, change_row)
     before = await rows_of(stored)
-    applying, rows_back = threading.Event(), threading.Event()
-    rows_back_first = []
-    put_back, put_back_rows = module._Change.put_back, module._Change._put_back_rows
+    props = m_io.read_props(acquisition.filename)
+    detection = m_io.peak_detection_lock_path(acquisition.filename)
+    under_lock = []
+    put_back = module._Change.put_back
 
-    def apply():
-        with _applying(filename):
-            applying.set()
-            rows_back_first.append(rows_back.wait(_LONG))
-
-    async def put_back_during_the_apply(self, error):
-        thread.start()
-        assert await asyncio.to_thread(applying.wait, _LONG)
+    async def recorded(self, error):
+        under_lock.append(detection in held)
         await put_back(self, error)
+        under_lock.append(detection in held)
 
-    async def rows_put_back(self, before):
-        await put_back_rows(self, before)
-        rows_back.set()
+    def too_few(filename):
+        raise InsufficientPeaksError("too few")
 
-    thread = threading.Thread(target=apply, daemon=True)
-    monkeypatch.setattr(m_io, "write_peaks", _fails)
-    monkeypatch.setattr(module._Change, "put_back", put_back_during_the_apply)
-    monkeypatch.setattr(module._Change, "_put_back_rows", rows_put_back)
+    monkeypatch.setattr(module, "fit_raw_instrument_config", too_few)
+    monkeypatch.setattr(module._Change, "put_back", recorded)
+    if broken == "the write":
+        monkeypatch.setattr(m_io, "write_peaks", _fails)
+    else:
+        removed = _then_fails(rebuild._remove_matches)
+        monkeypatch.setattr(rebuild, "_remove_matches", removed)
 
     with pytest.raises(OSError, match="broken on purpose"):
         await module.reconvert(stored.file)
-    thread.join(10)
 
-    assert rows_back_first == [True]
+    assert under_lock == [True, True]
     assert await rows_of(stored) == before
+    assert m_io.read_props(acquisition.filename) == props
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acquisition", ["ms2"], indirect=True)
+@pytest.mark.parametrize(
+    "step",
+    ["_refresh_tic", "_refresh_ms2", "_queue_rematch", "_remove_matches", None],
+)
+async def test_a_rebuild_that_fails_puts_everything_back_too(
+    acquisition, stored, rows_of, async_session_factory, monkeypatch, held, step
+):
+    """``rebuild_stale_peak_stores``, under the detection lock as well: a
+    step broken once it has done what it does, or the write (None)."""
+    filename = acquisition.filename
+    (acquisition.path / "ms2.zarr" / "earlier").write_text("an earlier reader's")
+    m_io.update_props(
+        filename,
+        {"ms2_store": {**m_io.read_props(filename)["ms2_store"], "reader": "earlier"}},
+    )
+    async with async_session_factory() as session:
+        await session.execute(
+            update(Ms2Group)
+            .where(Ms2Group.sample_file_id == stored.file)
+            .values(scan_count=999)
+        )
+        await session.commit()
+    before = await rows_of(stored)
+    left_out = ("sum_signal", *(f"{name}.lock" for name in _LOCKS))
+    files = _files_of(acquisition.path, *left_out)
+    under_lock = []
+    put_back = module.PutBack.put_back
+
+    async def recorded(self, error):
+        await put_back(self, error)
+        under_lock.append(m_io.peak_detection_lock_path(filename) in held)
+
+    monkeypatch.setattr(module.PutBack, "put_back", recorded)
+    if step is None:
+        monkeypatch.setattr(m_io, "write_peaks", _fails)
+    else:
+        monkeypatch.setattr(rebuild, step, _then_fails(getattr(rebuild, step)))
+
+    outcome = await rebuild.rebuild_all(
+        [_stale(stored, filename)], rebuild._steps(False)
+    )
+
+    assert outcome.failed == [filename]
+    # The run's totals leave out what was put back
+    assert outcome.counts == Counter({"failed": 1})
+    assert under_lock == [True]
+    assert await rows_of(stored) == before
+    left = _files_of(acquisition.path, *left_out)
+    assert json.loads(left.pop(".props")) == json.loads(files.pop(".props"))
+    assert left == files
+
+
+_LOCKS = ("detection", "ms2", "peak_timeseries", "mz_calibration")
+
+
+def _stale(stored, filename: str) -> dict:
+    """The file as the rebuild's survey finds it."""
+    return {
+        "sample_file_id": stored.file,
+        "filename": filename,
+        "instrument": "KORBI2",
+        "stored": 8,
+        "reads": 7,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acquisition", ["ms2"], indirect=True)
+async def test_a_rebuild_that_works_puts_nothing_back(acquisition, stored, rows_of):
+    filename = acquisition.filename
+
+    outcome = await rebuild.rebuild_all(
+        [_stale(stored, filename)], rebuild._steps(False)
+    )
+
+    assert outcome.failed == []
+    assert (await rows_of(stored)).matches == [[], [], [], [], []]
+    assert not list(acquisition.path.glob("*.kept"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acquisition", ["ms2"], indirect=True)
+async def test_an_ms2_backfill_leaves_a_file_that_is_being_converted(
+    acquisition, stored, monkeypatch
+):
+    """And names it. The next run, after the conversion, writes what is
+    missing: nothing here, as the conversion wrote the store."""
+    filename = acquisition.filename
+    m_ms2_store.remove_ms2_store(filename)
+    started, go_on = asyncio.Event(), asyncio.Event()
+    write = module._write_store
+
+    async def held(*args):
+        started.set()
+        await go_on.wait()
+        await write(*args)
+
+    monkeypatch.setattr(module, "_write_store", held)
+    conversion = asyncio.ensure_future(module.reconvert(stored.file))
+    await started.wait()
+    try:
+        with captured_logs("INFO") as records:
+            _, written = await backfill.backfill("run", pause=0)
+        assert not (acquisition.path / "ms2.zarr").exists()
+        assert not m_io.read_props(filename)["ms2_store"]
+    finally:
+        go_on.set()
+        await conversion
+
+    assert written == {"claimed": 1}
+    assert any(f"{filename}: left, as it is" in r["message"] for r in records)
+    assert (acquisition.path / "ms2.zarr").exists()
+    _, written = await backfill.backfill("run", pause=0)
+    assert written == {}
 
 
 @pytest.mark.asyncio
@@ -1580,10 +1707,14 @@ async def test_a_batch_that_was_processing_is_left_to_rematch(
 def _steps_then(write_store, then):
     """The steps before the write, and ``then`` in place of the write."""
 
-    async def stand_in(filename, outcome, functions, before_write):
+    async def stand_in(filename, outcome, functions, before_write, on_failure):
         assert write_store is not None
-        await before_write()
-        await then()
+        try:
+            await before_write()
+            await then()
+        except Exception as error:
+            await on_failure(error)
+            raise
 
     return stand_in
 

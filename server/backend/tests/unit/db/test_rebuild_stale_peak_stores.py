@@ -9,6 +9,7 @@ scripted acquisition, are in
 
 import asyncio
 import threading
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from test_utils import captured_logs
@@ -229,7 +230,7 @@ class _Recorder:
         self._step("ms2")
         return filename == "second"
 
-    async def rebuild(self, filename, before_write):
+    async def rebuild(self, filename, before_write, on_failure=None):
         """Detects, then awaits ``before_write``, then writes, as the
         script's rebuild does; a file in ``fail`` fails its detection."""
         self.calls.append(("detect", filename))
@@ -358,7 +359,7 @@ class _Threaded(_Recorder):
         self.detecting = threading.Event()
         self.go_on = threading.Event()
 
-    async def rebuild(self, filename, before_write):
+    async def rebuild(self, filename, before_write, on_failure=None):
         self.calls.append(("detect", filename))
 
         def detect():
@@ -471,12 +472,14 @@ def test_a_file_whose_detection_fails_keeps_its_batches_and_matches():
 @pytest.mark.parametrize("step", ["tic", "ms2", "queue", "remove"])
 def test_a_step_before_the_write_that_fails_leaves_the_store_unwritten(step):
     """A file whose reset fails partway is not written over: it stays stale,
-    and the next run does every step again."""
+    and the next run does every step again. What was put back is not counted
+    as read or written again."""
     recorder = _Recorder(fail_at=step)
 
     outcome = asyncio.run(script.rebuild_all(STALE[:1], recorder.steps()))
 
     assert ("rebuild", "first") not in recorder.calls
+    assert outcome.counts["tic_items"] == 0
     assert outcome.failed == ["first"]
     assert outcome.counts["failed"] == 1
     assert outcome.counts["rebuilt"] == 0
@@ -639,11 +642,17 @@ def _run(
     monkeypatch.setattr(script, "_release", recorder.release)
     rebuilt = set(current)
 
-    async def rebuild(filename, before_write):
+    async def rebuild(filename, before_write, on_failure=None):
         await recorder.rebuild(filename, before_write)
         rebuilt.add(filename)
 
     monkeypatch.setattr(script, "_rebuild", rebuild)
+    # What puts a file back reads the database and the filestore
+    monkeypatch.setattr(
+        script,
+        "_put_back",
+        lambda *_: Mock(record=AsyncMock(), put_back=AsyncMock(), settle=AsyncMock()),
+    )
 
     def check(filename):
         if filename in rebuilt:

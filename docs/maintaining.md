@@ -2972,13 +2972,12 @@ mascope prod db script run rebuild_stale_peak_stores
 - **A file whose detection fails keeps its batches and its matches.** One
   with no instrument configuration, or whose peaks cannot be detected, fails
   before anything of it is reset, so a run that fails on it again changes
-  nothing of it. One that fails in reading its TIC or MS2 store again keeps
-  them too, as those reads come before the reset; its TIC or its MS2 store
-  may already have been written again. A file that fails in setting its
-  batches to **rematch**, in removing its matches or in writing its store
-  may have been reset first. A store that is written but still stale has had
-  its batches set to **rematch** and its matches removed, on every run that
-  rebuilds it.
+  nothing of it. One that fails later, up to the write of its store, gets
+  back what the run had changed: its TIC, its MS2 store, its matches and its
+  batches' status. A batch that was being processed stays at **rematch**. A
+  *Detect peaks* of the same file waits until that is done. A store that is
+  written but still stale has had its batches set to **rematch** and its
+  matches removed, on every run that rebuilds it.
 - **A file being processed is skipped.** A run takes the file's processing
   claim while it rebuilds it, as **Re-process** and the pipeline do: the
   file shows as queued in Raw files meanwhile, and neither starts on it. A
