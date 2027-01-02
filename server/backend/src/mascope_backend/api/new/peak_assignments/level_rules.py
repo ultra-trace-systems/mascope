@@ -67,7 +67,7 @@ reagent isobar of a reagent cluster, which opens it (§6.3).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from mascope_backend.api.new.peak_assignments import level_scale as scale
@@ -264,6 +264,9 @@ class PairFacts:
     :ivar vetoes: The batch's vetoes of the reading.
     :ivar contradicted: The committed reading's own-line tests that refute
         it: ``(test, note)`` per test ``a``, ``b``, ``c``.
+    :ivar missing_lines: Its own lines enough of a batch's files could show
+        that are not in band, by label: no refutation, but no clean test
+        either (``cluster_partner.settle``).
     :ivar plausibility: The reading's stored plausibility, or None.
     :ivar mass_z: The largest absolute mass z over the pair's files, or None.
     :ivar refuted_ladder: What refutes its CF2 ladder, or empty.
@@ -321,6 +324,7 @@ class PairFacts:
     no_window: str = ""
     vetoes: tuple[Veto, ...] = ()
     contradicted: tuple[tuple[str, str], ...] = ()
+    missing_lines: tuple[str, ...] = ()
     plausibility: Optional[float] = None
     mass_z: Optional[float] = None
     refuted_ladder: str = ""
@@ -1378,101 +1382,6 @@ def decide_source(
     }
 
 
-# --- the urea cluster-partner rule ------------------------------------------------
-
-#: The urea cluster's channel, and its covalent X + urea reading's.
-UREA_CLUSTER = "[M+CH4N2O+H]+"
-
-
-@dataclass(frozen=True)
-class PartnerFacts:
-    """What the urea cluster-partner rule reads of a cluster (§7.0, 11.24):
-
-    :ivar partner_level: Its ``[M+H]+`` partner's level without this pair
-        (a), or None where the run has no such partner pair.
-    :ivar r: The pair's r beyond the common trend (b), or None.
-    :ivar spectra: The spectra that r is over.
-    :ivar y_committed: Y = X + urea is committed as ``[M+H]+`` (e).
-    :ivar y_covarying: Y is committed on another adduct, co-varying with the
-        cluster at (b)'s r, bar and spectra (e).
-    """
-
-    partner_level: Optional[str] = None
-    r: Optional[float] = None
-    spectra: int = 0
-    y_committed: bool = False
-    y_covarying: bool = False
-
-
-_PARTNER_LEVELS = frozenset({"2c", "3b", "3c", "4a", "4b"})
-
-
-def settle(
-    facts: PairFacts, partner: PartnerFacts, options: Options = FINAL_RUN
-) -> Optional[Split]:
-    """The urea cluster-partner rule (``cluster_partner``, on in the final
-    run): a urea cluster whose split is open only against its covalent X +
-    urea reading Y is pinned as the cluster where (a) its ``[M+H]+`` partner
-    reads 4b or better without this pair, (b) the two co-vary beyond the
-    common trend at r 0.9 or more over 30 spectra or more, (c) the cluster
-    passes its own tests, (d) no third decomposition is left, and (e) Y has
-    no evidence of its own. None where it does not settle.
-
-    Out of scope: a TOF (no route record reads a positive TOF), a composite
-    profile and ``[M+NH4]+``."""
-    if not options.cluster_partner or facts.tof or not facts.uronium:
-        return None
-    if not same_channel(facts.adduct, UREA_CLUSTER):
-        return None
-    split = pin(facts)
-    if split.pinned or facts.ion_only:
-        return None
-    others = [r for r in split.live if not r.committed]
-    if len(others) != 1 or not _is_mh(others[0].adduct):
-        return None
-    y = others[0]
-    if partner.partner_level not in _PARTNER_LEVELS:
-        return None
-    if partner.r is None or partner.r < options.cluster_partner_min_r:
-        return None
-    if partner.spectra < options.cluster_partner_min_points:
-        return None
-    if facts.vetoes or facts.contradicted:
-        return None
-    if partner.y_committed or partner.y_covarying:
-        return None
-    return Split(
-        True,
-        f"cluster partner: its [M+H]+ partner reads {partner.partner_level} and "
-        f"co-varies beyond the common trend at r {partner.r:.2f} over "
-        f"{partner.spectra} spectra; the covalent reading {y.text} has no "
-        f"evidence of its own",
-        live=tuple(r for r in split.live if r.committed),
-    )
-
-
-def with_partner(
-    facts: PairFacts,
-    level: Level,
-    partner: Optional[PartnerFacts],
-    options: Options = FINAL_RUN,
-    *,
-    series_out: frozenset[str] = frozenset(),
-) -> Level:
-    """A level with the cluster-partner rule applied over it, an overlay on
-    the converged pass: only where the open split is the row's one hold (it
-    reads 4c, split open). The settling pair's route fact counts once: on
-    the settled row it is no fact."""
-    if partner is None or level.level != scale.LEVEL_4C or facts.ion_only:
-        return level
-    settled = settle(facts, partner, options)
-    if settled is None:
-        return level
-    return decide(
-        replace(facts, route=""), options, series_out=series_out, split=settled
-    )
-
-
 __all__ = [
     "FINAL_RUN",
     "RULES_VERSION",
@@ -1481,7 +1390,6 @@ __all__ = [
     "Level",
     "Options",
     "PairFacts",
-    "PartnerFacts",
     "Reading",
     "Split",
     "Universe",
@@ -1493,7 +1401,5 @@ __all__ = [
     "pin",
     "positive_facts",
     "reagent_identity",
-    "settle",
     "setters_of",
-    "with_partner",
 ]

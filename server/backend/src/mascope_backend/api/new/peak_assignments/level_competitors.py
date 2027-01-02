@@ -796,6 +796,20 @@ def own_line_open(
     return _own_line_record(row, space, channel, lambda label: _band(lines.get(label)))
 
 
+def pooled_lines(tests: Mapping[str, Any]) -> tuple[set[str], set[str]]:
+    """A batch peak's own lines, by label: those in band over its files, and
+    those enough of its files could show (``isotope_line_facts.pooled_tests``:
+    ``matched`` and each line's ``tested_at_gate``)."""
+    matched = set((tests.get("matched") or {}).get("lines") or [])
+    enough = tests.get("nmin") or 1
+    tested = {
+        str(line.get("label"))
+        for line in tests.get("lines") or []
+        if (line.get("tested_at_gate") or 0) >= enough
+    }
+    return matched, tested
+
+
 def pooled_own_line_open(
     formula: str,
     space: LevelSpace,
@@ -808,10 +822,9 @@ def pooled_own_line_open(
     alone: :func:`own_line_open`'s rule over the batch's files.
 
     A line is in band where the batch matched it, and testable where enough
-    of the peak's files could show it (``isotope_line_facts.pooled_tests``:
-    ``matched`` and each line's ``tested_at_gate``), as the contract reads a
-    pooled pair's. A batch peak reads its monoisotopic line, so no anchor
-    shift is asked.
+    of the peak's files could show it (:func:`pooled_lines`), as the contract
+    reads a pooled pair's. A batch peak reads its monoisotopic line, so no
+    anchor shift is asked.
 
     :param formula: The consensus neutral.
     :param tests: The batch peak's line tests, with the series line test's
@@ -823,13 +836,7 @@ def pooled_own_line_open(
     """
     if profile not in OWN_LINE_PROFILES:
         return None
-    matched = set((tests.get("matched") or {}).get("lines") or [])
-    enough = tests.get("nmin") or 1
-    tested = {
-        line.get("label")
-        for line in tests.get("lines") or []
-        if (line.get("tested_at_gate") or 0) >= enough
-    }
+    matched, tested = pooled_lines(tests)
 
     def band_of(label: str) -> str:
         if label in matched:

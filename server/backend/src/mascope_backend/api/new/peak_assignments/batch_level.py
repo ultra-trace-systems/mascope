@@ -21,7 +21,7 @@ pair facts, the split over the batch's grid, the line tests over its samples,
 the series line test, the amine facts), then the levels, iterated with the
 series exclusion's anchors to a fixed point (``level_rules.decide_source``),
 then the urea cluster-partner rule over the converged levels
-(``level_rules.with_partner``).
+(``cluster_partner``).
 
 **What the pair reads of its members.** A setter of implausible chemistry
 asked of any member (the mass gate's z past 6 of any of them, a ladder any
@@ -44,7 +44,6 @@ member or per-sample run.
 from __future__ import annotations
 
 import asyncio
-import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -74,6 +73,11 @@ from mascope_backend.api.new.peak_assignments.batch_vetoes import standing_vetoe
 from mascope_backend.api.new.peak_assignments.calibrated_window import (
     standing_calibrated_window_record,
 )
+from mascope_backend.api.new.peak_assignments.cluster_partner import (
+    partner_facts,
+    route_fact_text,
+    with_partner,
+)
 from mascope_backend.api.new.peak_assignments.fluorine_facts import (
     PAIR_FACTS,
     lowconf_fact,
@@ -95,6 +99,7 @@ from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
 )
 from mascope_backend.api.new.peak_assignments.level_competitors import (
     batch_spaces,
+    pooled_lines,
     pooled_own_line_open,
 )
 from mascope_backend.api.new.peak_assignments.level_inputs import (
@@ -108,15 +113,12 @@ from mascope_backend.api.new.peak_assignments.level_inputs import (
 from mascope_backend.api.new.peak_assignments.level_rules import (
     FINAL_RUN,
     RULES_VERSION,
-    UREA_CLUSTER,
     Competitor,
     Level,
     Options,
     PairFacts,
-    PartnerFacts,
     Veto,
     decide_source,
-    with_partner,
 )
 from mascope_backend.api.new.peak_assignments.peak_facts import PEAK_FACTS
 from mascope_backend.api.new.peak_assignments.peak_facts import SPLIT as SPLIT_FACT
@@ -137,7 +139,7 @@ from mascope_backend.db import (
 )
 from mascope_tools.composition.decompositions import is_ion_only, same_channel
 from mascope_tools.composition.level_space import LevelSpace
-from mascope_tools.composition.route_fact import common_trend_residuals, route_r
+from mascope_tools.composition.route_fact import common_trend_residuals
 from mascope_tools.composition.utils import parse_composition
 
 
@@ -587,6 +589,13 @@ def _contradicted(tests: dict) -> tuple[tuple[str, str], ...]:
     return tuple(found)
 
 
+def _missing_lines(pooled: dict) -> tuple[str, ...]:
+    """A batch peak's own lines enough of its files could show that
+    are not in band."""
+    matched, tested = pooled_lines(_own_tests(pooled))
+    return tuple(sorted(tested - matched))
+
+
 def _competitors(
     window: dict, tests: dict
 ) -> tuple[tuple[Competitor, ...], dict[str, str]]:
@@ -644,6 +653,15 @@ def _name(entry: dict) -> str:
     return str(entry.get("ion") or "?")
 
 
+def _own_tests(pooled: dict) -> dict:
+    """An Orbitrap batch peak's own-line tests: the series line test, where it
+    was read, replaces the vote's matched lines (§5.3); which lines could be
+    tested stays the vote's."""
+    tests = pooled.get(ISOTOPE_LINES) or {}
+    series = pooled.get(SERIES_LINES) or {}
+    return {**tests, "matched": series.get("matched")} if series.get("read") else tests
+
+
 def _split_of(
     neutral: str, split: dict, pooled: dict, tof_set: dict, ctx: BatchContext, mode: Any
 ) -> dict:
@@ -656,17 +674,11 @@ def _split_of(
     if spaces is not None:
         space = split_space(neutral, spaces)
         if (ctx.instrument or {}).get("class") == "orbitrap":
-            tests = pooled.get(ISOTOPE_LINES) or {}
-            series = pooled.get(SERIES_LINES) or {}
-            if series.get("read"):
-                # It replaces the vote's matched lines (§5.3); which lines
-                # could be tested stays the vote's.
-                tests = {**tests, "matched": series.get("matched")}
             own_line = pooled_own_line_open(
                 neutral,
                 space,
                 split.get("channel"),
-                tests,
+                _own_tests(pooled),
                 profile=(split.get("space") or {}).get("profile"),
             )
             space = split_space(neutral, spaces, own_line)
@@ -725,34 +737,11 @@ def _rule_c(served: Optional[dict], neutral: str) -> tuple[str, Optional[bool]]:
     )
 
 
-def _route(record: Optional[dict]) -> str:
-    """The route fact (§8), where it holds: two routes co-varying above the
-    run's bar."""
-    if not isinstance(record, dict) or not record.get("fact"):
-        return ""
-    best = max(
-        (
-            r
-            for r in record.get("routes") or []
-            if isinstance(r, dict) and r.get("clears")
-        ),
-        key=lambda r: r.get("r") or 0.0,
-        default=None,
-    )
-    if best is None:
-        return "two routes co-vary above the run's bar"
-    return (
-        f"two routes co-vary above the run's bar: {best.get('adduct')} and "
-        f"{best.get('partner_adduct')} at r {best.get('r'):.2f} over "
-        f"{best.get('n_spectra')} spectra (bar {best.get('bar')})"
-    )
-
-
 def _two_routes(record: Optional[dict], members: frozenset[str]) -> bool:
     """Whether two of the reagent's own routes see the reading: an anchor's
     route tag (§5.4). The other route's ion is one the pass does not reject
     (``members``): a refuted or ceiling-held pair makes no route. A formate
-    alias takes the route fact away (:func:`_route`), not this tag: the
+    alias takes the route fact away (:func:`route_fact_text`), not this tag: the
     contract's alias list for it is empty while the side channels are locked.
     """
     return any(
@@ -819,6 +808,7 @@ def batch_pair(
         no_window=_no_window(ctx, window, anchor.ionization_mode_id),
         vetoes=_vetoes(served),
         contradicted=_contradicted(tests),
+        missing_lines=_missing_lines(pooled),
         plausibility=next(
             (m.plausibility for m in members if m.plausibility is not None), None
         ),
@@ -845,7 +835,7 @@ def batch_pair(
         c13_exact=exact,
         rule_c=rule_c,
         rule_c_exact=rule_c_exact,
-        route=_route(standing_route_fact_record(anchor)),
+        route=route_fact_text(standing_route_fact_record(anchor)),
         structures=structures if isinstance(structures, int) else None,
         universe=universe_of(member_facts.get("name_universe")),
         n_files=len({m.sample_item_id for m in members}),
@@ -1012,76 +1002,6 @@ def series_out(
     return frozenset(out)
 
 
-# --- the urea cluster-partner rule ------------------------------------------------
-
-
-def _y_of(neutral: str) -> Optional[str]:
-    """Y = X + urea, the covalent reading of a urea cluster of X."""
-    counts = _counts(neutral)
-    if not counts:
-        return None
-    for element, n in {"C": 1, "H": 4, "N": 2, "O": 1}.items():
-        counts[element] = counts.get(element, 0) + n
-    return "".join(
-        f"{e}{counts[e] if counts[e] != 1 else ''}"
-        for e in ("C", "H", *sorted(set(counts) - {"C", "H"}))
-        if counts.get(e)
-    )
-
-
-def partner_facts(
-    index: int,
-    pairs: Sequence[PairFacts],
-    levels: Sequence[Level],
-    traces: Mapping[tuple[str, str], Mapping[str, float]],
-    route: Optional[dict],
-    options: Options = FINAL_RUN,
-) -> Optional[PartnerFacts]:
-    """What the urea cluster-partner rule reads of a cluster pair: (a) its
-    ``[M+H]+`` partner's level, (b) the route record's r of the pair, (e) Y
-    committed as ``[M+H]+``, and Y committed on another adduct co-varying
-    with the cluster at (b)'s bar, the r computed from the traces the route
-    record reads with its own r; None for a pair the rule does not read."""
-    pair = pairs[index]
-    if not pair.uronium or pair.tof or not same_channel(pair.adduct, UREA_CLUSTER):
-        return None
-    partner_level = None
-    for other, level in zip(pairs, levels):
-        if other.neutral == pair.neutral and same_channel(other.adduct, "[M+H]+"):
-            partner_level = level.level
-    r, spectra = None, 0
-    for entry in (route or {}).get("routes") or []:
-        if isinstance(entry, dict) and same_channel(
-            str(entry.get("partner_adduct") or ""), "[M+H]+"
-        ):
-            r, spectra = entry.get("r"), int(entry.get("n_spectra") or 0)
-    y = _y_of(pair.neutral)
-    y_mh = any(
-        other.neutral == y and same_channel(other.adduct, "[M+H]+") for other in pairs
-    )
-    y_covarying = False
-    if y is not None:
-        residuals = common_trend_residuals(traces)
-        for other in pairs:
-            if other.neutral != y or same_channel(other.adduct, "[M+H]+"):
-                continue
-            found = route_r(
-                residuals,
-                (pair.neutral, pair.adduct),
-                (other.neutral, other.adduct),
-                min_spectra=options.cluster_partner_min_points,
-            )
-            if found.r is not None and found.r >= options.cluster_partner_min_r:
-                y_covarying = True
-    return PartnerFacts(
-        partner_level=partner_level,
-        r=r if isinstance(r, (int, float)) and math.isfinite(r) else None,
-        spectra=spectra,
-        y_committed=y_mh,
-        y_covarying=y_covarying,
-    )
-
-
 def _traces(
     anchors: Sequence[Any],
     pairs: Mapping[str, PairFacts],
@@ -1187,10 +1107,22 @@ def read_levels(
         series=series,
     )
     series_by = {int(k): frozenset(v) for k, v in passes["series_out"].items()}
-    traces = _traces(anchors, dict(zip(ids, pairs)), members)
+    residuals = (
+        common_trend_residuals(_traces(anchors, dict(zip(ids, pairs)), members))
+        if ctx.uronium
+        else {}
+    )
     final = []
     for k, (pair, level) in enumerate(zip(pairs, levels)):
-        partner = partner_facts(k, pairs, levels, traces, routes[k], options)
+        partner = partner_facts(
+            k,
+            pairs,
+            levels,
+            residuals,
+            routes[k],
+            options,
+            anchors=frozenset(passes["anchors"]),
+        )
         final.append(
             with_partner(
                 pair, level, partner, options, series_out=series_by.get(k, frozenset())

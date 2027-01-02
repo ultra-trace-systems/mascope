@@ -21,12 +21,10 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     hand_level,
 )
 from mascope_backend.api.new.peak_assignments.level_rules import (
-    FINAL_RUN,
     AmineCall,
     Competitor,
     Options,
     PairFacts,
-    PartnerFacts,
     Reading,
     Universe,
     Veto,
@@ -35,7 +33,6 @@ from mascope_backend.api.new.peak_assignments.level_rules import (
     pin,
     reagent_identity,
     setters_of,
-    with_partner,
 )
 from mascope_tools.composition.heuristic_filter import polyhalide_cluster
 
@@ -870,73 +867,6 @@ def test_an_ion_only_pair_anchors_nothing():
     assert levels[0].level == scale.LEVEL_4C
     assert levels[1].level == scale.LEVEL_5A
     assert 0 not in record["anchors"]
-
-
-# --- the urea cluster-partner rule --------------------------------------------------
-
-CLUSTER = Reading("C5H8O3", "[M+CH4N2O+H]+", committed=True)
-COVALENT = Reading("C6H12N2O4", "[M+H]+")
-SETTLES = PartnerFacts(partner_level="4b", r=0.95, spectra=40)
-
-
-def cluster(**changes) -> PairFacts:
-    return pair(
-        neutral="C5H8O3",
-        adduct="[M+CH4N2O+H]+",
-        ion="C6H13N2O4",
-        polarity="positive",
-        uronium=True,
-        readings=(CLUSTER, COVALENT),
-        **changes,
-    )
-
-
-def test_the_cluster_partner_rule_pins_a_urea_cluster_open_only_against_x_plus_urea():
-    facts = cluster()
-    level = decide(facts)
-    assert level.level == scale.LEVEL_4C
-    settled = with_partner(facts, level, SETTLES)
-    assert settled.level == scale.LEVEL_4B
-    assert settled.split.how.startswith("cluster partner")
-
-
-@pytest.mark.parametrize(
-    "partner",
-    [
-        replace(SETTLES, partner_level="4c"),
-        replace(SETTLES, partner_level=None),
-        replace(SETTLES, r=0.85),
-        replace(SETTLES, spectra=29),
-        replace(SETTLES, y_committed=True),
-        replace(SETTLES, y_covarying=True),
-    ],
-)
-def test_the_cluster_partner_rule_settles_nothing_without_each_condition(partner):
-    facts = cluster()
-    level = decide(facts)
-    assert with_partner(facts, level, partner).level == scale.LEVEL_4C
-
-
-def test_the_cluster_partner_rule_needs_no_third_decomposition():
-    third = Reading("C4H8N2O2", "[M+NH4]+")
-    facts = replace(cluster(), readings=(CLUSTER, COVALENT, third))
-    level = decide(facts)
-    assert with_partner(facts, level, SETTLES).level == scale.LEVEL_4C
-
-
-def test_the_settling_pairs_route_fact_counts_once():
-    facts = cluster(route="the [M+H]+ and the urea cluster co-vary")
-    level = decide(facts)
-    settled = with_partner(facts, level, SETTLES)
-    assert settled.level == scale.LEVEL_4B
-
-
-def test_the_cluster_partner_rule_is_off_where_the_option_is():
-    facts = cluster()
-    level = decide(facts)
-    off = Options(cluster_partner=False)
-    assert with_partner(facts, level, SETTLES, off).level == scale.LEVEL_4C
-    assert FINAL_RUN.cluster_partner
 
 
 def test_the_ledgers_level_filter_takes_every_code_and_bucket():

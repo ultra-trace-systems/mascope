@@ -1903,8 +1903,9 @@ flowchart TD
   and formic acid do.
 - **Urea clusters.** In a uronium batch, a urea cluster is also a molecule with one more
   urea. It is settled as the cluster where the same compound's `[M+H]+` peak reads 4b or
-  better and co-varies with it (r 0.9 or more over 30 samples or more), and nothing in the
-  batch supports the other molecule.
+  better and co-varies with it (r 0.9 or more over 30 samples or more), every isotope line
+  of the cluster that could show is there, and nothing in the batch supports the other
+  molecule.
 
 **Where it shows.** The peak inspector shows the level as a chip beside the tier: slate at
 level 5, blue at 4, plum from 3 up. Its **Identification level** section, folded until you

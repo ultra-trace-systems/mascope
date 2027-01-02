@@ -159,10 +159,11 @@ runs record. The vocabulary is `level_scale` (the 13 codes, the buckets
 `reagent` and `NA`, the claims, the fact kinds and families); the rules are
 `level_rules`, rules version 10, over `PairFacts`, the contract's terms for one
 pooled pair; `level_inputs` reads a sample's row and its run's records into
-them, and `batch_level` a batch peak's pooled records. Stored runs are
-re-levelled from their facts by `relevel` (the maintenance script
-`relevel_runs`); a run that lacks a fact the rules read states no level and is
-marked `needs_rerun`, its level of the old scale kept as
+them, and `batch_level` a batch peak's pooled records. The urea
+cluster-partner rule, laid over a batch's levels, is `cluster_partner`.
+Stored runs are re-levelled from their facts by `relevel` (the maintenance
+script `relevel_runs`); a run that lacks a fact the rules read states no level
+and is marked `needs_rerun`, its level of the old scale kept as
 `identification_level_before`, never relabelled. The engine is 0.6.0. The
 reduced decisions the step took itself, each a reading of the contract on
 Mascope's facts:
@@ -178,9 +179,13 @@ Mascope's facts:
   recorded. The competitors past the 25 a record lists stand, untested.
 - **Carbon on a batch** comes from the series line test; where the series was
   not read (no S/N), no 13C gate can run, and C is no fact.
-- **The urea cluster-partner rule's (e)** computes the r of the cluster and
-  each committed row of Y on another adduct from the members' heights, with
-  the route record's own common trend and r.
+- **The urea cluster-partner rule** takes (a), the partner's level without the
+  pair, from the converged pass. That level rests on the pair, and settles
+  nothing, where a series put a competitor of the partner out while either of
+  the two is an anchor. Its r is read over a common trend of 10 ions or more,
+  and (c) asks for every own line enough files could show. (e) computes the r
+  of the cluster and each committed row of Y on another adduct from the
+  members' heights, with the route record's own common trend and r.
 - **The split is asked in the level's space**, the one the competitors are
   counted in (`level_inputs.split_space`): the level space where it admits the
   committed neutral, else the shadow, never the space widened for its

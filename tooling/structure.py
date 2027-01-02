@@ -111,6 +111,7 @@ SIDES = {
         "level": (
             "batch_level.py",
             "batch_level_sources.py",
+            "cluster_partner.py",
             "identification_level.py",
             "level_codes.py",
             "level_inputs.py",
