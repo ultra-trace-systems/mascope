@@ -25,7 +25,6 @@ from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.cross_channel import (
     REASON_AMBIGUOUS_ADDUCT,
     apply_cross_channel,
-    channels_by_neutral,
     read_cross_channel,
 )
 from mascope_backend.api.new.peak_assignments.engine import (
@@ -59,7 +58,6 @@ from mascope_backend.api.new.peak_assignments.untargeted_rows import (
 )
 from mascope_tools.composition.mass_accuracy import SampleMassAccuracy
 from mascope_tools.composition.measurement_model import MeasurementModel
-from mascope_tools.composition.utils import formula_identity
 
 
 MECHANISM_IDS = {"[M+H]+": "im-h", "[M+NH4]+": "im-nh4"}
@@ -2207,7 +2205,8 @@ class TestEachSecondChannelConfigurationLiftsWhatItsTableSays:
     on a search's reading and on a list's reading through a channel the run
     opened; the partner configuration through ``shows_molecule``, which the
     partner gate, the cross-channel pass and the fragment claim read; the
-    corroboration configuration through ``cross_channel.channels_by_neutral``.
+    corroboration configuration through ``cross_channel.read_cross_channel``,
+    the count the tier's caps read.
     A partner's tier is read under the mass gate's ceiling, a channel the run
     cannot name is no channel of any configuration, and a row through the
     reading's own channel is no second channel.
@@ -2357,10 +2356,13 @@ class TestEachSecondChannelConfigurationLiftsWhatItsTableSays:
                 engine_module.shows_molecule(row, self.NOTATIONS, self.MINOR)
                 for row in partners
             )
-        channels = channels_by_neutral(
-            [self._reading(), *partners], self.NOTATIONS, self.MINOR
-        ).get(formula_identity(self.NEUTRAL), {})
-        return bool(set(channels) - {"[M+NH4]+"})
+        reading = self._reading()
+        read_cross_channel(
+            [reading, *partners],
+            notation_by_id=self.NOTATIONS,
+            minor_channels=self.MINOR,
+        )
+        return reading["provenance"]["cross_channel"]["corroborated"]
 
     @pytest.mark.parametrize(
         ("configuration", "evidence"),

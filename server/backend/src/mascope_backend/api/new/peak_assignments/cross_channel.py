@@ -1137,7 +1137,11 @@ def read_cross_channel(
             assignments,
             minor_channels,
         )
-        seen = ledger.channels.get(formula_identity(row.get("assigned_formula")), {})
+        seen = _with_own_channel(
+            ledger.channels.get(formula_identity(row.get("assigned_formula")), {}),
+            row,
+            own_channel,
+        )
         record = _channel_record(row, own_channel, seen, ledger)
         corroborated = record["corroborated"]
         summary["corroborated"] += corroborated
@@ -1214,6 +1218,23 @@ def _as_the_row_counts(
             ),
         },
     )
+
+
+def _with_own_channel(
+    seen: dict[str, str | None], row: dict, own_channel: str | None
+) -> dict[str, str | None]:
+    """A neutral's channels as one of its readings counts them: its partners'
+    and its own.
+
+    ``CORROBORATION_RULE`` restricts the partner, never the reading it
+    corroborates, as in the three other configurations: a reading through an
+    opportunistic channel is corroborated by a strong partner through one of
+    the mode's own. At any tier and through any channel, develop's rule, the
+    reading's own channel is always there already and this changes nothing.
+    """
+    if own_channel is None or own_channel in seen:
+        return seen
+    return {**seen, own_channel: tier_under_ceiling(row)}
 
 
 def _channel_record(
