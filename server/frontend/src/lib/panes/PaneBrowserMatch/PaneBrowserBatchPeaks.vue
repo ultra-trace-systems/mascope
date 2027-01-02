@@ -1294,7 +1294,8 @@ watch(
         <b>Targets</b> chip keeps the rows whose consensus formula a target
         compound names. The rows selected here are what the batch chart under
         the spectrum plots, up to ${MAX_SELECTED_BATCH_PEAKS} at once: filter
-        first, then Ctrl+A selects all filtered rows. <b>Assign batch</b>, in
+        first, then Ctrl+A selects all filtered rows. The batch peak whose
+        card is open is plotted beside them. <b>Assign batch</b>, in
         the bar above, runs the batch's assignment. <b>This sample</b>, above,
         switches to the focused sample's own assignment ledger.
         </p>`,

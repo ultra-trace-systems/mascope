@@ -48,19 +48,22 @@ const chartTitle = computed(() => {
 // toast - and a chart that just came up empty owes the reader a reason.
 const chartSubtitle = computed(() => {
   if (data.error) return `<i>Could not load the selected batch peaks:</i> ${data.error}`
-  // data.traces includes a trailing TIC trace.
-  const peakCount = data.traces.length ? data.traces.length - 1 : 0
-  if (!peakCount) {
+  const ticked = data.drawnSelectedCount
+  const open = data.openDrawnUnticked
+  if (!ticked && !open) {
+    if (data.pending) return '<i>Assignments:</i>\t\t loading'
     return 'Select batch peaks in the Batch peaks ledger to plot their time series'
   }
+  if (!ticked) return '<i>Assignments:</i>\t\t the open batch peak'
+  const andOpen = open ? ' and the open one' : ''
   // The ledger caps its own selection, so the two counts normally agree; when
   // they do not, saying only the plotted one would claim the chart shows a
   // selection it is showing the head of.
   if (data.truncated) {
     const total = data.selectedCount.toLocaleString('en-US')
-    return `<i>Assignments:</i>\t\t ${peakCount} of ${total} selected batch peaks`
+    return `<i>Assignments:</i>\t\t ${ticked} of ${total} selected batch peaks${andOpen}`
   }
-  return `<i>Assignments:</i>\t\t ${peakCount} selected batch peak${peakCount === 1 ? '' : 's'}`
+  return `<i>Assignments:</i>\t\t ${ticked} selected batch peak${ticked === 1 ? '' : 's'}${andOpen}`
 })
 
 // What the points are a reading of: the batch peak's intensity, times the
@@ -88,7 +91,10 @@ const traces = computed(() => {
     // The store colors traces via marker.color only; without an explicit line
     // color plotly would pick unrelated colorway colors for the line segments.
     // Tier lives on marker.symbol, so lines+markers keeps the tier encoding.
-    ...(drawMode.value !== 'markers' ? { line: { color: trace.marker.color, width: 1 } } : {}),
+    // The open batch peak's line is heavier, as its markers are larger.
+    ...(drawMode.value !== 'markers'
+      ? { line: { color: trace.marker.color, width: trace.assignmentData?.open ? 3 : 1 } }
+      : {}),
     customdata,
     y: average
       ? trace.y
@@ -284,7 +290,9 @@ onUnmounted(() => {
         <h1>Batch Assignments</h1>
         <p>
         Time series of the batch peaks selected in the Batch peaks ledger: one
-        trace per batch peak, one point per sample. Marker fill encodes the
+        trace per batch peak, one point per sample. The batch peak whose card
+        is open is drawn too, ticked or not, with larger markers and its name
+        in bold. Marker fill encodes the
         consensus tier &mdash; filled squares assigned, open squares
         candidate, open diamonds below assignability, open circles unassigned
         &mdash; and an open x marks a reagent or artifact peak. The neutral

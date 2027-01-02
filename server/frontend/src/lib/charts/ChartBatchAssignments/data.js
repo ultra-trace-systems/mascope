@@ -8,6 +8,7 @@ import { useApp } from '@/stores'
 import { batchPeakLabel } from '@/lib/batchChart'
 import { blendOf, blendSummary } from '@/lib/batchBlend'
 import { bucketName, bucketOf, ROLE_BUCKETS } from '@/lib/tiers'
+import { useBatchPeakCard } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
 import { TIC_LEGEND_RANK, chartInk, glasbey } from '../colors.js'
 import { useXFieldPick } from '../xField.js'
@@ -43,6 +44,14 @@ const blendLine = (record) => {
   return blend ? `${blendSummary(blend)}<br>` : ''
 }
 
+/** Marker sizes: the open batch peak's stands out from the others', which are
+ *  drawn over it and leave its rim showing. */
+const MARKER_SIZE = 10
+const OPEN_MARKER_SIZE = 15
+
+/** Plotly's own legend rank; the traces count up from it in the records' order. */
+const LEGEND_RANK = 1000
+
 /** Batch peaks per POST /batch-peaks/records/series request. */
 const CHUNK_SIZE = 100
 
@@ -57,6 +66,7 @@ const CHUNK_SIZE = 100
  */
 export const useChartAssignmentsData = defineStore('chart.batch.assignments', () => {
   const app = useApp()
+  const peakCard = useBatchPeakCard()
   const theme = computed(() => (app.ui.darkmode.active ? glasbey.dark : glasbey.light))
 
   /**
@@ -91,7 +101,14 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
       .map((record) => record.batch_peak_id)
   })
   /**
-   * The head of that selection the chart will actually plot.
+   * What the chart will actually plot: the head of that selection, and the
+   * batch peak whose card is open. The open one is drawn whether or not its
+   * row is ticked, once, and on top of the cap rather than in a ticked row's
+   * place. It comes last, so opening a card recolours none of the others.
+   *
+   * Nothing while the ledger still holds another batch's rows: they and their
+   * selection stay until the focused batch's land, and this batch has none of
+   * them.
    *
    * The ledger caps its own selection, so this normally passes it through
    * whole. It is applied again here because the store has a second way in that
@@ -99,10 +116,33 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
    * reads the selection directly - and because a plot bounded only by a
    * component it does not own is bounded by nothing it can point at.
    */
-  const plottedIds = computed(() => selectedIds.value.slice(0, MAX_SELECTED_BATCH_PEAKS))
+  const openId = computed(() => peakCard.plottedId)
+  const plottedIds = computed(() => {
+    if (app.data.batchPeak.rowsBatch !== app.data.batch.focusedId) return []
+    const head = selectedIds.value.slice(0, MAX_SELECTED_BATCH_PEAKS)
+    return openId.value == null || head.includes(openId.value) ? head : [...head, openId.value]
+  })
   const selectedCount = computed(() => selectedIds.value.length)
   const plottedCount = computed(() => plottedIds.value.length)
-  const truncated = computed(() => selectedCount.value > plottedCount.value)
+
+  // What is drawn by now, for the chart's status line: a series still on its
+  // way is not, and the peak of a card just closed or swapped counts as
+  // neither ticked nor open.
+  const drawnSelectedCount = computed(() => {
+    const selected = new Set(selectedIds.value)
+    return records.value.filter((record) => selected.has(record.batch_peak_id)).length
+  })
+  /** Whether the open batch peak is drawn without its row being ticked. */
+  const openDrawnUnticked = computed(
+    () =>
+      openId.value != null &&
+      !selectedIds.value.includes(openId.value) &&
+      records.value.some((record) => record.batch_peak_id === openId.value)
+  )
+  const truncated = computed(() => {
+    const plotted = new Set(plottedIds.value)
+    return selectedIds.value.some((id) => !plotted.has(id))
+  })
 
   /** Fetch series (per-sample intensity arrays) for a set of batch peaks. */
   const fetchSeries = async (batchId, batchPeakIds, signal) => {
@@ -231,8 +271,10 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
     }
   }
 
-  // The ledger's multi-selection drives the plotted set.
-  watch(plottedIds, () => syncPlotted())
+  // The ledger's multi-selection and the open card drive the plotted set. At
+  // once, too: the chart mounts only when there is something to plot, so what
+  // brought it in is already there when this store is first made.
+  watch(plottedIds, () => syncPlotted(), { immediate: true })
   // The run on screen changed: every plotted series belongs to the other one.
   watch(
     () => app.data.batchPeakRun?.viewingId ?? null,
@@ -253,6 +295,9 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
         error.value = null
         records.value = []
         resetChart.value++
+        // Back on a batch whose ledger never left the screen, its peaks count
+        // again, and the sync that started for them may be the one just dropped.
+        syncPlotted()
       }
     }
   )
@@ -340,21 +385,29 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
 
       const mz = Number(record.mz).toFixed(4)
       const traceName = `${batchPeakLabel(record)} · ${mz}`
+      // The batch peak whose card is open: the focus colour, a larger marker
+      // and a bold legend entry.
+      const open = record.batch_peak_id === openId.value
 
       return {
-        name: traceName,
+        // Its place in the legend, whatever its place in the drawing order.
+        legendrank: LEGEND_RANK + index,
+        name: open ? `<b>${traceName}</b>` : traceName,
         x: xValues,
         y: yValues,
         mode: 'markers',
         type: 'scattergl',
         marker: {
-          color: theme.value[index % theme.value.length],
-          size: 10,
+          color: open
+            ? chartInk(app.ui.darkmode.active).focusedPeak
+            : theme.value[index % theme.value.length],
+          size: open ? OPEN_MARKER_SIZE : MARKER_SIZE,
           symbol: markerSymbol(record)
         },
         // Click metadata for focusing
         assignmentData: {
           batch_peak_id: record.batch_peak_id,
+          open,
           sample_peak_ids: samplePeakIds
         },
         customdata,
@@ -377,8 +430,13 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
       }
     })
 
-    // Always add a TIC reference trace: last in the array, so curve numbers
-    // and the by-index colours hold, but first in the legend by its rank.
+    // Traces are drawn in array order, so the open batch peak goes first: its
+    // larger markers would hide a neighbour's of a similar intensity.
+    const openIndex = peakTraces.findIndex((trace) => trace.assignmentData.open)
+    if (openIndex > 0) peakTraces.unshift(...peakTraces.splice(openIndex, 1))
+
+    // Always add a TIC reference trace: last in the array, but first in the
+    // legend by its rank.
     peakTraces.push({
       name: 'TIC',
       legendrank: TIC_LEGEND_RANK,
@@ -427,6 +485,8 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
     truncated,
     selectedCount,
     plottedCount,
+    drawnSelectedCount,
+    openDrawnUnticked,
     samplePeakIdAt
   }
 })

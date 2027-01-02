@@ -2124,11 +2124,12 @@ flowchart LR
     - At the bottom, the focused peak's time series over the acquisition: one line per
       isotopologue, with their **Sum**. On **This sample**, **Curate** in the ledger or
       **Re-search** on the card puts the formula search there instead. On **Whole
-      batch**, once rows of the ledger are plotted (their **Plot** box), it is the batch
-      chart instead: one trace per plotted species, one point per sample. A dotted line
-      marks the focused sample. Click a point to focus its sample and the peak it was
-      measured from: the spectrum shows them, the line moves, and the ledger stays on
-      **Whole batch**.
+      batch**, once a batch peak's card is open or rows of the ledger are ticked (their
+      **Plot** box), it is the batch chart instead: one trace per species, one point per
+      sample. The open batch peak has larger markers, and its name is bold in the legend.
+      A dotted line marks the focused sample. Click a point to focus its sample and the
+      peak it was measured from: the spectrum shows them, the line moves, and the ledger
+      stays on **Whole batch**.
 
 - **Open match** shows a target's match in the detail column, in place of its three
   rows: the matched isotopes, the **Match parameters** drawer and **Rate Match**, as
@@ -2212,7 +2213,7 @@ both, it has the same column, the same mark and the same words.
 
 | Column | A sample's ledger | The batch's ledger |
 |---|---|---|
-| **Plot** | a box that puts the species in the batch chart | the same box: the rows ticked are what the chart draws |
+| **Plot** | a box that puts the species in the batch chart | the same box: the chart draws the rows ticked, and the batch peak whose card is open |
 | **m/z** | the peak's m/z | the batch peak's anchor m/z |
 | **Compound** | the formula, and under it what a list or a target names it | the consensus formula, and under it the same |
 | **Ion** | the ionization mechanism, and a **×N** pill where the sample's rows read the neutral through N channels | the ion formula the batch peak is, and a **×N** pill where the batch reads the neutral through N channels |
@@ -2737,8 +2738,10 @@ boxes read *—* with the reason under them, and it has no isotope pattern secti
 
 Click an m/z in the *Batch peaks* ledger to open the batch peak's card, at the top of the
 detail column, over the spectrum. Drag the divider under it to set its height. The **×**
-above the card closes it. A click elsewhere on the row still selects it for the chart. The
-card is about the batch's reading, and no one sample's:
+above the card closes it. While the card is open, the batch chart under the spectrum
+draws its batch peak, beside the rows you ticked. The row itself is not ticked: closing the
+card takes the trace away again, unless you ticked the row too. A click elsewhere on the row
+ticks it. The card is about the batch's reading, and no one sample's:
 
 - **The answer**: the consensus formula, its ion line, and the batch's tier and level. The
   line under them says how firm the reading is, such as *in 40 of 81 samples, 31 of the 40
@@ -4748,7 +4751,8 @@ Orbitrap's intensities are peak heights and a TOF's are peak areas, so the two
 cannot share a trace: each instrument type's samples fold into batch peaks of their
 own, even at an m/z the other type also saw. The ledger then shows a picker above the
 tier chips, **Orbitrap** or **TOF**, and lists, counts and selects one type's batch
-peaks at a time; the batch chart draws only that type's selection. A batch opens
+peaks at a time; the batch chart draws only that type's selection. An open card's batch
+peak of the other type joins the chart only while no row is ticked. A batch opens
 on **Orbitrap** once its batch peaks load, whatever type the batch before it showed.
 Until they load, or if they fail to, the ledger keeps the batch before it, its rows,
 type and selection together. One that gains its second type while you look at it
@@ -4779,7 +4783,8 @@ trace per batch peak. The ledger lists every anchor in the batch, which on a lar
 batch is far more than a chart can usefully show, so a selection is capped at 300 —
 select all on a bigger ledger takes the first 300 rows and tells you so. Which 300 is
 up to you: filter the ledger first, with the tier chips, several at once, or the
-search box, and then select.
+search box, and then select. The batch peak whose card is open is drawn as well, ticked or
+not, and the cap never leaves it out.
 
 One row per species, not per peak: a compound's isotopologue peaks are
 folded under its main peak and counted beside the caret before the formula, the
