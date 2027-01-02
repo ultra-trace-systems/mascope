@@ -124,9 +124,9 @@ shapes, each at its own mass.
 
 Mascope ships the mechanisms its own chemistries use, so they are already in
 the list: the nitrate, 15N-nitrate, bromide, iodide, urea, ammonium and
-15N-ammonium adducts, protonation, deprotonation, hydride abstraction, electron
-transfer in either polarity, and the carbonate, formate, dibromide, diiodide,
-sodium and potassium adducts that
+15N-ammonium adducts, protonation, alone and with a water lost or gained,
+deprotonation, hydride abstraction, electron transfer in either polarity, and the
+carbonate, formate, dibromide, diiodide, sodium and potassium adducts that
 [peak assignment](../how-it-works/peak-assignment.md) searches as secondary
 channels. They carry a lock instead of a delete button.
 
@@ -173,9 +173,9 @@ uncalibrated.
 ### What the shipped chemistries calibrate on
 
 Mascope ships a set of chemistries, the same on every server, each with the
-mechanisms its ions are formed by. Where a chemistry has a reagent of its own,
-it also ships the calibrant collection its files are calibrated on, named after
-it (*Bromide, negative calibrants*). A shipped chemistry is an ionization mode
+mechanisms its ions are formed by. Most that have a reagent of their own also
+ship the calibrant collection their files are calibrated on, named after the
+chemistry (*Bromide, negative calibrants*). A shipped chemistry is an ionization mode
 in the list. Its name, polarity and mechanisms are fixed, and only its
 calibration and diagnostic collections can be changed. It has no filename
 token, so no file is bound to it by its name:
@@ -187,6 +187,7 @@ or create a mode of your own with a token, as above.
 | Nitrate, Nitrate 15N, Bromide and Iodide, negative | The reagent's adduct and `[M-H]-` | The reagent ion and its own clusters, such as `[Br]-`, `[Br2]-` and `[Br3]-` for bromide. An Orbitrap needs one of them in its scan window; a TOF fit needs three, and they all sit at the low end of the range. |
 | Uronium, positive | `[M+CH4N2O+H]+`, `[M+H]+` and `[M+NH4]+` | The protonated urea monomer, dimer and trimer, and behind them two compounds a uronium source's background carries, for a scan window that starts above the urea series: the cyclic siloxanes D3 to D8 and caprolactam. |
 | Charge transfer (EASY-IC), negative and positive | Electron transfer | The one ion of an Orbitrap's EASY-IC source, its lock mass. A TOF fit cannot use a single calibrant, so a TOF file under one of these is not calibrated. |
+| PTR (H3O+), positive | `[M+H]+`, `[M+H-H2O]+` and `[M+H+H2O]+` | None: its reagent's ions all lie under m/z 74, too low to calibrate on. Its files are not calibrated until the mode points at a calibrant collection of yours. |
 | Deprotonation, negative; Protonation, Ammonium and Ammonium 15N, positive | Their own | None: they have no reagent of their own. Their files are not calibrated until the mode points at a calibrant collection of yours. |
 
 The background compounds of Uronium, positive are calibrated on as the ions

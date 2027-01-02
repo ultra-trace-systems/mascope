@@ -2340,8 +2340,8 @@ routes stay open, so ledgers written while it was on remain visible).
 Every backend start creates, before the server listens, the ionization
 mechanisms the engine's chemistry needs - the mechanisms the shipped ionization
 modes declare and every secondary channel an assignment profile can open,
-nineteen in all - then the eleven shipped modes, and then the calibrant and
-diagnostic collections of the seven among them that have a reagent of their
+twenty-one in all - then the twelve shipped modes, and then the calibrant and
+diagnostic collections of the eight among them that have a reagent of their
 own. Each mechanism is built with the target ions of every compound already in
 the library, so a fresh server searches under the same chemistry as any other
 from its first run. A mechanism the deployment already holds under that
@@ -2354,7 +2354,9 @@ The shipped collections are read off the reagent-ion library. Nitrate,
 chemistries each get a calibrant collection, the reagent ion and its own
 clusters (`[Br]-`, `[Br2]-` and `[Br3]-` for bromide; the fluoranthene ion of
 an Orbitrap's EASY-IC beam for charge transfer), and a diagnostic collection,
-every ion the reagent makes on its own. Protonation, deprotonation and the
+every ion the reagent makes on its own. PTR (H3O+) gets the diagnostic one
+alone: its reagent's ions all lie under m/z 74, too low to calibrate a file on.
+Protonation, deprotonation and the
 ammonium chemistries have no reagent there and get none. The charge-transfer
 chemistries are an Orbitrap's EASY-IC source, not an APi-TOF's ambient ions
 with no reagent: their one calibrant is the source's lock mass, which a TOF
@@ -2802,7 +2804,10 @@ its reagent ions reach an area of 100, which holds the air's own nitrate in an
 ambient-ion spectrum off. Version 4 lets the reagent ions' disagreement
 widen the window they are claimed in by at most that window: 20 ppm on a TOF
 and 5 ppm on an Orbitrap, so 40 and 10 at the most. Read again on production,
-it changed no call, so a version 3 call and a version 4 call mean the same. A
+it changed no call, so a version 3 call and a version 4 call mean the same.
+Version 5 also reads a TOF's positive spectrum for hydronium, a PTR's reagent,
+and calls it only where no other reagent's ions are strong enough to be called
+and the bare ion stands over its hydrates. It changes no other call. A
 call stored under an earlier version is not re-read.
 
 ### Axis fingerprint

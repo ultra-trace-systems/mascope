@@ -36,6 +36,7 @@ from mascope_backend.ionization_catalogue import (
     NAMED_BEFORE,
     SEEDED_BEFORE,
     SYSTEM_MODES,
+    WITHOUT_CALIBRANTS,
     SeededCollection,
     SeededCompound,
     _background_compounds,
@@ -104,12 +105,29 @@ BACKGROUND = {
 #: uronium's ammonium adduct the series' rungs become NH4+, below every scan
 #: window; [urea+NH4]+, the ion through which ambient ammonia is read, which
 #: every uronium spectrum holds; and the dimer's ammonium cluster, which the
-#: test spectra do not show. A line no peak holds is left out of a fit.
-THROUGH_DECLARED_CHANNELS = {"uronium": {"H4N+", "CH8N3O+", "C2H12N5O2+"}}
+#: test spectra do not show. A line no peak holds is left out of a fit. Under a
+#: PTR mode's water cluster each hydrate gives the next one too, the last of
+#: them a rung the library does not name.
+THROUGH_DECLARED_CHANNELS = {
+    "uronium": {"H4N+", "CH8N3O+", "C2H12N5O2+"},
+    "ptr-h3o": {"H11O5+"},
+}
 
 #: The chemistries with no reagent of their own in the library, which ship
 #: without collections until a further tier gives them anchors.
 WITHOUT_A_REAGENT = {"deprotonation", "protonation", "ammonium", "ammonium-15n"}
+
+#: The chemistries whose reagent is watched but not calibrated on, by what
+#: their diagnostics hold, as (the ion, the neutral its mode makes it of).
+#: Hydronium's 18O form is a line of its own compound, so it is no compound.
+DIAGNOSTICS_ALONE = {
+    "ptr-h3o": [
+        ("[H3O]+", "H2O"),
+        ("[H3O+H2O]+", "H4O2"),
+        ("[H3O+2xH2O]+", "H6O3"),
+        ("[H3O+3xH2O]+", "H8O4"),
+    ],
+}
 
 #: The digest of what each collection seeds. A change to what one seeds - its
 #: name, its description, or its compounds, which follow the reagent-ion
@@ -132,6 +150,7 @@ SEEDED_DIGESTS = {
     "sysUroniumDia": "ec1418fcd33dc2ef",
     "sysAmbientPosCal": "c0da51cbf39db2e2",
     "sysAmbientPosDia": "acd8c07034a3ab89",
+    "sysPtrH3ODia": "c7561a219d41429e",
 }
 
 #: The one ion a seeded compound gives beside the library's: ``()`` read
@@ -204,9 +223,22 @@ def _every_compound():
 
 
 def test_the_chemistries_with_a_reagent_carry_both_collections():
-    for mode_field in ("calibration_collection_id", "diagnostic_collection_id"):
-        assert set(_by_key(mode_field)) == set(CALIBRANTS)
-    assert set(CALIBRANTS) | WITHOUT_A_REAGENT == set(_MODES)
+    """But the ones no calibrant set is authored for, which carry the one."""
+    watched = set(CALIBRANTS) | set(DIAGNOSTICS_ALONE)
+    assert set(_by_key("calibration_collection_id")) == set(CALIBRANTS)
+    assert set(_by_key("diagnostic_collection_id")) == watched
+    assert watched | WITHOUT_A_REAGENT == set(_MODES)
+    assert WITHOUT_CALIBRANTS == set(DIAGNOSTICS_ALONE)
+
+
+@pytest.mark.parametrize("system_key", sorted(DIAGNOSTICS_ALONE))
+def test_the_diagnostics_of_a_chemistry_without_calibrants(system_key):
+    collection = _by_key("diagnostic_collection_id")[system_key]
+
+    assert [
+        (compound.name, compound.formula) for compound in collection.compounds
+    ] == DIAGNOSTICS_ALONE[system_key]
+    assert collection.collection_type == "DIAGNOSTICS"
 
 
 @pytest.mark.parametrize("system_key", sorted(WITHOUT_A_REAGENT))
