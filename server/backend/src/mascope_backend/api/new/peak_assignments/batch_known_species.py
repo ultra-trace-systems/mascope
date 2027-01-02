@@ -73,7 +73,7 @@ import statistics
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 
 from sqlalchemy import or_, select
 
@@ -122,7 +122,6 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
 from mascope_backend.api.new.peak_assignments.batch_shared_readings import (
     mark_shared_readings,
 )
-from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.hand_lines import (
     decides_own_peak,
     link_put_back,
@@ -148,8 +147,10 @@ from mascope_backend.api.new.peak_assignments.known_species import (
 from mascope_backend.api.new.peak_assignments.reagent_pass import (
     REASON_BATCH_KNOWN_SPECIES,
     REASON_BATCH_WATER_LADDER,
+    BatchSpecies,
     batch_species_row,
 )
+from mascope_backend.api.new.peak_assignments.relevel import in_app_levels
 from mascope_backend.api.new.peak_assignments.row_terms import (
     SOURCE_MANUAL,
     SOURCE_REAGENT,
@@ -159,7 +160,6 @@ from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
     PeakAssignment,
-    PeakAssignmentRun,
     async_session,
 )
 from mascope_tools.composition.coherence import read_pair
@@ -1325,13 +1325,30 @@ async def withdraw_species(
     }
 
 
+def _claimed_row(
+    own_row: Any,
+    species: Species,
+    batch_species: Optional[BatchSpecies],
+    exemplar: Optional[dict],
+    record: dict,
+    level_of: Callable[[dict], dict],
+) -> dict:
+    """The values that claim a sample's row for the species: a library ion's
+    (``reagent_pass.batch_species_row``), or a listed compound's, levelled
+    with the facts its run recorded (``known_species.listed_species_row``)."""
+    row = _as_dict(own_row)
+    if batch_species is not None:
+        return batch_species_row(row, batch_species, exact_mz=species.exact_mz)
+    return listed_species_row(row, exemplar, species, record, level_of)
+
+
 async def _write_species(
     decision: Decision,
     anchor: Any,
     members: dict[str, Any],
     lines: dict[str, list[tuple[Any, Any]]],
     rows: dict[str, Any],
-    in_app_runs: set[str],
+    in_app_runs: Mapping[str, Callable[[dict], dict]],
     batch_peak_run_id: Optional[str],
     fresh_members: dict[str, Member],
 ) -> tuple[Written, dict[str, dict]]:
@@ -1340,6 +1357,8 @@ async def _write_species(
     :param members: Sample -> the anchor's member row.
     :param lines: Sample -> the (member row, anchor) of each isotope line the
         sample's member owns, for a library ion.
+    :param in_app_runs: The runs this server computed, and what levels a row
+        written into each (``relevel.in_app_levels``).
     :param fresh_members: Sample -> the member as the decision read it.
     :return: What was written, and each rewritten member's earlier state.
     """
@@ -1367,12 +1386,9 @@ async def _write_species(
         elif own_row.peak_assignment_run_id not in in_app_runs:
             rows_kept[ROW_KEPT_IMPORTED] += 1
         else:
-            values = (
-                batch_species_row(
-                    _as_dict(own_row), batch_species, exact_mz=species.exact_mz
-                )
-                if batch_species is not None
-                else listed_species_row(_as_dict(own_row), exemplar, species, record)
+            level_of = in_app_runs[own_row.peak_assignment_run_id]
+            values = _claimed_row(
+                own_row, species, batch_species, exemplar, record, level_of
             )
             for key, value in with_row_before(own_row, values).items():
                 setattr(own_row, key, value)
@@ -1542,18 +1558,7 @@ async def _write_chunk(
         ] + [m.peak_assignment_id for m in line_members if m.peak_assignment_id]
         rows = await _read_rows(session, sorted(set(links)))
         run_ids = sorted({row.peak_assignment_run_id for row in rows.values()})
-        in_app_runs = set(
-            (
-                await session.execute(
-                    select(PeakAssignmentRun.peak_assignment_run_id).where(
-                        PeakAssignmentRun.peak_assignment_run_id.in_(run_ids),
-                        PeakAssignmentRun.engine == IN_APP_ENGINE,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
+        in_app_runs = await in_app_levels(session, run_ids)
 
         def fresh_row(anchor: Any) -> Row:
             return Row(

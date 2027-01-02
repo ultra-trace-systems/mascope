@@ -122,6 +122,7 @@ from mascope_backend.api.new.peak_assignments.pipeline import (
     RunContext,
     run_stages,
 )
+from mascope_backend.api.new.peak_assignments.relevel import notations
 from mascope_backend.api.new.peak_assignments.row_archive import clean as _clean
 from mascope_backend.api.new.peak_assignments.row_archive import (
     demote,
@@ -841,7 +842,6 @@ async def _persons_choice(
     :param bands: The run's ``(assigned, candidate)`` bands.
     :return: The row as judged, and what asking its lines came to.
     """
-
     recorded = (
         run.config
         if run.engine == IN_APP_ENGINE and isinstance(run.config, dict)
@@ -901,6 +901,7 @@ async def _persons_choice(
                 peaks_df=peaks_df,
                 chosen=[row],
                 recorded=recorded,
+                notation_by_id=await notations(session),
                 recorded_artifact_peak_ids=artifact_peak_ids,
             )
         )
@@ -1381,9 +1382,9 @@ async def curate_assignment(
             # The engine's level goes with its tier, by the same three cases.
             assignment.engine_tier, assignment.engine_level = promoted_verdict
         # Its identification level, which the stages stated of the formula a
-        # person chose (``identification_level.hand_level``): 5b where a
-        # setter of implausible chemistry rejects it, else 5a, its competitors
-        # not enumerated by any run. The isotopologues put
+        # person chose in this run (``pipeline._level_persons_choice``): 5a,
+        # its competitors not enumerated by any run, unless the rules reject
+        # the formula or assess no row like it. The isotopologues put
         # back with it show its level, and so do the ones a re-commit of the
         # same compound left standing.
         assignment.level = assignment.provenance[IDENTIFICATION_LEVEL]["level"]

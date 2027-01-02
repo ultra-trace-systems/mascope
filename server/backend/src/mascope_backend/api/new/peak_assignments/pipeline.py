@@ -92,6 +92,10 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     hand_level,
     inherited_level,
 )
+from mascope_backend.api.new.peak_assignments.level_inputs import (
+    RunFacts,
+    recorded_facts,
+)
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 from mascope_backend.api.new.peak_assignments.peak_facts import (
     record_formula_structures,
@@ -538,7 +542,9 @@ async def level(ctx: RunContext) -> None:
     rows = ctx.judged.rows
     ctx.name_universe = await name_universe.record_name_universe(rows)
     if ctx.path.rules is Rules.SPECTRUM:
-        _level_persons_choice(rows)
+        _level_persons_choice(
+            rows, recorded_facts(rows, ctx.recorded, ctx.notation_by_id)
+        )
         return
     search = ctx.search
     if ctx.shortlist is not None and search is not None:
@@ -656,16 +662,22 @@ async def _record_level_space(
     )
 
 
-def _level_persons_choice(rows: list[dict]) -> None:
+def _level_persons_choice(rows: list[dict], run: RunFacts) -> None:
     """What the rules can state of a person's formula
-    (``identification_level.hand_level``): 5b where a setter of implausible
-    chemistry rejects it, else 5a, its competitors not enumerated, since no
-    run listed them for it. Its isotopologue rows show its level."""
+    (``identification_level.hand_level``) in the run it is given to: ``NA``
+    or the reagent's bucket where the run's own rows read one, 5b where a
+    setter of implausible chemistry rejects it, else 5a, its competitors not
+    enumerated, since no run listed them for it. Its isotopologue rows show
+    its level.
+
+    :param rows: The person's row and the rows it owns, written into.
+    :param run: What the run recorded, as a re-level reads it.
+    """
     by_id: dict[str, dict] = {}
     for row in rows:
         if row.get("role") != ROLE_M0 or not row.get("assigned_formula"):
             continue
-        level = hand_level(row)
+        level = hand_level(row, run)
         row.setdefault("provenance", {})[IDENTIFICATION_LEVEL] = level
         row["level"] = level["level"]
         by_id[str(row.get("peak_assignment_id"))] = level

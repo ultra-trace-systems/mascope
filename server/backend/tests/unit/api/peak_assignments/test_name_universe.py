@@ -179,10 +179,12 @@ async def test_the_level_stage_records_the_universe_first(monkeypatch, rules):
         listed_formulas=frozenset(),
         scoring=None,
         artifact_peak_ids=set(),
+        recorded=None,
+        notation_by_id={},
     )
     seen = {}
 
-    def levels(rows, **_kwargs):
+    def levels(rows, *_facts, **_kwargs):
         # The level is stated on rows that already carry the fact.
         seen["fact"] = fact_of(rows[0], NAME_UNIVERSE)[0]
         return {"level_rules_version": 1, "levels": {}, "rivals_not_measured": 0}

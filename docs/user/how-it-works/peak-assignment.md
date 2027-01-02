@@ -1928,7 +1928,8 @@ also offers them at any width. An
 isotope line carries none of its own: its main peak's row shows it. A reagent or artifact peak, an unassigned peak, a run imported from
 another engine and a run made before the level show none. A peak you assign by hand
 reads 5a, because no run compared your formula with the other ions in the window, or 5b
-where the formula is implausible.
+where the formula is implausible. On a TOF sample it reads **NA**, and a molecule of the
+reagent reads **reagent**, as the run's own rows do.
 
 **The batch's level.** The last stage of **Assign batch**, *Identification level*, reads
 the samples of each batch peak together, as one reading, by the rules above. An isotope

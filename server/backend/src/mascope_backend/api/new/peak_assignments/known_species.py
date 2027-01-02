@@ -417,7 +417,11 @@ def _tier_reason(*, lifted: bool) -> dict:
 
 
 def listed_species_row(
-    row: dict, exemplar: dict, species: Species, record: dict
+    row: dict,
+    exemplar: dict,
+    species: Species,
+    record: dict,
+    level_of: Callable[[dict], dict] = hand_level,
 ) -> dict:
     """The values that rewrite a sample's row as the listed compound its batch
     decided present.
@@ -437,6 +441,8 @@ def listed_species_row(
     :param exemplar: A row of another sample that committed the compound.
     :param species: The compound.
     :param record: What the batch decided (:func:`row_record`).
+    :param level_of: What levels the claimed row: with the facts its run
+        recorded (``relevel.in_app_levels``), or with none.
 
     A row that already reads the compound's own formula, below candidate, is
     only lifted: it keeps its reading, its fit, its lines and its level, and
@@ -498,7 +504,7 @@ def listed_species_row(
         "alternatives": alternatives[:MAX_ALTERNATIVES_CEILING] or None,
         "provenance": provenance,
     }
-    level = hand_level(values)
+    level = level_of(values)
     provenance[IDENTIFICATION_LEVEL] = level
     values["level"] = level["level"]
     return values

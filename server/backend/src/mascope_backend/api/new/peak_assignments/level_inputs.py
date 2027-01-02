@@ -160,6 +160,30 @@ def run_facts(
     )
 
 
+def recorded_facts(
+    rows: Iterable[dict], config: Optional[dict], notation_by_id: Mapping[str, str]
+) -> RunFacts:
+    """A stored run's :class:`RunFacts`, read off the config it recorded.
+
+    What a re-level levels the run's rows with, and what a row a person or a
+    batch writes into it is levelled with on the day, so the two agree.
+
+    :param rows: The rows to level: the run's, or the one written.
+    :param config: The run's config; None, or one of another engine's run,
+        records none of the facts.
+    :param notation_by_id: The mechanisms' notations by id.
+    """
+    config = config if isinstance(config, dict) else {}
+    resolved = config.get("resolved_profile")
+    return run_facts(
+        rows,
+        notation_by_id=notation_by_id,
+        measurement_model=config.get("measurement_model"),
+        profile_name=resolved.get("profile") if isinstance(resolved, dict) else None,
+        level_space=config.get(LEVEL_SPACE_KEY),
+    )
+
+
 def _polarity(rows: Iterable[dict], notation_by_id: Mapping[str, str]) -> str:
     """A run's polarity, read off its committed channels' charge."""
     for row in rows:
@@ -698,6 +722,7 @@ __all__ = [
     "missing_facts",
     "not_assessed",
     "own_line_note",
+    "recorded_facts",
     "run_facts",
     "sample_pair",
     "split_readings",
