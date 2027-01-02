@@ -122,6 +122,11 @@ confirm it. An InChI has to describe the compound's
 formula: Mascope refuses one that names another formula, since a wrong
 structure is worse than none.
 
+Changing a compound's formula makes it another substance, in every collection
+that holds it. When one of those is an ionization mode's calibration
+collection, the batches with files of that mode are flagged for recalibration.
+Deleting the compound flags them too.
+
 Each row in the collection list gets a status badge — *Create*, *Add*, *Keep*,
 or *Remove* — so you always see what saving will change.
 
@@ -211,7 +216,8 @@ recompute matches immediately — the batch is *flagged*: its status icon in the
 *Batches* pane changes to circling arrows with the tooltip *"Batch has been
 modified, matches may be out of date"*. A batch that already waits for an m/z
 recalibration (a scales icon, after its ionization mode's calibration
-collection changed) keeps that icon: once recalibrated, it is flagged for
+collection changed, or a compound in it got a new formula or was deleted)
+keeps that icon: once recalibrated, it is flagged for
 a rematch, which picks up the target changes too. A rematch forced on such a
 batch leaves it waiting for the recalibration, whether it succeeds, matches
 only some samples or fails: a rematch does not re-fit the m/z axis. A batch
