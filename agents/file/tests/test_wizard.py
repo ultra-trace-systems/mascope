@@ -461,6 +461,108 @@ def _touch(path, age_s=0):
     os.utime(path, (stamp, stamp))
 
 
+def test_files_ionitof_wrote_offer_their_pattern_and_the_subfolders(
+    monkeypatch, tmp_path, capsys
+):
+    """Enter for both questions sets up a folder IoniTOF writes to.
+
+    It writes into a folder a day, so the folder it is told to write to holds
+    no file itself, and watched alone it would never give one.
+    """
+    _touch(tmp_path / "watched" / "2026_12_09" / "Data_14_05_33.h5")
+    settings = _run_with(monkeypatch, tmp_path, ["PTR-Lab2"])
+
+    assert settings["recursive"] is True
+    assert settings["mask"] == "*.h5"
+    assert settings["instrument"] == "PTR-Lab2"
+    said = capsys.readouterr().out
+    assert "The .h5 files in that folder are in its subfolders." in said
+
+
+def test_h5_files_in_the_folder_itself_offer_their_pattern_alone(
+    monkeypatch, tmp_path, capsys
+):
+    _touch(tmp_path / "watched" / "Tof-Lab2_10h12m01s.H5")
+    _touch(tmp_path / "watched" / "2026_12_09" / "Tof-Lab2_09h12m01s.h5")
+    settings = _run_with(monkeypatch, tmp_path, ["Tof-Lab2", ""])
+
+    assert settings["recursive"] is False
+    assert settings["mask"] == "*.h5"
+    assert "in its subfolders" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        pytest.param(["a_1.raw", "b_1.h5"], id="beside"),
+        pytest.param(["a_1.raw", "2026_12_09/b_1.h5"], id="above"),
+        pytest.param(["2026_12_10/b_1.h5", "2026_12_09/a_1.RAW"], id="another-day"),
+        pytest.param(["failed_uploads/b_1.h5"], id="set-aside"),
+        pytest.param(["b_1.txt"], id="neither"),
+    ],
+)
+def test_a_folder_that_is_not_a_tofs_offers_what_it_always_did(
+    monkeypatch, tmp_path, names
+):
+    for name in names:
+        _touch(tmp_path / "watched" / name)
+    assert wizard._tof_files_depth(str(tmp_path / "watched")) is None
+    settings = _run_with(monkeypatch, tmp_path, ["Orbi-Lab2", ""])
+    assert settings["recursive"] is False
+    assert settings["mask"] == "*.raw"
+
+
+def test_subfolders_already_watched_stay_the_default(monkeypatch, tmp_path):
+    settings = _run_with(
+        monkeypatch, tmp_path, ["Orbi-Lab2", ""], settings={"recursive": True}
+    )
+    assert settings["recursive"] is True
+
+
+def test_a_stray_h5_file_does_not_hide_the_raw_files_below_it(monkeypatch, tmp_path):
+    """An export beside an Orbitrap's day folders leaves its pattern alone."""
+    _touch(tmp_path / "watched" / "export.h5")
+    _touch(tmp_path / "watched" / "2026_12_09" / "Orbi-Lab2_1.raw")
+    _touch(tmp_path / "watched" / "2026_12_10" / "Orbi-Lab2_2.raw")
+    settings = _run_with(
+        monkeypatch, tmp_path, ["Orbi-Lab2", ""], settings={"recursive": True}
+    )
+    assert settings["mask"] == "*.raw"
+
+
+def test_raw_files_count_as_deep_as_the_look_goes(tmp_path):
+    _touch(tmp_path / "2026_12_09" / "b_1.h5")
+    assert wizard._tof_files_depth(str(tmp_path)) == 1
+    _touch(tmp_path / "2026_12_09" / "old" / "a_1.raw")
+    assert wizard._tof_files_depth(str(tmp_path)) is None
+
+
+def test_a_chosen_pattern_is_offered_back_whatever_the_folder_holds(
+    monkeypatch, tmp_path
+):
+    _touch(tmp_path / "watched" / "Data_14_05_33.h5")
+    settings = _run_with(
+        monkeypatch, tmp_path, ["PTR-Lab2", ""], settings={"mask": "Orbi*.raw"}
+    )
+    assert settings["mask"] == "Orbi*.raw"
+
+
+@pytest.mark.parametrize(
+    "mask, offered", [("Orbi*.raw", False), ("Data_*.H5", True)], ids=["raw", "h5"]
+)
+def test_subfolders_are_offered_for_a_pattern_that_takes_their_h5_files(
+    monkeypatch, tmp_path, capsys, mask, offered
+):
+    """Enter never adds subfolders for the sake of files it leaves out."""
+    _touch(tmp_path / "watched" / "2026_12_09" / "Data_14_05_33.h5")
+    settings = _run_with(
+        monkeypatch, tmp_path, ["PTR-Lab2", ""], settings={"mask": mask}
+    )
+    assert settings["mask"] == mask
+    assert settings["recursive"] is offered
+    assert ("in its subfolders" in capsys.readouterr().out) is offered
+
+
 def test_the_look_stops_two_levels_below_the_watched_folder(tmp_path):
     # An acquisition tree can be deep and enormous; the bound is what keeps
     # setup from walking all of it. Two levels reach a year/month layout.

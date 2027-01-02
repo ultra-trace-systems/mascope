@@ -82,9 +82,13 @@ USER_CONFIG_HEADER = """\
 #                  it; absent, it is "file-agent". Do not edit it by hand:
 #                  the server accepts the credential under that name only
 #   source       - full path of the folder to watch for new data files
-#   mask         - pattern of the files to upload, e.g. "*.raw"
+#   mask         - pattern of the files to upload, e.g. "*.raw" for a Thermo
+#                  Orbitrap, "*.h5" for a Tofwerk TOF or an Ionicon PTR-TOF
 #   recursive    - true to also watch subfolders of source (the agent's own
-#                  failed_uploads folder is always excluded)
+#                  failed_uploads folder is always excluded). IoniTOF writes
+#                  into a subfolder for each day, so it needs true
+#   timeout      - seconds a file must have been left alone, neither written
+#                  to nor read, before it is uploaded (3)
 #   verify_tls   - true to verify the server's TLS certificate (the default);
 #                  set false only for a self-signed or plain-HTTP dev server
 #   timezone     - IANA timezone of this machine, e.g. "Europe/Helsinki",

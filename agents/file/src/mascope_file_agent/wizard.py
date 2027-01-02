@@ -11,13 +11,19 @@ import fnmatch
 import os
 import platform
 import time
+from collections.abc import Iterator
 
 import requests
 import urllib3
 
 import mascope_sdk
 from mascope_file_agent import __version__
-from mascope_file_agent.config import base_url, is_valid_instrument, normalize_host
+from mascope_file_agent.config import (
+    DEFAULT_SETTINGS,
+    base_url,
+    is_valid_instrument,
+    normalize_host,
+)
 from mascope_sdk import agent_headers
 
 
@@ -39,7 +45,9 @@ CREDENTIAL_UNREACHABLE = "unreachable"
 
 #: What a current server needs to find in an instrument name to tell the
 #: instrument type apart. A file whose name starts with anything else is
-#: refused, so a prefix the setup adds has to satisfy it too.
+#: refused, so a prefix the setup adds has to satisfy it too. No hint for a
+#: PTR-TOF: this is the rule of servers that file uploads by name, and every
+#: server that reads Ionicon's files files them by the reported instrument.
 _INSTRUMENT_TYPE_HINTS = ("orbi", "tof", "api")
 
 #: How far setup looks into the watched folder for a file name to reason
@@ -48,6 +56,10 @@ _INSTRUMENT_TYPE_HINTS = ("orbi", "tof", "api")
 _EVIDENCE_MAX_FILES = 500
 _EVIDENCE_MAX_DEPTH = 2
 _EVIDENCE_TIME_BUDGET_S = 3.0
+
+#: The pattern of the files a TOF's acquisition software writes: Tofwerk's
+#: TofDaq and Ionicon's IoniTOF alike.
+TOF_MASK = "*.h5"
 
 #: The agent's own quarantine folder inside the watched one. Never watched,
 #: and full of names the server refused, so never evidence either.
@@ -259,6 +271,87 @@ def _server_reads_as_instrument(name: str) -> bool:
     )
 
 
+def _files_in(source: str, recursive: bool) -> Iterator[tuple[os.DirEntry, int]]:
+    """The files of the watched folder, as far as setup looks into it.
+
+    The look is bounded, because an acquisition folder can hold years of
+    files on a network share and a full walk of it is exactly the "setup
+    hangs" an operator would report: the watched folder first, then, when
+    subfolders are watched, its subfolders newest-named first, at most
+    ``_EVIDENCE_MAX_DEPTH`` levels down, within ``_EVIDENCE_TIME_BUDGET_S``
+    seconds. The agent's own ``failed_uploads`` folder is never looked at. A
+    file or folder that vanishes during the look is skipped rather than
+    raised: an acquisition folder is written to while setup runs.
+
+    :param source: The watched folder
+    :type source: str
+    :param recursive: Whether to look in its subfolders too
+    :type recursive: bool
+    :return: Each file, and how many levels below the watched folder it is
+    :rtype: Iterator[tuple[os.DirEntry, int]]
+    """
+    deadline = time.monotonic() + _EVIDENCE_TIME_BUDGET_S
+    pending = [(source, 0)]
+    while pending:
+        folder, depth = pending.pop(0)
+        subfolders = []
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if time.monotonic() > deadline:
+                        return
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if (
+                                recursive
+                                and depth < _EVIDENCE_MAX_DEPTH
+                                and entry.name != _FAILED_UPLOADS_DIR
+                            ):
+                                subfolders.append(entry.path)
+                            continue
+                        if not entry.is_file():
+                            continue
+                    except OSError:
+                        continue
+                    yield entry, depth
+        except OSError:
+            continue
+        # Newest-named first: acquisition folders are commonly named by date,
+        # so the most recent data is reached before the cap is.
+        pending.extend((path, depth + 1) for path in sorted(subfolders, reverse=True))
+
+
+def _tof_files_depth(source: str) -> int | None:
+    """How far below the watched folder its TOF files are, if it is a TOF's.
+
+    Looked at before setup asks which files to upload, to offer the answers
+    that fit. Subfolders are looked in whatever the operator is about to say
+    of them: IoniTOF writes every file into a folder named by the day, so the
+    folder it is told to write to holds no file itself.
+
+    One ``.raw`` file anywhere in the look settles it: an export or a copy
+    beside an Orbitrap's day folders must not turn setup away from the files
+    that instrument writes. So the look does not stop at the first ``.h5``
+    files, and has only the bounds of :func:`_files_in`.
+
+    :param source: The watched folder
+    :type source: str
+    :return: 0 for ``.h5`` files in the folder itself, 1 or more for ones in
+        its subfolders alone, None when there are none or there are
+        ``.raw`` files as well
+    :rtype: int | None
+    """
+    found = None
+    for entry, depth in _files_in(source, recursive=True):
+        extension = os.path.splitext(entry.name)[1].lower()
+        if extension == ".raw":
+            return None
+        if extension == ".h5" and found is None:
+            # The folders come level by level, so the first is the shallowest.
+            found = depth
+    return found
+
+
 def _folder_evidence(
     source: str, mask: str, recursive: bool = False, prefix: str = ""
 ) -> str | None:
@@ -270,17 +363,9 @@ def _folder_evidence(
     acquisitions say the folder needs a prefix - and prefixing them all is
     then a new sample-name lineage for every future file.
 
-    The look is bounded, because an acquisition folder can hold years of
-    files on a network share and a full walk of it is exactly the "setup
-    hangs" an operator would report: the watched folder first, then, when
-    subfolders are watched, its subfolders newest-named first, at most
-    ``_EVIDENCE_MAX_DEPTH`` levels down, at most ``_EVIDENCE_MAX_FILES`` files,
-    within ``_EVIDENCE_TIME_BUDGET_S`` seconds. A sample of the newest files
-    is evidence enough for a suggestion the operator confirms anyway. The
-    agent's own ``failed_uploads`` folder is never looked at: it holds names
-    the server refused. A file that vanishes between the listing and the stat
-    is skipped rather than raised: an acquisition folder is written to while
-    setup runs, and a disappearing file must not end it.
+    Of at most ``_EVIDENCE_MAX_FILES`` files :func:`_files_in` finds: a sample
+    of the newest files is evidence enough for a suggestion the operator
+    confirms anyway.
 
     :param source: The watched folder
     :type source: str
@@ -295,46 +380,26 @@ def _folder_evidence(
         holds none
     :rtype: str | None
     """
-    deadline = time.monotonic() + _EVIDENCE_TIME_BUDGET_S
     examined = 0
     newest = newest_mtime = None
     readable = readable_mtime = None
-    pending = [(source, 0)]
-    while pending:
-        folder, depth = pending.pop(0)
-        subfolders = []
+    for entry, _ in _files_in(source, recursive):
+        if examined >= _EVIDENCE_MAX_FILES:
+            break
+        name = entry.name
+        if not fnmatch.fnmatch(name, mask):
+            continue
         try:
-            with os.scandir(folder) as entries:
-                for entry in entries:
-                    if examined >= _EVIDENCE_MAX_FILES or time.monotonic() > deadline:
-                        return readable or newest
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            if (
-                                recursive
-                                and depth < _EVIDENCE_MAX_DEPTH
-                                and entry.name != _FAILED_UPLOADS_DIR
-                            ):
-                                subfolders.append(entry.path)
-                            continue
-                        if not entry.is_file() or not fnmatch.fnmatch(entry.name, mask):
-                            continue
-                        mtime = entry.stat().st_mtime
-                    except OSError:
-                        continue
-                    examined += 1
-                    name = entry.name
-                    if newest_mtime is None or mtime > newest_mtime:
-                        newest, newest_mtime = name, mtime
-                    if _server_reads_as_instrument(_filed_under(name, prefix)) and (
-                        readable_mtime is None or mtime > readable_mtime
-                    ):
-                        readable, readable_mtime = name, mtime
+            mtime = entry.stat().st_mtime
         except OSError:
             continue
-        # Newest-named first: acquisition folders are commonly named by date,
-        # so the most recent data is reached before the cap is.
-        pending.extend((path, depth + 1) for path in sorted(subfolders, reverse=True))
+        examined += 1
+        if newest_mtime is None or mtime > newest_mtime:
+            newest, newest_mtime = name, mtime
+        if _server_reads_as_instrument(_filed_under(name, prefix)) and (
+            readable_mtime is None or mtime > readable_mtime
+        ):
+            readable, readable_mtime = name, mtime
     return readable or newest
 
 
@@ -376,7 +441,7 @@ def _prompt_instrument(default: str, suggested: str | None) -> str:
         "\n"
         "The instrument name is reported when pairing and with each upload, and\n"
         "the server files this machine's data under it. Letters, digits and\n"
-        "hyphens, e.g. Orbi-Lab2. The agent needs one in order to run."
+        "hyphens, e.g. Orbi-Lab2 or PTR-Lab2. The agent needs one in order to run."
     )
     if default and not is_valid_instrument(default):
         # Offering it back would make Enter re-submit a name the agent refuses
@@ -717,11 +782,21 @@ def run_setup_wizard(settings: dict) -> dict:
     # with the watched folder in view, where the files already say what the
     # server has been filing them under.
     source = _prompt_source(settings.get("source", ""))
+    tof_depth = _tof_files_depth(source)
+    mask = settings.get("mask") or DEFAULT_SETTINGS["mask"]
+    if tof_depth is not None and mask == DEFAULT_SETTINGS["mask"]:
+        # Only in place of the default: a pattern somebody chose is kept.
+        mask = TOF_MASK
+    # Only for a pattern that takes .h5 files: with any other, watching the
+    # subfolders would not add those but files the operator had left out.
+    in_subfolders = bool(tof_depth) and mask.lower().endswith(".h5")
+    if in_subfolders:
+        print("  The .h5 files in that folder are in its subfolders.")
     recursive = _prompt_yes_no(
         "Also watch subfolders of that folder?",
-        bool(settings.get("recursive")),
+        bool(settings.get("recursive") or in_subfolders),
     )
-    mask = _prompt("Pattern of files to upload", settings.get("mask") or "*.raw")
+    mask = _prompt("Pattern of files to upload", mask)
     # Scanned once and handed to both questions below: a second scan of a live
     # acquisition folder is slow, and can disagree with the first.
     current_prefix = settings.get("filename_prefix") or ""
