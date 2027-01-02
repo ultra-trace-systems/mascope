@@ -1009,6 +1009,9 @@ class Instrument(Base):
     software version come only from Thermo's own reader, and ``cv_term`` (the
     PSI-MS term for the model) from the controlled-vocabulary mapping; all are
     NULL until something fills them.
+
+    One column is a setting, which no file fills: ``tof_fixed_p3``, set and
+    cleared by an operator (``db/scripts/set_tof_mass_curve``).
     """
 
     __tablename__ = "instrument"
@@ -1031,6 +1034,10 @@ class Instrument(Base):
     last_seen_utc: Mapped[Optional[dt]] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
     )
+    #: The exponent of a TOF's mass curve, ``i = p1 * m**p3 + p2``, measured
+    #: for the instrument and held in every calibration of its files, which
+    #: then fit p1 and p2 alone. NULL for the square-root model, p3 = 0.5.
+    tof_fixed_p3: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
 
 #: The sample file's deferred columns, which ``SampleFile.to_dict`` leaves out

@@ -233,6 +233,14 @@ class CalibrationFitParams(MzCalibrationParams):
         None, description="Ionization mechanism IDs."
     )
     polarity: str | None = Field(None, description="Polarity of the ionization mode")
+    fixed_p3: float | None = Field(
+        None,
+        gt=0,
+        description=(
+            "The exponent the instrument's TOF mass curve is fixed at "
+            "(instrument.tof_fixed_p3); None to fit the square-root model."
+        ),
+    )
 
 
 class CalibrationMzApplyBody(BaseModel):

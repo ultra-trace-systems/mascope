@@ -80,6 +80,7 @@ from mascope_backend.api.models.sample.batches.config import sample_batch_config
 from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
     SampleFileUpdate,
 )
+from mascope_backend.api.new.instruments.mass_curve import instrument_fixed_p3
 from mascope_backend.api.new.ionization.modes.versions import move_to_current_versions
 from mascope_backend.db import (
     IonizationMode,
@@ -983,6 +984,7 @@ async def calibration_mz_fit(
         calibration_collection_id=ionization_mode.calibration_collection_id,
         ionization_mechanism_ids=ionization_mode.ionization_mechanism_ids,
         polarity=ionization_mode.ionization_mode_polarity,
+        fixed_p3=await instrument_fixed_p3(sample.filename),
         **resolved_mz_params.model_dump(),
     )
     calibration_handler = get_calibration_handler(
